@@ -8,6 +8,7 @@ import {Alert} from 'react-native';
 import {convertChannelToPrivate} from '@actions/remote/channel';
 import OptionItem from '@components/option_item';
 import {useServerUrl} from '@context/server';
+import {convertPrivateSuccessMessage} from '@screens/channel_required_attributes/channel_required_attributes';
 import {alertErrorWithFallback} from '@utils/draft';
 import {preventDoubleTap} from '@utils/tap';
 
@@ -39,10 +40,6 @@ const messages = defineMessages({
         id: 'channel_info.convert_failed',
         defaultMessage: 'We were unable to convert {displayName} to a private channel.',
     },
-    convertPrivateSuccess: {
-        id: 'channel_info.convert_private_success',
-        defaultMessage: '{displayName} is now a private channel.',
-    },
     errorClose: {
         id: 'channel_info.error_close',
         defaultMessage: 'Close',
@@ -72,7 +69,7 @@ const convertToPrivate = preventDoubleTap(async (serverUrl: string, channelId: s
     } else {
         Alert.alert(
             '',
-            formatMessage(messages.convertPrivateSuccess, {displayName}),
+            formatMessage(convertPrivateSuccessMessage, {displayName}),
         );
     }
 });
