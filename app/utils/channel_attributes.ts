@@ -76,6 +76,8 @@ const NO_BANNER: ChannelAttributeBannerState = {hasBanner: false, banner: undefi
 
 const EMPTY_RESOLVED: ResolvedChannelAttribute[] = [];
 
+const EMPTY_FIELDS: ChannelAttributeField[] = [];
+
 const EMPTY_OPTIONS: PropertyFieldOption[] = [];
 
 const EDITABLE: AttributeEditability = {editable: true};
@@ -723,6 +725,18 @@ export function selectAttributesForAction(
 }
 
 /**
+ * The fields designated for a display surface, whatever their value. The header's
+ * "Set {label}" placeholders use it so a missing field shows only where its value would.
+ */
+export function selectFieldsForAction(
+    fields: ChannelAttributeField[],
+    action: PropertyFieldAction,
+): ChannelAttributeField[] {
+    const selected = fields.filter((field) => hasAction(field, action));
+    return selected.length === 0 ? EMPTY_FIELDS : selected;
+}
+
+/**
  * Ignores display configuration, since Channel Info is the editing surface. Required
  * unset rows are checked per field: a custom role may edit a member-tier field
  * without manage_channel_roles.
@@ -886,6 +900,9 @@ function creatableFieldSignature(field: ChannelAttributeField): string {
         field.attrs?.display_name ?? '',
         typeof field.attrs?.sort_order === 'number' ? String(field.attrs.sort_order) : '',
         optionsSignature(field),
+
+        // The header picks its placeholders by display action, so a change must re-emit.
+        Array.isArray(field.attrs?.actions) ? field.attrs.actions.join(',') : '',
     ].join(SIGNATURE_SEPARATOR);
 }
 

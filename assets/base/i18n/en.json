@@ -208,6 +208,7 @@
   "channel_attributes.info.save_failed": "Couldn't save {label}. Try again.",
   "channel_attributes.labels.overflow": "+{count}",
   "channel_attributes.labels.overflow_aria": "{count, plural, one {# more attribute value} other {# more attribute values}}",
+  "channel_attributes.labels.set_value": "Set {label}",
   "channel_attributes.labels.sheet_title": "Channel Attributes",
   "channel_attributes.missing_notice.add_values": "Add values",
   "channel_attributes.missing_notice.text": "Channel attribute values are missing",

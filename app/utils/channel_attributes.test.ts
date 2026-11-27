@@ -31,6 +31,7 @@ import {
     resolveChannelAttributes,
     selectAttributesForAction,
     selectChannelInfoAttributes,
+    selectFieldsForAction,
     stripUnresolvedTokens,
     type ChannelAttributeChipItem,
     type ChannelAttributeField,
@@ -227,6 +228,18 @@ describe('selectAttributesForAction', () => {
 
         const resolved = resolveChannelAttributes([designatedSet, designatedUnset, undesignated], values);
         expect(selectAttributesForAction(resolved, 'display_label_header').map((a) => a.field.id)).toEqual(['1']);
+    });
+});
+
+describe('selectFieldsForAction', () => {
+    it('should keep only fields designated for the surface, set or not', () => {
+        const header = field({id: '1', name: 'a', attrs: {required: true, actions: ['display_label_header']}});
+        const infoOnly = field({id: '2', name: 'b', attrs: {required: true, actions: ['display_label_info']}});
+        const unconfigured = field({id: '3', name: 'c', attrs: {required: true}});
+
+        const selected = selectFieldsForAction([header, infoOnly, unconfigured], 'display_label_header');
+        expect(selected).toHaveLength(1);
+        expect(selected[0].id).toBe('1');
     });
 });
 
