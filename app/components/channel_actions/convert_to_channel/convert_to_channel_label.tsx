@@ -27,6 +27,7 @@ const ConvertToChannelLabel = ({channelId}: Props) => {
             icon='lock-outline'
             label={formatMessage({id: 'channel_info.convert_gm_to_channel', defaultMessage: 'Convert to a Private Channel'})}
             type='default'
+            testID='channel_settings.convert_gm_to_channel.option'
         />
     );
 };
