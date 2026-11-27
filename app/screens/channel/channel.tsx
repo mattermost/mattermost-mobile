@@ -8,7 +8,9 @@ import {type Edge, SafeAreaView, useSafeAreaInsets} from 'react-native-safe-area
 import {storeLastViewedChannelIdAndServer, removeLastViewedChannelIdAndServer} from '@actions/app/global';
 import {fetchPostsForChannel} from '@actions/remote/post';
 import FloatingCallContainer from '@calls/components/floating_call_container';
+import ChannelAttributesMissingNotice from '@components/channel_attributes_missing_notice';
 import {Events, Screens} from '@constants';
+import {BOOKMARKS_BAR_HEIGHT, CHANNEL_BANNER_HEIGHT} from '@constants/view';
 import {useServerUrl} from '@context/server';
 import useAndroidHardwareBackHandler from '@hooks/android_back_handler';
 import {useChannelSwitch} from '@hooks/channel_switch';
@@ -47,6 +49,8 @@ const styles = StyleSheet.create({
         flex: 1,
     },
 });
+
+const FLOATING_TOP_MARGIN = 8;
 
 const Channel = ({
     channelId,
@@ -130,6 +134,9 @@ const Channel = ({
 
     const showFloatingCallContainer = showJoinCallBanner || isInACall || showIncomingCalls;
 
+    // Same top as the floating call container: under the header and whichever bars sit below it.
+    const floatingTop = defaultHeight + (includeBookmarkBar ? BOOKMARKS_BAR_HEIGHT : 0) + (includeChannelBanner ? CHANNEL_BANNER_HEIGHT : 0) + FLOATING_TOP_MARGIN;
+
     return (
         <SafeAreaView
             style={styles.flex}
@@ -154,6 +161,13 @@ const Channel = ({
                     enabled={isVisible}
                 />
             )}
+            {shouldRender &&
+            <ChannelAttributesMissingNotice
+                channelId={channelId}
+                groupCallsAllowed={groupCallsAllowed}
+                top={floatingTop}
+            />
+            }
             {showFloatingCallContainer && shouldRender &&
             <FloatingCallContainer
                 channelId={channelId}
