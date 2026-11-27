@@ -220,6 +220,15 @@ describe('observeCreatableChannelAttributeFields', () => {
         expect(fields.map((f) => f.id)).toEqual(['f1']);
     });
 
+    it('should include a required creator-tier field for any user', async () => {
+        await seedUser('system_user');
+        await seedFields([makeField({id: 'f1', permission_values: 'creator'})]);
+
+        const fields = await firstValueFrom(observeCreatableChannelAttributeFields(database));
+
+        expect(fields.map((f) => f.id)).toEqual(['f1']);
+    });
+
     it('should drop an optional field: it is reachable later, not at creation', async () => {
         await seedUser('system_user');
         await seedFields([makeField({id: 'f1', attrs: {required: false}})]);

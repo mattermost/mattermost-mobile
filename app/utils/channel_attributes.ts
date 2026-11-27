@@ -272,11 +272,14 @@ export function attributeTierGate(field: ChannelAttributeField): AttributeTierGa
 }
 
 /**
- * Mirrors the server's canSetChannelAttributeOnCreate. The creator becomes a
- * channel admin, so only `sysadmin` needs more; an unknown tier fails closed.
+ * Mirrors the server's CanSetChannelAttributeOnPendingChannel. The creator is
+ * saved as channel admin, which satisfies `admin`, `member` and `creator`, and
+ * `everyone` needs nothing, so only `sysadmin` needs more; an unknown tier fails closed.
  */
 export function canSetChannelAttributeOnCreate(field: ChannelAttributeField, canManageSystem: boolean): boolean {
     switch (field.permissionValues) {
+        case 'everyone':
+        case 'creator':
         case 'member':
         case 'admin':
             return true;
