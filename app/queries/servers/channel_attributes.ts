@@ -11,6 +11,7 @@ import {
     channelAttributePermissionsEqual,
     creatableFieldsSignature,
     getCreatableChannelAttributeFields,
+    getFixableMissingAttributes,
     getRequiredAttributesToAskForChannel,
     getRequiredAttributesToAskForPendingChannel,
     hasCreationBlockingChannelAttribute,
@@ -147,6 +148,35 @@ export const observeRequiredAttributesToAskForChannel = (database: Database, cha
         map((result) => ({result, signature: requiredAttributesToAskSignature(result)})),
         distinctUntilChanged((a, b) => a.signature === b.signature),
         map(({result}) => result),
+    );
+};
+
+/**
+ * The missing required values the viewer can fix on this device, for the in-channel
+ * notice and the header placeholders. Like the webapp, only system admins and holders
+ * of manage_channel_roles see them, and only on active public or private channels.
+ */
+export const observeFixableMissingChannelAttributes = (database: Database, channelId: string): Observable<ChannelAttributeField[]> => {
+    const channel = observeChannel(database, channelId);
+    const isAttributeAdmin = combineLatest([channel, observeCurrentUser(database)]).pipe(
+        switchMap(([c, user]) => combineLatest([
+            observeCanManageSystem(database, user),
+            observePermissionForChannelRBACOnly(database, c, user, Permissions.MANAGE_CHANNEL_ROLES, false),
+        ])),
+        map(([canManageSystem, canManageChannelRoles]) => canManageSystem || canManageChannelRoles),
+        distinctUntilChanged(),
+    );
+
+    return combineLatest([
+        observeRequiredAttributesToAskForChannel(database, channelId),
+        channel,
+        isAttributeAdmin,
+        observeChannelAttributePermissions(database, channelId),
+    ]).pipe(
+        map(([toAsk, c, isAdmin, permissions]) => getFixableMissingAttributes(toAsk, c, isAdmin, permissions)),
+        map((fields) => ({fields, signature: creatableFieldsSignature(fields)})),
+        distinctUntilChanged((a, b) => a.signature === b.signature),
+        map(({fields}) => fields),
     );
 };
 

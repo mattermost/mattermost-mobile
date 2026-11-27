@@ -15,6 +15,7 @@ import {
     observeChannelAttributeCreationBlocked,
     observeChannelAttributePermissions,
     observeCreatableChannelAttributeFields,
+    observeFixableMissingChannelAttributes,
     observeRequiredAttributesToAskForChannel,
     observeRequiredAttributesToAskForGroupMessageConversion,
 } from './channel_attributes';
@@ -560,6 +561,121 @@ describe('observeRequiredAttributesToAskForChannel', () => {
         const result = await firstValueFrom(observeRequiredAttributesToAskForChannel(database, channelId));
 
         expect(result).toEqual({fields: [], blocked: false, flagged: false});
+    });
+});
+
+describe('observeFixableMissingChannelAttributes', () => {
+    const OPTIONS = [{id: 'opt-a', name: 'A'}, {id: 'opt-b', name: 'B'}];
+    const adminField = () => makeField({id: 'f1', permission_values: 'admin', attrs: {required: true, options: OPTIONS}});
+
+    const seedMember = async (channelRoles: string, userRoles = 'system_user') => {
+        await seedUser(userRoles);
+        await seedRole('system_user', []);
+        await seedRole('system_admin', [Permissions.MANAGE_SYSTEM, Permissions.MANAGE_CHANNEL_ROLES, Permissions.MANAGE_PUBLIC_CHANNEL_PROPERTIES]);
+        await seedRole('channel_user', [Permissions.READ_CHANNEL]);
+        await seedRole('channel_admin', [Permissions.MANAGE_CHANNEL_ROLES, Permissions.MANAGE_PUBLIC_CHANNEL_PROPERTIES]);
+        const channel = TestHelper.fakeChannel({id: channelId, type: General.OPEN_CHANNEL, delete_at: 0});
+        await operator.handleChannel({channels: [channel], prepareRecordsOnly: false});
+        await operator.handleMyChannel({
+            channels: [channel],
+            myChannels: [TestHelper.fakeChannelMember({id: channelId, channel_id: channelId, user_id: userId, roles: channelRoles})],
+            prepareRecordsOnly: false,
+        });
+    };
+
+    const seedValue = (fieldId: string, value: string) => operator.handlePropertyValues({
+        values: [{
+            id: `value-${fieldId}`,
+            group_id: groupId,
+            field_id: fieldId,
+            target_id: channelId,
+            target_type: 'channel',
+            value,
+            create_at: 1000,
+            update_at: 1000,
+            delete_at: 0,
+        }],
+        prepareRecordsOnly: false,
+    });
+
+    beforeEach(async () => {
+        await setAccessControlGroupId(serverUrl, groupId);
+        await seedFlags();
+    });
+
+    it('should show a channel admin a missing admin-tier field', async () => {
+        await seedMember('channel_user channel_admin');
+        await seedFields([adminField()]);
+
+        const result = await firstValueFrom(observeFixableMissingChannelAttributes(database, channelId));
+
+        expect(result.map((f) => f.id)).toEqual(['f1']);
+    });
+
+    it('should leave out a creator-level field that Channel Info will not offer', async () => {
+        await seedMember('channel_user channel_admin');
+        await seedFields([makeField({id: 'f1', permission_values: 'creator', attrs: {required: true, options: OPTIONS}})]);
+
+        const result = await firstValueFrom(observeFixableMissingChannelAttributes(database, channelId));
+
+        expect(result).toHaveLength(0);
+    });
+
+    it('should show a plain member nothing', async () => {
+        await seedMember('channel_user');
+        await seedFields([makeField({id: 'f1', permission_values: 'member', attrs: {required: true, options: OPTIONS}})]);
+
+        const result = await firstValueFrom(observeFixableMissingChannelAttributes(database, channelId));
+
+        expect(result).toHaveLength(0);
+    });
+
+    it('should empty once the missing value arrives', async () => {
+        await seedMember('channel_user channel_admin');
+        await seedFields([adminField()]);
+
+        const emissions: ChannelAttributeField[][] = [];
+        const subscription = observeFixableMissingChannelAttributes(database, channelId).subscribe((fields) => {
+            emissions.push(fields);
+        });
+
+        await seedValue('f1', 'opt-a');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        subscription.unsubscribe();
+
+        expect(emissions[0].map((f) => f.id)).toEqual(['f1']);
+        expect(emissions[emissions.length - 1]).toHaveLength(0);
+    });
+
+    it('should show a system admin who is not a channel admin a missing field', async () => {
+        await seedMember('channel_user', 'system_user system_admin');
+        await seedFields([adminField()]);
+
+        const result = await firstValueFrom(observeFixableMissingChannelAttributes(database, channelId));
+
+        expect(result.map((f) => f.id)).toEqual(['f1']);
+    });
+    it('should show nothing while required attributes are not enforced', async () => {
+        await seedFlags({requiredEnforced: false});
+        await seedMember('channel_user channel_admin');
+        await seedFields([adminField()]);
+
+        const result = await firstValueFrom(observeFixableMissingChannelAttributes(database, channelId));
+
+        expect(result).toHaveLength(0);
+    });
+
+    it('should show nothing without an Enterprise Advanced license', async () => {
+        await operator.handleSystem({
+            systems: [{id: SYSTEM_IDENTIFIERS.LICENSE, value: {IsLicensed: 'false'}}],
+            prepareRecordsOnly: false,
+        });
+        await seedMember('channel_user channel_admin');
+        await seedFields([adminField()]);
+
+        const result = await firstValueFrom(observeFixableMissingChannelAttributes(database, channelId));
+
+        expect(result).toHaveLength(0);
     });
 });
 
