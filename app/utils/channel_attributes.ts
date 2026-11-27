@@ -5,6 +5,8 @@ import {
     DISPLAY_BANNER_BOTTOM,
     DISPLAY_BANNER_TOP,
     OPTION_BACKED_FIELD_TYPES,
+    PROPERTY_SYNC_SOURCE_ATTRS,
+    SERVER_EDITOR_FIELD_TYPES,
     SIGNATURE_SEPARATOR,
 } from '@constants/channel_attributes';
 import {CLASSIFICATIONS_FIELD_NAME} from '@constants/classification';
@@ -283,6 +285,137 @@ export function canSetChannelAttributeOnCreate(field: ChannelAttributeField, can
         default:
             return false;
     }
+}
+
+/**
+ * Values of a source-managed field are written by the integration that owns them,
+ * so the server refuses every session write before permission_values is read.
+ */
+export function isChannelAttributeSourceManaged(field: ChannelAttributeField): boolean {
+    const attrs = field.attrs;
+    if (!attrs) {
+        return false;
+    }
+    if (attrs.protected === true) {
+        return true;
+    }
+    if (Array.isArray(attrs.owners) && attrs.owners.length > 0) {
+        return true;
+    }
+    return PROPERTY_SYNC_SOURCE_ATTRS.some((key) => {
+        const source = attrs[key];
+        return typeof source === 'string' && source !== '';
+    });
+}
+
+export type ExistingChannelAttributeSetter = {
+    canManageSystem: boolean;
+    canManageChannelRoles: boolean;
+    canReadChannel: boolean;
+    isChannelCreator: boolean;
+};
+
+/**
+ * Mirrors the server's write decision on an existing channel:
+ *
+ *   source-managed  -> nobody
+ *   none            -> nobody
+ *   sysadmin        -> manage_system
+ *   admin or empty  -> manage_system or manage_channel_roles
+ *   creator         -> as admin, or the channel's creator
+ *   member          -> manage_system or read_channel
+ *   everyone        -> anyone
+ *
+ * An unknown tier fails closed.
+ */
+export function canSetChannelAttributeOnExistingChannel(field: ChannelAttributeField, setter: ExistingChannelAttributeSetter): boolean {
+    if (isChannelAttributeSourceManaged(field)) {
+        return false;
+    }
+
+    const {canManageSystem, canManageChannelRoles, canReadChannel, isChannelCreator} = setter;
+    switch (String(field.permissionValues ?? '')) {
+        case 'sysadmin':
+            return canManageSystem;
+        case 'admin':
+        case '':
+            return canManageSystem || canManageChannelRoles;
+        case 'creator':
+            return canManageSystem || canManageChannelRoles || isChannelCreator;
+        case 'member':
+            return canManageSystem || canReadChannel;
+        case 'everyone':
+            return true;
+        default:
+            return false;
+    }
+}
+
+export type RequiredAttributesToAsk = {
+
+    // Asked on this device, in display order.
+    fields: ChannelAttributeField[];
+
+    // A settable required field has a server editor but no mobile one.
+    blocked: boolean;
+
+    // A missing required field the person can't set; the server skips it and notifies channel admins.
+    flagged: boolean;
+};
+
+export const EMPTY_TO_ASK: RequiredAttributesToAsk = {fields: [], blocked: false, flagged: false};
+
+/**
+ * Which missing required values a privacy change or unarchive must collect first.
+ *
+ * Value-read restrictions (masking) aren't visible to mobile, so a masked field
+ * may be asked for while the server skips it. The server stays authoritative and
+ * its refusal is mapped; the webapp has the same gap.
+ */
+export function getRequiredAttributesToAskForChannel(
+    fields: ChannelAttributeField[],
+    values: ChannelAttributeValue[],
+    setter: ExistingChannelAttributeSetter,
+    requiredEnforced: boolean,
+): RequiredAttributesToAsk {
+    if (!requiredEnforced) {
+        return EMPTY_TO_ASK;
+    }
+
+    const valueByFieldId = new Map(values.map((value) => [value.fieldId, value.value]));
+    const asked: ChannelAttributeField[] = [];
+    let blocked = false;
+    let flagged = false;
+
+    for (const field of fields) {
+        // Types without a server editor (date, user) are always skipped by the server.
+        if (!isPropertyFieldRequired(field) || isPropertyValueSet(valueByFieldId.get(field.id)) || !SERVER_EDITOR_FIELD_TYPES.has(field.type)) {
+            continue;
+        }
+
+        if (!canSetChannelAttributeOnExistingChannel(field, setter)) {
+            flagged = true;
+        } else if (hasAttributeEditor(field)) {
+            asked.push(field);
+        } else {
+            blocked = true;
+        }
+    }
+
+    if (!asked.length && !blocked && !flagged) {
+        return EMPTY_TO_ASK;
+    }
+
+    return {fields: asked.sort(compareChannelAttributeFields), blocked, flagged};
+}
+
+// Snapshot; see resolvedAttributesSignature.
+export function requiredAttributesToAskSignature(result: RequiredAttributesToAsk): string {
+    return [
+        creatableFieldsSignature(result.fields),
+        result.blocked ? '1' : '0',
+        result.flagged ? '1' : '0',
+    ].join(SIGNATURE_SEPARATOR);
 }
 
 export type ChannelAttributeCreateFlags = {

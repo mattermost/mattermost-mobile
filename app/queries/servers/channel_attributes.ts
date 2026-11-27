@@ -7,21 +7,32 @@ import {distinctUntilChanged, map, switchMap} from 'rxjs/operators';
 import {General, Permissions} from '@constants';
 import {isDMorGM} from '@utils/channel';
 import {
+    EMPTY_TO_ASK,
     channelAttributePermissionsEqual,
     creatableFieldsSignature,
     getCreatableChannelAttributeFields,
+    getRequiredAttributesToAskForChannel,
     hasCreationBlockingChannelAttribute,
+    requiredAttributesToAskSignature,
     type ChannelAttributeCreateFlags,
     type ChannelAttributeField,
     type ChannelAttributePermissions,
+    type RequiredAttributesToAsk,
 } from '@utils/channel_attributes';
 
 import {observeChannel} from './channel';
-import {observeChannelAttributeFields, observeChannelAttributesRequiredEnabled, observeClassificationMarkingsEnabled} from './properties';
-import {observeCanManageSystem, observePermissionForChannel} from './role';
+import {
+    observeChannelAttributeFields,
+    observeChannelAttributesRequiredEnabled,
+    observeClassificationMarkingsEnabled,
+    observePropertyValuesByTargetId,
+} from './properties';
+import {observeCanManageSystem, observePermissionForChannel, observePermissionForChannelRBACOnly} from './role';
 import {observeCurrentUser} from './user';
 
 import type {Database} from '@nozbe/watermelondb';
+import type ChannelModel from '@typings/database/models/servers/channel';
+import type UserModel from '@typings/database/models/servers/user';
 
 const NO_PERMISSIONS: ChannelAttributePermissions = {
     canManageChannelProperties: false,
@@ -92,5 +103,47 @@ export const observeChannelAttributeCreationBlocked = (database: Database): Obse
     return observeCreateInputs(database).pipe(
         map(([fields, canManageSystem, flags]) => hasCreationBlockingChannelAttribute(fields, canManageSystem, flags)),
         distinctUntilChanged(),
+    );
+};
+
+const observeRequiredAttributesToAskForMember = (database: Database, channel: ChannelModel, user: UserModel): Observable<RequiredAttributesToAsk> => {
+    return combineLatest([
+        observeChannelAttributeFields(database),
+        observePropertyValuesByTargetId(database, channel.id),
+        observeCanManageSystem(database, user),
+        observePermissionForChannelRBACOnly(database, channel, user, Permissions.MANAGE_CHANNEL_ROLES, false),
+        observePermissionForChannelRBACOnly(database, channel, user, Permissions.READ_CHANNEL, false),
+    ]).pipe(
+        map(([fields, values, canManageSystem, canManageChannelRoles, canReadChannel]) => getRequiredAttributesToAskForChannel(
+            fields,
+            values,
+            {canManageSystem, canManageChannelRoles, canReadChannel, isChannelCreator: channel.creatorId === user.id},
+            true,
+        )),
+    );
+};
+
+/**
+ * The missing required attributes a privacy change or unarchive must ask for.
+ *
+ * Archived channels are included on purpose: unarchive needs them. The tier checks
+ * are role-based only, like the server's; render-permission denials gate the
+ * actions themselves elsewhere.
+ */
+export const observeRequiredAttributesToAskForChannel = (database: Database, channelId: string): Observable<RequiredAttributesToAsk> => {
+    const enforcedForChannel = combineLatest([observeChannel(database, channelId), observeCurrentUser(database)]).pipe(
+        switchMap(([channel, user]) => {
+            if (!channel || !user || isDMorGM(channel)) {
+                return of$(EMPTY_TO_ASK);
+            }
+            return observeRequiredAttributesToAskForMember(database, channel, user);
+        }),
+    );
+
+    return observeChannelAttributesRequiredEnabled(database).pipe(
+        switchMap((enforced) => (enforced ? enforcedForChannel : of$(EMPTY_TO_ASK))),
+        map((result) => ({result, signature: requiredAttributesToAskSignature(result)})),
+        distinctUntilChanged((a, b) => a.signature === b.signature),
+        map(({result}) => result),
     );
 };
