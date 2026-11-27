@@ -697,6 +697,31 @@ describe('app/actions/remote/channel', () => {
             expect(result).not.toHaveProperty('error');
         });
 
+        it('should send attribute values when unarchiving', async () => {
+            const propertyValues = [{field_id: 'field1', value: 'option1'}];
+
+            const result = await unarchiveChannel(serverUrl, channelId, propertyValues);
+
+            expect(result).not.toHaveProperty('error');
+            expect(mockClient.unarchiveChannel).toHaveBeenCalledWith(channelId, propertyValues);
+        });
+
+        it('should send attribute values when converting to private', async () => {
+            await operator.handleChannel({channels: [{
+                id: channelId,
+                team_id: teamId,
+                total_msg_count: 0,
+                type: 'O',
+            } as Channel],
+            prepareRecordsOnly: false});
+            const propertyValues = [{field_id: 'field1', value: 'option1'}];
+
+            const result = await convertChannelToPrivate(serverUrl, channelId, propertyValues);
+
+            expect(result).not.toHaveProperty('error');
+            expect(mockClient.convertChannelToPrivate).toHaveBeenCalledWith(channelId, propertyValues);
+        });
+
         it('convertChannelToPrivate - handle not found database', async () => {
             const {error} = await convertChannelToPrivate('foo', '') as {error: unknown};
             expect(error).toBeDefined();
