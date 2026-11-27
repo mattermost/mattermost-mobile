@@ -12,6 +12,7 @@ import {
     creatableFieldsSignature,
     getCreatableChannelAttributeFields,
     getRequiredAttributesToAskForChannel,
+    getRequiredAttributesToAskForPendingChannel,
     hasCreationBlockingChannelAttribute,
     requiredAttributesToAskSignature,
     type ChannelAttributeCreateFlags,
@@ -23,6 +24,7 @@ import {
 import {observeChannel} from './channel';
 import {
     observeChannelAttributeFields,
+    observeChannelAttributesEnabled,
     observeChannelAttributesRequiredEnabled,
     observeClassificationMarkingsEnabled,
     observePropertyValuesByTargetId,
@@ -142,6 +144,23 @@ export const observeRequiredAttributesToAskForChannel = (database: Database, cha
 
     return observeChannelAttributesRequiredEnabled(database).pipe(
         switchMap((enforced) => (enforced ? enforcedForChannel : of$(EMPTY_TO_ASK))),
+        map((result) => ({result, signature: requiredAttributesToAskSignature(result)})),
+        distinctUntilChanged((a, b) => a.signature === b.signature),
+        map(({result}) => result),
+    );
+};
+
+/**
+ * The required attributes a group message conversion must ask for. Fields aren't
+ * team-specific, so the result doesn't depend on the target team.
+ */
+export const observeRequiredAttributesToAskForGroupMessageConversion = (database: Database): Observable<RequiredAttributesToAsk> => {
+    const toAsk = observeCreateInputs(database).pipe(
+        map(([fields, canManageSystem, flags]) => getRequiredAttributesToAskForPendingChannel(fields, canManageSystem, flags)),
+    );
+
+    return observeChannelAttributesEnabled(database).pipe(
+        switchMap((enabled) => (enabled ? toAsk : of$(EMPTY_TO_ASK))),
         map((result) => ({result, signature: requiredAttributesToAskSignature(result)})),
         distinctUntilChanged((a, b) => a.signature === b.signature),
         map(({result}) => result),

@@ -471,6 +471,48 @@ export function getCreatableChannelAttributeFields(
 }
 
 /**
+ * Which required values a group message conversion must collect first. The server
+ * checks the GM as a pending channel with the converter as its admin, and unlike
+ * create it skips source-managed fields and types it has no editor for. Nobody is
+ * notified about a pending channel, so `flagged` is always false.
+ */
+export function getRequiredAttributesToAskForPendingChannel(
+    fields: ChannelAttributeField[],
+    canManageSystem: boolean,
+    {requiredEnforced, classificationAvailable}: ChannelAttributeCreateFlags,
+): RequiredAttributesToAsk {
+    if (!requiredEnforced) {
+        return EMPTY_TO_ASK;
+    }
+
+    const asked: ChannelAttributeField[] = [];
+    let blocked = false;
+
+    for (const field of fields) {
+        const settable = isPropertyFieldRequired(field) &&
+            isFieldAvailableOnCreate(field, classificationAvailable) &&
+            SERVER_EDITOR_FIELD_TYPES.has(field.type) &&
+            !isChannelAttributeSourceManaged(field) &&
+            canSetChannelAttributeOnCreate(field, canManageSystem);
+        if (!settable) {
+            continue;
+        }
+
+        if (hasAttributeEditor(field)) {
+            asked.push(field);
+        } else {
+            blocked = true;
+        }
+    }
+
+    if (!asked.length && !blocked) {
+        return EMPTY_TO_ASK;
+    }
+
+    return {fields: asked.sort(compareChannelAttributeFields), blocked, flagged: false};
+}
+
+/**
  * A required field the caller may set but mobile has no editor for. Unlike a
  * sysadmin-only field, the server still requires it, so creation would fail with a 400.
  */
