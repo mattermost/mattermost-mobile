@@ -212,3 +212,8 @@ export function navigateToSettingsScreen(screen: AvailableScreens, props?: Recor
 export function navigateToChannelInfoScreen(screen: AvailableScreens, props?: Record<string, unknown>) {
     navigateToScreenWithBaseRoute(`/(modals)/${Screens.CHANNEL_INFO}`, screen, props);
 }
+
+// Opens Channel Info like the channel header's title does, with one attribute's editor open.
+export function openChannelInfoForAttribute(channelId: string, title: string, groupCallsAllowed: boolean, fieldId: string) {
+    navigateToScreen(Screens.CHANNEL_INFO, {channelId, title, groupCallsAllowed, focusAttributeFieldId: fieldId});
+}

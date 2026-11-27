@@ -1,7 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import React, {useCallback, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {defineMessages} from 'react-intl';
 import {useWindowDimensions, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
@@ -73,10 +73,18 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     },
 }));
 
+// Channel Info is still sliding in when a focused editor is asked for, and a sheet
+// pushed mid-transition can be dropped. The native transition isn't tracked by
+// InteractionManager, so wait it out like the navigation helpers do.
+const FOCUS_EDITOR_DELAY = 500;
+
 type Props = {
     channelId: string;
     attributes: ResolvedChannelAttribute[];
     permissions: ChannelAttributePermissions;
+
+    // Opens this field's editor once, as soon as Channel Info has settled.
+    focusFieldId?: string;
 };
 
 type ValidatedSubmission = {
@@ -122,7 +130,7 @@ function validateSubmission(attribute: ResolvedChannelAttribute, value: ChannelA
  *
  * Failed saves are reported here, beside the row; the editor sheet has no error surface.
  */
-const ChannelInfoAttributes = ({channelId, attributes, permissions}: Props) => {
+const ChannelInfoAttributes = ({channelId, attributes, permissions, focusFieldId}: Props) => {
     const theme = useTheme();
     const styles = getStyleSheet(theme);
     const serverUrl = useServerUrl();
@@ -141,10 +149,14 @@ const ChannelInfoAttributes = ({channelId, attributes, permissions}: Props) => {
     // Chained per field so the server applies writes in submit order.
     const pendingWrites = useRef<Map<string, Promise<unknown>>>(new Map());
 
+    const focusHandled = useRef(false);
+    const focusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
     useDidMount(() => {
         isMounted.current = true;
         return () => {
             isMounted.current = false;
+            clearTimeout(focusTimer.current);
         };
     });
 
@@ -261,6 +273,27 @@ const ChannelInfoAttributes = ({channelId, attributes, permissions}: Props) => {
 
         bottomSheet(renderContent, snapPoints, undefined, 'interactive');
     }, [bottom, byFieldId, handleSubmit, isTablet, windowHeight]);
+
+    const handleRowPressRef = useRef(handleRowPress);
+    useLayoutEffect(() => {
+        handleRowPressRef.current = handleRowPress;
+    }, [handleRowPress]);
+
+    // Decided once: websocket updates and re-renders must not reopen the editor.
+    useEffect(() => {
+        if (!focusFieldId || focusHandled.current) {
+            return;
+        }
+        focusHandled.current = true;
+
+        const row = rows.find(({attribute}) => attribute.field.id === focusFieldId);
+        if (!row?.editability.editable) {
+            logDebug('ChannelInfoAttributes', 'focused attribute is not listed or not editable', focusFieldId);
+            return;
+        }
+
+        focusTimer.current = setTimeout(() => handleRowPressRef.current(focusFieldId), FOCUS_EDITOR_DELAY);
+    }, [focusFieldId, rows]);
 
     // Returning null here rather than having the parent gate on it: the list is
     // only known by subscribing to it, and Channel Info doing that itself would

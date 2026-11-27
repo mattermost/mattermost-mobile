@@ -36,6 +36,7 @@ type Props = {
     hasChannelSettingsActions: boolean;
     isAutotranslationEnabledForThisChannel: boolean;
     channelDisplayName: string;
+    focusAttributeFieldId?: string;
 }
 
 const edges: Edge[] = ['bottom', 'left', 'right'];
@@ -68,6 +69,7 @@ const ChannelInfo = ({
     hasChannelSettingsActions,
     isAutotranslationEnabledForThisChannel,
     channelDisplayName,
+    focusAttributeFieldId,
 }: Props) => {
     const theme = useTheme();
     const serverUrl = useServerUrl();
@@ -122,7 +124,12 @@ const ChannelInfo = ({
                         callsEnabled={callsAvailable}
                         testID='channel_info.channel_actions'
                     />
-                    {!isDMorGM && <ChannelInfoAttributes channelId={channelId}/>}
+                    {!isDMorGM &&
+                        <ChannelInfoAttributes
+                            channelId={channelId}
+                            focusFieldId={focusAttributeFieldId}
+                        />
+                    }
                     <Extra channelId={channelId}/>
                     <View style={styles.separator}/>
                     <Options
