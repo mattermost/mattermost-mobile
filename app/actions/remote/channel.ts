@@ -1617,7 +1617,7 @@ export async function switchToChannelByName(serverUrl: string, channelName: stri
     }
 }
 
-export const convertGroupMessageToPrivateChannel = async (serverUrl: string, channelId: string, targetTeamId: string, displayName: string) => {
+export const convertGroupMessageToPrivateChannel = async (serverUrl: string, channelId: string, targetTeamId: string, displayName: string, propertyValues?: PropertyValuePatchItem[]) => {
     try {
         const name = generateChannelNameFromDisplayName(displayName);
         const {database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
@@ -1628,7 +1628,7 @@ export const convertGroupMessageToPrivateChannel = async (serverUrl: string, cha
         }
 
         const client = NetworkManager.getClient(serverUrl);
-        const updatedChannel = await client.convertGroupMessageToPrivateChannel(channelId, targetTeamId, displayName, name);
+        const updatedChannel = await client.convertGroupMessageToPrivateChannel(channelId, targetTeamId, displayName, name, propertyValues);
 
         if (existingChannel) {
             existingChannel.prepareUpdate((channel) => {

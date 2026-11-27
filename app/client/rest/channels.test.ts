@@ -660,5 +660,15 @@ describe('ClientChannels', () => {
         await client.convertGroupMessageToPrivateChannel(channelId, teamId, displayName, name);
 
         expect(client.doFetch).toHaveBeenCalledWith(expectedUrl, expectedOptions);
+
+        // An empty list leaves the body unchanged: the flag-off server refuses the key
+        await client.convertGroupMessageToPrivateChannel(channelId, teamId, displayName, name, []);
+
+        expect(client.doFetch).toHaveBeenLastCalledWith(expectedUrl, expectedOptions);
+
+        const propertyValues = [{field_id: 'field1', value: 'option1'}];
+        await client.convertGroupMessageToPrivateChannel(channelId, teamId, displayName, name, propertyValues);
+
+        expect(client.doFetch).toHaveBeenLastCalledWith(expectedUrl, {method: 'post', body: {...body, property_values: propertyValues}});
     });
 });
