@@ -62,7 +62,7 @@ async function openChannel(channelName: string) {
     let testChannel: any = null;
 
     beforeAll(async () => {
-        requireMutationServer('channel_attributes_editing_never_policy_and_display');
+        requireMutationServer('channel_attributes_editing_display');
 
         // An interrupted run may have left a required field that blocks channel creation.
         await Properties.apiCleanupChannelAttributeFields(siteOneUrl, ALL_FIELD_NAMES);

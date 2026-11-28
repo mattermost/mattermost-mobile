@@ -57,7 +57,7 @@ async function openChannel(channelName: string) {
     const MEMBER_FIELD_NAME = `memberfield_${FIELD_SUFFIX}`;
 
     beforeAll(async () => {
-        requireMutationServer('channel_attributes_editing_member_view');
+        requireMutationServer('channel_attributes_editing_member');
 
         await Properties.apiCleanupChannelAttributeFields(siteOneUrl, [MEMBER_FIELD_NAME]);
         await assertServerBaseline(siteOneUrl, ['FeatureFlags.ChannelAttributes']);

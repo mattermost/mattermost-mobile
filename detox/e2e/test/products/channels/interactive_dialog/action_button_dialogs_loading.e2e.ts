@@ -312,7 +312,7 @@ describe('Interactive Dialog - Concurrent action_button Dialogs (Plugin)', () =>
 
     beforeAll(async () => {
         // Restarts the demo plugin and patches its config, so it runs alone on the mutation server.
-        requireMutationServer('action_button_dialogs_loading_and_errors');
+        requireMutationServer('action_button_dialogs_loading');
 
         const {channel, user} = await Setup.apiInit(siteOneUrl);
         testChannel = channel;

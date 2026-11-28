@@ -18,7 +18,7 @@ import {hasChannelAttributes, serverOneUrl, siteOneUrl} from '@support/test_conf
 import {ChannelInfoAttributes} from '@support/ui/component';
 import {ChannelInfoScreen, ChannelListScreen, ChannelScreen, HomeScreen, LoginScreen, ServerScreen} from '@support/ui/screen';
 import {getRandomId, reloadApp, timeouts, wait} from '@support/utils';
-import {waitFor} from 'detox';
+import {expect, waitFor} from 'detox';
 
 jest.setTimeout(timeouts.ONE_MIN * 30);
 
@@ -62,7 +62,7 @@ async function openChannel(channelName: string) {
     let testChannel: any = null;
 
     beforeAll(async () => {
-        requireMutationServer('channel_attributes_editing_restart_and_server_sync');
+        requireMutationServer('channel_attributes_editing_raise_only');
 
         // An interrupted run may have left a required field that blocks channel creation.
         await Properties.apiCleanupChannelAttributeFields(siteOneUrl, ALL_FIELD_NAMES);
@@ -189,41 +189,38 @@ async function openChannel(channelName: string) {
         return {channelFieldId, channel};
     }
 
-    it('MM-T6320_3 - should keep the value across a restart, having written it to the database', async () => {
-        // required: true — same reason as MM-T6320_2.
-        const {channel} = await setupChannelWithAttribute({changePolicy: 'any', required: true});
+    it('MM-T6321_1 - should offer only the higher options, and no clear, under a raise_only policy', async () => {
+        await setupChannelWithAttribute({changePolicy: 'raise_only', value: OPTION_IDS.medium});
 
-        // # Set a value.
+        // # Open the sheet.
         await ChannelInfoAttributes.openEditor(FIELD_NAME);
-        await ChannelInfoAttributes.selectOption(FIELD_NAME, OPTION_IDS.medium);
-        await waitFor(ChannelInfoAttributes.getChipValue(FIELD_NAME)).toHaveText('MEDIUM').withTimeout(timeouts.TEN_SEC);
-        await ChannelInfoScreen.close();
-        await ChannelScreen.back();
 
-        // # Restart the app.
-        await reloadApp();
-        await ChannelListScreen.toBeVisible();
-        await openChannel(channel.name);
-        await ChannelInfoScreen.open();
+        // * Only the higher option is offered; the current and lower ones are not choices.
+        await waitFor(ChannelInfoAttributes.getEditorOption(FIELD_NAME, OPTION_IDS.high)).toBeVisible().withTimeout(timeouts.TEN_SEC);
+        await expect(ChannelInfoAttributes.getEditorOption(FIELD_NAME, OPTION_IDS.low)).not.toBeVisible();
+        await expect(ChannelInfoAttributes.getEditorOption(FIELD_NAME, OPTION_IDS.medium)).not.toBeVisible();
 
-        // * The value survived: it was persisted, not held in component state.
-        await ChannelInfoAttributes.toBeVisible();
-        await waitFor(ChannelInfoAttributes.getChipValue(FIELD_NAME)).toHaveText('MEDIUM').withTimeout(timeouts.TEN_SEC);
+        // * The server refuses a clear under a directional policy.
+        await expect(ChannelInfoAttributes.getEditorClear(FIELD_NAME)).not.toBeVisible();
+
+        // # Raise the value.
+        await ChannelInfoAttributes.selectOption(FIELD_NAME, OPTION_IDS.high);
+        await waitFor(ChannelInfoAttributes.getChipValue(FIELD_NAME)).toHaveText('HIGH').withTimeout(timeouts.TEN_SEC);
 
         await ChannelInfoScreen.close();
         await ChannelScreen.back();
     });
 
-    it('MM-T6323_1 - should reflect a value changed on the server while the app is on the screen', async () => {
-        const {channelFieldId, channel} = await setupChannelWithAttribute({changePolicy: 'any', value: OPTION_IDS.low});
+    it('MM-T6321_2 - should render read-only with a reason once a raise_only policy is exhausted', async () => {
+        await setupChannelWithAttribute({changePolicy: 'raise_only', value: OPTION_IDS.high});
 
-        await waitFor(ChannelInfoAttributes.getChipValue(FIELD_NAME)).toHaveText('LOW').withTimeout(timeouts.TEN_SEC);
+        // * The row is not editable — there is nowhere left to raise to.
+        await waitFor(ChannelInfoAttributes.getRow(FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
+        await expect(ChannelInfoAttributes.getEditableRow(FIELD_NAME)).not.toExist();
 
-        // # Change the value out of band, as another client would.
-        await Properties.apiSetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId, OPTION_IDS.high);
-
-        // * The row updates over the websocket, without a navigation or a restart.
-        await waitFor(ChannelInfoAttributes.getChipValue(FIELD_NAME)).toHaveText('HIGH').withTimeout(timeouts.HALF_MIN);
+        // * Shown with a reason, not hidden, so the channel does not look unmarked.
+        await waitFor(ChannelInfoAttributes.getLockReason(FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
+        await expect(ChannelInfoAttributes.getChipValue(FIELD_NAME)).toHaveText('HIGH');
 
         await ChannelInfoScreen.close();
         await ChannelScreen.back();

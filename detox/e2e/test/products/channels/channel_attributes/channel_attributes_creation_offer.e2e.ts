@@ -50,7 +50,7 @@ const DISPLAY_ACTIONS = ['display_label_info', 'display_label_header'];
     let testChannel: any = null;
 
     beforeAll(async () => {
-        requireMutationServer('channel_attributes_creation_offer_rules');
+        requireMutationServer('channel_attributes_creation_offer');
 
         // An interrupted run may have left a required field that blocks channel creation.
         await Properties.apiCleanupChannelAttributeFields(siteOneUrl, ALL_FIELD_NAMES);

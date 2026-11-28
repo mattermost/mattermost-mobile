@@ -47,19 +47,6 @@ const ALL_FIELD_NAMES = [FIELD_NAME, SIBLING_FIELD_NAME];
 
 const DISPLAY_ACTIONS = ['display_label_info', 'display_label_header'];
 
-// Detox's expect only takes elements, so plain values are checked by hand.
-function assertStoredValue(stored: unknown, expected: string) {
-    if (stored !== expected) {
-        throw new Error(`Expected the server to hold "${expected}" for ${FIELD_NAME}, got ${JSON.stringify(stored)}`);
-    }
-}
-
-function assertStoredValueUnset(stored: unknown) {
-    if (stored !== null && stored !== '' && stored !== undefined) {
-        throw new Error(`Expected the server to hold no value for ${FIELD_NAME}, got ${JSON.stringify(stored)}`);
-    }
-}
-
 async function openChannel(channelName: string) {
     await waitFor(ChannelListScreen.headerTeamDisplayName).toExist().withTimeout(timeouts.TEN_SEC * 3);
     await wait(timeouts.TWO_SEC);
@@ -75,7 +62,7 @@ async function openChannel(channelName: string) {
     let testChannel: any = null;
 
     beforeAll(async () => {
-        requireMutationServer('channel_attributes_editing_clear_value');
+        requireMutationServer('channel_attributes_editing_permissions');
 
         // An interrupted run may have left a required field that blocks channel creation.
         await Properties.apiCleanupChannelAttributeFields(siteOneUrl, ALL_FIELD_NAMES);
@@ -202,38 +189,26 @@ async function openChannel(channelName: string) {
         return {channelFieldId, channel};
     }
 
-    it('MM-T6320_4 - should clear a value under an any policy', async () => {
-        // Optional: the server rejects clearing a required field under any change_policy.
-        const {channelFieldId, channel} = await setupChannelWithAttribute({changePolicy: 'any', value: OPTION_IDS.medium});
+    it('MM-T6322_1 - should not offer editing for a field whose permission tier the user cannot satisfy', async () => {
+        await setupChannelWithAttribute({permissionValues: 'sysadmin', value: OPTION_IDS.medium, withEditableSibling: true});
 
-        // # Clear the value.
-        await ChannelInfoAttributes.openEditor(FIELD_NAME);
-        await waitFor(ChannelInfoAttributes.getEditorClear(FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await ChannelInfoAttributes.getEditorClear(FIELD_NAME).tap();
-
-        // * Optional unset attributes are hidden, so the whole section goes away.
-        await ChannelInfoAttributes.toNotBeVisible();
-
-        // * The server holds nothing for the field.
-        assertStoredValueUnset(await Properties.apiGetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId));
+        // * The value is shown, the row is not editable, and the reason is visible.
+        await waitFor(ChannelInfoAttributes.getChipValue(FIELD_NAME)).toHaveText('MEDIUM').withTimeout(timeouts.TEN_SEC);
+        await expect(ChannelInfoAttributes.getEditableRow(FIELD_NAME)).not.toExist();
+        await waitFor(ChannelInfoAttributes.getLockReason(FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
 
         await ChannelInfoScreen.close();
         await ChannelScreen.back();
     });
 
-    it('MM-T6320_5 - should not offer clearing for a required attribute', async () => {
-        const {channelFieldId, channel} = await setupChannelWithAttribute({changePolicy: 'any', value: OPTION_IDS.medium, required: true});
+    it('MM-T6322_2 - should never offer editing for a none-tier field', async () => {
+        // No one can set a none-tier field, and required-unset rows only show to users who can
+        // fill them, so the row is hidden while the sibling stays editable.
+        await setupChannelWithAttribute({permissionValues: 'none', required: true, withEditableSibling: true});
 
-        // # Open the required attribute's editor.
-        await ChannelInfoAttributes.openEditor(FIELD_NAME);
+        await expect(ChannelInfoAttributes.getRow(FIELD_NAME)).not.toExist();
+        await waitFor(ChannelInfoAttributes.getEditableRow(SIBLING_FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
 
-        // * Invalid clearing is unavailable rather than deferred to a server error.
-        await expect(ChannelInfoAttributes.getEditorClear(FIELD_NAME)).not.toExist();
-
-        // * The server still holds the value.
-        assertStoredValue(await Properties.apiGetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId), OPTION_IDS.medium);
-
-        await ChannelInfoAttributes.closeEditor(FIELD_NAME);
         await ChannelInfoScreen.close();
         await ChannelScreen.back();
     });

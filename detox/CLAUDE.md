@@ -494,13 +494,13 @@ Quick regression of core flows. Used when CMT runs against non-latest server ver
 | File | Key Coverage |
 |------|-------------|
 | `search_messages.e2e.ts` | Elements, from: |
-| `search_messages_in_channel.e2e.ts` / `_exclude_terms` / `_phrases` / `_modifier_combination` | in:, exclude, phrases, combined modifiers |
-| `search_messages_recent_searches.e2e.ts` / `_other_team_and_empty` | Recent searches, other joined team, empty state |
-| `search_message_post_actions.e2e.ts` / `_save_unsave` / `_pin_unpin` | Edit/reply/delete, save, pin from search results |
+| `search_messages_in_channel.e2e.ts` / `_exclude` / `_phrases` / `_combined` | in:, exclude, phrases, combined modifiers |
+| `search_messages_recent.e2e.ts` / `_other_team` | Recent searches, other joined team, empty state |
+| `search_message_post_actions.e2e.ts` / `_save` / `_pin` | Edit/reply/delete, save, pin from search results |
 | `cross_team_search.e2e.ts` | Team switching in search results |
-| `pinned_messages.e2e.ts` / `_edit_and_unpin` / `_save_unsave` | View/manage pinned posts |
-| `recent_mentions.e2e.ts` / `_edit_reply_delete` / `_pin_unpin` / `_empty` | @mention results in search |
-| `saved_messages.e2e.ts` / `_edit_and_unsave` / `_pin_unpin` | Saved/bookmarked posts |
+| `pinned_messages.e2e.ts` / `_edit` / `_save` | View/manage pinned posts |
+| `recent_mentions.e2e.ts` / `_edit` / `_pin` / `_empty` | @mention results in search |
+| `saved_messages.e2e.ts` / `_edit` / `_pin` | Saved/bookmarked posts |
 
 ### Autocomplete (`e2e/test/products/channels/autocomplete/`)
 
@@ -511,7 +511,7 @@ Quick regression of core flows. Used when CMT runs against non-latest server ver
 | `emoji_suggestion.e2e.ts` | : emoji suggestions |
 | `slash_suggestion.e2e.ts` | / command suggestions |
 | `channel_post_draft.e2e.ts` | Combined autocomplete in channel draft |
-| `channel_post_draft_typing_triggers.e2e.ts` | Autocomplete triggered by typing :, @, ~, / in channel draft |
+| `channel_post_draft_typing.e2e.ts` | Autocomplete triggered by typing :, @, ~, / in channel draft |
 | `edit_post.e2e.ts` | Autocomplete in edit mode |
 | `thread_post_draft.e2e.ts` | Autocomplete in thread reply draft |
 
@@ -527,7 +527,7 @@ Quick regression of core flows. Used when CMT runs against non-latest server ver
 ## ADDING NEW TESTS — CHECKLIST
 
 1. **Investigate first**: check existing page objects, helpers, and tests in the same area
-2. **Place file**: `e2e/test/products/channels/<area>/<name>.e2e.ts`. CI workers lease whole spec files, so keep each file at 5 minutes or less (setup + teardown + tests); put more tests in a sibling `<name>_<topic>.e2e.ts` with its own setup
+2. **Place file**: `e2e/test/products/channels/<area>/<name>.e2e.ts`. CI workers lease whole spec files, so keep each file at 5 minutes or less (setup + teardown + tests); put more tests in a sibling `<name>_<topic>.e2e.ts` (one short topic word, or `<name>_2.e2e.ts` when none fits) with its own setup
 3. **Use `Setup.apiInit(siteOneUrl)`** for isolated test data (never reuse shared data across tests)
 4. **`beforeEach`**: assert `ChannelListScreen.toBeVisible()` as starting point
 5. **Each `it()`**: navigate back to channel list at the end (clean state for next test)

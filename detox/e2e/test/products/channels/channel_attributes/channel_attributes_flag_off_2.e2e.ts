@@ -42,7 +42,7 @@ const {TEST_FIELD_NAME, ALL_TEST_FIELD_NAMES} = makeChannelAttributeFieldNames()
     let testChannel: any = null;
 
     beforeAll(async () => {
-        requireMutationServer('channel_attributes_flag_off_classification_and_editing');
+        requireMutationServer('channel_attributes_flag_off_2');
 
         // A required field left by an interrupted run blocks channel creation, so clear first.
         await Properties.apiCleanupChannelAttributeFields(siteOneUrl, [...ALL_TEST_FIELD_NAMES]);
