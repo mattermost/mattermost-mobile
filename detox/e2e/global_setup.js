@@ -240,8 +240,23 @@ async function serverSetup() {
     );
     process.stdout.write('[globalSetup] ✅ Server health check passed\n');
 
+    const login = await retryAxios(
+        () => axios.post(`${SITE_URL}/api/v4/users/login`, {
+            login_id: ADMIN_USERNAME,
+            password: ADMIN_PASSWORD,
+        }),
+        {retries: WARMUP_RETRIES, delayMs: WARMUP_DELAY_MS, label: 'admin login'},
+    );
+    const token = login.headers.token;
+    if (!token) {
+        throw new Error('Admin login did not return a token');
+    }
+    const headers = {Authorization: `Bearer ${token}`};
+    process.stdout.write('[globalSetup] ✅ Admin login successful\n');
+
+    // Logged in: newer servers (master after 12.1) leave every FeatureFlag* key out of the anonymous client config.
     const clientConfig = await retryAxios(
-        () => axios.get(`${SITE_URL}/api/v4/config/client?format=old`),
+        () => axios.get(`${SITE_URL}/api/v4/config/client?format=old`, {headers}),
         {retries: WARMUP_RETRIES, delayMs: WARMUP_DELAY_MS, label: 'client config'},
     );
     const cfg = clientConfig.data || {};
@@ -271,20 +286,6 @@ async function serverSetup() {
     if (process.env.MM_SERVER_HAS_CHANNEL_ATTRIBUTES === 'false') {
         process.stdout.write(`[globalSetup] FeatureFlagChannelAttributes is absent on ${cfg.Version} — the Channel Attributes suite will be skipped\n`);
     }
-
-    const login = await retryAxios(
-        () => axios.post(`${SITE_URL}/api/v4/users/login`, {
-            login_id: ADMIN_USERNAME,
-            password: ADMIN_PASSWORD,
-        }),
-        {retries: WARMUP_RETRIES, delayMs: WARMUP_DELAY_MS, label: 'admin login'},
-    );
-    const token = login.headers.token;
-    if (!token) {
-        throw new Error('Admin login did not return a token');
-    }
-    const headers = {Authorization: `Bearer ${token}`};
-    process.stdout.write('[globalSetup] ✅ Admin login successful\n');
 
     const policyActions = await detectPolicyActions(headers);
     if (policyActions === undefined) {
