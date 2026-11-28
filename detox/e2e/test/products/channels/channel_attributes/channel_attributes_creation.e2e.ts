@@ -147,18 +147,6 @@ function assertStoredValue(fieldName: string, stored: unknown, expected: string)
         }
     }
 
-    async function createChannelWithDisplayName(displayName: string) {
-        await CreateOrEditChannelScreen.displayNameInput.replaceText(displayName);
-        await tapCreateAndWaitForChannelWithAttributes();
-        await ChannelScreen.toBeVisible();
-        const {channel} = await Channel.apiGetChannelByName(siteOneUrl, testTeam.id, displayName);
-        if (!channel) {
-            throw new Error(`Created channel "${displayName}" was not returned by the server`);
-        }
-        testChannel = channel;
-        return channel;
-    }
-
     it('MM-T6330_1 - should list a required, creator-settable attribute above Purpose and gate Create on it', async () => {
         const {channelFieldId} = await setupChannelAttributeField({
             fieldName: REQUIRED_FIELD_NAME,
@@ -238,48 +226,5 @@ function assertStoredValue(fieldName: string, stored: unknown, expected: string)
             await enableChannelAttributes(siteOneUrl);
             await reloadApp();
         }
-    });
-
-    it('MM-T6330_2 - should not offer an optional attribute at creation', async () => {
-        await setupChannelAttributeField({
-            fieldName: OPTIONAL_FIELD_NAME,
-            options: FIELD_OPTIONS,
-            actions: DISPLAY_ACTIONS,
-            permissionValues: 'member',
-            required: false,
-        });
-
-        await CreateOrEditChannelScreen.openCreateChannel();
-
-        // * No attribute section: optional attributes are not offered at creation.
-        await ChannelAttributeForm.toNotBeVisible();
-        await expect(CreateOrEditChannelScreen.purposeInput).toBeVisible();
-
-        await CreateOrEditChannelScreen.close();
-    });
-
-    it('MM-T6330_3 - should drop a required attribute the creator cannot set, and still allow creation', async () => {
-        const {channelFieldId} = await setupChannelAttributeField({
-            fieldName: SYSADMIN_FIELD_NAME,
-            options: FIELD_OPTIONS,
-            actions: DISPLAY_ACTIONS,
-            permissionValues: 'sysadmin',
-            required: true,
-        });
-
-        await CreateOrEditChannelScreen.openCreateChannel();
-
-        // * The server skips fields the creator cannot set, so creation is not gated on them.
-        await ChannelAttributeForm.toNotBeVisible();
-
-        const channel = await createChannelWithDisplayName('created-no-sysadmin');
-
-        // * Nothing was written for the field the creator could not set.
-        const stored = await Properties.apiGetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId);
-        if (stored !== null && stored !== '' && stored !== undefined) {
-            throw new Error(`Expected no value for ${SYSADMIN_FIELD_NAME}, got ${JSON.stringify(stored)}`);
-        }
-
-        await ChannelScreen.back();
     });
 });

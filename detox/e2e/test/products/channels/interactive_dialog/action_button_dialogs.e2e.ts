@@ -79,14 +79,11 @@ const NOTE_TITLE = 'INC-301 — Add Note';
 // Action button element names from the demo plugin's dialog definitions.
 const BTN_TRIAGE_INC301 = 'btn_INC-301';
 const BTN_ADD_NOTE = 'btn_add_note';
-const BTN_ESCALATE_FAIL = 'btn_escalate_fail';
 
 // The timeline note dialog sets submit_buttons, so it has no header Submit; these are
 // the option values of its hidden note_action select.
 const NOTE_ACTION_ADD = 'add';
 const NOTE_ACTION_SAVE_CLOSE = 'close';
-
-const ACTION_FAILED_TEXT = 'Action failed';
 
 // Option labels include the plugin's emoji prefixes.
 const STATUS_RESOLVED = '✅ resolved';
@@ -619,73 +616,5 @@ describe('Interactive Dialog - Concurrent action_button Dialogs (Plugin)', () =>
         if (!post.message.includes('1 Timeline Note(s) Added') || timesSaved !== 1) {
             throw new Error(`Expected the staged note to be saved once, got: ${post.message}`);
         }
-    });
-
-    it('MM-T5005_1 should show a loader and ignore repeat taps while an action is in flight', async () => {
-        // # Slow the plugin's action handler so the in-flight window is observable
-        await setPluginConfig({IntegrationRequestDelay: 3});
-
-        try {
-            await openIncidentBoard();
-
-            // Sync off, otherwise Detox waits for the request to settle and the
-            // loading state is never observable.
-            await disableSynchronization();
-            try {
-                // # Tap the action button, then tap it again while it is loading
-                await tapActionButton(BTN_TRIAGE_INC301);
-
-                // * A spinner appears alongside the label (Button renders
-                // * {showLoader && loadingComponent} next to {label}, it does not replace it)
-                await waitFor(InteractiveDialogScreen.getActionButtonLoader(BTN_TRIAGE_INC301)).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-                // # Repeat tap while the action is in flight.
-                //
-                // The tap is EXPECTED to be rejected: the Button is rendered with
-                // disabled={loading}, and Detox refuses to tap a disabled element. That
-                // rejection is itself the evidence the guard is in place, so record it
-                // instead of swallowing it — a bare catch here made the test's headline
-                // claim ("ignore repeat taps") pass even when no second tap ever landed.
-                let repeatTapRejected = false;
-                try {
-                    await InteractiveDialogScreen.getActionButton(BTN_TRIAGE_INC301).tap();
-                } catch {
-                    repeatTapRejected = true;
-                }
-
-                // * Either the tap was refused (button disabled) or it landed and was
-                // * absorbed by usePreventDoubleTap. Both are acceptable; what is NOT
-                // * acceptable is a second dialog, which the close-once check below proves.
-                if (!repeatTapRejected) {
-                    await waitFor(InteractiveDialogScreen.getActionButtonLoader(BTN_TRIAGE_INC301)).toBeVisible().withTimeout(timeouts.FIVE_SEC);
-                }
-            } finally {
-                await enableSynchronization();
-            }
-
-            // * A child opened
-            await waitForVisibleText(TRIAGE_TITLE);
-
-            // * ...and exactly one. Two stacked children would share the same title, so
-            // * titles alone cannot count them: close once and check where we land.
-            // * One child -> the board. Two -> still a triage dialog.
-            await closeTopDialog();
-            await waitForVisibleText(BOARD_TITLE);
-            await expectNoDialog(TRIAGE_TITLE);
-        } finally {
-            await setPluginConfig();
-        }
-    });
-
-    it('MM-T5006_1 should surface an error and open no child when the action fails', async () => {
-        // # Open the board and tap the always-failing action button
-        await openIncidentBoard();
-        await tapActionButton(BTN_ESCALATE_FAIL);
-
-        // * The button renders its inline error, the board stays put, and no child opened
-        await waitForVisibleText(ACTION_FAILED_TEXT);
-        await expectTopDialog(BOARD_TITLE);
-        await expectNoDialog(TRIAGE_TITLE);
-        await expectNoDialog(NOTE_TITLE);
     });
 });

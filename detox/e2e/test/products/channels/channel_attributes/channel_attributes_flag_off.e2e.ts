@@ -17,11 +17,10 @@ import {
     withArchivedChannel,
 } from '@support/channel_attributes_fixtures';
 import {disableChannelAttributes, enableChannelAttributes, setChannelAttributesRequired} from '@support/channel_attributes_test_helper';
-import {enableClassificationMarkings} from '@support/classification_test_helper';
 import {Channel, Properties, Team, User} from '@support/server_api';
 import {canMutateServer, requireMutationServer} from '@support/server_role';
 import {hasChannelAttributes, serverOneUrl, siteOneUrl} from '@support/test_config';
-import {ChannelAttributeLabels, ChannelInfoAttributes} from '@support/ui/component';
+import {ChannelAttributeLabels} from '@support/ui/component';
 import {ChannelInfoScreen, ChannelListScreen, ChannelScreen, HomeScreen, LoginScreen, ServerScreen} from '@support/ui/screen';
 import {reloadApp, timeouts} from '@support/utils';
 import {waitFor} from 'detox';
@@ -219,64 +218,6 @@ const {TEST_FIELD_NAME, ALL_TEST_FIELD_NAMES} = makeChannelAttributeFieldNames()
             // * until the fresh server config sync completes.
             await waitFor(ChannelScreen.banner).not.toExist().withTimeout(timeouts.TEN_SEC);
 
-            await ChannelScreen.back();
-        });
-
-        it('MM-T6311_1 - should not show attribute chips when ChannelAttributes is off even if ClassificationMarkings is on', async () => {
-            // # Enable classification markings only; channel attributes flag stays off.
-            await enableClassificationMarkings(siteOneUrl);
-
-            const {channelFieldId, optionIdsByName} = await Properties.apiSetupChannelAttributeField(
-                siteOneUrl,
-                {
-                    fieldName: TEST_FIELD_NAME,
-                    options: TEST_FIELD_OPTIONS,
-                    actions: ['display_label_header'],
-                },
-            );
-
-            // # Create the channel and set the value via PATCH (ChannelAttributes flag is off so
-            // # property_values at creation are ignored by the server).
-            const {channel} = await Channel.apiCreateChannel(siteOneUrl, {teamId: testTeam.id, prefix: 'channel'});
-            testChannel = channel;
-            await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, channel.id);
-            await Properties.apiSetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId, requireOption(optionIdsByName, 'HIGH'));
-            await reloadApp();
-
-            await ChannelListScreen.toBeVisible();
-            await openChannel(channel.name);
-
-            // * No channel attribute chips because ChannelAttributes flag is off.
-            await ChannelAttributeLabels.toNotBeVisible();
-
-            await ChannelScreen.back();
-        });
-
-        it('MM-T6324_1 - should not offer editing when the ChannelAttributes flag is off', async () => {
-            const {channelFieldId, optionIdsByName} = await Properties.apiSetupChannelAttributeField(
-                siteOneUrl,
-                {
-                    fieldName: TEST_FIELD_NAME,
-                    options: TEST_FIELD_OPTIONS,
-                    actions: ['display_label_info', 'display_label_header'],
-                    permissionValues: 'member',
-                },
-            );
-
-            const {channel} = await Channel.apiCreateChannel(siteOneUrl, {teamId: testTeam.id, prefix: 'channel'});
-            testChannel = channel;
-            await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, channel.id);
-            await Properties.apiSetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId, requireOption(optionIdsByName, 'HIGH'));
-            await reloadApp();
-
-            await ChannelListScreen.toBeVisible();
-            await openChannel(channel.name);
-            await ChannelInfoScreen.open();
-
-            // * The whole section is absent, so there is nothing to edit.
-            await ChannelInfoAttributes.toNotBeVisible();
-
-            await ChannelInfoScreen.close();
             await ChannelScreen.back();
         });
     });

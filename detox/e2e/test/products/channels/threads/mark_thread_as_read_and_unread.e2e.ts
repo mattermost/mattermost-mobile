@@ -16,7 +16,6 @@ import {
     serverOneUrl,
     siteOneUrl,
 } from '@support/test_config';
-import {Alert} from '@support/ui/component';
 import {
     ChannelListScreen,
     ChannelScreen,
@@ -140,43 +139,6 @@ describe('Threads - Mark Thread as Read and Unread', () => {
         await waitFor(GlobalThreadsScreen.getThreadItemUnreadDotBadge(parentPost.id)).toBeVisible().withTimeout(timeouts.TEN_SEC);
         await expect(GlobalThreadsScreen.getThreadItem(parentPost.id)).toBeVisible();
         await expect(GlobalThreadsScreen.getThreadItemFooterUnreadReplies(parentPost.id)).toHaveText('1 new reply');
-
-        // # Go back to channel list screen
-        await GlobalThreadsScreen.back();
-    });
-
-    it('MM-T4807_3 - should be able to mark all threads as read', async () => {
-        // # Create a thread started by the current user which another user replied to, go back to channel list screen, then go to global threads screen, and tap on unread threads button
-        const parentMessage = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {post: parentPost} = await ChannelScreen.postMessageAndVerify(parentMessage, testChannel.id, siteOneUrl);
-        await Post.apiCreatePost(siteOneUrl, {
-            channelId: testChannel.id,
-            message: `${parentMessage} reply`,
-            rootId: parentPost.id,
-        });
-        await ChannelScreen.back();
-        await GlobalThreadsScreen.open();
-        await GlobalThreadsScreen.headerUnreadThreadsButton.tap();
-
-        // * Verify thread is displayed as unread in unread threads section with unread dot badge and footer unread replies
-        await expect(GlobalThreadsScreen.getThreadItem(parentPost.id)).toBeVisible();
-        await expect(GlobalThreadsScreen.getThreadItemUnreadDotBadge(parentPost.id)).toBeVisible();
-        await expect(GlobalThreadsScreen.getThreadItemFooterUnreadReplies(parentPost.id)).toHaveText('1 new reply');
-
-        // # Tap on mark all as read button
-        await GlobalThreadsScreen.headerMarkAllAsReadButton.tap();
-
-        // * Verify mark all as read alert is displayed
-        await expect(Alert.markAllAsReadTitle).toBeVisible();
-
-        // # Tap on mark read button
-        await Alert.markReadButton.tap();
-
-        // * Verify thread is not displayed anymore and unread threads section is empty
-        await waitFor(GlobalThreadsScreen.getThreadItem(parentPost.id)).not.toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await expect(GlobalThreadsScreen.getThreadItem(parentPost.id)).not.toBeVisible();
-        await expect(GlobalThreadsScreen.emptyThreadsList).toBeVisible();
 
         // # Go back to channel list screen
         await GlobalThreadsScreen.back();

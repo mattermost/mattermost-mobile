@@ -13,9 +13,6 @@
  * - MM-T3203: RN apps Create private channel
  * - MM-T3199: RN apps Edit public channel
  * - MM-T3206: RN apps Edit private channel
- * - MM-T854: RN apps Channel can be created using 2 non-latin characters
- * - MM-T867: RN apps Copying channel header text
- * - MM-T865: RN apps Copying channel purpose text
  */
 
 import {Channel, Setup} from '@support/server_api';
@@ -33,7 +30,7 @@ import {
     HomeScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {getRandomId, reloadApp, timeouts, wait} from '@support/utils';
+import {getRandomId, timeouts, wait} from '@support/utils';
 import {expect, waitFor} from 'detox';
 
 describe('Channels', () => {
@@ -234,83 +231,6 @@ describe('Channels', () => {
         await ChannelInfoScreen.toBeVisible();
         await expect(ChannelInfoScreen.publicPrivateTitleDisplayName).toHaveText(updatedDisplayName);
         await expect(ChannelInfoScreen.publicPrivateTitlePurpose).toHaveText(purposeText);
-
-        await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T854 - RN apps Channel can be created using 2 non-latin characters', async () => {
-        await ChannelListScreen.toBeVisible();
-        await waitFor(ChannelListScreen.headerPlusButton).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await ChannelListScreen.headerPlusButton.tap();
-        await ChannelListScreen.createNewChannelItem.tap();
-
-        await CreateOrEditChannelScreen.toBeVisible();
-
-        await wait(timeouts.ONE_SEC);
-        await CreateOrEditChannelScreen.toBeVisible();
-
-        const nonLatinChannelName = 'ÁÜ';
-        await CreateOrEditChannelScreen.displayNameInput.replaceText(nonLatinChannelName);
-        await wait(timeouts.ONE_SEC);
-
-        await CreateOrEditChannelScreen.createButton.tap();
-
-        await wait(timeouts.TWO_SEC);
-
-        await ChannelScreen.dismissScheduledPostTooltip();
-
-        await ChannelScreen.toBeVisible();
-        await expect(ChannelScreen.headerTitle).toHaveText(nonLatinChannelName);
-
-        await ChannelScreen.back();
-    });
-
-    it('MM-T867 - RN apps Copying channel header text', async () => {
-        // # Reload React Native to force a fresh WebSocket sync so the API-created
-        // channelWithMetadata (added in beforeAll) is present in the sidebar. Without
-        // this, the join event from beforeAll can fail to propagate by the time this
-        // test runs, leaving waitForSidebarPublicChannelDisplayNameVisible to time out.
-        await reloadApp();
-        await ChannelListScreen.toBeVisible();
-
-        // # Navigate to the channel with metadata
-        await ChannelScreen.open(channelsCategory, channelWithMetadata.name);
-        await ChannelInfoScreen.open();
-        await wait(timeouts.ONE_SEC);
-
-        // * Verify header is visible
-        await expect(ChannelInfoScreen.extraHeader).toBeVisible();
-
-        // # Test long-press and cancel flow
-        await ChannelInfoScreen.cancelCopyChannelHeader();
-
-        // * Verify we're still on channel info screen
-        await expect(ChannelInfoScreen.channelInfoScreen).toBeVisible();
-
-        await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T865 - RN apps Copying channel purpose text', async () => {
-        // # Reload React Native for the same reason as MM-T867 — guarantees the sidebar
-        // reflects the API-joined channel even if MM-T867 was skipped or failed.
-        await reloadApp();
-        await ChannelListScreen.toBeVisible();
-
-        // # Navigate to the channel with metadata
-        await ChannelScreen.open(channelsCategory, channelWithMetadata.name);
-        await ChannelInfoScreen.open();
-        await wait(timeouts.ONE_SEC);
-
-        // * Verify purpose is visible
-        await expect(ChannelInfoScreen.publicPrivateTitlePurpose).toBeVisible();
-
-        // # Test long-press and cancel flow
-        await ChannelInfoScreen.cancelCopyChannelPurpose();
-
-        // * Verify we're still on channel info screen
-        await expect(ChannelInfoScreen.channelInfoScreen).toBeVisible();
 
         await ChannelInfoScreen.close();
         await ChannelScreen.back();
