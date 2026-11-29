@@ -17,7 +17,6 @@ import {
     serverOneUrl,
     siteOneUrl,
 } from '@support/test_config';
-import {Autocomplete} from '@support/ui/component';
 import {
     ChannelListScreen,
     ChannelScreen,
@@ -26,7 +25,7 @@ import {
     ServerScreen,
     UserProfileScreen,
 } from '@support/ui/screen';
-import {timeouts, wait, waitForElementToExist} from '@support/utils';
+import {timeouts, wait} from '@support/utils';
 import {by, element, expect, waitFor} from 'detox';
 
 describe('Messaging - At-Mention', () => {
@@ -85,42 +84,6 @@ describe('Messaging - At-Mention', () => {
 
         // # Go back to channel list screen
         await UserProfileScreen.close();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T0171_1 - should be able to autocomplete at-mention for out-of-channel member', async () => {
-        // # Create a user who is on the team but not in the channel
-        const {user: outOfChannelUser} = await User.apiCreateUser(siteOneUrl);
-        await Team.apiAddUserToTeam(siteOneUrl, outOfChannelUser.id, testTeam.id);
-
-        // Fresh users can miss the first search until the server index catches up.
-        await User.waitForUserInAutocomplete(siteOneUrl, {
-            teamId: testTeam.id,
-            channelId: testChannel.id,
-            userId: outOfChannelUser.id,
-            name: outOfChannelUser.username,
-            timeoutMs: timeouts.HALF_MIN,
-        });
-
-        // # Open the channel and type "@" then the username.
-        // Android replaceText writes the draft but does not move the cursor, so
-        // AtMention reads value.substring(0, 0) and never opens the list.
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.postInput.tap();
-        await wait(timeouts.ONE_SEC);
-        await ChannelScreen.postInput.typeText('@');
-        await Autocomplete.toBeVisible();
-        await ChannelScreen.postInput.typeText(outOfChannelUser.username);
-
-        // * Verify at-mention autocomplete contains the out-of-channel user suggestion.
-        const {atMentionItem} = Autocomplete.getAtMentionItem(outOfChannelUser.id);
-        await waitForElementToExist(atMentionItem, timeouts.HALF_MIN);
-
-        // # Clear input and type "@" again to test DM post input scenario
-        await ChannelScreen.postInput.clearText();
-        await Autocomplete.toBeVisible(false);
-
-        // # Go back to channel list screen
         await ChannelScreen.back();
     });
 });

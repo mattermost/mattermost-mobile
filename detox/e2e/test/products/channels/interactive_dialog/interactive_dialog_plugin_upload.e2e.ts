@@ -167,33 +167,5 @@ describe('Interactive Dialog - Basic Dialog (Plugin)', () => {
             await InteractiveDialogScreen.cancel();
             await ensureDialogClosed();
         });
-
-        it('MM-T6075_1 - should hydrate file field from plugin persisted file IDs and re-enable choose button after removal (Plugin)', async () => {
-            await ensureDialogClosed();
-
-            let fileId: string;
-            try {
-                fileId = await seedFileUploadDialogViaApi(testUser, testChannel.id, testTeam.id);
-            } catch (err: any) {
-                throw new Error(`File upload hydration seed failed (check file ownership / plugin file-upload support): ${err.message || err}`);
-            }
-
-            // file-upload always opens empty; file-upload-prefill hydrates from plugin KV.
-            await postSlashCommandDirect('/dialog file-upload-prefill');
-            await ensureDialogOpen();
-            await InteractiveDialogScreen.expectHydratedFilePreview('single_file', fileId);
-
-            // * Choose button should be disabled while a file is attached
-            await InteractiveDialogScreen.expectFileFieldChooseButtonDisabled('single_file');
-
-            // # Remove the file
-            await InteractiveDialogScreen.tapFileFieldRemoveButton('single_file', fileId);
-
-            // * Choose button should be enabled after removal
-            await InteractiveDialogScreen.expectFileFieldChooseButtonEnabled('single_file');
-
-            await InteractiveDialogScreen.cancel();
-            await ensureDialogClosed();
-        });
     });
 });

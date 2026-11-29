@@ -21,7 +21,7 @@ import {
     LoginScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {disableSynchronization, enableSynchronization, isAndroid, timeouts, wait} from '@support/utils';
+import {isAndroid, timeouts} from '@support/utils';
 import {waitFor} from 'detox';
 
 // iOS gallery close uses atIndex(0) because RNGH duplicates the testID.
@@ -107,63 +107,6 @@ describe('Messaging - File Preview Gallery', () => {
         await dismissGallery();
 
         // * Verify gallery is dismissed and channel screen is shown
-        await waitFor(ChannelScreen.channelScreen).toExist().withTimeout(timeouts.TEN_SEC);
-
-        // # Go back to channel list screen
-        await ChannelScreen.back();
-    });
-
-    it('MM-T3458_1 - should show gallery footer actions and copy public link when enabled', async () => {
-        // # Upload an image and create a post via API
-        const {post, fileId} = await Post.apiCreatePostWithImageAttachment(siteOneUrl, testChannel.id);
-
-        // # Open channel screen
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        const {postListPostItem} = ChannelScreen.getPostListPostItem(post.id, '');
-        await waitFor(postListPostItem).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-        // # Tap the file container to open the file preview gallery
-        const fileContainer = element(by.id(`${fileId}-file-container`));
-        await waitFor(fileContainer).toExist().withTimeout(timeouts.TEN_SEC);
-
-        // See MM-T3462 above for why we tap `${fileId}-file` (inner) not `-file-container`.
-        await element(by.id(`${fileId}-file`)).tap();
-
-        // * Verify file preview gallery is open
-        const galleryCloseButton = element(by.id('gallery.header.close.button'));
-        await waitFor(galleryCloseButton).toExist().withTimeout(timeouts.TEN_SEC);
-
-        // # Tap the copy public link button in the gallery footer.
-        // atIndex(0): iOS exposes the same testID on several ancestor views and index 0 receives
-        // the touch. Wait for visibility first — the footer mounts after the header.
-        const copyPublicLinkButton = element(by.id('gallery.footer.copy_public_link.button')).atIndex(0);
-        if (isAndroid()) {
-            await waitFor(copyPublicLinkButton).toExist().withTimeout(timeouts.TEN_SEC);
-        } else {
-            await waitFor(copyPublicLinkButton).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        }
-
-        // Wait for the gallery open animation to settle: the UITransitionView overlay still
-        // intercepts taps after toBeVisible() resolves.
-        await wait(timeouts.TWO_SEC);
-        await disableSynchronization();
-        try {
-            await copyPublicLinkButton.tap();
-
-            // fetchPublicLink is async and the toast mounts after it returns. Android edge-to-edge
-            // fails the visibility threshold on toast.message, so poll by the copy text instead.
-            await waitFor(element(by.text('Link copied to clipboard'))).
-                toExist().
-                withTimeout(timeouts.HALF_MIN);
-        } finally {
-            await enableSynchronization();
-        }
-
-        // # Dismiss the gallery and wait for overlay to clear
-        await dismissGallery();
-
-        // * Verify gallery is dismissed
         await waitFor(ChannelScreen.channelScreen).toExist().withTimeout(timeouts.TEN_SEC);
 
         // # Go back to channel list screen

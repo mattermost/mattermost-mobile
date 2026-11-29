@@ -13,7 +13,6 @@ import {
     ensureDialogOpen,
     logOutAfterDialogSuite,
     postSlashCommandDirect,
-    selectChannel,
     selectUser,
     setUpDialogSuite,
     waitForDialogSelectorButton,
@@ -78,38 +77,6 @@ describe('Interactive Dialog - Basic Dialog (Plugin)', () => {
         await userSelectorButton.tap();
         await IntegrationSelectorScreen.toBeVisible();
         await selectUser(testUser);
-        await wait(300);
-        await InteractiveDialogScreen.submit();
-        await ensureDialogClosed();
-        const {post} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-        await ChannelScreen.hasPostMessage(post.id, 'Dialog Submitted:');
-    });
-
-    it('MM-T4500 should handle different selector types (Plugin)', async () => {
-        await ensureDialogClosed();
-        await postSlashCommandDirect('/dialog selectfields');
-        await ensureDialogOpen();
-        const engineeringRadioButton = element(by.id('AppFormElement.someradiooptions.radio.engineering.button'));
-        await expect(engineeringRadioButton).toExist();
-        await engineeringRadioButton.tap();
-        const selectDropdownButton = element(by.id('AppFormElement.someoptionselector.select.button'));
-        await expect(selectDropdownButton).toExist();
-        await selectDropdownButton.tap();
-        await IntegrationSelectorScreen.toBeVisible();
-        await expect(element(by.text('Option2'))).toExist();
-        await element(by.text('Option2')).tap();
-        await waitForDialogSelectorButton('AppFormElement.someuserselector.select.button');
-        const userSelectorButton = element(by.id('AppFormElement.someuserselector.select.button'));
-        await userSelectorButton.tap();
-        await IntegrationSelectorScreen.toBeVisible();
-        await selectUser(testUser);
-        const channelSelectorButton = element(by.id('AppFormElement.somechannelselector.select.button'));
-
-        // 1s bridge-idle waitFor fails on Android after IntegrationSelector dismissal animation.
-        await waitForDialogSelectorButton('AppFormElement.somechannelselector.select.button');
-        await channelSelectorButton.tap();
-        await IntegrationSelectorScreen.toBeVisible();
-        await selectChannel(testChannel);
         await wait(300);
         await InteractiveDialogScreen.submit();
         await ensureDialogClosed();

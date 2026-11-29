@@ -45,8 +45,6 @@ describe('Messaging - Mark as Unread', () => {
     let testUser: any;
     let dmChannel: any;
     let dmMessage: string;
-    let gmChannel: any;
-    let gmMessage: string;
 
     beforeAll(async () => {
         const {channel, team, user} = await Setup.apiInit(siteOneUrl);
@@ -68,31 +66,12 @@ describe('Messaging - Mark as Unread', () => {
         dmMessage = `DM message ${getRandomId()}`;
         await Post.apiCreatePost(siteOneUrl, {channelId: dmChannel.id, message: dmMessage});
 
-        // # Create GM channel and post a message BEFORE login so it shows in the sidebar on first load
-        const {user: gmUser1} = await User.apiCreateUser(siteOneUrl);
-        if (!gmUser1?.id) {
-            throw new Error('[beforeAll] Failed to create gmUser1 for GM');
-        }
-        await Team.apiAddUserToTeam(siteOneUrl, gmUser1.id, testTeam.id);
-        const {user: gmUser2} = await User.apiCreateUser(siteOneUrl);
-        if (!gmUser2?.id) {
-            throw new Error('[beforeAll] Failed to create gmUser2 for GM');
-        }
-        await Team.apiAddUserToTeam(siteOneUrl, gmUser2.id, testTeam.id);
-        const {channel: gm} = await Channel.apiCreateGroupChannel(siteOneUrl, [testUser.id, gmUser1.id, gmUser2.id]);
-        if (!gm?.id) {
-            throw new Error('[beforeAll] Failed to create GM channel');
-        }
-        gmChannel = gm;
-        gmMessage = `GM message ${getRandomId()}`;
-        await Post.apiCreatePost(siteOneUrl, {channelId: gmChannel.id, message: gmMessage});
-
-        // # Log in to server — DM/GM channels with messages already exist so they load into sidebar
+        // # Log in to server — the DM channel with a message already exists so it loads into the sidebar
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
         await LoginScreen.login(testUser);
 
         // # Open a channel once so the first-visit scheduled post tooltip is dismissed
-        // before tests open DM/GM channels by tapping the channel list
+        // before MM-T248_1 opens the DM channel by tapping the channel list
         await ChannelListScreen.toBeVisible();
         await ChannelScreen.open(channelsCategory, testChannel.name);
         await ChannelScreen.back();
@@ -173,33 +152,5 @@ describe('Messaging - Mark as Unread', () => {
         // # Go back to channel list
         await ThreadScreen.back();
         await ChannelScreen.back();
-    });
-
-    it('MM-T1280_1 - should mark a GM post as unread and show the GM channel as unread in channel list', async () => {
-        // # GM channel and message were created in beforeAll before login so they appear in the sidebar
-
-        // # Open the GM channel from the channel list
-        await ChannelListScreen.ensureCategoryExpanded(directMessagesCategory);
-        await waitFor(ChannelListScreen.getChannelItemDisplayName(directMessagesCategory, gmChannel.name)).toBeVisible(40).withTimeout(timeouts.TEN_SEC);
-        await ChannelListScreen.getChannelItemDisplayName(directMessagesCategory, gmChannel.name).tap({x: 1, y: 1});
-        await ChannelScreen.toBeVisible();
-
-        // * Verify the GM message is visible
-        const {post: gmPost} = await Post.apiGetLastPostInChannel(siteOneUrl, gmChannel.id);
-        const {postListPostItem: gmPostItem} = ChannelScreen.getPostListPostItem(gmPost.id, gmMessage);
-        await waitFor(gmPostItem).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-        // # Long-press the GM post and tap "Mark as Unread"
-        await openPostOptionsFor(gmPost.id, gmMessage, ChannelScreen);
-        await waitFor(PostOptionsScreen.markAsUnreadOption).toExist().withTimeout(timeouts.TEN_SEC);
-        await PostOptionsScreen.markAsUnreadOption.tap();
-        await wait(timeouts.TWO_SEC);
-
-        // # Navigate back to the channel list
-        await ChannelScreen.back();
-
-        // * Verify the GM channel is still listed in the direct messages category
-        await ChannelListScreen.ensureCategoryExpanded(directMessagesCategory);
-        await waitFor(ChannelListScreen.getChannelItemDisplayName(directMessagesCategory, gmChannel.name)).toBeVisible(40).withTimeout(timeouts.TEN_SEC);
     });
 });

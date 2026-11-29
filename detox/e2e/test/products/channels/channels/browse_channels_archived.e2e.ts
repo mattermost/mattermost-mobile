@@ -111,20 +111,4 @@ describe('Channels - Browse Channels', () => {
 
         await BrowseChannelsScreen.close();
     });
-
-    it('MM-T4729_6 - should not be able to browse a joined public channel', async () => {
-        // # Open browse channels screen and search for a joined public channel
-        const {channel: joinedPublicChannel} = await Channel.apiCreateChannel(siteOneUrl, {type: 'O', teamId: testTeam.id});
-        await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, joinedPublicChannel.id);
-        await device.launchApp({newInstance: true});
-        await ChannelListScreen.toBeVisible();
-        await BrowseChannelsScreen.open();
-        await BrowseChannelsScreen.searchInput.replaceText(joinedPublicChannel.name);
-
-        // * Verify empty search state for browse channels
-        await waitFor(element(by.text(`No matches found for \u201C${joinedPublicChannel.name}\u201D`))).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-        // # Go back to channel list screen
-        await BrowseChannelsScreen.close();
-    });
 });

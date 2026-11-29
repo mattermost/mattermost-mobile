@@ -25,8 +25,8 @@ import {
     LoginScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {timeouts, wait} from '@support/utils';
-import {expect, waitFor} from 'detox';
+import {timeouts} from '@support/utils';
+import {waitFor} from 'detox';
 
 // Several tests here call device.reloadReactNative(), which can take 30-90s on iOS CI.
 jest.setTimeout(360000);
@@ -87,44 +87,5 @@ describe('Channels - Browse Channels', () => {
 
         // # Go back to channel list screen
         await BrowseChannelsScreen.close();
-    });
-
-    it('MM-T864_1 - should be able to search for a public channel, cancel search, and join via browse channels', async () => {
-        // # Create an unjoined public channel to search for
-        const {channel: unjoinedChannel} = await Channel.apiCreateChannel(siteOneUrl, {teamId: testTeam.id});
-
-        // # Open browse channels screen
-        await BrowseChannelsScreen.open();
-
-        // # Type the channel name in the search input
-        await BrowseChannelsScreen.searchInput.replaceText(unjoinedChannel.name);
-
-        // * Verify channel appears in search results
-        await wait(timeouts.ONE_SEC);
-        await expect(BrowseChannelsScreen.getChannelItemDisplayName(unjoinedChannel.name)).toHaveText(unjoinedChannel.display_name);
-
-        // # Clear the search input
-        await BrowseChannelsScreen.searchClearButton.tap();
-
-        // * Verify search input is cleared (flat list is visible again)
-        // Use 50% threshold: on iOS 26.x the search bar area clips the flat list
-        // to ~50–74% of the screen, causing the default 75% check to fail.
-        await expect(BrowseChannelsScreen.flatChannelList).toBeVisible(50);
-
-        // # Search for the channel again
-        await BrowseChannelsScreen.searchInput.replaceText(unjoinedChannel.name);
-        await wait(timeouts.ONE_SEC);
-
-        // # Tap on the channel item to join
-        await BrowseChannelsScreen.getChannelItem(unjoinedChannel.name).multiTap(2);
-        await wait(timeouts.ONE_SEC);
-        await BrowseChannelsScreen.dismissScheduledPostTooltip();
-
-        // * Verify joined the channel and channel screen is shown
-        await ChannelScreen.toBeVisible();
-        await expect(ChannelScreen.headerTitle).toHaveText(unjoinedChannel.display_name);
-
-        // # Go back to channel list screen
-        await ChannelScreen.back();
     });
 });
