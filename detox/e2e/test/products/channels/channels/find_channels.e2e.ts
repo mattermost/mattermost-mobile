@@ -79,22 +79,6 @@ describe('Channels - Find Channels', () => {
         // # Go back to channel list screen
         await ChannelScreen.back();
     });
-
-    it('MM-T4907_3 - should display empty search state for find channels', async () => {
-        // # Open find channels screen and search for a non-existent channel
-        const searchTerm = 'blahblahblahblah';
-        await FindChannelsScreen.open();
-        await FindChannelsScreen.searchInput.typeText(searchTerm);
-
-        // * Verify empty search state for find channels
-        await wait(timeouts.TWO_SEC);
-        await expect(element(by.text(`No matches found for “${searchTerm}”`))).toBeVisible();
-        await expect(element(by.text('Check the spelling or try another search.'))).toBeVisible();
-        await FindChannelsScreen.searchInput.clearText();
-
-        // # Go back to channel list screen
-        await FindChannelsScreen.close();
-    });
 });
 
 async function verifyDetailsOnChannelScreen(display_name: string) {

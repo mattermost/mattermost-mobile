@@ -184,23 +184,4 @@ jest.setTimeout(360000);
 
         await tapBackButton(3, channelInfoCloseButtonId);
     });
-
-    it('TC-MOB-03: No connected workspaces when no remotes exist', async () => {
-        await setSharedChannelsFeature(true);
-        await System.apiDeleteAllRemoteClusters(siteOneUrl);
-        await grantUserSystemAdminRole(testUser.id);
-        await reloadApp();
-        await wait(timeouts.THREE_SEC);
-
-        await navigateToConfiguration();
-        await ChannelConfigurationScreen.toBeVisible();
-
-        await ChannelConfigurationScreen.openShareWithConnectedWorkspaces();
-        await waitFor(channelShareScreen).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await expect(channelShareToggle).toBeVisible();
-        await expect(channelShareToggleOff).toBeVisible();
-        await expect(element(by.id('channel_share.no_remotes_warning'))).toBeVisible();
-
-        await tapBackButton(4, channelInfoCloseButtonId);
-    });
 });

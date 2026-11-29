@@ -200,16 +200,4 @@ async function openChannel(channelName: string) {
         await ChannelInfoScreen.close();
         await ChannelScreen.back();
     });
-
-    it('MM-T6322_2 - should never offer editing for a none-tier field', async () => {
-        // No one can set a none-tier field, and required-unset rows only show to users who can
-        // fill them, so the row is hidden while the sibling stays editable.
-        await setupChannelWithAttribute({permissionValues: 'none', required: true, withEditableSibling: true});
-
-        await expect(ChannelInfoAttributes.getRow(FIELD_NAME)).not.toExist();
-        await waitFor(ChannelInfoAttributes.getEditableRow(SIBLING_FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-        await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-    });
 });

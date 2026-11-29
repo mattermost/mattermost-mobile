@@ -213,19 +213,4 @@ async function openChannel(channelName: string) {
         await ChannelInfoScreen.close();
         await ChannelScreen.back();
     });
-
-    it('MM-T6323_1 - should reflect a value changed on the server while the app is on the screen', async () => {
-        const {channelFieldId, channel} = await setupChannelWithAttribute({changePolicy: 'any', value: OPTION_IDS.low});
-
-        await waitFor(ChannelInfoAttributes.getChipValue(FIELD_NAME)).toHaveText('LOW').withTimeout(timeouts.TEN_SEC);
-
-        // # Change the value out of band, as another client would.
-        await Properties.apiSetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId, OPTION_IDS.high);
-
-        // * The row updates over the websocket, without a navigation or a restart.
-        await waitFor(ChannelInfoAttributes.getChipValue(FIELD_NAME)).toHaveText('HIGH').withTimeout(timeouts.HALF_MIN);
-
-        await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-    });
 });

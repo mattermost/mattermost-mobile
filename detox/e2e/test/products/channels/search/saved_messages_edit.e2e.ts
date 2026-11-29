@@ -27,7 +27,7 @@ import {
     ServerScreen,
     ThreadScreen,
 } from '@support/ui/screen';
-import {disableSynchronization, enableSynchronization, getRandomId, timeouts, waitForElementToBeVisible} from '@support/utils';
+import {getRandomId, timeouts, waitForElementToBeVisible} from '@support/utils';
 import {by, waitFor} from 'detox';
 
 describe('Search - Saved Messages', () => {
@@ -129,40 +129,6 @@ describe('Search - Saved Messages', () => {
 
         // * Verify updated saved message is deleted
         await waitFor(postListPostItem).not.toExist().withTimeout(timeouts.TEN_SEC);
-
-        // # Go back to channel list screen
-        await SavedMessagesScreen.close();
-    });
-
-    it('MM-T4910_4 - should be able to unsave a message from saved messages screen', async () => {
-        // # Open a channel screen, post a message, open post options for message, tap on save option, go back to channel list screen, and open saved messages screen
-        const message = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        const {post: savedPost} = await ChannelScreen.postMessageAndVerify(message, testChannel.id, siteOneUrl);
-        const {postListPostItem: channelPostListPostItem} = ChannelScreen.getPostListPostItem(savedPost.id, message);
-        await waitForElementToBeVisible(channelPostListPostItem);
-        await ChannelScreen.openPostOptionsFor(savedPost.id, message);
-        await PostOptionsScreen.savePostOption.tap();
-        await Post.waitForPostFlagged(siteOneUrl, testUser.id, savedPost.id);
-        await ChannelScreen.back();
-        await SavedMessagesScreen.open();
-        await SavedMessagesScreen.waitForPostInList(savedPost.id, message);
-
-        // * Verify on saved messages screen
-        await SavedMessagesScreen.toBeVisible();
-
-        // # Open post options for saved message and tap on unsave option
-        await disableSynchronization();
-        try {
-            await SavedMessagesScreen.openPostOptionsFor(savedPost.id, message);
-        } finally {
-            await enableSynchronization();
-        }
-        await PostOptionsScreen.unsavePostOption.tap();
-
-        // * Verify saved message is not displayed anymore
-        await SavedMessagesScreen.verifyPostUnsaved(savedPost.id);
 
         // # Go back to channel list screen
         await SavedMessagesScreen.close();

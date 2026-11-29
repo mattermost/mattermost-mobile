@@ -8,7 +8,6 @@
 // *******************************************************************
 
 import {
-    Post,
     Setup,
     System,
 } from '@support/server_api';
@@ -23,9 +22,8 @@ import {
     HomeScreen,
     LoginScreen,
     ServerScreen,
-    ThreadScreen,
 } from '@support/ui/screen';
-import {buildMessageOfLength, getRandomId, isIos} from '@support/utils';
+import {buildMessageOfLength} from '@support/utils';
 import {expect} from 'detox';
 
 describe('Messaging - Message Draft', () => {
@@ -81,71 +79,6 @@ describe('Messaging - Message Draft', () => {
 
         // # Clear post draft and go back to channel list screen
         await ChannelScreen.postInput.clearText();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T107 - should show alert when message exceeds character limit', async () => {
-        const overLimitMessage = buildMessageOfLength(maxPostSize + 1);
-
-        // # Open a channel and type a message over the character limit
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.postInput.tap();
-        await ChannelScreen.postInput.replaceText(overLimitMessage);
-
-        if (isIos()) {
-            await ChannelScreen.postInput.typeText('a');
-        }
-
-        // * Verify message length alert is shown
-        await expect(Alert.messageLengthTitle).toBeVisible();
-
-        await Alert.dismissMessageLengthAlert();
-
-        // # Clear post draft and go back to channel list screen
-        await ChannelScreen.postInput.clearText();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4781_4 - should be able to create a message draft from reply thread', async () => {
-        // # Open a channel screen, post a message, and tap on the post to open reply thread
-        const message = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {post: parentPost} = await ChannelScreen.postMessageAndVerify(message, testChannel.id, siteOneUrl);
-        const {postListPostItem: parentPostListPostItem} = ChannelScreen.getPostListPostItem(parentPost.id, message);
-        await parentPostListPostItem.tap();
-
-        // * Verify on thread screen
-        await ThreadScreen.toBeVisible();
-
-        // # Create a reply message draft
-        const replyMessage = `${message} reply`;
-        await ThreadScreen.postInput.tap();
-        await ThreadScreen.postInput.replaceText(replyMessage);
-
-        // * Verify reply message exists in post draft and is not yet added to post list
-        if (isIos()) {
-            await expect(ThreadScreen.postInput).toHaveValue(replyMessage);
-        } else {
-            await expect(ThreadScreen.postInput).toHaveText(replyMessage);
-        }
-        const {post} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-        const {postListPostItem: replyPostListPostItem} = ThreadScreen.getPostListPostItem(post.id, replyMessage);
-        await expect(replyPostListPostItem).not.toExist();
-
-        // # Go back to channel screen and tap on parent post again
-        await ThreadScreen.back();
-        await parentPostListPostItem.tap();
-
-        // * Verify reply message draft still exists in post draft
-        if (isIos()) {
-            await expect(ThreadScreen.postInput).toHaveValue(replyMessage);
-        } else {
-            await expect(ThreadScreen.postInput).toHaveText(replyMessage);
-        }
-
-        // # Clear reply post draft and go back to channel list screen
-        await ThreadScreen.postInput.clearText();
-        await ThreadScreen.back();
         await ChannelScreen.back();
     });
 });

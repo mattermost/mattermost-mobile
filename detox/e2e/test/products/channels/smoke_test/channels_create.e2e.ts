@@ -26,18 +26,15 @@ import {
     ServerScreen,
 } from '@support/ui/screen';
 import {getRandomId, timeouts, wait, waitForElementToHaveText} from '@support/utils';
-import {expect, waitFor} from 'detox';
+import {expect} from 'detox';
 
 describe('Smoke Test - Channels', () => {
     const serverOneDisplayName = 'Server 1';
-    const channelsCategory = 'channels';
-    let testChannel: any;
     let testTeam: any;
     let testUser: any;
 
     beforeAll(async () => {
-        const {channel, team, user} = await Setup.apiInit(siteOneUrl);
-        testChannel = channel;
+        const {team, user} = await Setup.apiInit(siteOneUrl);
         testTeam = team;
         testUser = user;
 
@@ -87,20 +84,6 @@ describe('Smoke Test - Channels', () => {
         await ChannelScreen.toBeVisible();
         await expect(ChannelScreen.headerTitle).toHaveText(newUserDisplayName);
         await waitForElementToHaveText(ChannelScreen.introDisplayName, newUserDisplayName, timeouts.HALF_MIN);
-
-        // # Go back to channel list screen
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4774_3 - should be able to post a message in a channel', async () => {
-        // # Open a channel screen and post a message
-        const message = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        // First post in this channel — iOS sim can drop the create POST (-1005).
-        const {post} = await ChannelScreen.postMessageAndVerify(message, testChannel.id, siteOneUrl);
-        const {postListPostItem} = ChannelScreen.getPostListPostItem(post.id, message);
-        await waitFor(postListPostItem).toExist().withTimeout(timeouts.TEN_SEC);
 
         // # Go back to channel list screen
         await ChannelScreen.back();

@@ -15,9 +15,9 @@ import {assertServerBaseline} from '@support/server_baseline';
 import {canMutateServer, requireMutationServer} from '@support/server_role';
 import {hasChannelAttributes, serverOneUrl, siteOneUrl} from '@support/test_config';
 import {ChannelAttributeForm} from '@support/ui/component';
-import {ChannelListScreen, ChannelScreen, CreateOrEditChannelScreen, HomeScreen, LoginScreen, ServerScreen} from '@support/ui/screen';
+import {ChannelListScreen, CreateOrEditChannelScreen, HomeScreen, LoginScreen, ServerScreen} from '@support/ui/screen';
 import {getRandomId, reloadApp, timeouts} from '@support/utils';
-import {expect, waitFor} from 'detox';
+import {expect} from 'detox';
 
 jest.setTimeout(timeouts.ONE_MIN * 30);
 
@@ -127,32 +127,6 @@ const DISPLAY_ACTIONS = ['display_label_info', 'display_label_header'];
         return result;
     }
 
-    async function tapCreateAndWaitForChannelWithAttributes() {
-        const errorText = CreateOrEditChannelScreen.errorText;
-        await CreateOrEditChannelScreen.createButton.tap();
-        await ChannelScreen.dismissScheduledPostTooltip();
-
-        try {
-            await waitFor(ChannelScreen.channelScreen).toExist().withTimeout(timeouts.HALF_MIN);
-        } catch (error) {
-            await waitFor(errorText).toExist().withTimeout(timeouts.FOUR_SEC);
-            const attributes = await errorText.getAttributes() as {text?: string};
-            throw new Error(`Channel creation failed: ${attributes.text ?? String(error)}`);
-        }
-    }
-
-    async function createChannelWithDisplayName(displayName: string) {
-        await CreateOrEditChannelScreen.displayNameInput.replaceText(displayName);
-        await tapCreateAndWaitForChannelWithAttributes();
-        await ChannelScreen.toBeVisible();
-        const {channel} = await Channel.apiGetChannelByName(siteOneUrl, testTeam.id, displayName);
-        if (!channel) {
-            throw new Error(`Created channel "${displayName}" was not returned by the server`);
-        }
-        testChannel = channel;
-        return channel;
-    }
-
     it('MM-T6330_2 - should not offer an optional attribute at creation', async () => {
         await setupChannelAttributeField({
             fieldName: OPTIONAL_FIELD_NAME,
@@ -169,30 +143,5 @@ const DISPLAY_ACTIONS = ['display_label_info', 'display_label_header'];
         await expect(CreateOrEditChannelScreen.purposeInput).toBeVisible();
 
         await CreateOrEditChannelScreen.close();
-    });
-
-    it('MM-T6330_3 - should drop a required attribute the creator cannot set, and still allow creation', async () => {
-        const {channelFieldId} = await setupChannelAttributeField({
-            fieldName: SYSADMIN_FIELD_NAME,
-            options: FIELD_OPTIONS,
-            actions: DISPLAY_ACTIONS,
-            permissionValues: 'sysadmin',
-            required: true,
-        });
-
-        await CreateOrEditChannelScreen.openCreateChannel();
-
-        // * The server skips fields the creator cannot set, so creation is not gated on them.
-        await ChannelAttributeForm.toNotBeVisible();
-
-        const channel = await createChannelWithDisplayName('created-no-sysadmin');
-
-        // * Nothing was written for the field the creator could not set.
-        const stored = await Properties.apiGetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId);
-        if (stored !== null && stored !== '' && stored !== undefined) {
-            throw new Error(`Expected no value for ${SYSADMIN_FIELD_NAME}, got ${JSON.stringify(stored)}`);
-        }
-
-        await ChannelScreen.back();
     });
 });

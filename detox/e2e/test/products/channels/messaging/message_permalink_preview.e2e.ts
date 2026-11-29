@@ -142,35 +142,4 @@ describe('Messaging - Message Permalink Preview', () => {
 
         await ChannelScreen.back();
     });
-
-    it('MM-T4877_6 - should handle permalink preview with long message content', async () => {
-        const {channel: otherChannel} = await Channel.apiCreateChannel(siteOneUrl, {teamId: testTeam.id});
-        await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, otherChannel.id);
-
-        const longMessage = 'This is a very long message that should be truncated in the permalink preview when it exceeds the maximum character limit. The preview should show only a portion of this content and add ellipsis to indicate there is more content available. This message is intentionally longer than 150 characters to test the truncation functionality properly.';
-        const targetPost = await Post.apiCreatePost(siteOneUrl, {
-            channelId: testChannel.id,
-            message: longMessage,
-            userId: testOtherUser.id,
-        });
-
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await copyLinkFromPost(targetPost.post.id, longMessage);
-
-        await wait(timeouts.FOUR_SEC);
-        await ChannelScreen.back();
-        await ChannelScreen.open(channelsCategory, otherChannel.name);
-
-        const copiedPermalink = `${serverOneUrl}/${testTeam.name}/pl/${targetPost.post.id}`;
-        const messageWithPastedLink = `Long message link ${copiedPermalink}`;
-        await sendMessage(messageWithPastedLink);
-
-        await wait(timeouts.FOUR_SEC);
-
-        const truncatedText = longMessage.substring(0, 150) + '...';
-        await expectPermalinkPreviewVisible(truncatedText, testChannel.display_name);
-        await expect(element(by.text(longMessage).withAncestor(by.id('permalink-preview-container')))).not.toBeVisible();
-
-        await ChannelScreen.back();
-    });
 });

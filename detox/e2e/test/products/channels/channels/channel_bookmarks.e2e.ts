@@ -22,17 +22,15 @@ import {
     LoginScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {isAndroid, isIos, reloadApp, timeouts, wait, waitForElementToExist, waitForElementToNotExist} from '@support/utils';
+import {isAndroid, isIos, reloadApp, timeouts, wait} from '@support/utils';
 import {withTransportRetry} from '@support/utils/transport_retry';
-import {expect, waitFor} from 'detox';
+import {waitFor} from 'detox';
 
 describe('Channels - Channel Bookmarks', () => {
     const serverOneDisplayName = 'Server 1';
     let testTeam: any;
     let testUser: any;
     let channelT5600: any;
-    let channelT5601: any;
-    let channelT5602: any;
     let channelT5605: any;
     let channelT5606: any;
     let channelT5607: any;
@@ -118,8 +116,8 @@ describe('Channels - Channel Bookmarks', () => {
 
         // ── Create all test channels ──────────────────────────────────────────
         channelT5600 = await createChannel();
-        channelT5601 = await createChannel();
-        channelT5602 = await createChannel();
+        await createChannel();
+        await createChannel();
         await createChannel();
         channelT5605 = await createChannel();
         channelT5606 = await createChannel();
@@ -240,94 +238,6 @@ describe('Channels - Channel Bookmarks', () => {
             withTimeout(timeouts.TWENTY_SEC);
 
         // # Go back to channel list
-        await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T5601_1 - should show Add bookmark option when no bookmarks exist in channel', async () => {
-        // # Navigate to a new channel with no bookmarks
-        await openChannel(channelT5601);
-
-        // # Open channel info screen
-        await ChannelInfoScreen.open();
-
-        // * Verify "Add a bookmark" option is displayed even with no existing bookmarks
-        await waitFor(element(by.id('channel_info.add_bookmark.button'))).
-            toBeVisible().
-            withTimeout(timeouts.TWENTY_SEC);
-
-        // # Go back to channel list
-        await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-    });
-
-    // Unskipped: create omits invalid auto-detected image_url so sites like
-    // example.com (favicon data:,) still save as link bookmarks.
-    it('MM-T5602_1 - should be able to add a bookmark link via channel info', async () => {
-        // # Navigate to the channel
-        await openChannel(channelT5602);
-
-        // # Open channel info and tap "Add a bookmark"
-        await ChannelInfoScreen.open();
-
-        // The Add Bookmark button can be missing on iOS while the feature flag and
-        // canAddBookmarks observable settle, so wait for it with a long timeout.
-        await waitFor(element(by.id('channel_info.add_bookmark.button'))).
-            toBeVisible().
-            withTimeout(timeouts.TWENTY_SEC);
-
-        await ChannelInfoScreen.tapAddBookmark();
-
-        // # Tap "Add a link"
-        await ChannelBookmarkScreen.tapAddALinkOption();
-
-        // * Verify the Add a bookmark modal opens
-        await ChannelBookmarkScreen.toBeVisible();
-
-        // # Enter a URL whose OG favicon is invalid (data:,) and a manual title —
-        // create must still succeed after omitting bad image_url.
-        const linkInput = ChannelBookmarkScreen.getLinkInput();
-        const bookmarkTitle = 'E2E Bookmark Link';
-        await ChannelBookmarkScreen.runUnsynchronized(async () => {
-            await linkInput.tap();
-            await linkInput.typeText('https://example.com');
-
-            // Let the OG debounce start, then wait it out so save uses a settled bookmark
-            // (link_url set, image_url already normalized) instead of a mid-fetch payload.
-            await wait(timeouts.ONE_SEC);
-            await ChannelBookmarkScreen.waitForLinkLoadingToFinish(timeouts.TWENTY_SEC);
-            const titleInput = ChannelBookmarkScreen.getTitleInput();
-            await waitForElementToExist(titleInput, timeouts.TEN_SEC);
-            await titleInput.tap();
-            await titleInput.replaceText(bookmarkTitle);
-            await ChannelBookmarkScreen.waitForTitleValue(bookmarkTitle);
-            await waitFor(ChannelBookmarkScreen.saveButton).
-                toBeVisible().
-                withTimeout(timeouts.TEN_SEC);
-            await ChannelBookmarkScreen.saveButton.tap();
-        });
-        await wait(timeouts.TWO_SEC);
-
-        // * Verify save succeeded rather than dismissing a failed form.
-        await expect(ChannelBookmarkScreen.addErrorTitle).not.toBeVisible();
-        await waitForElementToNotExist(ChannelBookmarkScreen.channelBookmarkScreen, timeouts.TWENTY_SEC);
-        await ChannelInfoScreen.scrollToBookmarks();
-
-        // * Verify the bookmark is visible in channel info. The title also mounts in the header
-        // bar behind the modal, so accept that as proof if channel_info never shows it.
-        const infoBookmark = element(
-            by.text(bookmarkTitle).withAncestor(by.id('channel_info.bookmarks.list')),
-        );
-        const headerBookmark = element(
-            by.text(bookmarkTitle).withAncestor(by.id('channel_header.bookmarks.list')),
-        );
-        try {
-            await waitFor(infoBookmark).toExist().withTimeout(timeouts.TEN_SEC);
-        } catch {
-            await waitFor(headerBookmark).toExist().withTimeout(timeouts.TEN_SEC);
-        }
-
-        // # Close channel info and go back to channel list
         await ChannelInfoScreen.close();
         await ChannelScreen.back();
     });

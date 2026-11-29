@@ -143,35 +143,4 @@ describe('Messaging - File Preview Gallery', () => {
         // # Go back to channel list screen
         await ChannelScreen.back();
     });
-
-    it('MM-T3459_2 - should dismiss file preview when user swipes down (iOS) or presses Back (Android)', async () => {
-        // # Upload an image and create a post via API
-        const {post, fileId} = await Post.apiCreatePostWithImageAttachment(siteOneUrl, testChannel.id);
-
-        // # Open channel screen
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        const {postListPostItem} = ChannelScreen.getPostListPostItem(post.id, '');
-        await waitFor(postListPostItem).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-        // # Tap the file container to open the file preview gallery
-        const fileContainer = element(by.id(`${fileId}-file-container`));
-        await waitFor(fileContainer).toExist().withTimeout(timeouts.TEN_SEC);
-
-        // See MM-T3462 above for why we tap `${fileId}-file` (inner) not `-file-container`.
-        await element(by.id(`${fileId}-file`)).tap();
-
-        // * Verify file preview gallery is open
-        const galleryCloseButton = element(by.id('gallery.header.close.button'));
-        await waitFor(galleryCloseButton).toExist().withTimeout(timeouts.TEN_SEC);
-
-        // # Dismiss the gallery and wait for overlay to clear
-        await dismissGallery();
-
-        // * Verify file preview is dismissed (channel screen is visible again)
-        await waitFor(ChannelScreen.channelScreen).toExist().withTimeout(timeouts.TEN_SEC);
-
-        // # Go back to channel list screen
-        await ChannelScreen.back();
-    });
 });

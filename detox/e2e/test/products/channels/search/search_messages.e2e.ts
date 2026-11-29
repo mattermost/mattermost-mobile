@@ -13,7 +13,6 @@ import {
     serverOneUrl,
     siteOneUrl,
 } from '@support/test_config';
-import {Autocomplete} from '@support/ui/component';
 import {
     ChannelListScreen,
     ChannelScreen,
@@ -22,18 +21,15 @@ import {
     SearchMessagesScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {getRandomId, timeouts, wait, waitForElementToBeVisible, waitForElementToExist} from '@support/utils';
+import {timeouts, waitForElementToExist} from '@support/utils';
 import {expect} from 'detox';
 
 describe('Search - Search Messages', () => {
     const serverOneDisplayName = 'Server 1';
-    const channelsCategory = 'channels';
-    let testChannel: any;
     let testUser: any;
 
     beforeAll(async () => {
-        const {channel, user} = await Setup.apiInit(siteOneUrl);
-        testChannel = channel;
+        const {user} = await Setup.apiInit(siteOneUrl);
         testUser = user;
 
         // # Assert server baseline (CRT always_on, ThreadAutoFollow) for thread UI.
@@ -87,38 +83,6 @@ describe('Search - Search Messages', () => {
         await expect(SearchMessagesScreen.searchModifierPhrases).toBeVisible();
 
         // # Go back to channel list screen
-        await SearchMessagesScreen.close();
-        await ChannelListScreen.toBeVisible();
-    });
-
-    it('MM-T5294_2 - should be able to search messages from a specific user', async () => {
-        // # Open a channel screen, post a message, go back to channel list screen, and open search messages screen
-        const message = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {post} = await ChannelScreen.postMessageAndVerify(message, testChannel.id, siteOneUrl);
-        await ChannelScreen.back();
-        await SearchMessagesScreen.open();
-
-        // * Verify on search messages screen
-        await SearchMessagesScreen.toBeVisible();
-
-        // # Tap on from-search-modifier, type in username, tap on user at-mention autocomplete, and tap on search key
-        // Corner-tap: same 100%-visibility clip as searchModifierIn/Phrases below.
-        await SearchMessagesScreen.searchModifierFrom.tap({x: 1, y: 1});
-        await SearchMessagesScreen.searchInput.typeText(testUser.username);
-        const {atMentionItem} = Autocomplete.getAtMentionItem(testUser.id);
-        await waitForElementToBeVisible(atMentionItem, timeouts.TWO_SEC);
-        await atMentionItem.tap();
-        await SearchMessagesScreen.searchInput.tapReturnKey();
-        await wait(timeouts.TWO_SEC);
-
-        // * Verify search results contain messages from user
-        const {postListPostItem} = SearchMessagesScreen.getPostListPostItem(post.id, message);
-        await waitForElementToBeVisible(postListPostItem, timeouts.TEN_SEC);
-
-        // # Clear search input, remove recent search item, and go back to channel list screen
-        await SearchMessagesScreen.searchClearButton.tap();
-        await SearchMessagesScreen.removeRecentSearchItem(`from: ${testUser.username}`);
         await SearchMessagesScreen.close();
         await ChannelListScreen.toBeVisible();
     });

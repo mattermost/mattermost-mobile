@@ -24,7 +24,7 @@ import {
     LoginScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {isAndroid, timeouts, wait, waitForElementToHaveText} from '@support/utils';
+import {timeouts, wait, waitForElementToHaveText} from '@support/utils';
 import {expect, waitFor} from 'detox';
 
 describe('Channels - Create Direct Message', () => {
@@ -102,28 +102,5 @@ describe('Channels - Create Direct Message', () => {
         await ChannelScreen.postMessage('test');
         await ChannelScreen.back();
         await ChannelListScreen.toBeVisible();
-    });
-
-    it('MM-T4730_4 - should display empty search state for create direct message', async () => {
-        // # Open create direct message screen and search for a non-existent user
-        const searchTerm = 'blahblahblahblah';
-        await CreateDirectMessageScreen.open();
-        await CreateDirectMessageScreen.searchInput.replaceText(searchTerm);
-        await CreateDirectMessageScreen.searchInput.tapReturnKey();
-        await wait(timeouts.ONE_SEC);
-
-        // * Verify empty search state for create direct message
-        // On Android edge-to-edge the empty-state text can render with <50% visible area
-        // due to system bar insets. Use toExist() on Android to bypass the threshold check.
-        if (isAndroid()) {
-            await waitFor(element(by.text(`No matches found for “${searchTerm}”`))).toExist().withTimeout(timeouts.HALF_MIN);
-            await waitFor(element(by.text('Check the spelling or try another search.'))).toExist().withTimeout(timeouts.HALF_MIN);
-        } else {
-            await expect(element(by.text(`No matches found for “${searchTerm}”`))).toBeVisible();
-            await expect(element(by.text('Check the spelling or try another search.'))).toBeVisible();
-        }
-
-        // # Go back to channel list screen
-        await CreateDirectMessageScreen.close();
     });
 });

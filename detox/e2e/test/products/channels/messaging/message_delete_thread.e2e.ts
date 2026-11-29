@@ -90,37 +90,4 @@ describe('Messaging - Message Delete', () => {
         // # Go back to channel list screen (thread auto-closes after parent post deletion)
         await ChannelScreen.back();
     });
-
-    it('MM-T4784_3 - should be able to delete a post message from reply thread', async () => {
-        // # Open a channel screen, post a message, and tap on the post to open reply thread
-        const message = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {post: parentPost} = await ChannelScreen.postMessageAndVerify(message, testChannel.id, siteOneUrl);
-        const {postListPostItem: parentPostListPostItem} = ChannelScreen.getPostListPostItem(parentPost.id, message);
-        await waitFor(parentPostListPostItem).toExist().withTimeout(timeouts.FOUR_SEC);
-
-        await parentPostListPostItem.tap();
-
-        // * Verify on thread screen
-        await ThreadScreen.toBeVisible();
-
-        // # Post a reply, open post options for the reply message, tap delete option and confirm
-        const replyMessage = `${message} reply`;
-        await ThreadScreen.postMessage(replyMessage);
-
-        const {post: replyPost} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-        const {postListPostItem: replyPostListPostItem} = ThreadScreen.getPostListPostItem(replyPost.id, replyMessage);
-        await waitFor(replyPostListPostItem).toExist().withTimeout(timeouts.FOUR_SEC);
-
-        await ThreadScreen.openPostOptionsFor(replyPost.id, replyMessage);
-        await PostOptionsScreen.deletePost({confirm: true});
-        await wait(timeouts.TWO_SEC);
-
-        // * Verify reply message is deleted
-        await waitFor(replyPostListPostItem).not.toExist().withTimeout(timeouts.TEN_SEC);
-
-        // # Go back to channel list screen
-        await ThreadScreen.back();
-        await ChannelScreen.back();
-    });
 });

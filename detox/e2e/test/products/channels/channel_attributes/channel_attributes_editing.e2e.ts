@@ -15,7 +15,7 @@ import {Channel, Properties, Team, User} from '@support/server_api';
 import {assertServerBaseline} from '@support/server_baseline';
 import {canMutateServer, requireMutationServer} from '@support/server_role';
 import {hasChannelAttributes, serverOneUrl, siteOneUrl} from '@support/test_config';
-import {ChannelAttributeLabels, ChannelInfoAttributes} from '@support/ui/component';
+import {ChannelInfoAttributes} from '@support/ui/component';
 import {ChannelInfoScreen, ChannelListScreen, ChannelScreen, HomeScreen, LoginScreen, ServerScreen} from '@support/ui/screen';
 import {getRandomId, reloadApp, timeouts, wait} from '@support/utils';
 import {waitFor} from 'detox';
@@ -214,25 +214,6 @@ async function openChannel(channelName: string) {
         assertStoredValue(await Properties.apiGetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId), OPTION_IDS.medium);
 
         await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T6320_2 - should show the new value on the channel header chip as well as the Channel Info row', async () => {
-        // Required so the unset row shows; optional unset attributes are hidden.
-        await setupChannelWithAttribute({changePolicy: 'any', required: true});
-
-        // # Set a value.
-        await ChannelInfoAttributes.openEditor(FIELD_NAME);
-        await ChannelInfoAttributes.selectOption(FIELD_NAME, OPTION_IDS.high);
-        await waitFor(ChannelInfoAttributes.getChipValue(FIELD_NAME)).toHaveText('HIGH').withTimeout(timeouts.TEN_SEC);
-
-        // # Return to the channel.
-        await ChannelInfoScreen.close();
-
-        // * The header chip reflects the same value: both surfaces read one query.
-        await waitFor(ChannelAttributeLabels.getChip(FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await waitFor(ChannelAttributeLabels.getChipValue(FIELD_NAME)).toHaveText('HIGH').withTimeout(timeouts.TEN_SEC);
-
         await ChannelScreen.back();
     });
 });

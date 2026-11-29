@@ -210,19 +210,4 @@ async function openChannel(channelName: string) {
         await ChannelInfoScreen.close();
         await ChannelScreen.back();
     });
-
-    it('MM-T6321_2 - should render read-only with a reason once a raise_only policy is exhausted', async () => {
-        await setupChannelWithAttribute({changePolicy: 'raise_only', value: OPTION_IDS.high});
-
-        // * The row is not editable — there is nowhere left to raise to.
-        await waitFor(ChannelInfoAttributes.getRow(FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await expect(ChannelInfoAttributes.getEditableRow(FIELD_NAME)).not.toExist();
-
-        // * Shown with a reason, not hidden, so the channel does not look unmarked.
-        await waitFor(ChannelInfoAttributes.getLockReason(FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await expect(ChannelInfoAttributes.getChipValue(FIELD_NAME)).toHaveText('HIGH');
-
-        await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-    });
 });

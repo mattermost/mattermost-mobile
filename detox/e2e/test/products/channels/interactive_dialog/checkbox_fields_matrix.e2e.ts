@@ -48,14 +48,10 @@ const DIALOG_SCREEN_ID = 'interactive_dialog.screen';
 
 const F_PRIORITY = 'AppFormElement.priority';
 const F_PERMISSIONS = 'AppFormElement.permissions';
-const F_ENV_OWNER = 'AppFormElement.environment_owner';
 
 // checkbox_matrix_setting/index.tsx:309 + :164
 const cell = (field: string, row: string, col: string) => `${field}.matrix.${row}.${col}.button`;
 const cellChecked = (field: string, row: string, col: string) => `${cell(field, row, col)}.checked`;
-
-// checkbox_matrix_setting/index.tsx:271 — id is the field name.
-const MATRIX_SCROLL = `${F_PERMISSIONS}.matrix.permissions.scroll`;
 
 // radio_setting/index.tsx:103 — only rendered when `optional && value`.
 const PRIORITY_CLEAR = `${F_PRIORITY}.clear`;
@@ -350,47 +346,5 @@ describe('Interactive Dialog - Checkbox Group & Matrix (Plugin)', () => {
         // * Rows are `;`-joined and columns `,`-joined within a row
         const message = await submitAndReadEcho(testChannel.id);
         assertSubmittedField(message, 'permissions', 'files:delete;posts:edit');
-    });
-
-    // Asserted through the submitted encoding rather than per-cell checkmarks:
-    // MatrixCell's `isRadio` branch renders a radio ring/dot with NO testID (only the
-    // checkbox branch emits `${testID}.checked`), so a row_selection: single cell has
-    // no assertable checked state. The final encoding is the stronger claim anyway —
-    // `dev:bob` alone proves picking bob REPLACED alice rather than adding to her.
-    it('MM-T5121 should allow only one column per row when row_selection is single', async () => {
-        // # Open the matrix dialog and pick an owner for a row
-        await openDialog('/dialog checkbox-matrix', 'Checkbox Matrix Demo');
-        await tapField(cell(F_ENV_OWNER, 'dev', 'alice'));
-
-        // # Pick a different owner in the SAME row
-        await tapField(cell(F_ENV_OWNER, 'dev', 'bob'));
-
-        // # And an owner in a different row, which must be independent
-        await tapField(cell(F_ENV_OWNER, 'prod', 'carol'));
-
-        // * dev resolves to bob only (alice replaced), prod keeps carol
-        const message = await submitAndReadEcho(testChannel.id);
-        assertSubmittedField(message, 'environment_owner', 'dev:bob;prod:carol');
-    });
-
-    it('MM-T5122 should keep row labels pinned while the matrix scrolls horizontally', async () => {
-        // # Open the matrix dialog (`permissions` has 7 columns)
-        await openDialog('/dialog checkbox-matrix', 'Checkbox Matrix Demo');
-        await ensureFieldVisible(cell(F_PERMISSIONS, 'posts', 'view'));
-
-        // * Row labels live outside the horizontal scroll view
-        await waitForVisibleText('Posts', timeouts.TEN_SEC);
-
-        // # Scroll the grid to the far right
-        await element(by.id(MATRIX_SCROLL)).scroll(400, 'right');
-        await wait(timeouts.HALF_SEC);
-
-        // * A trailing column becomes reachable...
-        await waitFor(element(by.id(cell(F_PERMISSIONS, 'posts', 'restore')))).
-            toBeVisible().
-            withTimeout(timeouts.TEN_SEC);
-
-        // * ...and the frozen row-label column is still on screen
-        await waitForVisibleText('Posts', timeouts.TEN_SEC);
     });
 });

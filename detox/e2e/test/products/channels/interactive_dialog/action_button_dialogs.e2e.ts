@@ -36,7 +36,6 @@ import {
     Command,
     DemoPlugin,
     Plugin,
-    Post,
     Setup,
     System,
     User,
@@ -55,7 +54,7 @@ import {
     LoginScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {disableSynchronization, enableSynchronization, getRandomId, isAndroid, timeouts, wait} from '@support/utils';
+import {disableSynchronization, enableSynchronization, isAndroid, timeouts, wait} from '@support/utils';
 import {expect} from 'detox';
 
 // Stacked dialogs are separate expo-router screens pushed by
@@ -63,7 +62,7 @@ import {expect} from 'detox';
 // screens stay mounted underneath. Un-indexed matchers therefore throw
 // "multiple elements matched" — always probe/index. (Mobile twin of the Cypress
 // `#appsModal` gotcha.)
-const {interactiveDialogScreen: DIALOG_SCREEN_ID, closeButton: CLOSE_BUTTON_ID, submitButton: SUBMIT_BUTTON_ID} = InteractiveDialogScreen.testID;
+const {interactiveDialogScreen: DIALOG_SCREEN_ID, closeButton: CLOSE_BUTTON_ID} = InteractiveDialogScreen.testID;
 
 // A single dialog matches several nodes per matcher (testID propagation across the
 // SafeAreaView and its inner/accessibility views), and up to 3 dialogs can stack, so
@@ -79,19 +78,6 @@ const NOTE_TITLE = 'INC-301 — Add Note';
 // Action button element names from the demo plugin's dialog definitions.
 const BTN_TRIAGE_INC301 = 'btn_INC-301';
 const BTN_ADD_NOTE = 'btn_add_note';
-
-// The timeline note dialog sets submit_buttons, so it has no header Submit; these are
-// the option values of its hidden note_action select.
-const NOTE_ACTION_ADD = 'add';
-const NOTE_ACTION_SAVE_CLOSE = 'close';
-
-// Option labels include the plugin's emoji prefixes.
-const STATUS_RESOLVED = '✅ resolved';
-const SEVERITY_LOW = '🟢 low';
-
-// note_type defaults to "Update", so the select button already shows that text and
-// selecting it by text would match twice. Root Cause is unique on screen.
-const NOTE_TYPE_ROOT_CAUSE = 'Root Cause';
 
 // ===== Helper Functions =====
 
@@ -282,55 +268,6 @@ async function closeTopDialog() {
     throw new Error('closeTopDialog: could not close the top dialog');
 }
 
-// InteractiveDialogScreen.submit() matches the submit button un-indexed, which
-// throws "multiple elements matched" as soon as a second dialog is stacked.
-// Detox taps require visibility, so probing indices lands on the top dialog.
-async function submitTopDialog() {
-    const tapSubmit = async () => {
-        for (let i = 0; i < MAX_TEXT_MATCH_PROBE; i++) {
-            try {
-                await element(by.id(SUBMIT_BUTTON_ID)).atIndex(i).tap();
-                return true;
-            } catch {
-                // Not visible at this index — keep looking.
-            }
-        }
-        try {
-            await element(by.id(SUBMIT_BUTTON_ID)).tap();
-            return true;
-        } catch {}
-        return false;
-    };
-
-    if (await tapSubmit()) {
-        await wait(timeouts.ONE_SEC);
-        return;
-    }
-
-    // Keyboard from a textarea can cover the button — scroll it back into view.
-    await scrollTopDialog();
-    if (await tapSubmit()) {
-        await wait(timeouts.ONE_SEC);
-        return;
-    }
-
-    throw new Error('submitTopDialog: could not submit the top dialog');
-}
-
-// Buttons rendered from submit_buttons stand in for the header Submit.
-async function tapSubmitOption(optionValue: string) {
-    const button = InteractiveDialogScreen.getSubmitOptionButton(optionValue);
-    try {
-        await waitFor(button).toBeVisible().withTimeout(timeouts.TEN_SEC);
-    } catch {
-        // Below the fold, or covered by the keyboard from the message textarea.
-        await scrollTopDialog();
-        await waitFor(button).toBeVisible().withTimeout(timeouts.TEN_SEC);
-    }
-    await button.tap();
-    await wait(timeouts.ONE_SEC);
-}
-
 // Unwind the WHOLE stack. Leaving levels open makes the next test hit
 // MAX_OPEN_DIALOGS, which drops dialogs silently.
 async function drainDialogStack() {
@@ -472,149 +409,5 @@ describe('Interactive Dialog - Concurrent action_button Dialogs (Plugin)', () =>
         await waitForVisibleText(NOTE_TITLE);
         await expectDialogStillStacked(TRIAGE_TITLE);
         await expectDialogStillStacked(BOARD_TITLE);
-    });
-
-    it('MM-T5002_1 should preserve parent field values while a child dialog is open', async () => {
-        // # Open the board and drill into triage
-        await openIncidentBoard();
-        await tapActionButton(BTN_TRIAGE_INC301);
-        await waitForVisibleText(TRIAGE_TITLE);
-
-        // # Change both selects away from their defaults (INC-301 defaults to
-        // # investigating / critical)
-        await InteractiveDialogScreen.selectOption('status', STATUS_RESOLVED);
-        await InteractiveDialogScreen.selectOption('severity', SEVERITY_LOW);
-
-        // * The new values are shown on the triage form
-        await waitForVisibleText(STATUS_RESOLVED);
-        await waitForVisibleText(SEVERITY_LOW);
-
-        // # Open the timeline note child, then close it
-        await tapActionButton(BTN_ADD_NOTE);
-        await waitForVisibleText(NOTE_TITLE);
-        await closeTopDialog();
-
-        // * Back on triage with both edits intact — a shared dialog slot would
-        // * have been overwritten by the child's config
-        await waitForVisibleText(TRIAGE_TITLE);
-        await expectNoDialog(NOTE_TITLE);
-        await expectDialogStillStacked(BOARD_TITLE);
-        await waitForVisibleText(STATUS_RESOLVED);
-        await waitForVisibleText(SEVERITY_LOW);
-    });
-
-    it('MM-T5003_1 should unwind the stack one dialog at a time', async () => {
-        // # Build a 3-deep stack
-        await openIncidentBoard();
-        await tapActionButton(BTN_TRIAGE_INC301);
-        await waitForVisibleText(TRIAGE_TITLE);
-        await tapActionButton(BTN_ADD_NOTE);
-        await waitForVisibleText(NOTE_TITLE);
-        await expectDialogStillStacked(TRIAGE_TITLE);
-        await expectDialogStillStacked(BOARD_TITLE);
-
-        // # Close the timeline note
-        await closeTopDialog();
-
-        // * Lands on triage, not the channel, and the note is gone
-        await waitForVisibleText(TRIAGE_TITLE);
-        await expectNoDialog(NOTE_TITLE);
-
-        // # Close triage
-        await closeTopDialog();
-
-        // * Lands on the board, and triage is gone
-        await waitForVisibleText(BOARD_TITLE);
-        await expectNoDialog(TRIAGE_TITLE);
-
-        // # Close the board
-        await closeTopDialog();
-
-        // * Back in the channel, with nothing left on the stack
-        await expectNoDialog(BOARD_TITLE);
-        await waitFor(ChannelScreen.postInput).toBeVisible().withTimeout(timeouts.TEN_SEC);
-    });
-
-    // Needs submit_buttons/refresh_on_return (mattermost#39155); CI servers run 12.1.
-    it.skip('MM-T5004_1 should keep the parent open after submitting a child dialog', async () => {
-        // # Build a 3-deep stack
-        await openIncidentBoard();
-        await tapActionButton(BTN_TRIAGE_INC301);
-        await waitForVisibleText(TRIAGE_TITLE);
-        await tapActionButton(BTN_ADD_NOTE);
-        await waitForVisibleText(NOTE_TITLE);
-
-        // # Fill the note form and save it
-        await InteractiveDialogScreen.selectOption('note_type', NOTE_TYPE_ROOT_CAUSE);
-        await InteractiveDialogScreen.fillTextElement('message', 'Detox concurrent dialog note');
-        await InteractiveDialogScreen.dismissKeyboardViaLabel('message');
-        await tapSubmitOption(NOTE_ACTION_SAVE_CLOSE);
-
-        // * The child closes but the triage parent survives its submission
-        await waitForVisibleText(TRIAGE_TITLE);
-        await expectNoDialog(NOTE_TITLE);
-        await expectDialogStillStacked(BOARD_TITLE);
-    });
-
-    // Needs submit_buttons/refresh_on_return (mattermost#39155); CI servers run 12.1.
-    it.skip('MM-T5007_1 should show a change saved in a child dialog on the parent and keep its typed values', async () => {
-        const shiftNotes = `Detox shift notes ${getRandomId()}`;
-
-        // # Type in the board's Shift Notes, then open triage for INC-301
-        await openIncidentBoard();
-        await InteractiveDialogScreen.fillTextElement('shift_notes', shiftNotes);
-        await tapActionButton(BTN_TRIAGE_INC301);
-        await waitForVisibleText(TRIAGE_TITLE);
-
-        // # Lower the severity (INC-301 starts critical) and save triage
-        await InteractiveDialogScreen.selectOption('severity', SEVERITY_LOW);
-        await submitTopDialog();
-
-        // * Triage closed and the board is on top again
-        await waitForVisibleText(BOARD_TITLE);
-        await expectNoDialog(TRIAGE_TITLE);
-
-        // * The board re-fetched its form (refresh_on_return), so the INC-301 button
-        // * shows the saved severity...
-        await waitFor(InteractiveDialogScreen.getActionButtonLabel(BTN_TRIAGE_INC301)).toHaveText('🟢 INC-301').withTimeout(timeouts.TEN_SEC);
-
-        // * ...and the notes typed before opening triage were kept
-        await expect(InteractiveDialogScreen.getTextInput('shift_notes')).toHaveText(shiftNotes);
-    });
-
-    // Needs submit_buttons/refresh_on_return (mattermost#39155); CI servers run 12.1.
-    it.skip('MM-T5008_1 should save a note staged with Add Note only once', async () => {
-        const noteMessage = `Detox staged note ${getRandomId()}`;
-
-        // # Open the timeline note dialog for INC-301
-        await openIncidentBoard();
-        await tapActionButton(BTN_TRIAGE_INC301);
-        await waitForVisibleText(TRIAGE_TITLE);
-        await tapActionButton(BTN_ADD_NOTE);
-        await waitForVisibleText(NOTE_TITLE);
-
-        // # Stage a note with Add Note
-        await InteractiveDialogScreen.selectOption('note_type', NOTE_TYPE_ROOT_CAUSE);
-        await InteractiveDialogScreen.fillTextElement('message', noteMessage);
-        await InteractiveDialogScreen.dismissKeyboardViaLabel('message');
-        await tapSubmitOption(NOTE_ACTION_ADD);
-
-        // * The dialog stays open with an empty message, ready for the next note
-        await waitForVisibleText(NOTE_TITLE);
-        await expect(InteractiveDialogScreen.getTextInput('message')).toHaveText('');
-
-        // # Save & Close without typing another note
-        await tapSubmitOption(NOTE_ACTION_SAVE_CLOSE);
-
-        // * Back on triage, with the note dialog gone
-        await waitForVisibleText(TRIAGE_TITLE);
-        await expectNoDialog(NOTE_TITLE);
-
-        // * The plugin saved exactly the one staged note
-        const {post} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-        const timesSaved = post.message.split(noteMessage).length - 1;
-        if (!post.message.includes('1 Timeline Note(s) Added') || timesSaved !== 1) {
-            throw new Error(`Expected the staged note to be saved once, got: ${post.message}`);
-        }
     });
 });

@@ -20,7 +20,6 @@ import {
     LoginScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {timeouts, wait} from '@support/utils';
 import {expect} from 'detox';
 
 describe('Autocomplete - Channel Post Draft', () => {
@@ -89,28 +88,5 @@ describe('Autocomplete - Channel Post Draft', () => {
 
         // * Verify at-mention autocomplete list is displayed
         await expect(Autocomplete.sectionAtMentionList).toExist();
-    });
-
-    it('MM-T3392_3 - should render channel mention component when typing ~ in post input', async () => {
-        // * Verify channel mention list is not displayed
-        await expect(Autocomplete.sectionChannelMentionList).not.toExist();
-
-        // # Type "~" in post input to activate channel mention autocomplete
-        await ChannelScreen.postInput.typeText('~');
-
-        // * Verify channel mention autocomplete list is displayed
-        await expect(Autocomplete.sectionChannelMentionList).toExist();
-    });
-
-    it('MM-T3392_4 - should render slash suggestion component when typing / in post input', async () => {
-        // * Verify slash suggestion list is not displayed
-        await expect(Autocomplete.flatSlashSuggestionList).not.toExist();
-
-        // # Type "/" in post input to activate slash suggestion autocomplete
-        await ChannelScreen.postInput.typeText('/');
-        await wait(timeouts.ONE_SEC);
-
-        // * Verify slash suggestion autocomplete list is displayed
-        await expect(Autocomplete.flatSlashSuggestionList).toExist();
     });
 });

@@ -17,12 +17,10 @@ import {
     ChannelScreen,
     HomeScreen,
     LoginScreen,
-    PostOptionsScreen,
     RecentMentionsScreen,
-    SavedMessagesScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {getRandomId, timeouts, waitForElementToBeVisible} from '@support/utils';
+import {timeouts, waitForElementToBeVisible} from '@support/utils';
 
 describe('Smoke Test - Search', () => {
     const serverOneDisplayName = 'Server 1';
@@ -63,24 +61,6 @@ describe('Smoke Test - Search', () => {
         await RecentMentionsScreen.recentMentionPostListToBeVisible();
         const {postListPostItem} = RecentMentionsScreen.getPostListPostItem(post.id, message);
         await waitForElementToBeVisible(postListPostItem, timeouts.TEN_SEC);
-
-        // # Go back to channel list screen
-        await ChannelListScreen.open();
-    });
-
-    it('MM-T4911_2 - should be able to display a saved message on saved messages screen', async () => {
-        // # Open a channel screen, post a message, open post options for message, tap on save option, go back to channel list screen, and open saved messages screen
-        const message = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {post} = await ChannelScreen.postMessageAndVerify(message, testChannel.id, siteOneUrl);
-        await ChannelScreen.openPostOptionsFor(post.id, message);
-        await PostOptionsScreen.savePostOption.tap();
-        await ChannelScreen.back();
-        await SavedMessagesScreen.open();
-
-        // * Verify on saved messages screen and saved message is displayed
-        await SavedMessagesScreen.toBeVisible();
-        await SavedMessagesScreen.waitForPostInList(post.id, message);
 
         // # Go back to channel list screen
         await ChannelListScreen.open();

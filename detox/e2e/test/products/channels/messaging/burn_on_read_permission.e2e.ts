@@ -13,7 +13,6 @@ import {
     createAbacChannel,
     createChannelMember,
     ensureDepartmentField,
-    setDepartment,
 } from '@support/abac_test_helper';
 import {
     AccessControl,
@@ -36,7 +35,7 @@ import {
     LoginScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {timeouts, wait} from '@support/utils';
+import {timeouts} from '@support/utils';
 import {allOrFirstError} from '@support/utils/converge';
 import {expect} from 'detox';
 
@@ -156,79 +155,5 @@ describeOrSkip('Messaging - Burn-on-Read Permission (ABAC)', () => {
         await waitFor(ChannelScreen.borAction).
             toExist().
             withTimeout(timeouts.ONE_MIN);
-    });
-
-    it('MM-70693_2 - should scope the denied control to the policy channel and show it there after a live attribute change', async () => {
-        // # Start from a server-side deny. A first attempt has it from beforeAll; an in-place retry
-        // follows an attempt that granted the user and only restored the attribute at the end.
-        await convergeDepartment(siteOneUrl, deniedUser, departmentFieldId, 'Sales', testChannel.id, BOR_ACTION, false);
-
-        // # Log in as the denied user
-        await LoginScreen.login(deniedUser);
-        await ChannelListScreen.toBeVisible();
-
-        // * The control remains available in a channel without the policy
-        await ChannelScreen.open(channelsCategory, controlChannel.name);
-        await waitFor(ChannelScreen.borAction).
-            toExist().
-            withTimeout(timeouts.ONE_MIN);
-        await ChannelScreen.back();
-
-        // # Open the channel governed by the policy
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await waitFor(ChannelScreen.attachmentAction).
-            toExist().
-            withTimeout(timeouts.TEN_SEC);
-
-        // * The control stays hidden once the deny decision lands. It is also hidden while the
-        // decision is pending, so give the request time to return before checking.
-        await wait(timeouts.FIVE_SEC);
-        await expect(ChannelScreen.borAction).not.toExist();
-
-        let grantError: unknown;
-        try {
-            // # Change the user's attribute so the policy grants burn-on-read, and wait until the
-            // server itself grants it: until then no client can show the control.
-            await convergeDepartment(siteOneUrl, deniedUser, departmentFieldId, 'Engineering', testChannel.id, BOR_ACTION, true);
-
-            // # Save the value once more. Its attribute event is what the app re-checks on, and the
-            // server now answers it from the new value; the first event may have been answered from
-            // a stale cached subject (server defect, see convergeDepartment).
-            // TODO: drop this save with convergeDepartment's reassert once the server is fixed.
-            await setDepartment(siteOneUrl, deniedUser.id, departmentFieldId, 'Engineering');
-
-            // * The control appears without reopening the channel
-            await waitFor(ChannelScreen.borAction).
-                toExist().
-                withTimeout(timeouts.ONE_MIN);
-        } catch (error) {
-            grantError = error;
-        }
-
-        // # Restore the attribute so the suite leaves the user as it found it. Do not wait for the
-        // deny to land: it can take minutes, which this test's 300s budget does not have after
-        // login and the grant wait. A retry waits for it at the start instead. A cleanup failure
-        // must not replace an error from the grant wait above.
-        try {
-            await setDepartment(siteOneUrl, deniedUser.id, departmentFieldId, 'Sales');
-        } catch (cleanupError) {
-            if (grantError) {
-                console.warn('[burn_on_read_permission] restore cleanup failed:', cleanupError); // eslint-disable-line no-console
-            } else {
-                throw cleanupError;
-            }
-        } finally {
-            // # Return to the channel list, then log out so no cached grant decision survives into the next test or retry
-            try {
-                await ChannelScreen.back();
-            } catch {
-                // Best effort: the logout below is the cleanup that must run.
-            }
-            await HomeScreen.logout();
-        }
-
-        if (grantError) {
-            throw grantError;
-        }
     });
 });

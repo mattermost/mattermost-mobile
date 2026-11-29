@@ -109,31 +109,4 @@ describe('Search - Saved Messages', () => {
         await SavedMessagesScreen.verifyPostUnsaved(post.id);
         await SavedMessagesScreen.close();
     });
-
-    it('MM-T4910_1 - should match elements on saved messages screen', async () => {
-        // # Open saved messages screen
-        await SavedMessagesScreen.open();
-
-        const flagged = await Post.apiGetFlaggedPosts(siteOneUrl, testUser.id);
-        if (flagged.error) {
-            throw new Error(`MM-T4910_1: flagged posts lookup failed: ${JSON.stringify(flagged.error)}`);
-        }
-        const leftoverIds = flagged.order;
-        /* eslint-disable no-await-in-loop -- unsaves must finish before the empty-state assert */
-        for (const postId of leftoverIds) {
-            await SavedMessagesScreen.openPostOptionsFor(postId, '');
-            await PostOptionsScreen.unsavePostOption.tap();
-            await SavedMessagesScreen.verifyPostUnsaved(postId);
-        }
-        /* eslint-enable no-await-in-loop */
-
-        // * Verify basic elements on saved messages screen
-        await expect(SavedMessagesScreen.largeHeaderTitle).toHaveText('Saved Messages');
-        await expect(SavedMessagesScreen.largeHeaderSubtitle).toHaveText('All messages you\'ve saved for follow up');
-        await expect(SavedMessagesScreen.emptyTitle).toHaveText('No saved messages yet');
-        await expect(SavedMessagesScreen.emptyParagraph).toHaveText('To save something for later, long-press on a message and choose Save from the menu. Saved messages are only visible to you.');
-
-        // # Go back to channel list screen
-        await SavedMessagesScreen.close();
-    });
 });

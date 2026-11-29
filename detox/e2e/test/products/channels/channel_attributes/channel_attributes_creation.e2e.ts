@@ -9,7 +9,7 @@
 // - Use element testID when selecting an element. Create one if none.
 // *******************************************************************
 
-import {disableChannelAttributes, enableChannelAttributes, setChannelAttributesRequired} from '@support/channel_attributes_test_helper';
+import {setChannelAttributesRequired} from '@support/channel_attributes_test_helper';
 import {Channel, Properties, Team, User} from '@support/server_api';
 import {assertServerBaseline} from '@support/server_baseline';
 import {canMutateServer, requireMutationServer} from '@support/server_role';
@@ -197,34 +197,5 @@ function assertStoredValue(fieldName: string, stored: unknown, expected: string)
 
         await ChannelInfoScreen.close();
         await ChannelScreen.back();
-    });
-
-    it('MM-T6330_4 - should not offer any attribute when the feature is disabled', async () => {
-        // The field still exists server-side; only the client-side flag gate is under test.
-        await setupChannelAttributeField({
-            fieldName: REQUIRED_FIELD_NAME,
-            options: FIELD_OPTIONS,
-            actions: DISPLAY_ACTIONS,
-            permissionValues: 'member',
-            required: true,
-        });
-
-        // Flag is server-wide; the finally turns it back on for the next test.
-        if (!await disableChannelAttributes(siteOneUrl)) {
-            throw new Error('MM-T6330_4 could not disable ChannelAttributes');
-        }
-        try {
-            await reloadApp();
-            await ChannelListScreen.toBeVisible();
-            await CreateOrEditChannelScreen.openCreateChannel();
-
-            await ChannelAttributeForm.toNotBeVisible();
-            await expect(CreateOrEditChannelScreen.purposeInput).toBeVisible();
-
-            await CreateOrEditChannelScreen.close();
-        } finally {
-            await enableChannelAttributes(siteOneUrl);
-            await reloadApp();
-        }
     });
 });

@@ -74,41 +74,6 @@ describe('Messaging - Message Draft', () => {
         await cleanupDrafts();
         await DraftScreen.backButton.tap();
     });
-
-    it('MM-T5668 should be able to verify drafts tab shows message priority "Important" and request acknowledgement', async () => {
-        // # Open a channel screen and create a message draft
-        const message = `Message ${getRandomId()}`;
-
-        await openChannel(channelsCategory, testChannel);
-        await createDraft(message, testChannel);
-
-        await ChannelScreen.openPostPriorityPicker();
-        await ChannelScreen.clickPostPriorityImportantMessage();
-        await ChannelScreen.toggleRequestAckPostpriority();
-        await ChannelScreen.applyPostPrioritySettings();
-        await verifyDraftonChannelList('1');
-        await ChannelListScreen.draftsButton.tap();
-        await expect(DraftScreen.requestACKIcon).toBeVisible();
-        await cleanupDrafts();
-        await DraftScreen.backButton.tap();
-    });
-
-    it('MM-T5668 should be able to verify drafts tab shows message priority "Urgent" and persistent notification', async () => {
-        // # Open a channel screen and create a message draft
-        const message = `Message ${getRandomId()}`;
-
-        await openChannel(channelsCategory, testChannel);
-        await createDraft(message, testChannel);
-
-        await ChannelScreen.openPostPriorityPicker();
-        await ChannelScreen.clickPostPriorityUrgentMessage();
-        await ChannelScreen.togglePersistentNotificationPostpriority();
-        await ChannelScreen.applyPostPrioritySettings();
-        await verifyDraftonChannelList('1');
-        await ChannelListScreen.draftsButton.tap();
-        await expect(DraftScreen.persistentNotificationIcon).toBeVisible();
-        await DraftScreen.backButton.tap();
-    });
 });
 
 async function openChannel(channelsCategory: string, testChannel: any) {

@@ -12,15 +12,13 @@
 import {
     makeChannelAttributeFieldNames,
     openChannel,
-    requireOption,
     TEST_FIELD_OPTIONS,
     withArchivedChannel,
 } from '@support/channel_attributes_fixtures';
-import {disableChannelAttributes, enableChannelAttributes, setChannelAttributesRequired} from '@support/channel_attributes_test_helper';
+import {enableChannelAttributes, setChannelAttributesRequired} from '@support/channel_attributes_test_helper';
 import {Channel, Properties, Team, User} from '@support/server_api';
 import {canMutateServer, requireMutationServer} from '@support/server_role';
 import {hasChannelAttributes, serverOneUrl, siteOneUrl} from '@support/test_config';
-import {ChannelAttributeLabels} from '@support/ui/component';
 import {ChannelInfoScreen, ChannelListScreen, ChannelScreen, HomeScreen, LoginScreen, ServerScreen} from '@support/ui/screen';
 import {reloadApp, timeouts} from '@support/utils';
 import {waitFor} from 'detox';
@@ -36,7 +34,6 @@ const {TEST_FIELD_NAME, ALL_TEST_FIELD_NAMES} = makeChannelAttributeFieldNames()
 
     // False when the flag could not be confirmed off; the flag-off beforeAll then fails so its
     // tests are not reported as passed.
-    let canControlFlag = false;
 
     let testUser: any;
     let testTeam: any;
@@ -139,85 +136,6 @@ const {TEST_FIELD_NAME, ALL_TEST_FIELD_NAMES} = makeChannelAttributeFieldNames()
             await waitFor(ChannelInfoScreen.getAttributeNotSet(TEST_FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
 
             await ChannelInfoScreen.close();
-            await ChannelScreen.back();
-        });
-    });
-
-    describe('with the flag off', () => {
-        beforeAll(async () => {
-            // Jest still runs this after the outer beforeAll throws on a pool shard; never touch the flag there.
-            if (!canMutateServer) {
-                return;
-            }
-            canControlFlag = await disableChannelAttributes(siteOneUrl);
-
-            // Fail here: tests that return early are recorded by Jest as passed.
-            if (!canControlFlag) {
-                throw new Error(
-                    'disableChannelAttributes could not confirm FeatureFlagChannelAttributes ' +
-                    'is off, so the flag-off tests below have no pre-condition to assert ' +
-                    'against and are not being reported as passed.',
-                );
-            }
-        });
-
-        it('MM-T6300_1 - should not render attribute chips in the header when ChannelAttributes flag is off', async () => {
-            // # Create a header-designated attribute field.
-            const {channelFieldId, optionIdsByName} = await Properties.apiSetupChannelAttributeField(
-                siteOneUrl,
-                {
-                    fieldName: TEST_FIELD_NAME,
-                    options: TEST_FIELD_OPTIONS,
-                    actions: ['display_label_header'],
-                },
-            );
-
-            // # Create the channel and add the user. Flag is off so property_values at creation
-            // # are ignored by the server; set the value via PATCH after creation.
-            const {channel} = await Channel.apiCreateChannel(siteOneUrl, {teamId: testTeam.id, prefix: 'channel'});
-            testChannel = channel;
-            await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, channel.id);
-            await Properties.apiSetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId, requireOption(optionIdsByName, 'HIGH'));
-            await reloadApp();
-
-            // # Navigate to the channel.
-            await ChannelListScreen.toBeVisible();
-            await openChannel(channel.name);
-
-            // * No chips row should be visible with the flag off.
-            await ChannelAttributeLabels.toNotBeVisible();
-
-            await ChannelScreen.back();
-        });
-
-        it('MM-T6309_1 - should not show channel attribute banner when the flag is off', async () => {
-            // # ChannelAttributes flag is off. Create field and channel, then PATCH the value
-            // # (property_values at creation are ignored by the server when the flag is off).
-            const {channelFieldId, optionIdsByName} = await Properties.apiSetupChannelAttributeField(
-                siteOneUrl,
-                {
-                    fieldName: TEST_FIELD_NAME,
-                    options: TEST_FIELD_OPTIONS,
-                    actions: ['display_banner_top'],
-                },
-            );
-
-            const {channel} = await Channel.apiCreateChannel(siteOneUrl, {teamId: testTeam.id, prefix: 'channel'});
-            testChannel = channel;
-            await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, channel.id);
-            await Properties.apiSetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId, requireOption(optionIdsByName, 'HIGH'));
-            await reloadApp();
-
-            await ChannelListScreen.toBeVisible();
-            await openChannel(channel.name);
-
-            // * The banner component returns null when the gate fails; use not.toExist() not
-            // * not.toBeVisible() — a null-returned component has no element in the hierarchy at all.
-            // * Use waitFor with a timeout: after reload the WatermelonDB may briefly hold a
-            // * stale FeatureFlagChannelAttributes=true value (from the previous banner test)
-            // * until the fresh server config sync completes.
-            await waitFor(ChannelScreen.banner).not.toExist().withTimeout(timeouts.TEN_SEC);
-
             await ChannelScreen.back();
         });
     });

@@ -109,37 +109,4 @@ describe('Classification Banner - Global Classification Banner', () => {
 
         await GlobalThreadsScreen.back();
     });
-
-    it('MM-T6200_1 - should not render the banner when no classification value is set', async () => {
-        await reloadApp();
-
-        await ChannelListScreen.toBeVisible();
-
-        await GlobalClassificationBanner.toNotBeVisible();
-    });
-
-    it('MM-T6201_1 - should persist the banner across channel navigation', async () => {
-        await Properties.apiSetupClassificationWithBanner(siteOneUrl, {
-            levelId: 'lvltopsecret00000000000000',
-            user: testUser,
-        });
-        await reloadApp();
-
-        await ChannelListScreen.toBeVisible();
-        await GlobalClassificationBanner.toBeVisible();
-        await expect(element(by.text('TOP SECRET'))).toBeVisible();
-
-        await waitFor(element(by.id('channel_list_header.team_display_name'))).toExist().withTimeout(timeouts.TEN_SEC * 3);
-        await wait(timeouts.TWO_SEC);
-        await ChannelScreen.open('channels', 'town-square');
-
-        await GlobalClassificationBanner.toBeVisible();
-        await expect(element(by.text('TOP SECRET'))).toBeVisible();
-
-        await ChannelScreen.back();
-        await ChannelListScreen.toBeVisible();
-
-        await GlobalClassificationBanner.toBeVisible();
-        await expect(element(by.text('TOP SECRET'))).toBeVisible();
-    });
 });

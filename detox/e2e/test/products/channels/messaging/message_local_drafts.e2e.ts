@@ -62,30 +62,6 @@ describe('Messaging - Message Draft', () => {
         await DraftScreen.sendDraft();
         await DraftScreen.backButton.tap();
     });
-
-    it('MM-T5638 should be able to swipe left and delete a draft message', async () => {
-        // # Open a channel screen and create a message draft
-        const message = `Message ${getRandomId()}`;
-        await openChannel(channelsCategory, testChannel);
-        await createDraft(message, testChannel);
-        await verifyDraftonChannelList('1');
-        await ChannelListScreen.draftsButton.tap();
-        await DraftScreen.swipeDraftPostLeft();
-        await DraftScreen.deleteDraftPostFromSwipeActions();
-        await DraftScreen.backButton.tap();
-    });
-
-    it('MM-T5638 should be able to delete a draft message from long press Draft actions', async () => {
-        // # Open a channel screen and create a message draft
-        const message = `Message ${getRandomId()}`;
-        await openChannel(channelsCategory, testChannel);
-        await createDraft(message, testChannel);
-        await verifyDraftonChannelList('1');
-        await ChannelListScreen.draftsButton.tap();
-        await DraftScreen.openDraftPostActions();
-        await DraftScreen.deleteDraftPostFromDraftActions();
-        await DraftScreen.backButton.tap();
-    });
 });
 
 async function openChannel(channelsCategory: string, testChannel: any) {

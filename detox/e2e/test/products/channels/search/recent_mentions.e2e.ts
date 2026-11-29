@@ -24,9 +24,7 @@ import {
     HomeScreen,
     LoginScreen,
     PermalinkScreen,
-    PostOptionsScreen,
     RecentMentionsScreen,
-    SavedMessagesScreen,
     ServerScreen,
 } from '@support/ui/screen';
 import {getRandomId, timeouts, waitForElementToBeVisible} from '@support/utils';
@@ -134,37 +132,5 @@ describe('Search - Recent Mentions', () => {
         // # Go back to channel list screen
         await ChannelScreen.back();
         await ChannelListScreen.open();
-    });
-
-    it('MM-T4909_4 - should be able to save/unsave a recent mention from recent mentions screen', async () => {
-        // # Open recent mentions screen
-        await RecentMentionsScreen.open();
-        await RecentMentionsScreen.toBeVisible();
-
-        // # Open post options for the fixture mention and tap Save
-        await RecentMentionsScreen.openPostOptionsFor(mentionPost.id);
-        await PostOptionsScreen.savePostOption.tap();
-
-        await Post.waitForPostFlagged(siteOneUrl, testUser.id, mentionPost.id);
-        await SavedMessagesScreen.open();
-
-        // * Verify mention appears on saved messages screen
-        await SavedMessagesScreen.waitForPostInList(mentionPost.id, mentionPost.messageText);
-
-        // # Unsave: back to recent mentions, open post options, tap Unsave
-        await RecentMentionsScreen.open();
-        await RecentMentionsScreen.openPostOptionsFor(mentionPost.id);
-        await PostOptionsScreen.unsavePostOption.tap();
-
-        // Confirm the server dropped the flag before opening the screen, otherwise it can
-        // render the stale saved list.
-        await Post.waitForPostUnflagged(siteOneUrl, testUser.id, mentionPost.id);
-        await SavedMessagesScreen.open();
-
-        // * Verify mention is no longer on saved messages screen.
-        await SavedMessagesScreen.verifyPostUnsaved(mentionPost.id);
-
-        // # Go back to channel list screen
-        await SavedMessagesScreen.close();
     });
 });

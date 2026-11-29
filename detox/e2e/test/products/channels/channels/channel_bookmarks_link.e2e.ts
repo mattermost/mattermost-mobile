@@ -30,7 +30,6 @@ describe('Channels - Channel Bookmarks', () => {
     const serverOneDisplayName = 'Server 1';
     let testTeam: any;
     let testUser: any;
-    let channelT5604: any;
     let channelT5605: any;
     let channelT5606: any;
     let channelT5607: any;
@@ -38,13 +37,6 @@ describe('Channels - Channel Bookmarks', () => {
     let channelT5609: any;
     let channelT5610: any;
     let channelT5612: any;
-
-    const waitForBookmarkInChannelInfo = async (
-        bookmarkMatcher: Detox.NativeMatcher,
-        options?: {textFallback?: string; bookmarkId?: string; onResync?: () => Promise<unknown>},
-    ) => {
-        await ChannelInfoScreen.waitForBookmarkInChannelInfo(bookmarkMatcher, options);
-    };
 
     // apiCreateChannel owns no retry by design (apiInit's retryTransient is the single owner),
     // but these 11 bare calls have nothing above them, so one dropped request failed all 11 tests.
@@ -126,7 +118,7 @@ describe('Channels - Channel Bookmarks', () => {
         await createChannel();
         await createChannel();
         await createChannel();
-        channelT5604 = await createChannel();
+        await createChannel();
         channelT5605 = await createChannel();
         channelT5606 = await createChannel();
         channelT5607 = await createChannel();
@@ -264,78 +256,6 @@ describe('Channels - Channel Bookmarks', () => {
         // # Close the bookmark modal
         await ChannelBookmarkScreen.closeAddButton.tap();
         await expect(ChannelBookmarkScreen.channelBookmarkScreen).not.toBeVisible();
-
-        // # Go back to channel list
-        await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T5604_1 - should auto-populate title from page when adding a bookmark link', async () => {
-        // # Navigate to the channel
-        await openChannel(channelT5604);
-
-        // # Open channel info and tap "Add a bookmark"
-        await ChannelInfoScreen.open();
-        await waitFor(element(by.id('channel_info.add_bookmark.button'))).
-            toBeVisible().
-            withTimeout(timeouts.TWENTY_SEC);
-        await ChannelInfoScreen.tapAddBookmark();
-
-        // # Tap "Add a link"
-        await ChannelBookmarkScreen.tapAddALinkOption();
-
-        // * Verify the Add a bookmark modal opens
-        await ChannelBookmarkScreen.toBeVisible();
-
-        // # Enter a valid URL and submit. Use example.com (RFC 2606 domain with a stable
-        // <title>) — the local server's OG fetch can fail on Android because of network routing
-        // differences, and marketing sites like mattermost.com rotate their page titles.
-        const linkInput = ChannelBookmarkScreen.getLinkInput();
-        await ChannelBookmarkScreen.runUnsynchronized(async () => {
-            await linkInput.tap();
-            await linkInput.typeText('https://example.com');
-            await ChannelBookmarkScreen.waitForAutofilledTitle('Example Domain');
-        });
-
-        // # Wait for OG fetch / title auto-fill
-        const titleInput = ChannelBookmarkScreen.getTitleInput();
-        await waitFor(titleInput).toExist().withTimeout(timeouts.TEN_SEC);
-
-        // * Verify the title field is auto-populated (the page title for example.com is non-empty)
-        await expect(titleInput).toExist();
-        const titleValue = await ChannelBookmarkScreen.getTitleValue();
-        if (!titleValue) {
-            throw new Error('Expected bookmark title input to be auto-populated');
-        }
-
-        // # Close the bookmark modal
-        await ChannelBookmarkScreen.close();
-
-        // # Go back to channel list
-        await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T5605_1 - should show fallback bookmark icon when no favicon is found', async () => {
-        // # Navigate to the channel
-        await openChannel(channelT5605);
-
-        // # Open channel info to see the bookmark
-        await ChannelInfoScreen.open();
-
-        // * Verify the bookmark is visible in channel_info (retry close/reopen + header fallback).
-        await waitForBookmarkInChannelInfo(
-            by.text('No Favicon Bookmark').withAncestor(by.id('channel_info.bookmarks.list')),
-            {textFallback: 'No Favicon Bookmark'},
-        );
-
-        // * Verify the generic fallback icon is shown (no image/emoji icon found).
-        await waitFor(
-            element(
-                by.id('bookmark-generic-icon').
-                    withAncestor(by.id('channel_info.bookmarks.list')),
-            ),
-        ).toExist().withTimeout(timeouts.TEN_SEC);
 
         // # Go back to channel list
         await ChannelInfoScreen.close();

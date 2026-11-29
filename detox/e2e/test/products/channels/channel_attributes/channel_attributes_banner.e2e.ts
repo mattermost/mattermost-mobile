@@ -18,15 +18,13 @@ import {
 import {Channel, Properties, Team, User} from '@support/server_api';
 import {assertServerBaseline} from '@support/server_baseline';
 import {hasChannelAttributes, serverOneUrl, siteOneUrl} from '@support/test_config';
-import {ChannelAttributeLabels} from '@support/ui/component';
 import {ChannelListScreen, ChannelScreen, HomeScreen, LoginScreen, ServerScreen} from '@support/ui/screen';
-import {reloadApp, timeouts} from '@support/utils';
+import {timeouts} from '@support/utils';
 import {by, element, waitFor} from 'detox';
 
 jest.setTimeout(timeouts.ONE_MIN * 30);
 
 const {
-    TEST_FIELD_NAME,
     BANNER_MULTI_FIELD_NAME,
     BANNER_SELECT_FIELD_NAME,
     BANNER_TEXT_FIELD_NAME,
@@ -173,52 +171,6 @@ const {
                 await waitFor(element(by.id('channel.banner'))).toBeVisible().withTimeout(timeouts.TEN_SEC);
                 await waitFor(element(by.text('HIGH, MEDIUM · HIGH2 · operational note'))).toBeVisible().withTimeout(timeouts.TEN_SEC);
             });
-
-            await ChannelScreen.back();
-        });
-
-        it('MM-T6310_1 - should update the chip when the attribute value changes', async () => {
-            const {channelFieldId, optionIdsByName} = await Properties.apiSetupChannelAttributeField(
-                siteOneUrl,
-                {
-                    fieldName: TEST_FIELD_NAME,
-                    options: TEST_FIELD_OPTIONS,
-                    actions: ['display_label_header'],
-                },
-            );
-
-            // # Create the channel with HIGH as the initial value.
-            const {channel, error: createError} = await Channel.apiCreateChannel(siteOneUrl, {
-                teamId: testTeam.id,
-                prefix: 'channel',
-                propertyValues: [{field_id: channelFieldId, value: requireOption(optionIdsByName, 'HIGH')}],
-            });
-            if (!channel?.id) {
-                throw new Error(`failed to create the channel for MM-T6310_1: ${JSON.stringify(createError ?? 'no channel and no error')}`);
-            }
-            testChannel = channel;
-            await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, channel.id);
-            await reloadApp();
-
-            await ChannelListScreen.toBeVisible();
-            await openChannel(channel.name);
-
-            // * Chip shows HIGH initially.
-            await waitFor(ChannelAttributeLabels.getChipValue(TEST_FIELD_NAME)).toHaveText('HIGH').withTimeout(timeouts.TEN_SEC);
-
-            // # Back out before changing the value so the app is on the channel list when reloaded.
-            await ChannelScreen.back();
-
-            // # Change the value to LOW via the API and reload.
-            await Properties.apiSetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId, requireOption(optionIdsByName, 'LOW'));
-            await reloadApp();
-
-            await ChannelListScreen.toBeVisible();
-            await openChannel(channel.name);
-
-            // * Chip now shows LOW; HIGH is no longer shown.
-            await waitFor(ChannelAttributeLabels.getChipValue(TEST_FIELD_NAME)).toHaveText('LOW').withTimeout(timeouts.TEN_SEC);
-            await waitFor(element(by.text('HIGH'))).not.toBeVisible().withTimeout(timeouts.FOUR_SEC);
 
             await ChannelScreen.back();
         });

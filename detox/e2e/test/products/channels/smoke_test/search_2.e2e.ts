@@ -23,7 +23,6 @@ import {
     LoginScreen,
     PinnedMessagesScreen,
     PostOptionsScreen,
-    SearchMessagesScreen,
     ServerScreen,
 } from '@support/ui/screen';
 import {getRandomId, timeouts, waitForElementToBeVisible, waitForElementToExist, withSynchronizationDisabled} from '@support/utils';
@@ -78,30 +77,5 @@ describe('Smoke Test - Search', () => {
             await ChannelInfoScreen.close();
             await ChannelScreen.back();
         });
-    });
-
-    it('MM-T4911_4 - should be able to search for a message and display on search results screen', async () => {
-        // # Open a channel screen, post a message, go back to channel list screen, open search messages screen, type in a search term that will yield results, and tap on search key
-        const searchTerm = getRandomId();
-        const message = `Message ${searchTerm}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {post} = await ChannelScreen.postMessageAndVerify(message, testChannel.id, siteOneUrl);
-        await Post.waitForPostMessageInSearch(siteOneUrl, searchTerm, post.id, message);
-        await ChannelScreen.back();
-        await ChannelListScreen.toBeVisible();
-        await SearchMessagesScreen.open();
-        await SearchMessagesScreen.searchInput.typeText(searchTerm);
-        await SearchMessagesScreen.searchInput.tapReturnKey();
-
-        // * Verify search results contain searched message
-        const {postListPostItem} = SearchMessagesScreen.getPostListPostItem(post.id, message);
-        await waitForElementToBeVisible(postListPostItem, timeouts.TEN_SEC);
-
-        // # Clear search input, remove recent search item, and go back to channel list screen
-        await SearchMessagesScreen.searchClearButton.tap();
-        const removeButton = SearchMessagesScreen.getRecentSearchItemRemoveButton(searchTerm);
-        await waitForElementToExist(removeButton, timeouts.TEN_SEC);
-        await removeButton.tap();
-        await ChannelListScreen.open();
     });
 });

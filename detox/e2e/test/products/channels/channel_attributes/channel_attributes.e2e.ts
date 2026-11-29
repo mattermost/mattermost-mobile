@@ -185,52 +185,5 @@ const {
 
             await ChannelScreen.back();
         });
-
-        it('MM-T6303_1 - should render both chips inline when exactly 2 attributes are designated for the header', async () => {
-            // # Create two header-designated fields.
-            const {channelFieldId: field1Id, optionIdsByName: opts1} = await Properties.apiSetupChannelAttributeField(
-                siteOneUrl,
-                {
-                    fieldName: TEST_FIELD_NAME,
-                    options: TEST_FIELD_OPTIONS,
-                    actions: ['display_label_header'],
-                },
-            );
-            const {channelFieldId: field2Id, optionIdsByName: opts2} = await Properties.apiSetupChannelAttributeField(
-                siteOneUrl,
-                {
-                    fieldName: SECOND_FIELD_NAME,
-                    options: SECOND_FIELD_OPTIONS,
-                    actions: ['display_label_header'],
-                },
-            );
-
-            // # Create the channel with both values set at creation time.
-            const {channel} = await Channel.apiCreateChannel(siteOneUrl, {
-                teamId: testTeam.id,
-                prefix: 'channel',
-                propertyValues: [
-                    {field_id: field1Id, value: requireOption(opts1, 'HIGH')},
-                    {field_id: field2Id, value: requireOption(opts2, 'HIGH2')},
-                ],
-            });
-            testChannel = channel;
-            await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, channel.id);
-
-            // # Navigate to the channel. With MAX_VISIBLE_CHIPS=2 and exactly 2 fields, both fit
-            // # inline and no overflow +N button should be shown.
-            await assertOnReloadedApp(async () => {
-                await openChannel(channel.name);
-
-                // * Both chips visible.
-                await waitFor(ChannelAttributeLabels.getChip(TEST_FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
-                await waitFor(ChannelAttributeLabels.getChip(SECOND_FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
-            });
-
-            // * No overflow button — count equals MAX_VISIBLE_CHIPS exactly.
-            await expect(ChannelAttributeLabels.overflow).not.toBeVisible();
-
-            await ChannelScreen.back();
-        });
     });
 });

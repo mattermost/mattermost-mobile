@@ -23,7 +23,7 @@ import {
     LoginScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {getRandomId, isIos, timeouts, wait} from '@support/utils';
+import {getRandomId, isIos} from '@support/utils';
 import {expect} from 'detox';
 
 describe('Messaging - Message Draft', () => {
@@ -75,42 +75,6 @@ describe('Messaging - Message Draft', () => {
         await ChannelScreen.back();
         await ChannelScreen.open(channelsCategory, offTopicChannelName);
         await ChannelScreen.back();
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        // * Verify message draft still exists in post draft
-        if (isIos()) {
-            await expect(ChannelScreen.postInput).toHaveValue(message);
-        } else {
-            await expect(ChannelScreen.postInput).toHaveText(message);
-        }
-
-        // # Clear post draft and go back to channel list screen
-        await ChannelScreen.postInput.clearText();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4781_2 - should save message draft when app is closed then re-opened', async () => {
-        // # Open a channel screen and create a message draft
-        const message = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.postInput.tap();
-        await ChannelScreen.postInput.clearText();
-        await ChannelScreen.postInput.replaceText(message);
-
-        // * Verify message draft exists in post draft
-        if (isIos()) {
-            await expect(ChannelScreen.postInput).toHaveValue(message);
-        } else {
-            await expect(ChannelScreen.postInput).toHaveText(message);
-        }
-
-        // # Go back to channel list, then fully close and re-open the app.
-        await ChannelScreen.back();
-        await device.launchApp({newInstance: true});
-        await wait(timeouts.ONE_SEC);
-
-        // # Re-open the channel after relaunch
-        await ChannelListScreen.toBeVisible();
         await ChannelScreen.open(channelsCategory, testChannel.name);
 
         // * Verify message draft still exists in post draft

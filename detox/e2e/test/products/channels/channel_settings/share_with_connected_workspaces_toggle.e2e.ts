@@ -14,7 +14,6 @@ import {
     serverOneUrl,
     siteOneUrl,
 } from '@support/test_config';
-import Alert from '@support/ui/component/alert';
 import {
     ChannelConfigurationScreen,
     ChannelInfoScreen,
@@ -265,66 +264,6 @@ jest.setTimeout(360000);
 
         // Since we are not confirming the remote cluster, it will be in a pending state.
         await expect(element(by.text('Connection pending'))).toBeVisible();
-
-        await tapBackButton(4, channelInfoCloseButtonId);
-    });
-
-    it('TC-MOB-07: Disable sharing toggle', async () => {
-
-        await setSharedChannelsFeature(true);
-        await User.apiAdminLogin(siteOneUrl);
-        const mobE2eRemote = {
-            name: 'e2e_mob_connected_workspace',
-            display_name: 'E2E MOB Connected Workspace',
-            password: 'e2e-mob-connected-workspace-pwd',
-        };
-        await System.apiEnsureSingleRemoteCluster(siteOneUrl, testTeam.id, mobE2eRemote);
-        const shareTestChannel = await createOpenChannelForUserOnTestTeam('share-ws-mob07');
-        const remotesRes = await System.apiGetRemoteClusters(siteOneUrl, {
-            onlyConfirmed: true,
-            excludePlugins: true,
-        });
-        if (remotesRes.error || remotesRes.status != null) {
-            throw new Error(
-                `TC-MOB-07: apiGetRemoteClusters failed siteUrl=${siteOneUrl} status=${String(remotesRes.status)} error=${JSON.stringify(remotesRes.error)}`,
-            );
-        }
-        const firstRemote = remotesRes.remotes?.[0];
-        if (!firstRemote) {
-            throw new Error('TC-MOB-07: Expected at least one remote cluster after setup');
-        }
-        const shareRes = await Channel.apiShareChannelWithRemote(
-            siteOneUrl,
-            shareTestChannel.id,
-            firstRemote.remote_id,
-        );
-        if (shareRes.error || shareRes.status != null) {
-            throw new Error(
-                `TC-MOB-07: apiShareChannelWithRemote failed siteUrl=${siteOneUrl} channelId=${shareTestChannel.id} remoteId=${firstRemote.remote_id} status=${String(shareRes.status)} error=${JSON.stringify(shareRes.error)}`,
-            );
-        }
-
-        await grantUserSystemAdminRole(testUser.id);
-        await reloadApp();
-        await wait(timeouts.THREE_SEC);
-
-        await navigateToConfiguration(shareTestChannel.name);
-        await ChannelConfigurationScreen.openShareWithConnectedWorkspaces();
-        await waitFor(channelShareScreen).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-        await expect(channelShareToggleOn).toBeVisible();
-        await channelShareToggleOn.tap();
-        await wait(timeouts.ONE_SEC);
-        await expect(channelShareToggleOff).toBeVisible();
-
-        const saveShareButton = element(by.id('channel_share.save.button'));
-        await waitFor(saveShareButton).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await saveShareButton.tap();
-        await wait(timeouts.ONE_SEC);
-        await waitFor(Alert.saveButton).toExist().withTimeout(timeouts.TEN_SEC);
-        await Alert.saveButton.tap();
-        await wait(timeouts.ONE_SEC);
-        await expect(channelShareToggleOff).toBeVisible();
 
         await tapBackButton(4, channelInfoCloseButtonId);
     });

@@ -32,14 +32,11 @@ import {expect} from 'detox';
 
 describe('Search - Search Messages', () => {
     const serverOneDisplayName = 'Server 1';
-    const channelsCategory = 'channels';
-    let testChannel: any;
     let testTeam: any;
     let testUser: any;
 
     beforeAll(async () => {
-        const {channel, team, user} = await Setup.apiInit(siteOneUrl);
-        testChannel = channel;
+        const {team, user} = await Setup.apiInit(siteOneUrl);
         testTeam = team;
         testUser = user;
 
@@ -127,34 +124,6 @@ describe('Search - Search Messages', () => {
 
         // * Verify search results do not contain searched message
         await expect(postListPostItem).not.toBeVisible();
-
-        // # Clear search input, remove recent search item, and go back to channel list screen
-        await SearchMessagesScreen.searchClearButton.tap();
-        await SearchMessagesScreen.removeRecentSearchItem(searchTerm);
-        await SearchMessagesScreen.close();
-        await ChannelListScreen.toBeVisible();
-    });
-
-    it('MM-T5294_9 - should show empty search results screen when search result is empty', async () => {
-        // # Open a channel screen, post a message, go back to channel list screen, and open search messages screen
-        const message = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.postMessage(message);
-        await ChannelScreen.back();
-        await SearchMessagesScreen.open();
-
-        // * Verify on search messages screen
-        await SearchMessagesScreen.toBeVisible();
-
-        // # Type in a search term that will yield no results and tap on search key
-        const searchTerm = getRandomId();
-        await SearchMessagesScreen.searchInput.typeText(searchTerm);
-        await SearchMessagesScreen.searchInput.tapReturnKey();
-        await wait(timeouts.TWO_SEC);
-
-        // * Verify empty search state for search messages
-        await expect(element(by.text(`No matches found for “${searchTerm}”`))).toBeVisible();
-        await expect(element(by.text('Check the spelling or try another search.'))).toExist();
 
         // # Clear search input, remove recent search item, and go back to channel list screen
         await SearchMessagesScreen.searchClearButton.tap();

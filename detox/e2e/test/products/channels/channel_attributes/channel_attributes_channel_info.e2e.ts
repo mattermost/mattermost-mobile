@@ -12,7 +12,6 @@ import {
     makeChannelAttributeFieldNames,
     openChannel,
     requireOption,
-    SECOND_FIELD_OPTIONS,
     TEST_FIELD_OPTIONS,
 } from '@support/channel_attributes_fixtures';
 import {Channel, Preference, Properties, Team, User} from '@support/server_api';
@@ -21,13 +20,12 @@ import {hasChannelAttributes, serverOneUrl, siteOneUrl} from '@support/test_conf
 import {ChannelAttributeLabels} from '@support/ui/component';
 import {ChannelInfoScreen, ChannelListScreen, ChannelScreen, HomeScreen, LoginScreen, ServerScreen} from '@support/ui/screen';
 import {reloadApp, timeouts, wait} from '@support/utils';
-import {by, element, expect, waitFor} from 'detox';
+import {by, element, waitFor} from 'detox';
 
 jest.setTimeout(timeouts.ONE_MIN * 30);
 
 const {
     TEST_FIELD_NAME,
-    SECOND_FIELD_NAME,
     ALL_TEST_FIELD_NAMES,
 } = makeChannelAttributeFieldNames();
 
@@ -184,56 +182,6 @@ const {
                 await waitFor(element(by.id(`channel_info.attributes.${TEST_FIELD_NAME}`))).toBeVisible().withTimeout(timeouts.TEN_SEC);
                 await waitFor(element(by.id(`channel_info.attributes.${TEST_FIELD_NAME}.chip`))).toBeVisible().withTimeout(timeouts.TEN_SEC);
             });
-
-            await ChannelInfoScreen.close();
-            await ChannelScreen.back();
-        });
-
-        it('MM-T6307_1 - should not show optional unset attribute row in Channel Info', async () => {
-            // # Create an optional info-designated field.
-            await Properties.apiSetupChannelAttributeField(
-                siteOneUrl,
-                {
-                    fieldName: TEST_FIELD_NAME,
-                    options: TEST_FIELD_OPTIONS,
-                    actions: ['display_label_info'],
-                    required: false,
-                },
-            );
-
-            // # A second info-designated field, this one set, is the control. An unset field and a
-            // # switched-off feature both render nothing, so without it this test passes either way.
-            const {channelFieldId: controlFieldId, optionIdsByName: controlOptions} = await Properties.apiSetupChannelAttributeField(
-                siteOneUrl,
-                {
-                    fieldName: SECOND_FIELD_NAME,
-                    options: SECOND_FIELD_OPTIONS,
-                    actions: ['display_label_info'],
-                    required: false,
-                },
-            );
-
-            // # Create the channel with only the control value set — TEST_FIELD_NAME stays unset.
-            const {channel} = await Channel.apiCreateChannel(siteOneUrl, {
-                teamId: testTeam.id,
-                prefix: 'channel',
-                propertyValues: [{field_id: controlFieldId, value: requireOption(controlOptions, 'HIGH2')}],
-            });
-            testChannel = channel;
-            await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, channel.id);
-
-            await assertOnReloadedApp(async () => {
-                await openChannel(channel.name);
-
-                // # Open Channel Info.
-                await ChannelInfoScreen.open();
-
-                // * The control row renders, so the feature is live in the app.
-                await waitFor(element(by.id(`channel_info.attributes.${SECOND_FIELD_NAME}`))).toBeVisible().withTimeout(timeouts.TEN_SEC);
-            });
-
-            // * The unset field contributes no row of its own.
-            await expect(element(by.id(`channel_info.attributes.${TEST_FIELD_NAME}`))).not.toBeVisible();
 
             await ChannelInfoScreen.close();
             await ChannelScreen.back();

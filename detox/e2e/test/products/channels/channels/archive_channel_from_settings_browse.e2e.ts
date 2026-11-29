@@ -7,24 +7,19 @@
 // - Use element testID when selecting an element. Create one if none.
 // *******************************************************************
 
-import {Channel, Post, Setup} from '@support/server_api';
+import {Channel, Setup} from '@support/server_api';
 import {assertServerBaseline} from '@support/server_baseline';
 import {serverOneUrl, siteOneUrl} from '@support/test_config';
 import {Alert} from '@support/ui/component';
 import {
     BrowseChannelsScreen,
-    ChannelScreen,
     ChannelListScreen,
     ChannelDropdownMenuScreen,
-    ChannelInfoScreen,
-    ChannelSettingsScreen,
     HomeScreen,
     LoginScreen,
     ServerScreen,
-    closeArchivedChannel,
-    openArchivedChannel,
 } from '@support/ui/screen';
-import {isAndroid, timeouts, wait, waitForElementToBeVisible} from '@support/utils';
+import {timeouts, wait, waitForElementToBeVisible} from '@support/utils';
 import {expect, waitFor} from 'detox';
 
 // beforeAll: 4 channels + login under CI load — 6min hook timeout.
@@ -32,12 +27,10 @@ jest.setTimeout(360000);
 
 describe('Channels - Archive Channel from Settings', () => {
     const serverOneDisplayName = 'Server 1';
-    const channelsCategory = 'channels';
     let testTeam: any;
     let testUser: any;
 
     // Pre-create channels before login — sidebar sync via HTTP, not delayed WS on Android API 35.
-    let channelForT1703: any;
 
     beforeAll(async () => {
         // # Ensure archived channels are visible in browse channels
@@ -61,7 +54,7 @@ describe('Channels - Archive Channel from Settings', () => {
         await makeChannel('O', 'arc-pub-2');
         await makeChannel('P', 'arc-prv-1');
         await makeChannel('O', 'arc-pub-3');
-        channelForT1703 = await makeChannel('O', 'arc-t1703');
+        await makeChannel('O', 'arc-t1703');
 
         // # Log in to server
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
@@ -122,100 +115,5 @@ describe('Channels - Archive Channel from Settings', () => {
 
         // # Go back to channel list screen
         await BrowseChannelsScreen.close();
-    });
-
-    it('MM-T1703_1 - should be able to open archived channels and verify read-only state', async () => {
-        // # Use pre-created channel (created before login to avoid WebSocket delay on Android)
-        const archivedChannel = channelForT1703;
-        await ChannelListScreen.waitForSidebarPublicChannelDisplayNameVisible(archivedChannel.name, timeouts.ONE_MIN);
-
-        // # Post a sentinel message via API for the search/permalink fallback in openArchivedChannel.
-        // Must run before archival — the server rejects posts to archived channels.
-        const sentinel = `archived-from-settings-${Date.now()}`;
-        const {post} = await Post.apiCreatePost(siteOneUrl, {
-            channelId: archivedChannel.id,
-            message: sentinel,
-        });
-
-        // # Navigate to the channel and archive it via UI
-        await ChannelScreen.open(channelsCategory, archivedChannel.name);
-        await ChannelInfoScreen.open();
-        await ChannelInfoScreen.openChannelSettings();
-        await ChannelSettingsScreen.toBeVisible();
-        await ChannelSettingsScreen.archivePublicChannel({confirm: true});
-
-        // # Dismiss channel info so the archived post draft is reachable (same as MM-T4932_*).
-        await ChannelInfoScreen.close();
-
-        // * Verify the archived post draft view is shown (channel is read-only). Android
-        // edge-to-edge can render it below 50% visibility, so toExist() is the reliable check.
-        if (isAndroid()) {
-            await waitFor(ChannelScreen.postDraftArchivedCloseChannelButton).toExist().withTimeout(timeouts.TEN_SEC);
-        } else {
-            await waitFor(ChannelScreen.postDraftArchivedCloseChannelButton).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        }
-
-        // # Navigate back to channel list via back button
-        await ChannelScreen.back();
-
-        // * Verify back on channel list screen
-        await ChannelListScreen.toBeVisible();
-
-        // # Verify the archived filter works from Browse Channels on iOS only.
-        // Android: archived-filter tap crashes during bottom-sheet dismiss (RN Fabric).
-        if (!isAndroid()) {
-            await BrowseChannelsScreen.open();
-            await ChannelDropdownMenuScreen.open();
-            await ChannelDropdownMenuScreen.archivedChannelsItem.tap();
-            await wait(timeouts.ONE_SEC);
-
-            // * Verify archived channel appears in the list.
-            // The channel was archived through the UI seconds ago and the server's archived
-            // search does not always have it yet: the screen answers "No matches found" for
-            // the query it already ran. It does not re-query on its own, so waiting on the
-            // row would poll for something that cannot arrive until a new search is issued.
-            // Retype the term to issue a fresh query, and give up only after several.
-            const archivedRow = BrowseChannelsScreen.getChannelItemDisplayName(archivedChannel.name);
-            let archivedRowFound = false;
-
-            /* eslint-disable no-await-in-loop -- each attempt re-runs the search the last one missed */
-            for (let attempt = 1; attempt <= 6 && !archivedRowFound; attempt++) {
-                await BrowseChannelsScreen.searchInput.replaceText(archivedChannel.name);
-                try {
-                    await waitFor(archivedRow).toBeVisible().withTimeout(timeouts.FOUR_SEC);
-                    archivedRowFound = true;
-                } catch {
-                    await BrowseChannelsScreen.searchInput.clearText();
-                    await wait(timeouts.TWO_SEC);
-                }
-            }
-            /* eslint-enable no-await-in-loop */
-
-            if (!archivedRowFound) {
-                throw new Error(`MM-T1703_1: ${archivedChannel.name} never appeared under the archived filter`);
-            }
-            await expect(archivedRow).toHaveText(archivedChannel.display_name);
-
-            await BrowseChannelsScreen.close();
-        }
-
-        // # Open the archived channel and verify read-only state.
-        await openArchivedChannel(archivedChannel.name, sentinel, post.id);
-
-        // * Verify the close channel button is visible at the bottom
-        if (isAndroid()) {
-            await waitFor(ChannelScreen.postDraftArchivedCloseChannelButton).toExist().withTimeout(timeouts.TEN_SEC);
-        } else {
-            await waitForElementToBeVisible(
-                ChannelScreen.postDraftArchivedCloseChannelButton,
-                timeouts.TEN_SEC,
-            );
-        }
-
-        // # Navigate back to channel list
-        await closeArchivedChannel();
-
-        // * Verify back on channel list screen
-        await ChannelListScreen.toBeVisible();
     });
 });

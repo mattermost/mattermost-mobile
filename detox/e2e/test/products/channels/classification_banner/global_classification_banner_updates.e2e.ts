@@ -10,12 +10,12 @@
 // *******************************************************************
 
 import {enableClassificationMarkings} from '@support/classification_test_helper';
-import {Properties, Setup, System} from '@support/server_api';
+import {Properties, Setup} from '@support/server_api';
 import {canMutateServer, requireMutationServer} from '@support/server_role';
 import {serverOneUrl, siteOneUrl} from '@support/test_config';
 import {GlobalClassificationBanner} from '@support/ui/component';
-import {ChannelListScreen, ChannelScreen, HomeScreen, LoginScreen, ServerScreen} from '@support/ui/screen';
-import {reloadApp, timeouts, wait} from '@support/utils';
+import {ChannelListScreen, HomeScreen, LoginScreen, ServerScreen} from '@support/ui/screen';
+import {reloadApp, timeouts} from '@support/utils';
 import {by, element, expect, waitFor} from 'detox';
 
 jest.setTimeout(timeouts.ONE_MIN * 30);
@@ -106,64 +106,5 @@ describe('Classification Banner - Global Classification Banner', () => {
         await ChannelListScreen.toBeVisible();
 
         await GlobalClassificationBanner.toNotBeVisible();
-    });
-
-    it('MM-T6205_1 - should not render the banner on the channel screen when classification is removed while on channel list', async () => {
-        await Properties.apiSetupClassificationWithBanner(siteOneUrl, {
-            levelId: 'lvltopsecret00000000000000',
-            user: testUser,
-        });
-        await reloadApp();
-
-        await ChannelListScreen.toBeVisible();
-        await GlobalClassificationBanner.toBeVisible();
-
-        await Properties.apiCleanupClassification(siteOneUrl);
-        await reloadApp();
-        await ChannelListScreen.toBeVisible();
-
-        await GlobalClassificationBanner.toNotBeVisible();
-
-        await waitFor(element(by.id('channel_list_header.team_display_name'))).toExist().withTimeout(timeouts.TEN_SEC * 3);
-        await wait(timeouts.TWO_SEC);
-        await ChannelScreen.open('channels', 'town-square');
-
-        await GlobalClassificationBanner.toNotBeVisible();
-
-        await ChannelScreen.back();
-    });
-
-    it('MM-T6204_1 - should remove the banner when the feature flag is toggled off', async () => {
-        await Properties.apiSetupClassificationWithBanner(siteOneUrl, {
-            levelId: 'lvltopsecret00000000000000',
-            user: testUser,
-        });
-        await reloadApp();
-
-        await ChannelListScreen.toBeVisible();
-
-        await GlobalClassificationBanner.toBeVisible();
-        await expect(element(by.text('TOP SECRET'))).toBeVisible();
-
-        await Properties.apiCleanupClassification(siteOneUrl);
-
-        try {
-            // Inside the try so the finally below restores the flag even if the patch throws.
-            const {error: flagError} = await System.apiPatchFeatureFlags(siteOneUrl, {
-                ClassificationMarkings: false,
-            });
-            if (flagError) {
-                throw new Error(`Failed to turn ClassificationMarkings off: ${JSON.stringify(flagError)}`);
-            }
-
-            await reloadApp();
-
-            await ChannelListScreen.toBeVisible();
-
-            await waitFor(element(by.id('global_classification_banner'))).not.toBeVisible().withTimeout(timeouts.TEN_SEC);
-        } finally {
-            // Restore even when reload/assert fail so later specs on this server see the flag on.
-            await enableClassificationMarkings(siteOneUrl);
-        }
     });
 });

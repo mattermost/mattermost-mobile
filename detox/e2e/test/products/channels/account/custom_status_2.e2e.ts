@@ -18,23 +18,17 @@ import {
 } from '@support/test_config';
 import {
     AccountScreen,
-    ChannelInfoScreen,
-    ChannelListScreen,
-    ChannelScreen,
-    CreateDirectMessageScreen,
     CustomStatusScreen,
     EmojiPickerScreen,
     HomeScreen,
     LoginScreen,
     ServerScreen,
-    UserProfileScreen,
 } from '@support/ui/screen';
 import {getRandomId, isIos, timeouts, wait} from '@support/utils';
 import {expect, waitFor} from 'detox';
 
 describe('Account - Custom Status', () => {
     const serverOneDisplayName = 'Server 1';
-    const channelsCategory = 'channels';
 
     // Predefined status configurations
     const STATUSES = {
@@ -45,12 +39,10 @@ describe('Account - Custom Status', () => {
         ON_VACATION: {emoji: 'palm_tree', text: 'On a vacation', duration: 'this_week'},
     };
 
-    let testChannel: any;
     let testUser: any;
 
     beforeAll(async () => {
-        const {channel, user} = await Setup.apiInit(siteOneUrl);
-        testChannel = channel;
+        const {user} = await Setup.apiInit(siteOneUrl);
         testUser = user;
 
         // # Log in to server
@@ -129,7 +121,7 @@ describe('Account - Custom Status', () => {
         await HomeScreen.logout();
     });
 
-    // Skipped with MM-T4990_4 in custom_status.e2e.ts -- same clear-path defect, same evidence.
+    // Skipped with MM-T4990_4 in custom_status_clear.e2e.ts -- same clear-path defect, same evidence.
     it.skip('MM-T3891 - should be able to set custom status with emoji picker and manage it', async () => {
         const customStatusText = `Status ${getRandomId()}`;
         const customEmojiName = 'fire';
@@ -205,7 +197,7 @@ describe('Account - Custom Status', () => {
         await verifyStatusCleared();
     });
 
-    // Skipped with MM-T4990_4 in custom_status.e2e.ts -- same clear-path defect, same evidence.
+    // Skipped with MM-T4990_4 in custom_status_clear.e2e.ts -- same clear-path defect, same evidence.
     it.skip('MM-T3892 - should manage recent custom statuses correctly', async () => {
         const customEmojiName = 'clown_face';
         const customStatusText = `Custom Status ${getRandomId()}`;
@@ -264,75 +256,6 @@ describe('Account - Custom Status', () => {
         await CustomStatusScreen.doneButton.tap();
         await wait(timeouts.ONE_SEC);
     });
-
-    // Measured at 238.2s against the 240s local default -- 99.3% of budget, so it fails on
-    // duration alone whenever a run is slightly slow (observed: same build, one pass at
-    // 238242ms and one "Exceeded timeout of 240000 ms"). This case walks the whole
-    // set-status-with-expiry flow across the account, channel and channel-info screens, so
-    // the runtime is inherent rather than a hang. Given its own budget, matching the
-    // convention used by channel_join_leave and search_message_post_actions.
-    it('MM-T4091 - should be able to set custom status with expiry time and verify in various locations', async () => {
-        const status = STATUSES.OUT_FOR_LUNCH;
-        const messageText = `Message ${getRandomId()}`;
-
-        await AccountScreen.open();
-        await CustomStatusScreen.open();
-
-        // # Select status with 30 minutes expiry
-        await selectSuggestedStatus(status);
-        await expect(CustomStatusScreen.getCustomStatusExpiry(status.duration)).toBeVisible();
-        await verifyStatusInInput(status);
-        await CustomStatusScreen.doneButton.tap();
-        await wait(timeouts.ONE_SEC);
-
-        // * Verify status is set with expiry time
-        await AccountScreen.waitForCustomStatus(status);
-        const {accountCustomStatusEmoji, accountCustomStatusText, accountCustomStatusExpiry} =
-            AccountScreen.getCustomStatus(status.emoji, status.duration);
-        await expect(accountCustomStatusEmoji).toExist();
-        await expect(accountCustomStatusText).toHaveText(status.text);
-        await expect(accountCustomStatusExpiry).toBeVisible();
-
-        // # Create post and verify status in user profile
-        await ChannelListScreen.open();
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        const {post} = await ChannelScreen.postMessageAndVerify(messageText, testChannel.id, siteOneUrl);
-        const {postListPostItem, postListPostItemHeaderDisplayName} =
-            ChannelScreen.getPostListPostItem(post.id, messageText, {userId: testUser.id});
-        await expect(postListPostItem).toBeVisible();
-
-        // # Tap display name to open user profile (more reliable than avatar tap)
-        await expect(postListPostItemHeaderDisplayName).toBeVisible();
-        await postListPostItemHeaderDisplayName.longPress(timeouts.TWO_SEC);
-        await wait(timeouts.ONE_SEC);
-        await UserProfileScreen.toBeVisible();
-        await UserProfileScreen.close();
-        await ChannelScreen.back();
-
-        // # Create DM and verify status in channel info
-        await CreateDirectMessageScreen.open();
-        await CreateDirectMessageScreen.closeTutorial();
-        await CreateDirectMessageScreen.searchInput.replaceText(testUser.username);
-        await wait(timeouts.TWO_SEC);
-        await expect(CreateDirectMessageScreen.getUserItemDisplayName(testUser.id)).toBeVisible();
-        await CreateDirectMessageScreen.getUserItemDisplayName(testUser.id).tap();
-        await wait(timeouts.TWO_SEC);
-
-        try {
-            await ChannelScreen.scheduledPostTooltipCloseButton.tap();
-        } catch (e) {
-            // Tooltip not present
-        }
-
-        // # Open channel info and verify status
-        await ChannelScreen.toBeVisible();
-        await ChannelScreen.headerTitle.tap();
-        await wait(timeouts.FOUR_SEC);
-        await ChannelInfoScreen.toBeVisible();
-        await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-    }, 360000);
 });
 
 // ==================== Helper Functions ====================

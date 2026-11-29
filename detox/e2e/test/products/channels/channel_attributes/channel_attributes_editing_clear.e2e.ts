@@ -18,7 +18,7 @@ import {hasChannelAttributes, serverOneUrl, siteOneUrl} from '@support/test_conf
 import {ChannelInfoAttributes} from '@support/ui/component';
 import {ChannelInfoScreen, ChannelListScreen, ChannelScreen, HomeScreen, LoginScreen, ServerScreen} from '@support/ui/screen';
 import {getRandomId, reloadApp, timeouts, wait} from '@support/utils';
-import {expect, waitFor} from 'detox';
+import {waitFor} from 'detox';
 
 jest.setTimeout(timeouts.ONE_MIN * 30);
 
@@ -46,13 +46,6 @@ const SIBLING_FIELD_NAME = `sibling_${FIELD_SUFFIX}`;
 const ALL_FIELD_NAMES = [FIELD_NAME, SIBLING_FIELD_NAME];
 
 const DISPLAY_ACTIONS = ['display_label_info', 'display_label_header'];
-
-// Detox's expect only takes elements, so plain values are checked by hand.
-function assertStoredValue(stored: unknown, expected: string) {
-    if (stored !== expected) {
-        throw new Error(`Expected the server to hold "${expected}" for ${FIELD_NAME}, got ${JSON.stringify(stored)}`);
-    }
-}
 
 function assertStoredValueUnset(stored: unknown) {
     if (stored !== null && stored !== '' && stored !== undefined) {
@@ -217,23 +210,6 @@ async function openChannel(channelName: string) {
         // * The server holds nothing for the field.
         assertStoredValueUnset(await Properties.apiGetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId));
 
-        await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T6320_5 - should not offer clearing for a required attribute', async () => {
-        const {channelFieldId, channel} = await setupChannelWithAttribute({changePolicy: 'any', value: OPTION_IDS.medium, required: true});
-
-        // # Open the required attribute's editor.
-        await ChannelInfoAttributes.openEditor(FIELD_NAME);
-
-        // * Invalid clearing is unavailable rather than deferred to a server error.
-        await expect(ChannelInfoAttributes.getEditorClear(FIELD_NAME)).not.toExist();
-
-        // * The server still holds the value.
-        assertStoredValue(await Properties.apiGetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId), OPTION_IDS.medium);
-
-        await ChannelInfoAttributes.closeEditor(FIELD_NAME);
         await ChannelInfoScreen.close();
         await ChannelScreen.back();
     });

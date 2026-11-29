@@ -35,7 +35,6 @@ describe('Channels - Archive Channel from Settings', () => {
 
     // Pre-create channels before login — sidebar sync via HTTP, not delayed WS on Android API 35.
     let channelForT4932_3: any;
-    let channelForT3208: any;
 
     beforeAll(async () => {
         // # Ensure archived channels are visible in browse channels
@@ -58,7 +57,7 @@ describe('Channels - Archive Channel from Settings', () => {
         await makeChannel('O', 'arc-pub-1');
         await makeChannel('O', 'arc-pub-2');
         channelForT4932_3 = await makeChannel('P', 'arc-prv-1');
-        channelForT3208 = await makeChannel('O', 'arc-pub-3');
+        await makeChannel('O', 'arc-pub-3');
         await makeChannel('O', 'arc-t1703');
 
         // # Log in to server
@@ -123,39 +122,5 @@ describe('Channels - Archive Channel from Settings', () => {
 
         // # Go back to channel list screen
         await BrowseChannelsScreen.close();
-    });
-
-    it('MM-T3208 - should show confirmation dialog when archiving a channel and archive on confirm', async () => {
-        // # Navigate to a pre-created public channel
-        const publicChannel = channelForT3208;
-        await ChannelListScreen.waitForSidebarPublicChannelDisplayNameVisible(publicChannel.name, timeouts.ONE_MIN);
-        await ChannelScreen.open(channelsCategory, publicChannel.name);
-
-        // # Open channel info, go to channel settings
-        await ChannelInfoScreen.open();
-        await ChannelInfoScreen.openChannelSettings();
-        await ChannelSettingsScreen.toBeVisible();
-
-        // # Tap archive and cancel — verify still on channel settings screen
-        await ChannelSettingsScreen.archivePublicChannel({confirm: false});
-        await ChannelSettingsScreen.toBeVisible();
-
-        // # Tap archive and confirm
-        await ChannelSettingsScreen.archivePublicChannel({confirm: true});
-
-        // # Channel settings closes but channel info modal remains; dismiss it to reach channel screen
-        await ChannelInfoScreen.close();
-
-        // * Verify the close channel button is visible (confirms archived state).
-        // Poll the assertion — see MM-T4932_1 above for the same DB-observable race.
-        await waitFor(
-            ChannelScreen.postDraftArchivedCloseChannelButton,
-        ).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-        // # Navigate back to channel list via back button
-        await ChannelScreen.back();
-
-        // * Verify channel list is shown (channel was archived successfully)
-        await ChannelListScreen.toBeVisible();
     });
 });

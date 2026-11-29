@@ -9,7 +9,6 @@
 // - Use element testID when selecting an element. Create one if none.
 // *******************************************************************
 
-import {withArchivedChannel} from '@support/channel_attributes_fixtures';
 import {setChannelAttributesRequired} from '@support/channel_attributes_test_helper';
 import {Channel, Properties, Team, User} from '@support/server_api';
 import {assertServerBaseline} from '@support/server_baseline';
@@ -161,34 +160,6 @@ async function openChannel(channelName: string) {
 
         // * No edit affordance — this admin-tier field excludes regular members.
         await expect(ChannelInfoAttributes.getEditableRow(MEMBER_FIELD_NAME)).not.toExist();
-
-        await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T6326_2 - should hide an admin-tier required-unset attribute from a regular member', async () => {
-        const {channel} = await Channel.apiCreateChannel(siteOneUrl, {teamId: testTeam.id, prefix: 'channel'});
-        if (!channel) {
-            throw new Error('MM-T6326_2 failed to create its channel');
-        }
-        testChannel = channel;
-        await Channel.apiAddUserToChannel(siteOneUrl, memberUser.id, channel.id);
-
-        await withArchivedChannel(siteOneUrl, channel.id, () => Properties.apiSetupChannelAttributeField(siteOneUrl, {
-            fieldName: MEMBER_FIELD_NAME,
-            options: FIELD_OPTIONS,
-            actions: DISPLAY_ACTIONS,
-            permissionValues: 'admin',
-            required: true,
-        }));
-
-        await reloadApp();
-        await ChannelListScreen.toBeVisible();
-        await openChannel(channel.name);
-        await ChannelInfoScreen.open();
-
-        // * The whole section is absent for a member who cannot fill the attribute.
-        await ChannelInfoAttributes.toNotBeVisible();
 
         await ChannelInfoScreen.close();
         await ChannelScreen.back();

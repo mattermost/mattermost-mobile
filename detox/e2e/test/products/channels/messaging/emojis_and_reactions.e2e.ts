@@ -19,9 +19,7 @@ import {
     HomeScreen,
     LoginScreen,
     PostOptionsScreen,
-    ReactionsScreen,
     ServerScreen,
-    UserProfileScreen,
 } from '@support/ui/screen';
 import {disableSynchronization, enableSynchronization, getRandomId, timeouts} from '@support/utils';
 import {expect, waitFor} from 'detox';
@@ -98,45 +96,6 @@ describe('Messaging - Emojis and Reactions', () => {
 
         // # Go back to channel list screen
         await PostOptionsScreen.close();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4862_2 - should be able to long press on a reaction to view the list of users who reacted', async () => {
-        // # Open a channel screen, post a message, open post options for message, open emoji picker screen, and add a reaction
-        const message = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {post} = await ChannelScreen.postMessageAndVerify(message, testChannel.id, siteOneUrl);
-        await ChannelScreen.openPostOptionsFor(post.id, message);
-        await EmojiPickerScreen.open();
-        await disableSynchronization();
-        try {
-            await EmojiPickerScreen.searchInput.replaceText('fire');
-            await EmojiPickerScreen.searchInput.tapReturnKey();
-            await waitFor(element(by.text('🔥'))).toBeVisible().withTimeout(timeouts.TEN_SEC);
-            await element(by.text('🔥')).tap();
-        } finally {
-            await enableSynchronization();
-        }
-
-        // * Verify reaction is added to the message
-        const reaction = element(by.text('🔥').withAncestor(by.id(`channel.post_list.post.${post.id}`)));
-        await waitFor(reaction).toExist().withTimeout(timeouts.TEN_SEC);
-        await expect(reaction).toExist();
-
-        // # Long press on the reaction
-        await reaction.longPress(timeouts.TWO_SEC);
-
-        // * Verify user who reacted with the emoji
-        await ReactionsScreen.toBeVisible();
-        const {reactorItemEmojiAliases, reactorItemUserProfilePicture, reactorItemUser} = ReactionsScreen.getReactorItem(testUser.id, 'fire');
-        await expect(reactorItemEmojiAliases).toHaveText(':fire:');
-        await expect(reactorItemUserProfilePicture).toExist();
-        await expect(reactorItemUser).toBeVisible();
-        await reactorItemUser.tap();
-        await expect(UserProfileScreen.userDisplayName).toHaveText(`@${testUser.username}`);
-
-        // # Go back to channel list screen
-        await UserProfileScreen.close();
         await ChannelScreen.back();
     });
 });

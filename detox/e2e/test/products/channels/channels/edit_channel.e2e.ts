@@ -20,7 +20,6 @@ import {
     ChannelScreen,
     ChannelInfoScreen,
     ChannelListScreen,
-    CreateDirectMessageScreen,
     CreateOrEditChannelScreen,
     HomeScreen,
     LoginScreen,
@@ -148,35 +147,6 @@ describe('Channels - Edit Channel', () => {
             await ChannelInfoScreen.scrollView.scrollTo('top');
         }
         await expect(element(by.text(`Channel header: ${testChannel.display_name.toLowerCase()}\nheader1\nheader2`))).toBeVisible();
-
-        // # Go back to channel screen
-        await ChannelInfoScreen.close();
-    });
-
-    it('MM-T4906_3 - should be able edit direct message channel', async () => {
-        // # Create a direct message with another user
-        await ChannelScreen.back();
-        await CreateDirectMessageScreen.open();
-        await CreateDirectMessageScreen.closeTutorial();
-        await CreateDirectMessageScreen.searchInput.replaceText(testOtherUser1.username);
-        await CreateDirectMessageScreen.getUserItem(testOtherUser1.id).tap();
-        await CreateDirectMessageScreen.startButton.tap();
-
-        // * Verify on direct message channel screen
-        await ChannelScreen.toBeVisible();
-        await expect(ChannelScreen.headerTitle).toHaveText(testOtherUser1.username);
-
-        // # Open channel info screen, open edit channel header screen, edit channel info, and save changes
-        await ChannelInfoScreen.open();
-        await CreateOrEditChannelScreen.openEditChannelHeader({fromChannelInfo: true});
-        await CreateOrEditChannelScreen.headerInput.typeText('header1');
-        await CreateOrEditChannelScreen.headerInput.tapReturnKey();
-        await CreateOrEditChannelScreen.headerInput.typeText('header2');
-        await CreateOrEditChannelScreen.saveButton.tap();
-
-        // * Verify on channel info screen and changes have been saved
-        await ChannelInfoScreen.toBeVisible();
-        await expect(element(by.text('header1\nheader2'))).toBeVisible();
 
         // # Go back to channel screen
         await ChannelInfoScreen.close();

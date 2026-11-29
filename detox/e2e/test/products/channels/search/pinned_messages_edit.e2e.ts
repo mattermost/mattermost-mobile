@@ -159,36 +159,4 @@ describe('Search - Pinned Messages', () => {
         await ChannelInfoScreen.close();
         await ChannelScreen.back();
     });
-
-    it('MM-T4918_4 - should be able to unpin a message from pinned messages screen', async () => {
-        // # Open a channel screen, post a message, open post options for message, tap on pin to channel option, open channel info screen, and open pinned messages screen
-        const message = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {post: pinnedPost} = await ChannelScreen.postMessageAndVerify(message, testChannel.id, siteOneUrl);
-        const {postListPostItem: channelPostItem} = ChannelScreen.getPostListPostItem(pinnedPost.id, message);
-        await expect(channelPostItem).toBeVisible();
-
-        await ChannelScreen.openPostOptionsFor(pinnedPost.id, message);
-        await PostOptionsScreen.pinPostOption.tap();
-        await Post.waitForPostPinned(siteOneUrl, testChannel.id, pinnedPost.id);
-        await ChannelInfoScreen.open();
-        await PinnedMessagesScreen.open();
-
-        // * Verify on pinned messages screen
-        await PinnedMessagesScreen.toBeVisible();
-
-        // # Open post options for pinned message and tap on unpin from channel option
-        await PinnedMessagesScreen.openPostOptionsFor(pinnedPost.id, message);
-        await PostOptionsScreen.tapUnpinPost();
-        await Post.waitForPostUnpinned(siteOneUrl, testChannel.id, pinnedPost.id);
-
-        // * Verify pinned message is not displayed anymore
-        const {postListPostItem} = PinnedMessagesScreen.getPostListPostItem(pinnedPost.id, message);
-        await waitFor(postListPostItem).not.toExist().withTimeout(timeouts.TEN_SEC);
-
-        // # Go back to channel list screen
-        await PinnedMessagesScreen.back();
-        await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-    });
 });

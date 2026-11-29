@@ -19,7 +19,6 @@ import {
     ChannelScreen,
     HomeScreen,
     LoginScreen,
-    ManageChannelMembersScreen,
     ServerScreen,
 } from '@support/ui/screen';
 import {isIos, timeouts, wait, waitForElementToExist} from '@support/utils';
@@ -37,17 +36,6 @@ describe('Channels', () => {
     // Test-specific data
     let addMemberUser: any; // For MM-T3195
     let user2: any; // For MM-T856
-    let memberUser: any; // For MM-T3196
-
-    const tapMembersOption = async () => {
-        try {
-            await ChannelInfoScreen.scrollView.scroll(200, 'down');
-        } catch {
-            // scrollView may not need scrolling
-        }
-        await waitFor(ChannelInfoScreen.membersOption).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await ChannelInfoScreen.membersOption.tap();
-    };
 
     beforeAll(async () => {
         // 1. Base setup (shared across all tests)
@@ -79,7 +67,6 @@ describe('Channels', () => {
         }
         await Team.apiAddUserToTeam(siteOneUrl, newUser3.id, testTeam.id);
         await Channel.apiAddUserToChannel(siteOneUrl, newUser3.id, testChannel.id);
-        memberUser = newUser3;
 
         // 5. Test 4 (MM-T3204): Private channel + user to add
         const {channel: privChan1} = await Channel.apiCreateChannel(siteOneUrl, {
@@ -206,40 +193,6 @@ describe('Channels', () => {
         await wait(timeouts.TWO_SEC);
         const addedToChannel = isIos() ? /.*added to the channel.*/i : new RegExp(`.*@${newUser.username}.*added to the channel.*`, 'i');
         await waitForElementToExist(element(by.text(addedToChannel).withAncestor(by.id(ChannelScreen.postList.testID.flatList))), timeouts.HALF_MIN);
-        await ChannelScreen.back();
-    });
-
-    it('MM-T3196_1 - RN apps Manage members in channel', async () => {
-        // # Use pre-created user (already in channel)
-        const removedUser = memberUser;
-
-        // # Open default test channel
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        // # Open channel info and tap members option
-        await ChannelInfoScreen.open();
-        await wait(timeouts.ONE_SEC);
-
-        await tapMembersOption();
-        await ManageChannelMembersScreen.closeTutorial();
-        await ManageChannelMembersScreen.toBeVisible();
-
-        await wait(timeouts.TWO_SEC);
-        await ManageChannelMembersScreen.toggleManageMode();
-        await wait(timeouts.TWO_SEC);
-
-        // # Search and remove user
-        await ManageChannelMembersScreen.searchAndRemoveUser(removedUser.username, removedUser.id);
-
-        // * Verify user removed system message appears
-        // On iOS, device.pressBack() in searchAndRemoveUser is a no-op — close ManageMembers manually
-        if (isIos()) {
-            await ManageChannelMembersScreen.close();
-        }
-        await ChannelInfoScreen.close();
-        await ChannelScreen.toBeVisible();
-        await wait(timeouts.TWO_SEC);
-        await waitForElementToExist(element(by.text(/.*removed from the channel.*/i).withAncestor(by.id(ChannelScreen.postList.testID.flatList))), timeouts.HALF_MIN);
         await ChannelScreen.back();
     });
 });

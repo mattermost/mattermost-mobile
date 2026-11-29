@@ -207,38 +207,4 @@ async function openChannel(channelName: string) {
         await ChannelInfoScreen.close();
         await ChannelScreen.back();
     });
-
-    it('MM-T6325_1 - should show a valued attribute in Channel Info even when it has no display_label_info action', async () => {
-        // Channel Info lists attributes by role, not display_label_info, so the value stays editable.
-        const {channelFieldId} = await Properties.apiSetupChannelAttributeField(siteOneUrl, {
-            fieldName: FIELD_NAME,
-            options: FIELD_OPTIONS,
-            actions: ['display_label_header'],
-            permissionValues: 'member',
-            required: false,
-        });
-
-        const {channel} = await Channel.apiCreateChannel(siteOneUrl, {teamId: testTeam.id, prefix: 'channel'});
-        if (!channel) {
-            throw new Error('MM-T6325_1 failed to create its channel');
-        }
-        testChannel = channel;
-        await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, channel.id);
-        await Channel.apiUpdateChannelMemberSchemeRoles(siteOneUrl, testUser.id, channel.id, true);
-
-        await Properties.apiSetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId, OPTION_IDS.medium);
-
-        await reloadApp();
-        await ChannelListScreen.toBeVisible();
-        await openChannel(channel.name);
-        await ChannelInfoScreen.open();
-
-        // * The row appears in Channel Info despite having no display_label_info action.
-        await ChannelInfoAttributes.toBeVisible();
-        await waitFor(ChannelInfoAttributes.getChipValue(FIELD_NAME)).toHaveText('MEDIUM').withTimeout(timeouts.TEN_SEC);
-        await waitFor(ChannelInfoAttributes.getEditableRow(FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-        await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-    });
 });

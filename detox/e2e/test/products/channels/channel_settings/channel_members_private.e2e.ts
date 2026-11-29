@@ -19,7 +19,6 @@ import {
     ChannelScreen,
     HomeScreen,
     LoginScreen,
-    ManageChannelMembersScreen,
     ServerScreen,
 } from '@support/ui/screen';
 import {isIos, timeouts, wait, waitForElementToExist} from '@support/utils';
@@ -36,18 +35,6 @@ describe('Channels', () => {
     // Test-specific data
     let privateChannel1: any; // For MM-T3204
     let privUser: any; // For MM-T3204
-    let privateChannel2: any; // For MM-T3205
-    let removeMeUser: any; // For MM-T3205
-
-    const tapMembersOption = async () => {
-        try {
-            await ChannelInfoScreen.scrollView.scroll(200, 'down');
-        } catch {
-            // scrollView may not need scrolling
-        }
-        await waitFor(ChannelInfoScreen.membersOption).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await ChannelInfoScreen.membersOption.tap();
-    };
 
     beforeAll(async () => {
         // 1. Base setup (shared across all tests)
@@ -105,7 +92,6 @@ describe('Channels', () => {
             throw new Error('[beforeAll] Failed to create private channel 2');
         }
         await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, privChan2.id);
-        privateChannel2 = privChan2;
 
         const {user: newUser5, error: newUser5Error} = await User.apiCreateUser(siteOneUrl, {prefix: 'removeme'});
         if (!newUser5?.id) {
@@ -113,7 +99,6 @@ describe('Channels', () => {
         }
         await Team.apiAddUserToTeam(siteOneUrl, newUser5.id, testTeam.id);
         await Channel.apiAddUserToChannel(siteOneUrl, newUser5.id, privChan2.id);
-        removeMeUser = newUser5;
 
         // 7. Test 6 (MM-T878): Two users for GM creation
         const {user: gmUserOne, error: gmUserOneError} = await User.apiCreateUser(siteOneUrl, {prefix: 'gmuser1'});
@@ -176,40 +161,6 @@ describe('Channels', () => {
         await wait(timeouts.TWO_SEC);
         const addedToChannel = isIos() ? /.*added to the channel.*/i : new RegExp(`.*@${newUser.username}.*added to the channel.*`, 'i');
         await waitForElementToExist(element(by.text(addedToChannel).withAncestor(by.id(ChannelScreen.postList.testID.flatList))), timeouts.HALF_MIN);
-
-        await ChannelScreen.back();
-    });
-
-    it('MM-T3205 - RN apps Remove user from private channel', async () => {
-        // # Use pre-created private channel and user (already in channel)
-        const privateChannel = privateChannel2;
-        const removedUser = removeMeUser;
-
-        // # Open private channel (Find Channels is reliable for API-created channels)
-        await ChannelScreen.openViaFindChannels(privateChannel.name);
-
-        // # Open channel info and tap members option
-        await ChannelInfoScreen.open();
-        await wait(timeouts.ONE_SEC);
-
-        await tapMembersOption();
-        await wait(timeouts.TWO_SEC);
-
-        await ManageChannelMembersScreen.manageButton.tap({x: 1, y: 1});
-        await wait(timeouts.TWO_SEC);
-
-        // # Search and remove user
-        await ManageChannelMembersScreen.searchAndRemoveUser(removedUser.username, removedUser.id);
-
-        // * Verify user removed system message appears
-        // On iOS, device.pressBack() in searchAndRemoveUser is a no-op — close ManageMembers manually
-        if (isIos()) {
-            await ManageChannelMembersScreen.close();
-        }
-        await ChannelInfoScreen.close();
-        await ChannelScreen.toBeVisible();
-        await wait(timeouts.TWO_SEC);
-        await waitForElementToExist(element(by.text(/.*removed from the channel.*/i).withAncestor(by.id(ChannelScreen.postList.testID.flatList))), timeouts.HALF_MIN);
 
         await ChannelScreen.back();
     });

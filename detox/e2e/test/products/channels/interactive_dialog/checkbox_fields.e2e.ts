@@ -49,8 +49,6 @@ const DIALOG_SCREEN_ID = 'interactive_dialog.screen';
 // testID = `AppFormElement.${name}` (apps_form_field.tsx:130).
 const F_SERVICES = 'AppFormElement.services';
 const F_REGIONS = 'AppFormElement.regions';
-const F_NOTIFY_BEFORE = 'AppFormElement.notify_before';
-const F_NOTIFY_AFTER = 'AppFormElement.notify_after';
 
 // checkbox_group_setting/index.tsx:80 + checkbox_entry.tsx:120
 const checkbox = (field: string, value: string) => `${field}.checkbox.${value}.button`;
@@ -260,20 +258,6 @@ async function submitAndReadEcho(channelId: string): Promise<string> {
     throw new Error('No new post appeared in the channel after submitting the dialog');
 }
 
-// Reads an element's horizontal position. Used to prove label_position actually
-// reorders the control relative to its label — Detox cannot assert sibling order.
-// iOS exposes `frame`, Android `visibleBounds`; multi-matches come back nested
-// under `elements`.
-async function elementX(testID: string): Promise<number> {
-    const attrs: any = await element(by.id(testID)).getAttributes();
-    const a = attrs?.elements ? attrs.elements[0] : attrs;
-    const x = a?.frame?.x ?? a?.visibleBounds?.left ?? a?.x;
-    if (typeof x !== 'number') {
-        throw new Error(`elementX: could not read an x coordinate for ${testID} from ${JSON.stringify(attrs)}`);
-    }
-    return x;
-}
-
 describe('Interactive Dialog - Checkbox Group & Matrix (Plugin)', () => {
     const serverOneDisplayName = 'Server 1';
     const channelsCategory = 'channels';
@@ -358,45 +342,5 @@ describe('Interactive Dialog - Checkbox Group & Matrix (Plugin)', () => {
         await expectNotExists(checkboxChecked(F_SERVICES, 'web'));
         await expectNotExists(checkboxChecked(F_SERVICES, 'db'));
         await expectNotExists(checkboxChecked(F_SERVICES, 'cache'));
-    });
-
-    it('MM-T5117 should block submit while a required checkbox_group is empty', async () => {
-        // # Open the dialog and submit with `services` untouched
-        await openDialog('/dialog checkbox-group', 'Checkbox Group Demo');
-        await InteractiveDialogScreen.submit();
-        await wait(timeouts.ONE_SEC);
-
-        // * Validation keeps the dialog open
-        if (!(await dialogIsOpen())) {
-            throw new Error('Dialog closed even though the required checkbox_group was empty');
-        }
-
-        // # Satisfy the requirement and submit again
-        await tapField(checkbox(F_SERVICES, 'cache'));
-        const message = await submitAndReadEcho(testChannel.id);
-
-        // * Now it goes through
-        assertSubmittedField(message, 'services', 'cache');
-    });
-
-    it('MM-T5118 should place the checkbox after the label when label_position is after', async () => {
-        // # Open the dialog and check the "before" variant, reading its position while
-        // # that row is still on screen (the two fields cannot both be visible at once
-        // # on a phone, and x is unaffected by later vertical scrolling).
-        await openDialog('/dialog checkbox-group', 'Checkbox Group Demo');
-        await tapField(checkbox(F_NOTIFY_BEFORE, 'email'));
-        await expectExists(checkboxChecked(F_NOTIFY_BEFORE, 'email'));
-        const beforeX = await elementX(checkboxChecked(F_NOTIFY_BEFORE, 'email'));
-
-        // # Now the "after" variant
-        await tapField(checkbox(F_NOTIFY_AFTER, 'email'));
-        await expectExists(checkboxChecked(F_NOTIFY_AFTER, 'email'));
-        const afterX = await elementX(checkboxChecked(F_NOTIFY_AFTER, 'email'));
-
-        // * label_position "after" puts the control first (left of) the label,
-        // * whereas the default/"before" layout puts the label first.
-        if (!(afterX < beforeX)) {
-            throw new Error(`Expected label_position "after" to place the checkbox left of the "before" variant, got after=${afterX} before=${beforeX}`);
-        }
     });
 });

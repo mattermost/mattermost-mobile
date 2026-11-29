@@ -133,39 +133,6 @@ describe('Account - Profile Picture', () => {
         await ChannelListScreen.toBeVisible();
     });
 
-    it('MM-T290_1 - should show error when an invalid username is entered', async () => {
-        // # Open account screen and navigate to edit profile
-        await AccountScreen.open();
-        await EditProfileScreen.open();
-
-        // * Verify edit profile screen is visible
-        await EditProfileScreen.toBeVisible();
-
-        // # Scroll to username field and clear it
-        await waitFor(EditProfileScreen.usernameInput).toBeVisible().
-            whileElement(by.id(EditProfileScreen.testID.scrollView)).scroll(50, 'down');
-
-        // # Enter an invalid username (contains spaces, which are not allowed)
-        await EditProfileScreen.usernameInput.clearText();
-        await EditProfileScreen.usernameInput.typeText('invalid username with spaces');
-
-        // # Dismiss keyboard and tap Save
-        await EditProfileScreen.scrollView.tap({x: 1, y: 1});
-        await EditProfileScreen.saveButton.tap();
-
-        // * Verify an error message appears on the username field
-        // The error is displayed at testID: 'edit_profile_form.username.input.error'
-        // (FloatingTextInput appends '.error' to the input testID when an error prop is set)
-        await waitFor(EditProfileScreen.usernameInputError).toBeVisible().withTimeout(timeouts.FIVE_SEC);
-        await expect(EditProfileScreen.usernameInputError).toBeVisible();
-
-        // # Close edit profile without saving and return to channel list
-        await EditProfileScreen.close();
-        await AccountScreen.toBeVisible();
-        await HomeScreen.channelListTab.tap();
-        await ChannelListScreen.toBeVisible();
-    });
-
     // MM-T3260 moved to maestro/flows/account/help_url.yml: Help opens system browser UI
     // (Chrome / SFSafariViewController) that Detox cannot control.
 });

@@ -35,7 +35,6 @@ describe('Channels - Archive Channel from Settings', () => {
 
     // Pre-create channels before login — sidebar sync via HTTP, not delayed WS on Android API 35.
     let channelForT4932_1: any;
-    let channelForT4932_2: any;
 
     beforeAll(async () => {
         // # Ensure archived channels are visible in browse channels
@@ -56,7 +55,7 @@ describe('Channels - Archive Channel from Settings', () => {
             return channel;
         };
         channelForT4932_1 = await makeChannel('O', 'arc-pub-1');
-        channelForT4932_2 = await makeChannel('O', 'arc-pub-2');
+        await makeChannel('O', 'arc-pub-2');
         await makeChannel('P', 'arc-prv-1');
         await makeChannel('O', 'arc-pub-3');
         await makeChannel('O', 'arc-t1703');
@@ -125,24 +124,5 @@ describe('Channels - Archive Channel from Settings', () => {
 
         // # Go back to channel list screen
         await BrowseChannelsScreen.close();
-    });
-
-    it('MM-T4932_2 - should be able to archive a public channel and cancel', async () => {
-        // # Open a public channel screen, open channel info screen, go to channel settings, and tap on archive channel option and cancel
-        const publicChannel = channelForT4932_2;
-        await ChannelListScreen.waitForSidebarPublicChannelDisplayNameVisible(publicChannel.name, timeouts.ONE_MIN);
-        await ChannelScreen.open(channelsCategory, publicChannel.name);
-        await ChannelInfoScreen.open();
-        await ChannelInfoScreen.openChannelSettings();
-        await ChannelSettingsScreen.toBeVisible();
-        await ChannelSettingsScreen.archivePublicChannel({confirm: false});
-
-        // * Verify still on channel settings screen
-        await ChannelSettingsScreen.toBeVisible();
-
-        // # Go back to channel list screen
-        await ChannelSettingsScreen.close();
-        await ChannelInfoScreen.close();
-        await ChannelScreen.back();
     });
 });

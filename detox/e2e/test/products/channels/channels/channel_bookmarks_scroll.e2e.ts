@@ -1,8 +1,6 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import path from 'path';
-
 // *******************************************************************
 // - [#] indicates a test step (e.g. # Go to a screen)
 // - [*] indicates an assertion (e.g. * Check the title)
@@ -12,7 +10,6 @@ import path from 'path';
 import {
     ChannelBookmark,
     Channel,
-    Post,
     Setup,
 } from '@support/server_api';
 import {serverOneUrl, siteOneUrl} from '@support/test_config';
@@ -354,139 +351,5 @@ describe('Channels - Channel Bookmarks', () => {
 
         // # Go back to channel list
         await ChannelScreen.back();
-    });
-
-    it('MM-T69455_1 - should open file preview on tap and options on long press', async () => {
-        // # Create the channel and BOTH bookmarks before the test user joins it.
-        const {channel: channelT69455} = await Channel.apiCreateChannel(siteOneUrl, {
-            type: 'O',
-            teamId: testTeam.id,
-        });
-
-        const {bookmark: linkT69455, error: linkError} = await ChannelBookmark.apiCreateChannelBookmarkLink(
-            siteOneUrl, channelT69455.id, 'Tap Link Bookmark', 'https://mattermost.com',
-        );
-        if (linkError || !linkT69455?.id) {
-            throw new Error(`[MM-T69455_1] Failed to create bookmarkLinkT69455: ${JSON.stringify(linkError)}`);
-        }
-
-        const {fileId, error: uploadError} = await Post.apiUploadFileToChannel(
-            siteOneUrl,
-            channelT69455.id,
-            path.resolve(__dirname, '../../../../support/fixtures/image.png'),
-            {forBookmark: true},
-        );
-        if (uploadError || !fileId) {
-            throw new Error(`[MM-T69455_1] Failed to upload file bookmark attachment: ${JSON.stringify(uploadError)}`);
-        }
-        const {bookmark: bookmarkFileT69455, error: fileBookmarkError} = await ChannelBookmark.apiCreateChannelBookmarkFile(
-            siteOneUrl, channelT69455.id, 'Tap File Bookmark', fileId,
-        );
-        if (fileBookmarkError || !bookmarkFileT69455?.id) {
-            throw new Error(`[MM-T69455_1] Failed to create bookmarkFileT69455: ${JSON.stringify(fileBookmarkError)}`);
-        }
-
-        await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, channelT69455.id);
-
-        await reloadApp();
-        await ChannelListScreen.toBeVisible();
-
-        const getHeaderBookmark = (bookmarkId: string) => element(
-            by.
-                id(`channel_bookmark.${bookmarkId}`).
-                withAncestor(by.id('channel_header.bookmarks.list')),
-        );
-
-        const dismissGallery = async () => {
-            if (isAndroid()) {
-                await device.pressBack();
-            } else {
-                await element(by.id('gallery.header.close.button')).atIndex(0).tap();
-            }
-            await waitFor(element(by.id('gallery.header.close.button'))).not.toExist().withTimeout(timeouts.TEN_SEC);
-        };
-
-        // # Navigate to the channel with link and file bookmarks
-        await openChannel(channelT69455);
-
-        const fileBookmarkEl = getHeaderBookmark(bookmarkFileT69455.id);
-        const linkBookmarkEl = getHeaderBookmark(linkT69455.id);
-        const channelHeaderBookmarksList = by.id('channel_header.bookmarks.list');
-
-        // Authoritative sync: both bookmarks must exist in channel info before
-        // trusting the virtualized header FlatList (file chip can appear first).
-        await ChannelInfoScreen.open();
-
-        // onResync re-enters the channel between attempts. Bookmarks arrive via
-        // fetchChannelBookmarks, which only runs on channel switch, so a bookmark that never
-        // synced cannot be recovered by reopening this sheet alone.
-        const resyncChannel = () => openChannel(channelT69455);
-        await ChannelInfoScreen.waitForBookmarkInChannelInfo(
-            by.id(`channel_bookmark.${bookmarkFileT69455.id}`).
-                withAncestor(by.id('channel_info.bookmarks.list')),
-            {bookmarkId: bookmarkFileT69455.id, textFallback: 'Tap File Bookmark', onResync: resyncChannel},
-        );
-        await ChannelInfoScreen.waitForBookmarkInChannelInfo(
-            by.id(`channel_bookmark.${linkT69455.id}`).
-                withAncestor(by.id('channel_info.bookmarks.list')),
-            {bookmarkId: linkT69455.id, textFallback: 'Tap Link Bookmark', onResync: resyncChannel},
-        );
-        await ChannelInfoScreen.close();
-
-        const ensureHeaderBookmarkVisible = async (bookmarkEl: ReturnType<typeof element>, label: string) => {
-            try {
-                await waitFor(bookmarkEl).toBeVisible().withTimeout(timeouts.FOUR_SEC);
-                return;
-            } catch {
-                // Swipe the horizontal header list both directions.
-            }
-
-            /* eslint-disable no-await-in-loop -- bounded swipe until chip is on-screen */
-            for (let i = 0; i < 8; i++) {
-                try {
-                    await waitFor(bookmarkEl).toBeVisible().withTimeout(timeouts.TWO_SEC);
-                    return;
-                } catch {
-                    if (i === 7) {
-                        throw new Error(`${label} not visible in channel header after sync + swipe`);
-                    }
-                    const direction = i % 2 === 0 ? 'left' : 'right';
-                    try {
-                        await element(channelHeaderBookmarksList).swipe(direction, 'fast', 0.9, 0.5, 0.5);
-                    } catch {
-                        // List may not be scrollable further in this direction.
-                    }
-                }
-            }
-            /* eslint-enable no-await-in-loop */
-        };
-
-        await ensureHeaderBookmarkVisible(fileBookmarkEl, 'Tap File Bookmark');
-
-        // # Tap the file bookmark while it is still on-screen
-        await fileBookmarkEl.tap();
-
-        // * Verify file preview gallery opens (tap must reach the gallery press handler)
-        const galleryCloseButton = element(by.id('gallery.header.close.button'));
-        await waitFor(galleryCloseButton).toExist().withTimeout(timeouts.TEN_SEC);
-
-        // # Dismiss the gallery
-        await dismissGallery();
-
-        await ensureHeaderBookmarkVisible(linkBookmarkEl, 'Tap Link Bookmark');
-
-        // # Long press the link bookmark to open options
-        await linkBookmarkEl.longPress(timeouts.FOUR_SEC);
-
-        // * Verify long press opens the bookmark options bottom sheet
-        await expect(ChannelBookmarkScreen.editOption).toBeVisible();
-
-        // Sheet has Edit/Copy/Share/Delete — no Cancel.
-        await ChannelBookmarkScreen.dismissOptionsSheet();
-        await ChannelScreen.toBeVisible();
-
-        // # Go back to channel list
-        await ChannelScreen.back();
-        await ChannelListScreen.toBeVisible();
     });
 });

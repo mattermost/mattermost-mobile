@@ -17,19 +17,16 @@ import {
 } from '@support/test_config';
 import {
     ChannelListScreen,
-    ChannelScreen,
     HomeScreen,
     LoginScreen,
-    PostOptionsScreen,
     SearchMessagesScreen,
     ServerScreen,
 } from '@support/ui/screen';
 import {getRandomId, timeouts, wait, waitForElementToExist} from '@support/utils';
-import {expect, waitFor} from 'detox';
+import {waitFor} from 'detox';
 
 describe('Search - Result Interactions', () => {
     const serverOneDisplayName = 'Server 1';
-    const channelsCategory = 'channels';
     let testChannel: any;
     let testUser: any;
 
@@ -136,34 +133,6 @@ describe('Search - Result Interactions', () => {
         } catch {
             // Recent item cleanup failed — not blocking; the core scroll assertion already passed
         }
-        await ChannelListScreen.open();
-    });
-
-    it('MM-T3240_1 - no option to Add Reaction on search results', async () => {
-        // # Post a message and search for it
-        const searchTerm = `noreact${getRandomId()}`;
-        const message = `Message ${searchTerm}`;
-
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {post: searchedPost} = await ChannelScreen.postMessageAndVerify(message, testChannel.id, siteOneUrl);
-        await ChannelScreen.back();
-
-        // # Open search messages screen and search for the message
-        await SearchMessagesScreen.open();
-        await submitSearch(searchTerm);
-
-        // # Get post and open post options for the search result
-        await SearchMessagesScreen.openPostOptionsFor(searchedPost.id, message);
-
-        // * Verify "Add Reaction" pick reaction button is NOT present in post options
-        await expect(PostOptionsScreen.pickReactionButton).not.toExist();
-
-        // # Close post options
-        await PostOptionsScreen.close();
-
-        // # Clear search, remove recent search item, and go back to channel list screen
-        await SearchMessagesScreen.searchClearButton.tap();
-        await SearchMessagesScreen.getRecentSearchItemRemoveButton(searchTerm).tap();
         await ChannelListScreen.open();
     });
 });

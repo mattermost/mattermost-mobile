@@ -9,10 +9,7 @@
 
 import {
     AgentsPlugin,
-    Channel,
     Setup,
-    Team,
-    User,
 } from '@support/server_api';
 import client from '@support/server_api/client';
 import {getResponseFromError} from '@support/server_api/common';
@@ -28,7 +25,7 @@ import {
     ServerScreen,
 } from '@support/ui/screen';
 import {getRandomId, timeouts, wait} from '@support/utils';
-import {expect, waitFor} from 'detox';
+import {waitFor} from 'detox';
 
 // ****************************************************************
 // Agent post helpers
@@ -108,7 +105,6 @@ describe('Agents - Tool Calls in Channels', () => {
     const channelsCategory = 'channels';
     let testChannel: any;
     let testUser: any;
-    let testTeam: any;
     let didLogin = false;
 
     beforeAll(async () => {
@@ -118,10 +114,9 @@ describe('Agents - Tool Calls in Channels', () => {
             return;
         }
 
-        const {channel, team, user} = await Setup.apiInit(siteOneUrl);
+        const {channel, user} = await Setup.apiInit(siteOneUrl);
         testChannel = channel;
         testUser = user;
-        testTeam = team;
 
         // # Log in to server
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
@@ -201,62 +196,6 @@ describe('Agents - Tool Calls in Channels', () => {
         // * Verify Accept and Reject buttons rendered
         await waitForToolElement(`agents.tool_card.${toolCall.id}.approve`);
         await waitForToolElement(`agents.tool_card.${toolCall.id}.reject`);
-
-        // # Navigate back
-        await ChannelScreen.back();
-    });
-
-    itWhenLoggedIn('should not show approval buttons when user is not the requester', async () => {
-        // # Create a second user and add to the test channel
-        const {user: otherUser} = await User.apiCreateUser(siteOneUrl, {prefix: 'other'});
-        await Team.apiAddUserToTeam(siteOneUrl, otherUser.id, testTeam.id);
-        await Channel.apiAddUserToChannel(siteOneUrl, otherUser.id, testChannel.id);
-
-        // # Create a pending tool call
-        const toolCall = makeToolCall();
-
-        // # Create an agent post where the OTHER user is the requester (not the logged-in user)
-        await apiCreateAgentPost(siteOneUrl, {
-            channelId: testChannel.id,
-            requesterUserId: otherUser.id,
-            toolCalls: [toolCall],
-        });
-
-        // # Open the channel
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await wait(timeouts.TWO_SEC);
-
-        // * Verify tool card rendered without approval buttons (user is not the requester)
-        await waitForToolElement(`agents.tool_card.${toolCall.id}`);
-        await expect(element(by.id(`agents.tool_card.${toolCall.id}.approve`))).not.toExist();
-        await expect(element(by.id(`agents.tool_card.${toolCall.id}.reject`))).not.toExist();
-
-        // # Navigate back
-        await ChannelScreen.back();
-    });
-
-    itWhenLoggedIn('should show pending decisions counter for multiple pending tool calls', async () => {
-        // # Create multiple pending tool calls
-        const toolCall1 = makeToolCall({name: 'search_web'});
-        const toolCall2 = makeToolCall({name: 'read_file'});
-        const toolCall3 = makeToolCall({name: 'execute_query'});
-
-        // # Create an agent post with multiple tool calls
-        await apiCreateAgentPost(siteOneUrl, {
-            channelId: testChannel.id,
-            requesterUserId: testUser.id,
-            toolCalls: [toolCall1, toolCall2, toolCall3],
-        });
-
-        // # Open the channel
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await wait(timeouts.TWO_SEC);
-
-        // * Verify all tool cards and the pending-decisions bar rendered
-        await waitForToolElement(`agents.tool_card.${toolCall1.id}`);
-        await waitForToolElement(`agents.tool_card.${toolCall2.id}`);
-        await waitForToolElement(`agents.tool_card.${toolCall3.id}`);
-        await waitForToolElement('agents.tool_approval_set.pending_decisions');
 
         // # Navigate back
         await ChannelScreen.back();

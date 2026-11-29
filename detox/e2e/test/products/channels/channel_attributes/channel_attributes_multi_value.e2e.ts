@@ -17,7 +17,7 @@ import {Channel, Properties, Team, User} from '@support/server_api';
 import {assertServerBaseline} from '@support/server_baseline';
 import {hasChannelAttributes, serverOneUrl, siteOneUrl} from '@support/test_config';
 import {ChannelAttributeLabels} from '@support/ui/component';
-import {ChannelInfoScreen, ChannelListScreen, ChannelScreen, HomeScreen, LoginScreen, ServerScreen} from '@support/ui/screen';
+import {ChannelListScreen, ChannelScreen, HomeScreen, LoginScreen, ServerScreen} from '@support/ui/screen';
 import {reloadApp, timeouts} from '@support/utils';
 import {by, element, expect, waitFor} from 'detox';
 
@@ -198,56 +198,6 @@ const {
 
             // # Close the sheet first: it covers the header back button.
             await ChannelAttributeLabels.closeOverflowSheet();
-            await ChannelScreen.back();
-        });
-
-        it('MM-T6314_1 - should render each value of a multi-valued attribute as its own chip in Channel Info', async () => {
-            // # Create a multiselect info-designated field with three values set — Channel Info
-            // # does not paginate, so all three should render as separate chips in one row.
-            const {channelFieldId, optionIdsByName} = await Properties.apiSetupChannelAttributeField(
-                siteOneUrl,
-                {
-                    fieldName: MULTI_VALUE_FIELD_NAME,
-                    fieldType: 'multiselect',
-                    options: TEST_FIELD_OPTIONS,
-                    actions: ['display_label_info'],
-                },
-            );
-
-            const {channel} = await Channel.apiCreateChannel(siteOneUrl, {
-                teamId: testTeam.id,
-                prefix: 'channel',
-                propertyValues: [{
-                    field_id: channelFieldId,
-                    value: [
-                        requireOption(optionIdsByName, 'HIGH'),
-                        requireOption(optionIdsByName, 'MEDIUM'),
-                        requireOption(optionIdsByName, 'LOW'),
-                    ],
-                }],
-            });
-            testChannel = channel;
-            await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, channel.id);
-            await reloadApp();
-
-            await ChannelListScreen.toBeVisible();
-            await openChannel(channel.name);
-
-            await ChannelInfoScreen.open();
-
-            // * All three values are visible as separate, indexed chips in the same row.
-            await waitFor(element(by.id(`channel_info.attributes.${MULTI_VALUE_FIELD_NAME}.chip.0`))).toBeVisible().withTimeout(timeouts.TEN_SEC);
-            await waitFor(element(by.text('HIGH'))).toBeVisible().withTimeout(timeouts.TEN_SEC);
-            await waitFor(element(by.id(`channel_info.attributes.${MULTI_VALUE_FIELD_NAME}.chip.1`))).toBeVisible().withTimeout(timeouts.TEN_SEC);
-            await waitFor(element(by.text('MEDIUM'))).toBeVisible().withTimeout(timeouts.TEN_SEC);
-            await waitFor(element(by.id(`channel_info.attributes.${MULTI_VALUE_FIELD_NAME}.chip.2`))).toBeVisible().withTimeout(timeouts.TEN_SEC);
-            await waitFor(element(by.text('LOW'))).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-            // * The old joined-string rendering (all three values folded into one chip) is
-            // * not present, in any value order the join could have produced.
-            await expect(element(by.text('HIGH, MEDIUM, LOW'))).not.toExist();
-
-            await ChannelInfoScreen.close();
             await ChannelScreen.back();
         });
     });

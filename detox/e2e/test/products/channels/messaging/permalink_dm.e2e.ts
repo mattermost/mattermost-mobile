@@ -122,20 +122,4 @@ describe('Messaging - Permalink', () => {
         // # Go back to channel list screen
         await ChannelScreen.back();
     });
-
-    it('MM-T4876_4 - should be able to jump to target DM post by tapping on permalink with _redirect', async () => {
-        // # Post a target message in a target DM channel
-        const {user: dmOtherUser} = await User.apiCreateUser(siteOneUrl, {prefix: 'testchannel-1'});
-        const {channel: targetChannel} = await Channel.apiCreateDirectChannel(siteOneUrl, [testUser.id, dmOtherUser.id]);
-        const permalinkTargetMessage = `Message ${getRandomId()}`;
-        const permalinkTargetPost = await Post.apiCreatePost(siteOneUrl, {
-            channelId: targetChannel.id,
-            message: permalinkTargetMessage,
-        });
-
-        await expectPermalinkTargetMessage('_redirect', permalinkTargetPost.post, dmOtherUser.username);
-
-        // # Go back to channel list screen
-        await ChannelScreen.back();
-    });
 });

@@ -37,7 +37,6 @@ describe('Channels - Channel Bookmarks', () => {
     let channelT5609: any;
     let channelT5610: any;
     let bookmarkT5606: any;
-    let bookmarkT5607: any;
     let channelT5612: any;
 
     const getVisibleTextElement = async (text: string, maxIndex = 3) => {
@@ -182,7 +181,6 @@ describe('Channels - Channel Bookmarks', () => {
         if (!bT5607?.id) {
             throw new Error('[beforeAll] Failed to create bookmarkT5607');
         }
-        bookmarkT5607 = bT5607;
         await ChannelBookmark.apiCreateChannelBookmarkLink(
             siteOneUrl, channelT5609.id, 'Banner Test Bookmark', 'https://mattermost.com',
         );
@@ -331,118 +329,6 @@ describe('Channels - Channel Bookmarks', () => {
 
         // # Go back to channel list
         await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T5607_1 - should be able to revert bookmark icon from emoji to default', async () => {
-        // # Navigate to the channel
-        await openChannel(channelT5607);
-
-        // # Open channel info
-        await ChannelInfoScreen.open();
-
-        // * Verify bookmark visible in channel_info — scope to avoid matching
-        // channel_header.bookmarks.list behind the modal.
-        const revertMatcher = by.id(`channel_bookmark.${bookmarkT5607.id}`).
-            withAncestor(by.id('channel_info.bookmarks.list'));
-        await ChannelInfoScreen.waitForBookmarkInChannelInfo(revertMatcher, {bookmarkId: bookmarkT5607.id});
-        const revertBookmarkEl = element(revertMatcher);
-        await expect(revertBookmarkEl).toBeVisible();
-
-        // Scroll bookmark into sufficient visibility (50%+) before longPress
-        // CI failures showed bookmark was visible for assertion but not 50% visible for interaction
-        try {
-            await waitFor(revertBookmarkEl).
-                toBeVisible().
-                whileElement(by.id('channel_info.bookmarks.list')).
-                scroll(50, 'right', 0.5, 0.5);
-        } catch {
-            // Element may already be visible; proceed with longPress
-        }
-
-        // # Long press to open options
-        await revertBookmarkEl.longPress(timeouts.FOUR_SEC);
-
-        // * Verify edit option visible
-        await expect(ChannelBookmarkScreen.editOption).toBeVisible();
-
-        // # Tap Edit
-        await ChannelBookmarkScreen.editOption.tap();
-
-        // * Verify edit modal opens
-        await ChannelBookmarkScreen.toBeVisible();
-
-        // Scope to channel_bookmark.screen; use toExist() — dual-list + iOS modal overlays.
-        await waitFor(
-            element(
-                by.id('bookmark-generic-icon').
-                    withAncestor(by.id('channel_bookmark.screen')),
-            ),
-        ).toExist().withTimeout(timeouts.TEN_SEC);
-
-        // # Close the edit modal without making changes
-        await ChannelBookmarkScreen.close();
-
-        // # Go back to channel list
-        await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T5609_1 - should display bookmark bar below channel header', async () => {
-        // # Navigate to the channel
-        await openChannel(channelT5609);
-
-        const channelHeaderBookmarksList = by.id('channel_header.bookmarks.list');
-        try {
-            await waitFor(element(channelHeaderBookmarksList)).
-                toExist().
-                withTimeout(timeouts.TEN_SEC);
-        } catch {
-            // API-created bookmarks can miss the initial channel-open fetch; opening Channel Info
-            // gives the in-flight fetch time to persist before the header assertion.
-            await ChannelInfoScreen.open();
-            await waitForBookmarkInChannelInfo(
-                by.text('Banner Test Bookmark').withAncestor(by.id('channel_info.bookmarks.list')),
-                {textFallback: 'Banner Test Bookmark'},
-            );
-            await ChannelInfoScreen.close();
-            await waitFor(element(channelHeaderBookmarksList)).
-                toExist().
-                withTimeout(timeouts.TEN_SEC);
-        }
-
-        // Scope to channel_header.bookmarks.list — same title also in channel_info when modal is open.
-        // Header bar may lag API-created bookmarks; open/close channel info once to force fetch.
-        try {
-            await waitFor(
-                element(
-                    by.text('Banner Test Bookmark').
-                        withAncestor(channelHeaderBookmarksList),
-                ),
-            ).toExist().withTimeout(timeouts.TEN_SEC);
-        } catch {
-            await ChannelInfoScreen.open();
-            await ChannelInfoScreen.waitForBookmarkInChannelInfo(
-                by.text('Banner Test Bookmark').withAncestor(by.id('channel_info.bookmarks.list')),
-                {textFallback: 'Banner Test Bookmark'},
-            );
-            await ChannelInfoScreen.close();
-            await waitFor(
-                element(
-                    by.text('Banner Test Bookmark').
-                        withAncestor(channelHeaderBookmarksList),
-                ),
-            ).toExist().withTimeout(timeouts.TEN_SEC);
-        }
-
-        await expect(
-            element(
-                by.text('Banner Test Bookmark').
-                    withAncestor(channelHeaderBookmarksList),
-            ),
-        ).toBeVisible();
-
-        // # Go back to channel list
         await ChannelScreen.back();
     });
 });

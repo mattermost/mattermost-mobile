@@ -10,8 +10,6 @@
 /**
  * Test Cases Included:
  * - MM-T854: RN apps Channel can be created using 2 non-latin characters
- * - MM-T867: RN apps Copying channel header text
- * - MM-T865: RN apps Copying channel purpose text
  */
 
 import {Channel, Setup} from '@support/server_api';
@@ -20,7 +18,6 @@ import {
     siteOneUrl,
 } from '@support/test_config';
 import {
-    ChannelInfoScreen,
     ChannelListScreen,
     ChannelScreen,
     CreateOrEditChannelScreen,
@@ -28,12 +25,11 @@ import {
     HomeScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {getRandomId, reloadApp, timeouts, wait} from '@support/utils';
+import {getRandomId, timeouts, wait} from '@support/utils';
 import {expect, waitFor} from 'detox';
 
 describe('Channels', () => {
     const serverOneDisplayName = 'Server 1';
-    const channelsCategory = 'channels';
     let testUser: any;
     let testTeam: any;
     let channelWithMetadata: any;
@@ -99,56 +95,6 @@ describe('Channels', () => {
         await ChannelScreen.toBeVisible();
         await expect(ChannelScreen.headerTitle).toHaveText(nonLatinChannelName);
 
-        await ChannelScreen.back();
-    });
-
-    it('MM-T867 - RN apps Copying channel header text', async () => {
-        // # Reload React Native to force a fresh WebSocket sync so the API-created
-        // channelWithMetadata (added in beforeAll) is present in the sidebar. Without
-        // this, the join event from beforeAll can fail to propagate by the time this
-        // test runs, leaving waitForSidebarPublicChannelDisplayNameVisible to time out.
-        await reloadApp();
-        await ChannelListScreen.toBeVisible();
-
-        // # Navigate to the channel with metadata
-        await ChannelScreen.open(channelsCategory, channelWithMetadata.name);
-        await ChannelInfoScreen.open();
-        await wait(timeouts.ONE_SEC);
-
-        // * Verify header is visible
-        await expect(ChannelInfoScreen.extraHeader).toBeVisible();
-
-        // # Test long-press and cancel flow
-        await ChannelInfoScreen.cancelCopyChannelHeader();
-
-        // * Verify we're still on channel info screen
-        await expect(ChannelInfoScreen.channelInfoScreen).toBeVisible();
-
-        await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T865 - RN apps Copying channel purpose text', async () => {
-        // # Reload React Native for the same reason as MM-T867 — guarantees the sidebar
-        // reflects the API-joined channel even if MM-T867 was skipped or failed.
-        await reloadApp();
-        await ChannelListScreen.toBeVisible();
-
-        // # Navigate to the channel with metadata
-        await ChannelScreen.open(channelsCategory, channelWithMetadata.name);
-        await ChannelInfoScreen.open();
-        await wait(timeouts.ONE_SEC);
-
-        // * Verify purpose is visible
-        await expect(ChannelInfoScreen.publicPrivateTitlePurpose).toBeVisible();
-
-        // # Test long-press and cancel flow
-        await ChannelInfoScreen.cancelCopyChannelPurpose();
-
-        // * Verify we're still on channel info screen
-        await expect(ChannelInfoScreen.channelInfoScreen).toBeVisible();
-
-        await ChannelInfoScreen.close();
         await ChannelScreen.back();
     });
 });

@@ -9,7 +9,6 @@
 
 import {
     Channel,
-    Post,
     Setup,
     Team,
     User,
@@ -28,7 +27,6 @@ import {
     ServerScreen,
     DraftScreen,
 } from '@support/ui/screen';
-import {timeouts, wait, waitForElementToBeVisible} from '@support/utils';
 import {expect} from 'detox';
 
 describe('Scheduled Draft,', () => {
@@ -94,39 +92,6 @@ describe('Scheduled Draft,', () => {
         await DraftScreen.openDraftPostActions();
         await ScheduleMessageScreen.deleteScheduledMessageFromDraftActions();
         await DraftScreen.backButton.tap();
-        await verifyScheduledScheduledMessageDoesNotExist();
-    });
-
-    it('MM-T5730 should be able to Send a scheduled Message', async () => {
-        const scheduledMessageText = 'Scheduled Message In a channel';
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.enterMessageToSchedule(scheduledMessageText);
-        await ChannelScreen.longPressSendButton();
-        await chooseScheduleMessageDate();
-        await verifyScheduledCountOnChannelListScreen('1');
-
-        // # Open scheduled message screen and verify count
-        await ChannelListScreen.draftsButton.tap();
-        await ScheduleMessageScreen.clickScheduledTab();
-        await ScheduleMessageScreen.verifyCountOnScheduledTab('1');
-        await ScheduleMessageScreen.assertScheduledMessageExists(scheduledMessageText);
-
-        await DraftScreen.openDraftPostActions();
-        await DraftScreen.sendDraft();
-
-        await wait(timeouts.TWO_SEC);
-        await waitForElementToBeVisible(DraftScreen.backButton, timeouts.FIVE_SEC);
-        await DraftScreen.backButton.tap();
-
-        // * Verify the scheduled message is  shown in the channel
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        // * Verify message is added to post list
-        const {post} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-        const {postListPostItem} = ChannelScreen.getPostListPostItem(post.id, scheduledMessageText);
-        await expect(postListPostItem).toBeVisible();
-
-        await ChannelScreen.back();
         await verifyScheduledScheduledMessageDoesNotExist();
     });
 
