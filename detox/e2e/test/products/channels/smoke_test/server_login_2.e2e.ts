@@ -14,6 +14,8 @@ import {
     User,
 } from '@support/server_api';
 import {
+    serverOneUrl,
+    siteOneUrl,
     serverTwoUrl,
     siteTwoUrl,
     hasSecondServer,
@@ -34,6 +36,16 @@ const itWithSecondServer = hasSecondServer ? it : it.skip;
 describe('Smoke Test - Server Login', () => {
     const serverOneDisplayName = 'Server 1';
     const serverTwoDisplayName = 'Server 2';
+
+    beforeAll(async () => {
+        // # Connect and log in to the first server
+        await ServerScreen.toBeVisible();
+        await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
+        await LoginScreen.toBeVisible();
+        const {user} = await Setup.apiInit(siteOneUrl);
+        await LoginScreen.login(user);
+        await ChannelListScreen.toBeVisible();
+    });
 
     afterAll(async () => {
         // # Log out

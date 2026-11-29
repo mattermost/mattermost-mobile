@@ -59,6 +59,7 @@ describe('Smoke Test - Channels', () => {
         await FindChannelsScreen.searchInput.tapReturnKey();
         await waitFor(FindChannelsScreen.getFilteredChannelItem(testChannel.name)).toBeVisible().withTimeout(timeouts.TEN_SEC);
         await FindChannelsScreen.getFilteredChannelItem(testChannel.name).tap();
+        await ChannelScreen.dismissScheduledPostTooltip();
 
         // * Verify on target channel screen
         await ChannelScreen.toBeVisible();

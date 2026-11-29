@@ -155,6 +155,7 @@ describe('Channels', () => {
 
         await tapMembersOption();
         await wait(timeouts.TWO_SEC);
+        await ManageChannelMembersScreen.closeTutorial();
 
         await ManageChannelMembersScreen.manageButton.tap({x: 1, y: 1});
         await wait(timeouts.TWO_SEC);

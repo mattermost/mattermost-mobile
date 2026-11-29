@@ -102,6 +102,7 @@ describe('Channels', () => {
         await CreateOrEditChannelScreen.headerInput.replaceText(channelHeader);
 
         await CreateOrEditChannelScreen.createButton.tap();
+        await ChannelScreen.dismissScheduledPostTooltip();
 
         await ChannelScreen.toBeVisible();
         await expect(ChannelScreen.headerTitle).toHaveText(privateChannelDisplayName);

@@ -130,6 +130,7 @@ describe('Search - Recent Mentions', () => {
         await RecentMentionsScreen.verifyPostEdited(ownMentionPost.id, updatedMessage);
         await RecentMentionsScreen.openPostOptionsFor(ownMentionPost.id);
         await PostOptionsScreen.replyPostOption.tap();
+        await ThreadScreen.dismissScheduledPostTooltip();
         await ThreadScreen.toBeVisible();
 
         // # Post a reply

@@ -56,6 +56,7 @@ describe('Channels - Create Channel and Edit Channel Header', () => {
         await CreateOrEditChannelScreen.purposeInput.replaceText(purpose);
         await CreateOrEditChannelScreen.headerInput.replaceText(header);
         await CreateOrEditChannelScreen.tapCreateAndWaitForChannel();
+        await ChannelScreen.dismissScheduledPostTooltip();
 
         // * Verify on newly created private channel (same intro mount race as above)
         await ChannelScreen.toBeVisible();

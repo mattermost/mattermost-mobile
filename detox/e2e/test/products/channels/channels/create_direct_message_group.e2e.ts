@@ -92,6 +92,7 @@ describe('Channels - Create Direct Message', () => {
 
         // # Tap on start button
         await CreateDirectMessageScreen.startButton.tap();
+        await ChannelScreen.dismissScheduledPostTooltip();
 
         // * Verify on group message channel screen for the other two new users
         await ChannelScreen.toBeVisible();

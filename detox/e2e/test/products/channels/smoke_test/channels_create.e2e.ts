@@ -60,6 +60,7 @@ describe('Smoke Test - Channels', () => {
         await CreateOrEditChannelScreen.displayNameInput.typeText(displayName);
         await wait(timeouts.FOUR_SEC);
         await CreateOrEditChannelScreen.clickonCreateButton();
+        await ChannelScreen.dismissScheduledPostTooltip();
 
         // * Verify on newly created public channel
         await ChannelScreen.toBeVisible();
