@@ -13,6 +13,7 @@ import {
     siteOneUrl,
 } from '@support/test_config';
 import {
+    ChannelListScreen,
     ChannelScreen,
     FindChannelsScreen,
     LoginScreen,
@@ -24,6 +25,7 @@ import {expect} from 'detox';
 
 describe('Channels', () => {
     const serverOneDisplayName = 'Server 1';
+    const channelsCategory = 'channels';
     let testUser: any;
     let testTeam: any;
     let testChannel: any;
@@ -51,6 +53,12 @@ describe('Channels', () => {
         await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, archiveChannel.id);
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
         await LoginScreen.login(testUser);
+
+        // MM-T3191 relies on a settled channel list and on the first-visit
+        // scheduled post tooltip being dismissed by an earlier channel open
+        await ChannelListScreen.toBeVisible();
+        await ChannelScreen.open(channelsCategory, testChannel.name);
+        await ChannelScreen.back();
     });
 
     afterAll(async () => {

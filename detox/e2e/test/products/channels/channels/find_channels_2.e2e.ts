@@ -31,17 +31,24 @@ import {expect, waitFor} from 'detox';
 
 describe('Channels - Find Channels', () => {
     const serverOneDisplayName = 'Server 1';
+    const channelsCategory = 'channels';
     let testTeam: any;
     let testUser: any;
 
     beforeAll(async () => {
-        const {team, user} = await Setup.apiInit(siteOneUrl);
+        const {channel, team, user} = await Setup.apiInit(siteOneUrl);
         testTeam = team;
         testUser = user;
 
         // # Log in to server
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
         await LoginScreen.login(testUser);
+
+        // # Open a channel once so the first-visit scheduled post tooltip is dismissed
+        // before MM-T4907_4 lands on the GM channel
+        await ChannelListScreen.toBeVisible();
+        await ChannelScreen.open(channelsCategory, channel.name);
+        await ChannelScreen.back();
     });
 
     beforeEach(async () => {

@@ -90,6 +90,12 @@ describe('Messaging - Mark as Unread', () => {
         // # Log in to server — DM/GM channels with messages already exist so they load into sidebar
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
         await LoginScreen.login(testUser);
+
+        // # Open a channel once so the first-visit scheduled post tooltip is dismissed
+        // before tests open DM/GM channels by tapping the channel list
+        await ChannelListScreen.toBeVisible();
+        await ChannelScreen.open(channelsCategory, testChannel.name);
+        await ChannelScreen.back();
     });
 
     beforeEach(async () => {

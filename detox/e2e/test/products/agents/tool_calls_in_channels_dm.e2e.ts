@@ -104,6 +104,7 @@ const apiCreateAgentPost = async (
 
 describe('Agents - Tool Calls in Channels', () => {
     const serverOneDisplayName = 'Server 1';
+    const channelsCategory = 'channels';
     let testUser: any;
     let didLogin = false;
 
@@ -114,7 +115,7 @@ describe('Agents - Tool Calls in Channels', () => {
             return;
         }
 
-        const {user} = await Setup.apiInit(siteOneUrl);
+        const {channel, user} = await Setup.apiInit(siteOneUrl);
         testUser = user;
 
         // # Log in to server
@@ -124,6 +125,12 @@ describe('Agents - Tool Calls in Channels', () => {
 
         // # Wait for WebSocket to connect and agents status to be fetched
         await wait(timeouts.TEN_SEC);
+
+        // # Open a channel once so the first-visit scheduled post tooltip is dismissed
+        // before the DM test lands on a channel through the create DM flow
+        await ChannelListScreen.toBeVisible();
+        await ChannelScreen.open(channelsCategory, channel.name);
+        await ChannelScreen.back();
     });
 
     beforeEach(async () => {
