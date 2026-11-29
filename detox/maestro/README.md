@@ -400,9 +400,25 @@ Maestro run time). It is baked into the JS bundle via `@env` and suppresses LogB
 | `e2e-detox.yml` | Detox test runs (reusable; called from `e2e-detox-pr.yml`) |
 | `e2e-maestro-pr.yml` | Maestro orchestration + TSIO shard uploads (reusable) |
 | `e2e-maestro-template.yml` | Reusable runner: device bootstrap, seed, `maestro test`, reports |
+| `e2e-maestro-template-v2.yml` | `e2e-test-ci.yml`'s Maestro lanes on e2e-test-stack: no provisioning job |
 
 Release, master, and CMT workflows call `e2e-maestro-template.yml` directly with
 `artifact_run_id: ${{ github.run_id }}` so they download artifacts from the same workflow run.
+
+### e2e-test-stack (`e2e-maestro-template-v2.yml`)
+
+Each lane creates one licensed e2e-test-stack server and provisions nothing. The Maestro suite
+sets up that server itself before seeding: `npm run maestro:server-setup` (from `detox/`, run
+by `detox/maestro/setup/index.ts`) checks the server has a paid licence (it never requests a trial),
+enables the prepackaged Calls plugin, and applies and verifies only the flows' keys of
+`detox/shared/server-baseline.ts` (`MAESTRO_BASELINE_KEYS`). `fixtures/seed.ts` then creates
+the run's team, channel and user as before, and settings a single flow flips stay with that flow
+(`onFlowStart`/`onFlowComplete`) or its CI step, which restores them.
+
+```bash
+cd detox
+SITE_1_URL=... ADMIN_USERNAME=... ADMIN_PASSWORD=... npm run maestro:server-setup
+```
 
 ### Phase 1 — builds (parallel)
 
