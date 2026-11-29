@@ -9,7 +9,14 @@
 
 import {ensurePrepackagedPlugin} from '../../provision/plugins';
 import {createBaselineTransport} from '../../provision/server-config';
-import {applyBaseline, formatBaselineReport, isBaselineKey, verifyBaseline} from '../../shared/server-baseline';
+import {
+    applyBaseline,
+    CONFIG_BASELINE,
+    formatBaselineReport,
+    isBaselineKey,
+    verifyBaseline,
+    type BaselineReport,
+} from '../../shared/server-baseline';
 
 import type {MattermostClient} from '../../provision/types';
 
@@ -48,8 +55,8 @@ export type SetupOptions = {
 };
 
 /**
- * e2e-test-stack servers are created licensed. A server without a paid licence fails here, because seed.ts would
- * otherwise request a trial licence for the Report a Problem flows.
+ * e2e-test-stack servers are created licensed. A server without a paid licence fails here, before anything is written;
+ * seed.ts, run with MAESTRO_REQUIRE_PAID_LICENSE, also fails rather than request a trial licence.
  */
 export async function assertLicensed(client: MattermostClient, token: string): Promise<string> {
     const res = await client.request<ClientLicense>('GET', '/api/v4/license/client?format=old', undefined, token);
@@ -61,6 +68,15 @@ export async function assertLicensed(client: MattermostClient, token: string): P
         throw new Error(`the server has no paid licence (licensed ${res.data?.IsLicensed ?? 'unknown'}, sku '${sku}'); Maestro server setup never requests a trial licence`);
     }
     return sku;
+}
+
+/**
+ * The shared baseline reports a key the server's config does not define as unsupported and still calls the report ok,
+ * because provisioning runs the whole baseline against older servers. Every Maestro key is one the flows need, so one
+ * the server does not define is a failure, unless its absence is the baseline.
+ */
+function missingMaestroKeys(report: BaselineReport): string[] {
+    return report.unsupported.filter((key) => CONFIG_BASELINE[key]?.absentIsBaseline !== true);
 }
 
 /** Licence check, the Calls plugin running, then the flows' baseline keys applied and verified. Throws on any failure. */
@@ -80,10 +96,16 @@ export async function setupMaestroServer(client: MattermostClient, token: string
     if (!applied.ok) {
         throw new Error('the Maestro server baseline could not be applied');
     }
+    const missing = missingMaestroKeys(applied);
+    if (missing.length > 0) {
+        throw new Error(`the server does not define Maestro baseline key(s): ${missing.join(', ')}`);
+    }
 
     const verified = await verifyBaseline(transport, {serverUrl, only: MAESTRO_BASELINE_KEYS});
-    if (!verified.ok) {
+    const missingAfter = missingMaestroKeys(verified);
+    if (!verified.ok || missingAfter.length > 0) {
         log(formatBaselineReport(verified));
-        throw new Error('the Maestro server baseline did not hold after it was applied');
+        const missingNote = missingAfter.length > 0 ? `; it does not define ${missingAfter.join(', ')}` : '';
+        throw new Error(`the Maestro server baseline did not hold after it was applied${missingNote}`);
     }
 }

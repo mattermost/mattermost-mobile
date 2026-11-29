@@ -170,6 +170,18 @@ describe('setupMaestroServer', () => {
         assert.equal(server.patches.length, 1);
     });
 
+    it('should fail and name the Maestro keys the server does not define', async () => {
+        const server = fakeServer({edit: (config) => {
+            delete config.FileSettings.EnableMobileUpload;
+            delete config.ServiceSettings.EnableMultifactorAuthentication;
+        }});
+        await assert.rejects(
+            setupMaestroServer(server.client, 'token', {pluginWait: fast}),
+            /does not define Maestro baseline key\(s\): FileSettings\.EnableMobileUpload, ServiceSettings\.EnableMultifactorAuthentication$/,
+        );
+        assert.equal(server.patches.length, 0);
+    });
+
     it('should name only keys of the shared server baseline', () => {
         assert.equal(new Set(MAESTRO_BASELINE_KEYS).size, MAESTRO_BASELINE_KEYS.length);
         assert.equal(MAESTRO_BASELINE_KEYS.includes('SupportSettings.AllowDownloadLogs' as never), false);
