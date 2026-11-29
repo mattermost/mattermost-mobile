@@ -498,7 +498,7 @@ Quick regression of core flows. Used when CMT runs against non-latest server ver
 | `search_messages_recent.e2e.ts` / `_other_team` / `_empty` | Recent searches, other joined team, empty state |
 | `search_message_post_actions.e2e.ts` / `_save` / `_pin` | Edit/reply/delete, save, pin from search results |
 | `cross_team_search.e2e.ts` | Team switching in search results |
-| `pinned_messages.e2e.ts` / `_edit` / `_unpin` / `_save` | View/manage pinned posts |
+| `pinned_messages.e2e.ts` / `_navigate` / `_edit` / `_unpin` / `_save` | View/manage pinned posts |
 | `recent_mentions.e2e.ts` / `_save` / `_edit` / `_pin` / `_empty` | @mention results in search |
 | `saved_messages.e2e.ts` / `_elements` / `_edit` / `_unsave` / `_pin` | Saved/bookmarked posts |
 
@@ -517,8 +517,8 @@ Quick regression of core flows. Used when CMT runs against non-latest server ver
 
 ### Other Areas
 
-- **messaging/** (88 files) — sending, editing, reactions, attachments, markdown
-- **channels/** (65 files) — create, archive, join, leave, DMs, group messages
+- **messaging/** (98 files) — sending, editing, reactions, attachments, markdown
+- **channels/** (70 files) — create, archive, join, leave, DMs, group messages
 - **account/** (37 files) — profile, notifications, preferences, timezone
 - **threads/** (19 files) — thread replies, following, unread
 
