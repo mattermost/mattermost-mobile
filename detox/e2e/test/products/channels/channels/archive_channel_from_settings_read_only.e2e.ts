@@ -57,10 +57,6 @@ describe('Channels - Archive Channel from Settings', () => {
             await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, channel.id);
             return channel;
         };
-        await makeChannel('O', 'arc-pub-1');
-        await makeChannel('O', 'arc-pub-2');
-        await makeChannel('P', 'arc-prv-1');
-        await makeChannel('O', 'arc-pub-3');
         channelForT1703 = await makeChannel('O', 'arc-t1703');
 
         // # Log in to server

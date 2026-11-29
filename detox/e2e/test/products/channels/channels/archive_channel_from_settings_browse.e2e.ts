@@ -7,7 +7,7 @@
 // - Use element testID when selecting an element. Create one if none.
 // *******************************************************************
 
-import {Channel, Setup} from '@support/server_api';
+import {Setup} from '@support/server_api';
 import {assertServerBaseline} from '@support/server_baseline';
 import {serverOneUrl, siteOneUrl} from '@support/test_config';
 import {Alert} from '@support/ui/component';
@@ -22,15 +22,12 @@ import {
 import {timeouts, wait, waitForElementToBeVisible} from '@support/utils';
 import {expect, waitFor} from 'detox';
 
-// beforeAll: 4 channels + login under CI load — 6min hook timeout.
+// beforeAll: login under CI load — 6min hook timeout.
 jest.setTimeout(360000);
 
 describe('Channels - Archive Channel from Settings', () => {
     const serverOneDisplayName = 'Server 1';
-    let testTeam: any;
     let testUser: any;
-
-    // Pre-create channels before login — sidebar sync via HTTP, not delayed WS on Android API 35.
 
     beforeAll(async () => {
         // # Ensure archived channels are visible in browse channels
@@ -38,23 +35,8 @@ describe('Channels - Archive Channel from Settings', () => {
         await assertServerBaseline(siteOneUrl, ['TeamSettings.ExperimentalViewArchivedChannels']);
         await wait(timeouts.ONE_SEC);
 
-        const {team, user} = await Setup.apiInit(siteOneUrl);
-        testTeam = team;
+        const {user} = await Setup.apiInit(siteOneUrl);
         testUser = user;
-
-        // Create channels and add testUser BEFORE login. The initial HTTP channel
-        // sync on login fetches all member channels, so these appear in the sidebar
-        // without depending on a WebSocket user_added event.
-        const makeChannel = async (type: 'O' | 'P', prefix: string) => {
-            const {channel} = await Channel.apiCreateChannel(siteOneUrl, {type, teamId: testTeam.id, prefix});
-            await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, channel.id);
-            return channel;
-        };
-        await makeChannel('O', 'arc-pub-1');
-        await makeChannel('O', 'arc-pub-2');
-        await makeChannel('P', 'arc-prv-1');
-        await makeChannel('O', 'arc-pub-3');
-        await makeChannel('O', 'arc-t1703');
 
         // # Log in to server
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);

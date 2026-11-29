@@ -55,10 +55,6 @@ describe('Channels - Archive Channel from Settings', () => {
             return channel;
         };
         channelForT4932_1 = await makeChannel('O', 'arc-pub-1');
-        await makeChannel('O', 'arc-pub-2');
-        await makeChannel('P', 'arc-prv-1');
-        await makeChannel('O', 'arc-pub-3');
-        await makeChannel('O', 'arc-t1703');
 
         // # Log in to server
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
