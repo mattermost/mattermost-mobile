@@ -365,6 +365,18 @@ async function postStatus(gh, c, context, state, description, url) {
   });
 }
 var laneDescription = (lane, text) => `Mobile E2E on e2e-test-stack (${lane}): ${text}`;
+async function pullMoved(gh, c) {
+  let pull;
+  try {
+    pull = await gh.json(`/repos/${repoPath(c.repo)}/pulls/${c.pr}`);
+  } catch (e) {
+    if (!(e instanceof GitHubError)) throw e;
+  }
+  if (!pull) return "could not be read";
+  if (pull.state !== "open") return `is ${pull.state}`;
+  if (pull.head?.sha !== c.sha) return `moved to ${pull.head?.sha?.slice(0, 7)}`;
+  return void 0;
+}
 var RUN_TITLE = /· PR #([1-9][0-9]{0,6}) · ([0-9a-f]{40})(?: ·|$)/;
 async function cancelStale(gh, repo, pr, sha, io) {
   for (const workflow of [BUILD_WORKFLOW, LANE_WORKFLOW]) {
@@ -398,7 +410,14 @@ async function startBuilds(env, gh, io, c, lanes2) {
   const url = envValue(env, "URL");
   const raw = envValue(env, "CACHE") || "{}";
   const hits = JSON.parse(raw);
-  if (c.pr) await cancelStale(gh, c.repo, c.pr, c.sha, io);
+  if (c.pr) {
+    const moved = await pullMoved(gh, c);
+    if (moved) {
+      io.notice(`not starting builds or lanes for ${c.sha}: pull request ${c.pr} ${moved}`);
+      return;
+    }
+    await cancelStale(gh, c.repo, c.pr, c.sha, io);
+  }
   for (const build of buildsFor(lanes2)) {
     const subset = build.lanes.join(",");
     const hit = hits[build.target];
@@ -605,14 +624,8 @@ async function finalize(env, gh, io) {
     return;
   }
   if (c.pr) {
-    let pull;
-    try {
-      pull = await gh.json(`/repos/${repoPath(c.repo)}/pulls/${c.pr}`);
-    } catch (e) {
-      if (!(e instanceof GitHubError)) throw e;
-    }
-    if (!pull || pull.state !== "open" || pull.head?.sha !== c.sha) {
-      const why = !pull ? "could not be read" : pull.state !== "open" ? `is ${pull.state}` : `moved to ${pull.head?.sha?.slice(0, 7)}`;
+    const why = await pullMoved(gh, c);
+    if (why) {
       await notRun(`not run: PR #${c.pr} ${why}`, runUrl);
       io.log(`not dispatching lanes: pull request ${c.pr} ${why}`);
       return;

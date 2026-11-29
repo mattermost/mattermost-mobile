@@ -328,6 +328,23 @@ async function postStatus(gh: Gh, c: Common, context: string, state: string, des
 
 const laneDescription = (lane: string, text: string) => `Mobile E2E on e2e-test-stack (${lane}): ${text}`;
 
+/**
+ * Why the pull request no longer stands for the commit (closed, or its head moved), or undefined while it is open with
+ * the commit as its head.
+ */
+async function pullMoved(gh: Gh, c: Common): Promise<string | undefined> {
+    let pull: Pull | undefined;
+    try {
+        pull = (await gh.json(`/repos/${repoPath(c.repo)}/pulls/${c.pr}`)) as Pull;
+    } catch (e) {
+        if (!(e instanceof GitHubError)) throw e;
+    }
+    if (!pull) return "could not be read";
+    if (pull.state !== "open") return `is ${pull.state}`;
+    if (pull.head?.sha !== c.sha) return `moved to ${pull.head?.sha?.slice(0, 7)}`;
+    return undefined;
+}
+
 /** The run-name both workflows set, which the dispatcher reads to find a pull request's older runs. */
 const RUN_TITLE = /· PR #([1-9][0-9]{0,6}) · ([0-9a-f]{40})(?: ·|$)/;
 
@@ -369,7 +386,15 @@ export async function startBuilds(env: Env, gh: Gh, io: Io, c: Common, lanes: st
     const url = envValue(env, "URL");
     const raw = envValue(env, "CACHE") || "{}";
     const hits = JSON.parse(raw) as Partial<Record<string, CacheHit>>;
-    if (c.pr) await cancelStale(gh, c.repo, c.pr, c.sha, io);
+    if (c.pr) {
+        // decide checked the head, but the cache step ran since: a newer commit's runs must not be cancelled.
+        const moved = await pullMoved(gh, c);
+        if (moved) {
+            io.notice(`not starting builds or lanes for ${c.sha}: pull request ${c.pr} ${moved}`);
+            return;
+        }
+        await cancelStale(gh, c.repo, c.pr, c.sha, io);
+    }
     for (const build of buildsFor(lanes)) {
         const subset = build.lanes.join(",");
         const hit = hits[build.target];
@@ -620,18 +645,8 @@ export async function finalize(env: Env, gh: Gh, io: Io): Promise<void> {
         return;
     }
     if (c.pr) {
-        let pull: Pull | undefined;
-        try {
-            pull = (await gh.json(`/repos/${repoPath(c.repo)}/pulls/${c.pr}`)) as Pull;
-        } catch (e) {
-            if (!(e instanceof GitHubError)) throw e;
-        }
-        if (!pull || pull.state !== "open" || pull.head?.sha !== c.sha) {
-            const why = !pull
-                ? "could not be read"
-                : pull.state !== "open"
-                  ? `is ${pull.state}`
-                  : `moved to ${pull.head?.sha?.slice(0, 7)}`;
+        const why = await pullMoved(gh, c);
+        if (why) {
             await notRun(`not run: PR #${c.pr} ${why}`, runUrl);
             io.log(`not dispatching lanes: pull request ${c.pr} ${why}`);
             return;

@@ -161,6 +161,14 @@ test("cache is a miss for a fork, without a key, or when git fails", async () =>
     assert.match(out.logs.join("\n"), /fetch failed/);
 });
 
+const pull = (over: Record<string, unknown> = {}) => ({
+    number: 4,
+    state: "open",
+    head: { sha: SHA, ref: "branch", repo: { full_name: REPO } },
+    base: { ref: "main" },
+    ...over,
+});
+
 const startEnv = (over: Env = {}): Env => ({
     REF: "main",
     SHA,
@@ -180,15 +188,17 @@ test("start with build dispatch reports a cached build and starts its lanes, and
     const fp = "c".repeat(64);
     const gh = client({
         json: (path) =>
-            path.includes("e2e-test-ci.yml/runs") && path.includes("in_progress")
-                ? {
-                      workflow_runs: [
-                          { id: 7, display_title: `E2E Tests · PR #4 · ${OLD} · detox-android` },
-                          { id: 8, display_title: `E2E Tests · PR #4 · ${SHA} · detox-ios` },
-                          { id: 9, display_title: `E2E Tests · PR #44 · ${OLD} · detox-ios` },
-                      ],
-                  }
-                : { workflow_runs: [] },
+            path.endsWith("/pulls/4")
+                ? pull()
+                : path.includes("e2e-test-ci.yml/runs") && path.includes("in_progress")
+                  ? {
+                        workflow_runs: [
+                            { id: 7, display_title: `E2E Tests · PR #4 · ${OLD} · detox-android` },
+                            { id: 8, display_title: `E2E Tests · PR #4 · ${SHA} · detox-ios` },
+                            { id: 9, display_title: `E2E Tests · PR #44 · ${OLD} · detox-ios` },
+                        ],
+                    }
+                  : { workflow_runs: [] },
     });
     await start(startEnv({ CACHE: JSON.stringify({ ios: { fingerprint: fp, scope: "main" } }) }), gh, io());
 
@@ -218,22 +228,26 @@ test("start with build dispatch reports a cached build and starts its lanes, and
     assert.equal(dispatchesOf(gh).length, 2);
 });
 
+test("start cancels and dispatches nothing once the pull request has moved past the commit", async () => {
+    const gh = client({
+        json: (path) =>
+            path.endsWith("/pulls/4")
+                ? pull({ head: { sha: OLD, repo: { full_name: REPO } } })
+                : { workflow_runs: [{ id: 7, display_title: `E2E Tests · PR #4 · ${OLD} · detox-ios` }] },
+    });
+    const out = io();
+    await start(startEnv(), gh, out);
+    assert.deepEqual(gh.posts, []);
+});
+
 test("start ignores a cache entry it cannot use", async () => {
-    const gh = client({ json: () => ({ workflow_runs: [] }) });
+    const gh = client({ json: (path) => (path.endsWith("/pulls/4") ? pull() : { workflow_runs: [] }) });
     await start(
         startEnv({ LANES: "detox-ios", CACHE: JSON.stringify({ ios: { fingerprint: "x", scope: "main" } }) }),
         gh,
         io(),
     );
     assert.match(dispatchesOf(gh)[0].path, /e2e-test-app-build\.yml/);
-});
-
-const pull = (over: Record<string, unknown> = {}) => ({
-    number: 4,
-    state: "open",
-    head: { sha: SHA, ref: "branch", repo: { full_name: REPO } },
-    base: { ref: "main" },
-    ...over,
 });
 
 const buildEnv = (over: Env = {}): Env => ({
