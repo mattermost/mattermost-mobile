@@ -5,7 +5,8 @@
 #                  true. Unset, Matterwick's pipeline is unchanged. A fork pull request whose ci
 #                  succeeded starts the Detox lanes. The fork's own ci file is only the trigger.
 #   workflow_dispatch  the same gates, by hand, whether or not the variable is set. A hand run
-#                  dispatches E2E Tests, which posts e2e-test-stack/<lane>. It writes the required
+#                  dispatches E2E Tests, which posts each lane's e2e-test/<detox|maestro>-<ios|android>-<device>
+#                  status (e2e-test/detox-ios-iphone-17-pro, ...). It writes the required
 #                  e2e-test/* contexts only when the variable is true and the gates skip the run.
 #
 # Gate 1: ci succeeded for this commit. A run whose pull request has since moved on is skipped.
@@ -23,11 +24,12 @@
 #          looks for the S3 object with a read-only key (MM_MOBILE_E2E_BUILD_CACHE_READ_AWS_*). A fork, a
 #          missing key or any error is a miss.
 #   start  cancels the pull request's build and lane runs for older commits. A cached build gets a success
-#          e2e-test/<build>-build at once and its lanes start with build_fingerprint. Any other build gets
-#          a pending status, its lanes e2e-test-stack/<lane> "waiting for e2e-test/<build>-build", and an
-#          E2E Tests - App Build run, whose finalize starts the lanes with build_run_id.
-# The builds are e2e-test/ios-build (detox-ios, detox-ipad, maestro-ios), e2e-test/detox-android-build
-# and e2e-test/maestro-android-build. Unset, E2E Tests runs with its lanes and builds together.
+#          status at once and its lanes start with build_fingerprint. Any other build gets a pending status,
+#          its lanes' statuses "waiting for" it, and an E2E Tests - App Build run, whose finalize starts the
+#          lanes with build_run_id.
+# The builds are e2e-test/detox-ios-simulator-build (detox-ios, detox-ipad, maestro-ios),
+# e2e-test/detox-android-debug-build and e2e-test/maestro-android-release-build. Unset, E2E Tests runs
+# with its lanes and builds together.
 name: E2E Tests Dispatch
 
 on:

@@ -8,11 +8,14 @@
 #   finalize  posts the build's status, linked to its job, with its time and cache result, and uploads
 #             e2e-build-manifest-<target>-<run id>. On success it dispatches E2E Tests for the lanes with
 #             build_run_id, unless the pull request has moved past the commit. Otherwise it marks each lane's
-#             e2e-test-stack/<lane> not run.
+#             status (e2e-test/<detox|maestro>-<ios|android>-<device>) not run.
 #
-# One status per build, not per lane: e2e-test/ios-build (detox-ios, detox-ipad and maestro-ios share the iOS simulator
-# app), e2e-test/detox-android-build and e2e-test/maestro-android-build. None is required, and E2E/Override,
-# E2E/Verified and the dispatch skip leave them alone.
+# One status per build, not per lane, e2e-test/<detox|maestro>-<ios|android>-<release|debug|simulator>-build:
+#   ios              e2e-test/detox-ios-simulator-build      fastlane's simulator lane, the Release configuration for
+#                                                            the simulator; detox-ios, detox-ipad and maestro-ios
+#   android-detox    e2e-test/detox-android-debug-build      the Detox debug APKs; detox-android
+#   android-maestro  e2e-test/maestro-android-release-build  the Maestro release APK; maestro-android
+# None is required, and E2E/Override, E2E/Verified and the dispatch skip leave them alone.
 #
 # The build job runs the commit's code, a fork's too, so it has only contents: read and, for a fork, no AWS keys.
 # start and finalize run no code from the commit: they hold statuses: write and finalize holds actions: write to
@@ -110,39 +113,11 @@ jobs:
       # The dispatcher posted the build and its lanes pending. A refused start must not leave them so.
       - name: e2e-build/start-failed
         if: failure()
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ inputs.commit_sha }}
-          TARGET: ${{ inputs.target }}
-          LANES: ${{ inputs.lanes }}
-          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          sha=$(printf '%s' "$SHA" | tr '[:upper:]' '[:lower:]')
-          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "no commit to post on"
-            exit 0
-          fi
-          case "$TARGET" in
-            ios) context=e2e-test/ios-build ;;
-            android-detox) context=e2e-test/detox-android-build ;;
-            android-maestro) context=e2e-test/maestro-android-build ;;
-            *) exit 0 ;;
-          esac
-          post() {
-            gh api --method POST "repos/${REPO}/statuses/${sha}" -f state=error -f context="$1" \
-              -f description="$2" -f target_url="$TARGET_URL" > /dev/null
-          }
-          post "$context" "Build did not start: its inputs were refused"
-          IFS=, read -ra lanes <<< "$LANES"
-          for lane in "${lanes[@]}"; do
-            case "$lane" in
-              detox-ios | detox-ipad | detox-android | maestro-ios | maestro-android)
-                post "e2e-test-stack/${lane}" "Mobile E2E on e2e-test-stack (${lane}): not run: ${context} did not start"
-                ;;
-            esac
-          done
+        uses: ./.github/actions/e2e-test-dispatch/build-refused
+        with:
+          sha: ${{ inputs.commit_sha }}
+          target: ${{ inputs.target }}
+          lanes: ${{ inputs.lanes }}
 
   build:
     name: Build

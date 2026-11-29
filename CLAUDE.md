@@ -172,19 +172,27 @@ E2E results are uploaded to Test System IO (TSIO) and surfaced as GitHub commit 
 | PR E2E | `e2e-test/detox-ios`, `e2e-test/detox-android`, `e2e-test/detox-ipad`, `e2e-test/maestro-ios`, `e2e-test/maestro-android` | `mobile-pr-<job>` (e.g. `mobile-pr-detox-ios`) |
 | Main E2E (`run_type=MAIN` or Matterwick `MASTER`) | same per-job contexts | `mobile-main-<job>` |
 | Compatibility matrix | per shard `e2e-test/<tsio-shard-name>` + umbrella `e2e-test/compatibility-matrix-testing` | `mobile-release-<tsio-shard-name>` |
-| E2E Tests on e2e-test-stack (`e2e-test-ci.yml`) | `e2e-test-stack/<lane>`, not required | one dispatched run per lane, named after it: `detox-ios`, `detox-ipad`, `detox-android`, `maestro-ios`, `maestro-android` |
+| E2E Tests on e2e-test-stack (`e2e-test-ci.yml`) | `e2e-test/<detox\|maestro>-<ios\|android>-<device>` per lane (listed below), not required | one dispatched run per lane, named after it: `detox-ios`, `detox-ipad`, `detox-android`, `maestro-ios`, `maestro-android` |
 
-E2E Tests (`e2e-test-ci.yml`) posts `e2e-test-stack/<lane>` (for example `e2e-test-stack/detox-ios`) from its setup and results jobs, linking the lane's Test System IO report. Each lane's run has `parallelism` workers with a server each; Detox leases spec files and Maestro leases flow files (`detox/maestro/scripts/tsio_maestro.sh`). Those contexts are not required checks.
+E2E Tests (`e2e-test-ci.yml`), the v2 lanes on e2e-test-stack, posts one status per lane from its setup and results jobs, named after the lane's device: `e2e-test/<detox|maestro>-<ios|android>-<device>`. The device mapping lives in `.github/actions/e2e-test-dispatch/src/common.ts` (`LANE_DEVICE`); setup passes each device to its lane's template too, so changing a device renames its status. These contexts are not required checks, and none equals a Matterwick context above (a test checks this). Each lane's run has `parallelism` workers with a server each; Detox leases spec files and Maestro leases flow files (`detox/maestro/scripts/tsio_maestro.sh`). Every lane reports to Test System IO, and results links the report from the lane's status. The report is named after the lane (`detox-ios`), not the context:
 
-The E2E app builds post one status per build, not per lane, from the workflows themselves (not TSIO). They are not required checks and are not in the dispatch skip, E2E/Override or E2E/Verified lists:
+| Lane | Context |
+|------|---------|
+| detox-ios | `e2e-test/detox-ios-iphone-17-pro` |
+| detox-ipad | `e2e-test/detox-ios-ipad-pro-13-inch-m5` |
+| detox-android | `e2e-test/detox-android-pixel-8-api-35` |
+| maestro-ios | `e2e-test/maestro-ios-iphone-17-pro` |
+| maestro-android | `e2e-test/maestro-android-pixel-8-api-35` |
+
+The v2 E2E app builds post one status per build, not per lane, from the workflows themselves (not TSIO), named `e2e-test/<detox|maestro>-<ios|android>-<release|debug|simulator>-build`. They are not required checks and are not in the dispatch skip, E2E/Override or E2E/Verified lists:
 
 | Build | Context | Lanes it serves |
 |-------|---------|-----------------|
-| iOS simulator app | `e2e-test/ios-build` | detox-ios, detox-ipad, maestro-ios |
-| Android Detox APKs | `e2e-test/detox-android-build` | detox-android |
-| Android Maestro APK | `e2e-test/maestro-android-build` | maestro-android |
+| iOS simulator app (fastlane `simulator`, Release configuration for the simulator) | `e2e-test/detox-ios-simulator-build` | detox-ios, detox-ipad, maestro-ios |
+| Android Detox APKs (`android.debug`) | `e2e-test/detox-android-debug-build` | detox-android |
+| Android Maestro APK (release) | `e2e-test/maestro-android-release-build` | maestro-android |
 
-With `vars.E2E_TEST_BUILD_DISPATCH` true, E2E Tests Dispatch checks the S3 build cache (a cached build is reported at once and its lanes start with `build_fingerprint`) and dispatches E2E Tests - App Build (`e2e-test-app-build.yml`) for the rest; its finalize job posts the build status and starts the lanes with `build_run_id`, or marks them `not run: e2e-test/<build>-build failed`. A by-hand E2E Tests run without either input builds inline and posts the same statuses. Each build uploads `e2e-build-manifest-<target>-<run id>` (commit, fingerprint, cache hit, timings).
+With `vars.E2E_TEST_BUILD_DISPATCH` true, E2E Tests Dispatch checks the S3 build cache (a cached build is reported at once and its lanes start with `build_fingerprint`) and dispatches E2E Tests - App Build (`e2e-test-app-build.yml`) for the rest; its finalize job posts the build status and starts the lanes with `build_run_id`, or marks them `not run: <build context> failed`. A by-hand E2E Tests run without either input builds inline and posts the same statuses. Each build uploads `e2e-build-manifest-<target>-<run id>` (commit, fingerprint, cache hit, timings).
 
 ### Testing Patterns
 

@@ -10,7 +10,9 @@ name: Maestro E2E Tests Template v2
 # IO has no per-flow hook, so the `maestro` dispatch-run finds first on PATH is tsio_maestro.sh: it resets the app,
 # patches the config a gated flow needs and confirms the restore after it, and redacts the seeded secrets from
 # Maestro's output before dispatch-run reads or uploads it. The summary job's Test System IO result is the lane's
-# result; a lane where no flow passed fails. Matterwick's template and the v1 lanes are unchanged.
+# result; a lane where no flow passed fails. e2e-test-ci.yml posts it as the lane's commit status, status_context
+# (e2e-test/maestro-<ios|android>-<device>), which the report also names, as the Detox v2 templates do. Matterwick's
+# template and the v1 lanes are unchanged.
 #
 # create is the existing workflow. begin runs after create, because the orchestrator idles a run out while it waits
 # for the first lease.
@@ -20,6 +22,10 @@ on:
     inputs:
       lane:
         description: "Pool run name: maestro-ios or maestro-android"
+        type: string
+        required: true
+      status_context:
+        description: "The lane's commit status, which E2E Tests posts and the Test System IO report names"
         type: string
         required: true
       platform:
@@ -58,6 +64,22 @@ on:
         description: "Workers, each with its own server"
         type: string
         default: "3"
+      ios_device_name:
+        description: "iOS simulator name"
+        type: string
+        default: "iPhone 17 Pro"
+      ios_device_os_name:
+        description: "iOS simulator OS version"
+        type: string
+        default: "iOS 26.2"
+      android_avd_name:
+        description: "Android emulator name; the AVD is <name>_api_<level>"
+        type: string
+        default: "detox_pixel_8"
+      android_api_level:
+        description: "Android API level"
+        type: string
+        default: "35"
     outputs:
       report-url:
         description: "Test System IO report for this lane"
@@ -74,11 +96,12 @@ defaults:
 
 env:
   ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id || github.run_id }}
-  # Keep Maestro device targets identical to detox/.detoxrc.json and e2e-*-template.yml.
-  E2E_IOS_DEVICE_NAME: iPhone 17 Pro
-  E2E_IOS_DEVICE_OS_VERSION: iOS 26.2
-  E2E_ANDROID_AVD_NAME: detox_pixel_8
-  E2E_ANDROID_API_LEVEL: "35"
+  # e2e-test-ci.yml passes the lane's device, which also names its commit status. Keep the defaults identical to
+  # detox/.detoxrc.json and e2e-*-template.yml.
+  E2E_IOS_DEVICE_NAME: ${{ inputs.ios_device_name }}
+  E2E_IOS_DEVICE_OS_VERSION: ${{ inputs.ios_device_os_name }}
+  E2E_ANDROID_AVD_NAME: ${{ inputs.android_avd_name }}
+  E2E_ANDROID_API_LEVEL: ${{ inputs.android_api_level }}
   RUNNING_E2E: "true"
 
 jobs:
@@ -1100,7 +1123,7 @@ jobs:
           framework: maestro
           use-staging: ${{ vars.E2E_USE_STAGING_TEST_IO_URL == 'true' }}
           composite-identity: ${{ needs.prepare.outputs.identity }}
-          commit-status-context: e2e-test-stack/${{ inputs.lane }}
+          commit-status-context: ${{ inputs.status_context }}
           update-commit-status: "false"
           fail-on-test-failures: "true"
           pr-number: ${{ inputs.pr_number }}

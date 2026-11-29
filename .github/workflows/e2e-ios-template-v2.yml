@@ -21,6 +21,10 @@ on:
         description: "Pool run name: detox-ios or detox-ipad"
         type: string
         required: true
+      status_context:
+        description: "The lane's commit status, which E2E Tests posts and the Test System IO report names"
+        type: string
+        required: true
       commit_sha:
         description: "The commit under test, a full 40-character SHA"
         type: string
@@ -496,7 +500,7 @@ jobs:
           framework: detox
           use-staging: ${{ vars.E2E_USE_STAGING_TEST_IO_URL == 'true' }}
           composite-identity: ${{ needs.prepare.outputs.identity }}
-          commit-status-context: e2e-test-stack/${{ inputs.lane }}
+          commit-status-context: ${{ inputs.status_context }}
           update-commit-status: "false"
           fail-on-test-failures: "true"
           pr-number: ${{ inputs.pr_number }}

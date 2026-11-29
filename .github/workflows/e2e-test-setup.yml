@@ -2,10 +2,14 @@
 name: E2E Tests - Setup
 
 # Setup for e2e-test-ci.yml: validates its inputs, resolves the e2e-test-stack account, channel and server image,
-# names each chosen lane's batch and posts a pending e2e-test-stack/<lane> status for each chosen lane.
+# names each chosen lane's batch and posts a pending status for each chosen lane. A lane's status is named after its
+# device, e2e-test/<detox|maestro>-<ios|android>-<device> (e2e-test/detox-ios-iphone-17-pro), from the lane-to-device
+# mapping in .github/actions/e2e-test-dispatch, which also gives e2e-test-ci.yml each lane's device inputs (contexts,
+# devices). None is one of the required e2e-test/* contexts Matterwick's E2E posts.
 #
 # The lanes' app comes from one of three places (build-source):
-#   inline  e2e-test-ci.yml builds it, and this posts a pending e2e-test/<build>-build for each build
+#   inline  e2e-test-ci.yml builds it, and this posts each build's pending status: e2e-test/detox-ios-simulator-build,
+#           e2e-test/detox-android-debug-build or e2e-test/maestro-android-release-build
 #   run     build_run_id: a successful E2E Tests - App Build run of this commit for the lanes' build
 #   cache   build_fingerprint: e2e-test-ci.yml's restore-build job checks it against the commit and restores the
 #           S3 object, which the dispatcher found and already reported
@@ -93,6 +97,15 @@ on:
       cache-scope:
         description: "The S3 cache scope the run owns: pr-<number>, else branch-<ref>"
         value: ${{ jobs.setup.outputs.cache-scope }}
+      contexts:
+        description: "JSON object of every lane's commit status context, by lane"
+        value: ${{ jobs.setup.outputs.contexts }}
+      devices:
+        description: "JSON object of every lane's template device inputs, by lane"
+        value: ${{ jobs.setup.outputs.devices }}
+      builds:
+        description: "JSON object of every build's commit status context and name, by target"
+        value: ${{ jobs.setup.outputs.builds }}
 
 permissions:
   contents: read
@@ -118,7 +131,27 @@ jobs:
       server-image: ${{ steps.inputs.outputs.server-image }}
       batches: ${{ steps.batch.outputs.batches }}
       fork: ${{ steps.branch.outputs.fork }}
+      contexts: ${{ steps.lanes.outputs.contexts }}
+      devices: ${{ steps.lanes.outputs.devices }}
+      builds: ${{ steps.lanes.outputs.builds }}
     steps:
+      # This workflow's own commit, never the one under test: only the bundle runs, and it reads nothing.
+      - name: e2e-tests/checkout-action
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/actions/e2e-test-dispatch
+
+      - name: e2e-tests/setup-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+
+      - name: e2e-tests/lanes
+        id: lanes
+        uses: ./.github/actions/e2e-test-dispatch/lanes
+
       - name: e2e-tests/inputs
         id: inputs
         env:
@@ -419,23 +452,26 @@ jobs:
           BUILD_IOS: ${{ steps.source.outputs.build-ios }}
           BUILD_ANDROID_DETOX: ${{ steps.source.outputs.build-android-detox }}
           BUILD_ANDROID_MAESTRO: ${{ steps.source.outputs.build-android-maestro }}
+          CONTEXTS: ${{ steps.lanes.outputs.contexts }}
+          BUILDS: ${{ steps.lanes.outputs.builds }}
         run: |
           set -euo pipefail
           for lane in $(jq -r '.[]' <<< "$LANES"); do
+            context=$(jq -er --arg lane "$lane" '.[$lane]' <<< "$CONTEXTS")
             gh api --method POST "repos/${REPO}/statuses/${COMMIT_SHA}" \
               -f state=pending \
-              -f context="e2e-test-stack/${lane}" \
+              -f context="$context" \
               -f description="Mobile E2E on e2e-test-stack (${lane}): running" \
               -f target_url="$TARGET_URL" > /dev/null
-            echo "pending: e2e-test-stack/${lane}"
+            echo "pending: ${context}"
           done
           # One status per build this run makes, whichever lanes share it. A build run or the dispatcher posts it
           # for an app this run is handed.
-          for build in "ios:${BUILD_IOS}:e2e-test/ios-build:iOS simulator app" \
-            "android-detox:${BUILD_ANDROID_DETOX}:e2e-test/detox-android-build:Android Detox APKs" \
-            "android-maestro:${BUILD_ANDROID_MAESTRO}:e2e-test/maestro-android-build:Android Maestro APK"; do
-            IFS=: read -r _ wanted context name <<< "$build"
+          for build in "ios:${BUILD_IOS}" "android-detox:${BUILD_ANDROID_DETOX}" "android-maestro:${BUILD_ANDROID_MAESTRO}"; do
+            IFS=: read -r target wanted <<< "$build"
             [ "$wanted" = true ] || continue
+            context=$(jq -er --arg t "$target" '.[$t].context' <<< "$BUILDS")
+            name=$(jq -er --arg t "$target" '.[$t].name' <<< "$BUILDS")
             gh api --method POST "repos/${REPO}/statuses/${COMMIT_SHA}" \
               -f state=pending \
               -f context="$context" \
@@ -454,6 +490,7 @@ jobs:
           BATCHES: ${{ steps.batch.outputs.batches }}
           SOURCE: ${{ steps.source.outputs.build-source }}
           ARTIFACT_RUN_ID: ${{ steps.source.outputs.artifact-run-id }}
+          CONTEXTS: ${{ steps.lanes.outputs.contexts }}
         run: |
           set -euo pipefail
           {
@@ -465,5 +502,5 @@ jobs:
             echo
             echo "| Lane | Batch | Status context |"
             echo "|---|---|---|"
-            jq -r 'to_entries[] | "| \(.key) | `\(.value)` | `e2e-test-stack/\(.key)` |"' <<< "$BATCHES"
+            jq -r --argjson contexts "$CONTEXTS" 'to_entries[] | "| \(.key) | `\(.value)` | `\($contexts[.key])` |"' <<< "$BATCHES"
           } >> "$GITHUB_STEP_SUMMARY"
