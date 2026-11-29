@@ -197,8 +197,8 @@ test("start with build dispatch reports a cached build and starts its lanes, and
         [`/repos/mattermost/mattermost-mobile/actions/runs/7/cancel`],
     );
     assert.deepEqual(statusesOf(gh), [
-        "e2e-test/detox-ios-simulator-build=success",
-        "e2e-test/detox-android-debug-build=pending",
+        "e2e-test/ios-simulator-build=success",
+        "e2e-test/android-debug-build=pending",
         "e2e-test/detox-android-pixel-8-api-35=pending",
     ]);
     const [lanes, build] = dispatchesOf(gh);
@@ -252,7 +252,7 @@ test("build-start posts the pending build status for a pull request's commit", a
     const gh = client({ json: () => pull(), pages: () => [{ sha: SHA }] });
     const out = io();
     await buildStart(buildEnv(), gh, out);
-    assert.deepEqual(statusesOf(gh), ["e2e-test/detox-ios-simulator-build=pending"]);
+    assert.deepEqual(statusesOf(gh), ["e2e-test/ios-simulator-build=pending"]);
     assert.equal(out.outputs.fork, "false");
 });
 
@@ -334,7 +334,7 @@ test("finalize posts the build's status, writes its manifest and dispatches its 
     await finalize(finalizeEnv({ MANIFEST: manifest }), gh, io());
 
     const status = gh.posts.find((p) => p.path.includes("/statuses/"));
-    assert.equal(status?.body.context, "e2e-test/detox-android-debug-build");
+    assert.equal(status?.body.context, "e2e-test/android-debug-build");
     assert.equal(status?.body.state, "success");
     assert.equal(status?.body.description, "Android Detox debug APKs: built in 25m (cache miss)");
     assert.equal(status?.body.target_url, "https://example.test/job/2");
@@ -356,13 +356,13 @@ test("finalize marks the lanes not run when the build failed, naming the failed 
     const gh = client({ json: () => jobs("failure", "Detox build") });
     await finalize(finalizeEnv({ RESULT: "failure" }), gh, io());
     assert.deepEqual(statusesOf(gh), [
-        "e2e-test/detox-android-debug-build=failure",
+        "e2e-test/android-debug-build=failure",
         "e2e-test/detox-android-pixel-8-api-35=error",
     ]);
     assert.equal(gh.posts[0].body.description, "Android Detox debug APKs: failed at Detox build after 25m");
     assert.equal(
         gh.posts[1].body.description,
-        "Mobile E2E on e2e-test-stack (detox-android): not run: e2e-test/detox-android-debug-build failed",
+        "Mobile E2E on e2e-test-stack (detox-android): not run: e2e-test/android-debug-build failed",
     );
     assert.equal(dispatchesOf(gh).length, 0);
 });
@@ -374,7 +374,7 @@ test("finalize does not start lanes for a commit the pull request moved past", a
     });
     await finalize(finalizeEnv(), gh, io());
     assert.deepEqual(statusesOf(gh), [
-        "e2e-test/detox-android-debug-build=success",
+        "e2e-test/android-debug-build=success",
         "e2e-test/detox-android-pixel-8-api-35=error",
     ]);
     assert.match(String(gh.posts[1].body.description), /not run: PR #4 moved to bbbbbbb/);
@@ -384,7 +384,7 @@ test("finalize does not start lanes for a commit the pull request moved past", a
 test("finalize inline only posts the status, and a restore only writes the manifest", async () => {
     const inline = client({ json: () => jobs("success") });
     await finalize(finalizeEnv({ MODE: "inline", JOB_PREFIX: "Build Android Detox APKs" }), inline, io());
-    assert.deepEqual(statusesOf(inline), ["e2e-test/detox-android-debug-build=success"]);
+    assert.deepEqual(statusesOf(inline), ["e2e-test/android-debug-build=success"]);
     assert.equal(inline.posts[0].body.target_url, "https://github.com/mattermost/mattermost-mobile/actions/runs/123");
     assert.equal(dispatchesOf(inline).length, 0);
 
@@ -402,7 +402,7 @@ test("finalize still reports the build when the jobs cannot be read", async () =
     });
     await finalize(finalizeEnv({ RESULT: "cancelled" }), gh, io());
     assert.deepEqual(statusesOf(gh), [
-        "e2e-test/detox-android-debug-build=error",
+        "e2e-test/android-debug-build=error",
         "e2e-test/detox-android-pixel-8-api-35=error",
     ]);
     assert.match(String(gh.posts[1].body.description), /was cancelled/);
@@ -437,9 +437,9 @@ test("lanes names each lane's status after its device and each build's after its
     });
     const builds = JSON.parse(out.outputs.builds) as Record<string, { context: string; name: string }>;
     assert.deepEqual(Object.fromEntries(Object.entries(builds).map(([target, build]) => [target, build.context])), {
-        ios: "e2e-test/detox-ios-simulator-build",
-        "android-detox": "e2e-test/detox-android-debug-build",
-        "android-maestro": "e2e-test/maestro-android-release-build",
+        ios: "e2e-test/ios-simulator-build",
+        "android-detox": "e2e-test/android-debug-build",
+        "android-maestro": "e2e-test/android-release-build",
     });
     assert.equal(builds.ios.name, "iOS simulator app for detox-ios, detox-ipad, maestro-ios");
 });
@@ -452,13 +452,20 @@ test("no v2 lane or build status is one of Matterwick's required e2e-test/* cont
     };
     const out = io();
     lanes(out);
-    const v2 = [
-        ...Object.values(JSON.parse(out.outputs.contexts) as Record<string, string>),
-        ...Object.values(JSON.parse(out.outputs.builds) as Record<string, { context: string }>).map((b) => b.context),
-    ];
+    const laneContexts = Object.values(JSON.parse(out.outputs.contexts) as Record<string, string>);
+    const buildContexts = Object.values(JSON.parse(out.outputs.builds) as Record<string, { context: string }>).map(
+        (b) => b.context,
+    );
     assert.ok(E2E_STATUS_CONTEXTS.length > 0);
     assert.deepEqual(
-        v2.filter((context) => E2E_STATUS_CONTEXTS.includes(context)),
+        [...laneContexts, ...buildContexts].filter((context) => E2E_STATUS_CONTEXTS.includes(context)),
+        [],
+    );
+    // A build status is not even a prefix of a Matterwick context, or one of them of it.
+    assert.deepEqual(
+        buildContexts.filter((context) =>
+            E2E_STATUS_CONTEXTS.some((v1) => context.startsWith(v1) || v1.startsWith(context)),
+        ),
         [],
     );
 });
@@ -471,12 +478,12 @@ test("build-refused marks the build and only its own lanes, and posts nothing wi
         io(),
     );
     assert.deepEqual(statusesOf(gh), [
-        "e2e-test/detox-ios-simulator-build=error",
+        "e2e-test/ios-simulator-build=error",
         "e2e-test/detox-ios-ipad-pro-13-inch-m5=error",
     ]);
     assert.equal(
         gh.posts[1].body.description,
-        "Mobile E2E on e2e-test-stack (detox-ipad): not run: e2e-test/detox-ios-simulator-build did not start",
+        "Mobile E2E on e2e-test-stack (detox-ipad): not run: e2e-test/ios-simulator-build did not start",
     );
 
     const none = client({});

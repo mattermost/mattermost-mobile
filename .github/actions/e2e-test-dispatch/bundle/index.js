@@ -154,9 +154,9 @@ function github(token, fetchImpl = fetch) {
 // src/build.ts
 var TARGETS = ["ios", "android-detox", "android-maestro"];
 var BUILD_CONTEXT = {
-  ios: "e2e-test/detox-ios-simulator-build",
-  "android-detox": "e2e-test/detox-android-debug-build",
-  "android-maestro": "e2e-test/maestro-android-release-build"
+  ios: "e2e-test/ios-simulator-build",
+  "android-detox": "e2e-test/android-debug-build",
+  "android-maestro": "e2e-test/android-release-build"
 };
 var LANE_TARGET = {
   "detox-ios": "ios",

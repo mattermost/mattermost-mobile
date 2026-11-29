@@ -27,14 +27,14 @@ export const TARGETS = ["ios", "android-detox", "android-maestro"] as const;
 export type Target = (typeof TARGETS)[number];
 
 /**
- * One commit status per build, e2e-test/<detox|maestro>-<ios|android>-<release|debug|simulator>-build. The iOS app,
+ * One commit status per build, e2e-test/<ios|android>-<release|debug|simulator>-build. The iOS app,
  * fastlane's simulator lane (the Release configuration for the iphonesimulator SDK), is shared by detox-ios,
  * detox-ipad and maestro-ios. The Detox APKs are detox/.detoxrc.json's android.debug, the Maestro APK a release build.
  */
 export const BUILD_CONTEXT: Record<Target, string> = {
-    ios: "e2e-test/detox-ios-simulator-build",
-    "android-detox": "e2e-test/detox-android-debug-build",
-    "android-maestro": "e2e-test/maestro-android-release-build",
+    ios: "e2e-test/ios-simulator-build",
+    "android-detox": "e2e-test/android-debug-build",
+    "android-maestro": "e2e-test/android-release-build",
 };
 
 const LANE_TARGET: Record<Lane, Target> = {

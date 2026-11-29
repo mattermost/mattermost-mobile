@@ -184,13 +184,13 @@ E2E Tests (`e2e-test-ci.yml`), the v2 lanes on e2e-test-stack, posts one status 
 | maestro-ios | `e2e-test/maestro-ios-iphone-17-pro` |
 | maestro-android | `e2e-test/maestro-android-pixel-8-api-35` |
 
-The v2 E2E app builds post one status per build, not per lane, from the workflows themselves (not TSIO), named `e2e-test/<detox|maestro>-<ios|android>-<release|debug|simulator>-build`. They are not required checks and are not in the dispatch skip, E2E/Override or E2E/Verified lists:
+The v2 E2E app builds post one status per build, not per lane, from the workflows themselves (not TSIO), named `e2e-test/<ios|android>-<release|debug|simulator>-build`. They are not required checks and are not in the dispatch skip, E2E/Override or E2E/Verified lists:
 
 | Build | Context | Lanes it serves |
 |-------|---------|-----------------|
-| iOS simulator app (fastlane `simulator`, Release configuration for the simulator) | `e2e-test/detox-ios-simulator-build` | detox-ios, detox-ipad, maestro-ios |
-| Android Detox APKs (`android.debug`) | `e2e-test/detox-android-debug-build` | detox-android |
-| Android Maestro APK (release) | `e2e-test/maestro-android-release-build` | maestro-android |
+| iOS simulator app (fastlane `simulator`, Release configuration for the simulator) | `e2e-test/ios-simulator-build` | detox-ios, detox-ipad, maestro-ios |
+| Android Detox APKs (`android.debug`) | `e2e-test/android-debug-build` | detox-android |
+| Android Maestro APK (release) | `e2e-test/android-release-build` | maestro-android |
 
 With `vars.E2E_TEST_BUILD_DISPATCH` true, E2E Tests Dispatch checks the S3 build cache (a cached build is reported at once and its lanes start with `build_fingerprint`) and dispatches E2E Tests - App Build (`e2e-test-app-build.yml`) for the rest; its finalize job posts the build status and starts the lanes with `build_run_id`, or marks them `not run: <build context> failed`. A by-hand E2E Tests run without either input builds inline and posts the same statuses. Each build uploads `e2e-build-manifest-<target>-<run id>` (commit, fingerprint, cache hit, timings).
 

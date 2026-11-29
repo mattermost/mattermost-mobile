@@ -4,8 +4,8 @@
 #
 #   setup    validates the inputs, names each lane's batch and posts each lane's pending status
 #   build-*  the app builds the chosen lanes need, from the S3 build cache or built, when the run is not handed one;
-#            build-statuses posts each one's status (e2e-test/detox-ios-simulator-build,
-#            e2e-test/detox-android-debug-build, e2e-test/maestro-android-release-build) and uploads its
+#            build-statuses posts each one's status (e2e-test/ios-simulator-build,
+#            e2e-test/android-debug-build, e2e-test/android-release-build) and uploads its
 #            e2e-build-manifest
 #   restore-build  with build_fingerprint: checks it against the commit and turns the S3 object into the lanes'
 #            artifact, with a read-only key. With build_run_id the lanes download that run's artifact instead.
@@ -327,7 +327,7 @@ jobs:
         with:
           node-version: "26"
 
-      - name: e2e-tests/detox-ios-simulator-build
+      - name: e2e-tests/ios-simulator-build
         if: needs.setup.outputs.build-ios == 'true'
         uses: ./.github/actions/e2e-test-dispatch/finalize
         with:
@@ -342,7 +342,7 @@ jobs:
           cache-hit: ${{ needs.build-ios.outputs.cache-hit }}
           manifest: ${{ github.workspace }}/manifests/ios/e2e-build-manifest.json
 
-      - name: e2e-tests/detox-android-debug-build
+      - name: e2e-tests/android-debug-build
         if: needs.setup.outputs.build-android-detox == 'true'
         uses: ./.github/actions/e2e-test-dispatch/finalize
         with:
@@ -357,7 +357,7 @@ jobs:
           cache-hit: ${{ needs.build-android-detox.outputs.cache-hit }}
           manifest: ${{ github.workspace }}/manifests/android-detox/e2e-build-manifest.json
 
-      - name: e2e-tests/maestro-android-release-build
+      - name: e2e-tests/android-release-build
         if: needs.setup.outputs.build-android-maestro == 'true'
         uses: ./.github/actions/e2e-test-dispatch/finalize
         with:

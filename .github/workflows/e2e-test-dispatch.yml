@@ -27,8 +27,8 @@
 #          status at once and its lanes start with build_fingerprint. Any other build gets a pending status,
 #          its lanes' statuses "waiting for" it, and an E2E Tests - App Build run, whose finalize starts the
 #          lanes with build_run_id.
-# The builds are e2e-test/detox-ios-simulator-build (detox-ios, detox-ipad, maestro-ios),
-# e2e-test/detox-android-debug-build and e2e-test/maestro-android-release-build. Unset, E2E Tests runs
+# The builds are e2e-test/ios-simulator-build (detox-ios, detox-ipad, maestro-ios),
+# e2e-test/android-debug-build and e2e-test/android-release-build. Unset, E2E Tests runs
 # with its lanes and builds together.
 name: E2E Tests Dispatch
 

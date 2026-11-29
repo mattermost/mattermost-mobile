@@ -8,8 +8,8 @@ name: E2E Tests - Setup
 # devices). None is one of the required e2e-test/* contexts Matterwick's E2E posts.
 #
 # The lanes' app comes from one of three places (build-source):
-#   inline  e2e-test-ci.yml builds it, and this posts each build's pending status: e2e-test/detox-ios-simulator-build,
-#           e2e-test/detox-android-debug-build or e2e-test/maestro-android-release-build
+#   inline  e2e-test-ci.yml builds it, and this posts each build's pending status: e2e-test/ios-simulator-build,
+#           e2e-test/android-debug-build or e2e-test/android-release-build
 #   run     build_run_id: a successful E2E Tests - App Build run of this commit for the lanes' build
 #   cache   build_fingerprint: e2e-test-ci.yml's restore-build job checks it against the commit and restores the
 #           S3 object, which the dispatcher found and already reported
