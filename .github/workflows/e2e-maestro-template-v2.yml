@@ -88,7 +88,7 @@ jobs:
       - name: ci/check-server-setup
         run: |
           if [ ! -f detox/maestro/setup/index.ts ]; then
-            echo "::error::the code under test predates Maestro-owned server setup; merge main into it"
+            echo "::error::the code under test predates Maestro-owned server setup; test a commit that contains detox/maestro/setup/ (merging main brings it in only once main has it)"
             exit 1
           fi
 
@@ -622,6 +622,9 @@ jobs:
           # continue-on-error keeps a flow step's failure out of the job's result, and a step that fails before it
           # writes JUnit (a config patch that never landed) leaves nothing for the report to count. Its outcome is
           # still failure; a step that skipped on purpose exits 0, and one that never ran has no outcome.
+          # run_ci_batches.sh writes build/maestro-batch-N.xml for every batch it starts, a synthetic failure when Maestro
+          # wrote none, so with none the main batch never ran; the dedicated steps' results must not stand in for it.
+          MAIN_BATCH_EXPECTED: "true"
           STEP_OUTCOMES: maestro-batch=${{ steps.maestro-batch.outcome }} maestro-t67856-4=${{ steps.maestro-t67856-4.outcome }} maestro-t3261-1=${{ steps.maestro-t3261-1.outcome }}
         run: |
           failed_steps=()
@@ -632,6 +635,9 @@ jobs:
             echo "STATUS=error" >> "$GITHUB_OUTPUT"
           elif ((${#failed_steps[@]})); then
             echo "::error::Maestro steps failed: ${failed_steps[*]}"
+            echo "STATUS=failure" >> "$GITHUB_OUTPUT"
+          elif [[ "${MAIN_BATCH_EXPECTED}" == "true" ]] && ! compgen -G 'build/maestro-batch-*.xml' > /dev/null; then
+            echo "::error::the main Maestro batch left no build/maestro-batch-*.xml, so it never ran"
             echo "STATUS=failure" >> "$GITHUB_OUTPUT"
           elif [[ "${FAILURES:-0}" == "-1" || "${FAILURES:-0}" -gt 0 || "${ERRORS:-0}" -gt 0 || "${TOTAL:-0}" -eq 0 || "${NO_REPORT:-}" == "true" ]]; then
             echo "STATUS=failure" >> "$GITHUB_OUTPUT"
@@ -1246,6 +1252,9 @@ jobs:
           # continue-on-error keeps a flow step's failure out of the job's result, and a step that fails before it
           # writes JUnit (a config patch that never landed) leaves nothing for the report to count. Its outcome is
           # still failure; a step that skipped on purpose exits 0, and one that never ran has no outcome.
+          # run_ci_batches.sh writes build/maestro-batch-N.xml for every batch it starts, a synthetic failure when Maestro
+          # wrote none, so with none the main batch never ran; the dedicated steps' results must not stand in for it.
+          MAIN_BATCH_EXPECTED: "true"
           STEP_OUTCOMES: maestro-batch=${{ steps.maestro-batch.outcome }} maestro-t67856-4=${{ steps.maestro-t67856-4.outcome }} maestro-t3261-2=${{ steps.maestro-t3261-2.outcome }} maestro-t3261-1=${{ steps.maestro-t3261-1.outcome }}
         run: |
           failed_steps=()
@@ -1256,6 +1265,9 @@ jobs:
             echo "STATUS=error" >> "$GITHUB_OUTPUT"
           elif ((${#failed_steps[@]})); then
             echo "::error::Maestro steps failed: ${failed_steps[*]}"
+            echo "STATUS=failure" >> "$GITHUB_OUTPUT"
+          elif [[ "${MAIN_BATCH_EXPECTED}" == "true" ]] && ! compgen -G 'build/maestro-batch-*.xml' > /dev/null; then
+            echo "::error::the main Maestro batch left no build/maestro-batch-*.xml, so it never ran"
             echo "STATUS=failure" >> "$GITHUB_OUTPUT"
           elif [[ "${FAILURES:-0}" == "-1" || "${FAILURES:-0}" -gt 0 || "${ERRORS:-0}" -gt 0 || "${TOTAL:-0}" -eq 0 || "${NO_REPORT:-}" == "true" ]]; then
             echo "STATUS=failure" >> "$GITHUB_OUTPUT"
