@@ -609,36 +609,56 @@ jobs:
             }
           "
 
-      - name: Redact the admin token from build/
-        id: redact-token
-        # Maestro gets ADMIN_TOKEN through --env, and its debug output (commands-*.json, maestro.log) can hold it.
-        # build/ is uploaded below, so the token is replaced there first; the upload waits for this step.
+      - name: Redact seeded secrets from build/
+        id: redact-secrets
+        # Maestro gets these through --env, and its debug output (commands-*.json, maestro.log) can hold them. build/
+        # is uploaded below, so each is replaced there first; the upload waits for this step, which fails when a scan
+        # cannot finish or a value survives. Values under 8 characters are left alone: replacing a short common string
+        # would corrupt unrelated files, and the seed never makes one (a 26-character token, a 32-character password).
         if: always()
         run: |
           set -euo pipefail
-          env_file=detox/maestro/.maestro-test-env.sh
-          if [ ! -f "$env_file" ] || [ ! -d build ]; then
-            echo "==> No seed env file or no build/, so no admin token to redact"
+          if [ ! -f detox/maestro/.maestro-test-env.sh ] || [ ! -d build ]; then
+            echo "==> No seed env file or no build/, so no seeded secret to redact"
             exit 0
           fi
-          REDACT_TOKEN=$(set -a; source detox/maestro/.maestro-test-env.sh; printf '%s' "${ADMIN_TOKEN:-}")
-          export REDACT_TOKEN
-          if [ -z "$REDACT_TOKEN" ]; then
-            exit 0
-          fi
-          files=()
-          while IFS= read -r -d '' file; do files+=("$file"); done < <(grep -rlF --null -e "$REDACT_TOKEN" build || true)
-          if ((${#files[@]})); then
-            perl -pi -e 's/\Q$ENV{REDACT_TOKEN}\E/[REDACTED]/g' "${files[@]}"
-          fi
-          if grep -rqF -e "$REDACT_TOKEN" build; then
-            echo "::error::the admin token is still in build/ after redaction; not uploading it"
-            exit 1
-          fi
-          echo "==> Redacted the admin token from ${#files[@]} file(s) in build/"
+          for name in ADMIN_TOKEN TEST_USER_PASSWORD SYNC_TOKEN; do
+            REDACT_VALUE=$(set -a; source detox/maestro/.maestro-test-env.sh; printf '%s' "${!name:-}")
+            export REDACT_VALUE
+            if [ -z "$REDACT_VALUE" ]; then
+              continue
+            fi
+            if [ "${#REDACT_VALUE}" -lt 8 ]; then
+              echo "::warning::${name} is shorter than 8 characters, so it is not redacted from build/"
+              continue
+            fi
+            list=$(mktemp)
+            status=0
+            grep -rlF --null -e "$REDACT_VALUE" build > "$list" || status=$?
+            if [ "$status" -gt 1 ]; then
+              echo "::error::could not scan build/ for ${name}; not uploading it"
+              exit 1
+            fi
+            files=()
+            while IFS= read -r -d '' file; do files+=("$file"); done < "$list"
+            rm -f "$list"
+            if ((${#files[@]})); then
+              perl -pi -e 's/\Q$ENV{REDACT_VALUE}\E/[REDACTED]/g' "${files[@]}"
+            fi
+            status=0
+            grep -rqF -e "$REDACT_VALUE" build || status=$?
+            if [ "$status" -eq 0 ]; then
+              echo "::error::${name} is still in build/ after redaction; not uploading it"
+              exit 1
+            elif [ "$status" -ne 1 ]; then
+              echo "::error::could not verify build/ after redacting ${name}; not uploading it"
+              exit 1
+            fi
+            echo "==> Redacted ${name} from ${#files[@]} file(s) in build/"
+          done
 
       - name: Upload Maestro Artifacts
-        if: always() && steps.redact-token.outcome == 'success'
+        if: always() && steps.redact-secrets.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: maestro-ios-results-${{ github.run_id }}
@@ -1297,36 +1317,56 @@ jobs:
             }
           "
 
-      - name: Redact the admin token from build/
-        id: redact-token
-        # Maestro gets ADMIN_TOKEN through --env, and its debug output (commands-*.json, maestro.log) can hold it.
-        # build/ is uploaded below, so the token is replaced there first; the upload waits for this step.
+      - name: Redact seeded secrets from build/
+        id: redact-secrets
+        # Maestro gets these through --env, and its debug output (commands-*.json, maestro.log) can hold them. build/
+        # is uploaded below, so each is replaced there first; the upload waits for this step, which fails when a scan
+        # cannot finish or a value survives. Values under 8 characters are left alone: replacing a short common string
+        # would corrupt unrelated files, and the seed never makes one (a 26-character token, a 32-character password).
         if: always()
         run: |
           set -euo pipefail
-          env_file=detox/maestro/.maestro-test-env.sh
-          if [ ! -f "$env_file" ] || [ ! -d build ]; then
-            echo "==> No seed env file or no build/, so no admin token to redact"
+          if [ ! -f detox/maestro/.maestro-test-env.sh ] || [ ! -d build ]; then
+            echo "==> No seed env file or no build/, so no seeded secret to redact"
             exit 0
           fi
-          REDACT_TOKEN=$(set -a; source detox/maestro/.maestro-test-env.sh; printf '%s' "${ADMIN_TOKEN:-}")
-          export REDACT_TOKEN
-          if [ -z "$REDACT_TOKEN" ]; then
-            exit 0
-          fi
-          files=()
-          while IFS= read -r -d '' file; do files+=("$file"); done < <(grep -rlF --null -e "$REDACT_TOKEN" build || true)
-          if ((${#files[@]})); then
-            perl -pi -e 's/\Q$ENV{REDACT_TOKEN}\E/[REDACTED]/g' "${files[@]}"
-          fi
-          if grep -rqF -e "$REDACT_TOKEN" build; then
-            echo "::error::the admin token is still in build/ after redaction; not uploading it"
-            exit 1
-          fi
-          echo "==> Redacted the admin token from ${#files[@]} file(s) in build/"
+          for name in ADMIN_TOKEN TEST_USER_PASSWORD SYNC_TOKEN; do
+            REDACT_VALUE=$(set -a; source detox/maestro/.maestro-test-env.sh; printf '%s' "${!name:-}")
+            export REDACT_VALUE
+            if [ -z "$REDACT_VALUE" ]; then
+              continue
+            fi
+            if [ "${#REDACT_VALUE}" -lt 8 ]; then
+              echo "::warning::${name} is shorter than 8 characters, so it is not redacted from build/"
+              continue
+            fi
+            list=$(mktemp)
+            status=0
+            grep -rlF --null -e "$REDACT_VALUE" build > "$list" || status=$?
+            if [ "$status" -gt 1 ]; then
+              echo "::error::could not scan build/ for ${name}; not uploading it"
+              exit 1
+            fi
+            files=()
+            while IFS= read -r -d '' file; do files+=("$file"); done < "$list"
+            rm -f "$list"
+            if ((${#files[@]})); then
+              perl -pi -e 's/\Q$ENV{REDACT_VALUE}\E/[REDACTED]/g' "${files[@]}"
+            fi
+            status=0
+            grep -rqF -e "$REDACT_VALUE" build || status=$?
+            if [ "$status" -eq 0 ]; then
+              echo "::error::${name} is still in build/ after redaction; not uploading it"
+              exit 1
+            elif [ "$status" -ne 1 ]; then
+              echo "::error::could not verify build/ after redacting ${name}; not uploading it"
+              exit 1
+            fi
+            echo "==> Redacted ${name} from ${#files[@]} file(s) in build/"
+          done
 
       - name: Upload Maestro Artifacts
-        if: always() && steps.redact-token.outcome == 'success'
+        if: always() && steps.redact-secrets.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: maestro-android-results-${{ github.run_id }}
