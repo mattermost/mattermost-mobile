@@ -7,7 +7,10 @@ name: E2E Tests - Build
 #   android-detox    android-build-files-<run id>          the Android Detox APKs (detox-android)
 #   android-maestro  android-maestro-build-files-<run id>  the Android Maestro APK (maestro-android)
 # The cache scope is pr-<pr_number>, else branch-<ref>: a run by hand reads the main scope but never writes it.
-# Android signs with android/app/debug.keystore.
+# Android signs with android/app/debug.keystore. The artifacts are kept 14 days, past the lanes' re-runs.
+# Outputs the fingerprint and whether the build came from the cache, for the caller's e2e-test/<build>-build status
+# and e2e-build-manifest.json; this workflow posts no status. Callers: e2e-test-app-build.yml, one build per run, and
+# e2e-test-ci.yml's inline builds.
 
 on:
   workflow_call:
@@ -35,6 +38,13 @@ on:
       MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY:
         description: "AWS secret key for the S3 build cache"
         required: true
+    outputs:
+      fingerprint:
+        description: "The build's content fingerprint"
+        value: ${{ jobs.compute-build-fingerprint.outputs.fingerprint }}
+      cache-hit:
+        description: "true when the build was restored from the S3 cache rather than built"
+        value: ${{ jobs.build-ios-simulator.outputs.cache-hit || jobs.build-android-apk.outputs.cache-hit || jobs.build-android-apk-maestro.outputs.cache-hit || 'false' }}
 
 permissions:
   contents: read
@@ -128,8 +138,12 @@ jobs:
     # compute-e2e-build-fingerprint/action.yml serves stale cached binaries.
     runs-on: macos-26
     needs: compute-build-fingerprint
+    # The slowest cache miss of the last 80 Matterwick builds took 73 minutes.
+    timeout-minutes: 120
     permissions:
       contents: read
+    outputs:
+      cache-hit: ${{ steps.cache-check.outputs.cache-hit == 'true' }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -204,6 +218,7 @@ jobs:
           path: Mattermost-simulator-*.app.zip
           # A "Re-run all jobs" builds again under the same run id.
           overwrite: true
+          retention-days: 14
 
       - name: Save iOS build to S3
         if: inputs.fork != true && env.SKIP_BUILD != 'true' && hashFiles('Mattermost-simulator-*.app.zip') != ''
@@ -226,8 +241,12 @@ jobs:
     # compute-e2e-build-fingerprint/action.yml when changing this label.
     runs-on: ubuntu-latest-8-cores
     needs: compute-build-fingerprint
+    # The slowest cache miss of the last 80 Matterwick builds took 31 minutes.
+    timeout-minutes: 60
     permissions:
       contents: read
+    outputs:
+      cache-hit: ${{ steps.cache-check.outputs.cache-hit == 'true' }}
     env:
       ORG_GRADLE_PROJECT_jvmargs: -Xmx8g
     steps:
@@ -331,6 +350,7 @@ jobs:
             android/app/build/**/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           # A "Re-run all jobs" builds again under the same run id.
           overwrite: true
+          retention-days: 14
 
       - name: Save Android Detox build to S3
         if: inputs.fork != true && env.SKIP_BUILD != 'true' && hashFiles('android/app/build/**/*') != ''
@@ -353,8 +373,12 @@ jobs:
     # compute-e2e-build-fingerprint/action.yml when changing this label.
     runs-on: ubuntu-latest-8-cores
     needs: compute-build-fingerprint
+    # The slowest cache miss of the last 80 Matterwick builds took 31 minutes.
+    timeout-minutes: 60
     permissions:
       contents: read
+    outputs:
+      cache-hit: ${{ steps.cache-check.outputs.cache-hit == 'true' }}
     env:
       ORG_GRADLE_PROJECT_jvmargs: -Xmx8g
     steps:
@@ -427,6 +451,7 @@ jobs:
           path: android/app/build/outputs/apk/release/
           # A "Re-run all jobs" builds again under the same run id.
           overwrite: true
+          retention-days: 14
 
       - name: Save Android Maestro build to S3
         if: inputs.fork != true && env.SKIP_BUILD != 'true' && hashFiles('android/app/build/outputs/apk/release/*.apk') != ''
