@@ -265,6 +265,9 @@ jobs:
         run: cd detox && npm run maestro:server-setup
 
       - name: Seed test data
+        env:
+          # Server setup checked the licence; if the seed cannot confirm it, it fails instead of requesting a trial.
+          MAESTRO_REQUIRE_PAID_LICENSE: "true"
         run: |
           cd detox/maestro
           npm ci --prefer-offline --no-audit --no-fund
@@ -755,6 +758,9 @@ jobs:
         run: cd detox && npm run maestro:server-setup
 
       - name: Seed test data
+        env:
+          # Server setup checked the licence; if the seed cannot confirm it, it fails instead of requesting a trial.
+          MAESTRO_REQUIRE_PAID_LICENSE: "true"
         run: |
           cd detox/maestro
           npm ci --prefer-offline --no-audit --no-fund

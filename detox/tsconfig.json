@@ -28,6 +28,8 @@
       "provision/**/*.ts",
       "shared/**/*.ts",
       "maestro/fixtures/calls_seed.ts",
+      "maestro/fixtures/license.ts",
+      "maestro/fixtures/license.test.ts",
       "maestro/setup/**/*.ts"
     ]
 }
