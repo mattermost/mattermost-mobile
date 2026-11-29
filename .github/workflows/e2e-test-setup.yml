@@ -115,7 +115,7 @@ permissions:
 jobs:
   setup:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     outputs:
       commit-sha: ${{ steps.inputs.outputs.commit-sha }}
       lanes: ${{ steps.inputs.outputs.lanes }}
@@ -365,82 +365,18 @@ jobs:
 
       # Where the lanes' app comes from. A build run must be E2E Tests - App Build's, successful, for this commit
       # and the lanes' build: its run-name is set from its inputs at dispatch and cannot change after.
+      # A build run's finalize starts these lanes before its own run completes, so this waits for it (up to 15
+      # minutes) rather than refusing it.
       - name: e2e-tests/build-source
         id: source
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          LANES: ${{ steps.inputs.outputs.lanes }}
-          COMMIT_SHA: ${{ steps.inputs.outputs.commit-sha }}
-          PR_NUMBER: ${{ inputs.pr_number }}
-          REF_NAME: ${{ github.ref_name }}
-          FORK: ${{ steps.branch.outputs.fork }}
-          BUILD_RUN_ID: ${{ inputs.build_run_id }}
-          BUILD_FINGERPRINT: ${{ inputs.build_fingerprint }}
-          BUILD_IOS: ${{ steps.inputs.outputs.build-ios }}
-          BUILD_ANDROID_DETOX: ${{ steps.inputs.outputs.build-android-detox }}
-          BUILD_ANDROID_MAESTRO: ${{ steps.inputs.outputs.build-android-maestro }}
+        uses: ./.github/actions/e2e-test-dispatch/build-source
         with:
-          script: |
-            const env = process.env;
-            const scope = env.PR_NUMBER
-              ? `pr-${env.PR_NUMBER}`
-              : `branch-${env.REF_NAME.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 60)}`;
-            core.setOutput('cache-scope', scope);
-            const wanted = {
-              ios: env.BUILD_IOS === 'true',
-              'android-detox': env.BUILD_ANDROID_DETOX === 'true',
-              'android-maestro': env.BUILD_ANDROID_MAESTRO === 'true',
-            };
-            const outputs = (source, target, runId, inline) => {
-              core.setOutput('build-source', source);
-              core.setOutput('build-target', target);
-              core.setOutput('artifact-run-id', runId);
-              core.setOutput('build-ios', String(inline && wanted.ios));
-              core.setOutput('build-android-detox', String(inline && wanted['android-detox']));
-              core.setOutput('build-android-maestro', String(inline && wanted['android-maestro']));
-            };
-            if (!env.BUILD_RUN_ID && !env.BUILD_FINGERPRINT) {
-              outputs('inline', '', String(context.runId), true);
-              return;
-            }
-            const targets = Object.keys(wanted).filter((t) => wanted[t]);
-            if (targets.length !== 1) {
-              core.setFailed(`build_run_id and build_fingerprint need lanes that share one build; ${env.LANES} need ${targets.join(', ')}`);
-              return;
-            }
-            const target = targets[0];
-            if (env.BUILD_FINGERPRINT) {
-              if (env.FORK === 'true') {
-                core.setFailed('a fork pull request never uses the build cache');
-                return;
-              }
-              outputs('cache', target, String(context.runId), false);
-              return;
-            }
-            let run;
-            try {
-              ({data: run} = await github.rest.actions.getWorkflowRun({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                run_id: Number(env.BUILD_RUN_ID),
-              }));
-            } catch (e) {
-              if (e.status !== 404) throw e;
-              core.setFailed(`build run ${env.BUILD_RUN_ID} not found`);
-              return;
-            }
-            const where = env.PR_NUMBER ? `PR #${env.PR_NUMBER}` : env.REF_NAME;
-            const title = `E2E Tests - App Build · ${target} · ${where} · ${env.COMMIT_SHA}`;
-            const problems = [];
-            if (run.path !== '.github/workflows/e2e-test-app-build.yml') problems.push(`it is a run of ${run.path}`);
-            if (run.conclusion !== 'success') problems.push(`it is ${run.status}/${run.conclusion}`);
-            if ((run.repository?.full_name ?? '') !== `${context.repo.owner}/${context.repo.repo}`) problems.push('it is not this repository\'s');
-            if (run.display_title !== title) problems.push(`it is "${run.display_title}", not "${title}"`);
-            if (problems.length > 0) {
-              core.setFailed(`build run ${env.BUILD_RUN_ID} cannot serve these lanes: ${problems.join('; ')}`);
-              return;
-            }
-            outputs('run', target, env.BUILD_RUN_ID, false);
+          lanes: ${{ steps.inputs.outputs.lanes }}
+          sha: ${{ steps.inputs.outputs.commit-sha }}
+          pr: ${{ inputs.pr_number }}
+          fork: ${{ steps.branch.outputs.fork }}
+          build-run-id: ${{ inputs.build_run_id }}
+          build-fingerprint: ${{ inputs.build_fingerprint }}
 
       - name: e2e-tests/pending-statuses
         env:

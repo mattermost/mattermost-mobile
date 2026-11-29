@@ -706,6 +706,93 @@ export async function finalize(env: Env, gh: Gh, io: Io): Promise<void> {
     io.log(`dispatched E2E Tests for ${lanes} with build run ${runId}`);
 }
 
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+interface Run {
+    path?: string;
+    status?: string;
+    conclusion?: string | null;
+    display_title?: string;
+    repository?: { full_name?: string };
+}
+
+/**
+ * Where a lane run's app comes from, for e2e-test-setup.yml: inline (this run builds it), run (BUILD_RUN_ID, an
+ * E2E Tests - App Build run of this commit for the lanes' one build) or cache (BUILD_FINGERPRINT, which restore-build
+ * checks). A build run's finalize starts the lanes before its own run completes, so a matching run still in progress
+ * is waited for, up to WAIT_SECONDS; it must then have succeeded.
+ */
+export async function buildSource(
+    env: Env,
+    gh: Gh,
+    io: Io,
+    wait: (ms: number) => Promise<void> = sleep,
+): Promise<void> {
+    const repo = envValue(env, "REPO");
+    const sha = envValue(env, "SHA").toLowerCase();
+    const pr = envValue(env, "PR");
+    const ref = envValue(env, "REF");
+    const runId = envValue(env, "BUILD_RUN_ID");
+    const fp = envValue(env, "BUILD_FINGERPRINT");
+    const waitSeconds = Number(envValue(env, "WAIT_SECONDS") || "900");
+    const pollSeconds = Number(envValue(env, "POLL_SECONDS") || "15");
+    let lanes: string[] = [];
+    try {
+        lanes = JSON.parse(envValue(env, "LANES") || "[]") as string[];
+    } catch {
+        refuse(io, "lanes must be a JSON array");
+    }
+    const builds = buildsFor(lanes.join(","));
+    io.output("cache-scope", cacheScope(pr, ref));
+    const outputs = (source: string, target: string, artifactRunId: string) => {
+        io.output("build-source", source);
+        io.output("build-target", target);
+        io.output("artifact-run-id", artifactRunId);
+        for (const t of TARGETS)
+            io.output(`build-${t}`, String(source === "inline" && builds.some((b) => b.target === t)));
+    };
+
+    if (!runId && !fp) return outputs("inline", "", envValue(env, "RUN_ID"));
+    if (builds.length !== 1)
+        refuse(
+            io,
+            `build_run_id and build_fingerprint need lanes that share one build; ${lanes.join(",")} need ${builds.map((b) => b.target).join(", ")}`,
+        );
+    const target = builds[0].target;
+    if (fp) {
+        if (envValue(env, "FORK") === "true") refuse(io, "a fork pull request never uses the build cache");
+        return outputs("cache", target, envValue(env, "RUN_ID"));
+    }
+    if (!RUN_ID.test(runId)) refuse(io, `build_run_id ${runId} is not a run id`);
+    if (!SHA.test(sha) || !REPO_NAME.test(repo)) refuse(io, "build-source needs a commit and repository");
+
+    // The run-name keeps commit_sha as it was typed; build-start lowercased it, so compare it the same way.
+    const prefix = `E2E Tests - App Build · ${target} · ${pr ? `PR #${pr}` : ref} · `;
+    for (let waited = 0; ; waited += pollSeconds) {
+        let run: Run;
+        try {
+            run = (await gh.json(`/repos/${repoPath(repo)}/actions/runs/${runId}`)) as Run;
+        } catch (e) {
+            if (!(e instanceof GitHubError)) throw e;
+            refuse(io, `build run ${runId} could not be read: ${e.message}`);
+        }
+        const title = run.display_title ?? "";
+        const problems: string[] = [];
+        if (run.path !== `.github/workflows/${BUILD_WORKFLOW}`) problems.push(`it is a run of ${run.path}`);
+        if ((run.repository?.full_name ?? "") !== repo) problems.push("it is not this repository's");
+        if (!title.startsWith(prefix) || title.slice(prefix.length).toLowerCase() !== sha)
+            problems.push(`it is "${title}", not "${prefix}${sha}"`);
+        if (run.status === "completed" && run.conclusion !== "success")
+            problems.push(`it is completed/${run.conclusion}`);
+        if (problems.length > 0) refuse(io, `build run ${runId} cannot serve these lanes: ${problems.join("; ")}`);
+        if (run.status === "completed") return outputs("run", target, runId);
+        if (waited >= waitSeconds)
+            refuse(io, `build run ${runId} is still ${run.status} after ${waitSeconds}s; dispatch the lanes again`);
+        io.log(`build run ${runId} is ${run.status}; waiting ${pollSeconds}s for it to complete`);
+        await wait(pollSeconds * 1000);
+    }
+}
+
 /**
  * In a build run whose start failed: the dispatcher posted the build and its lanes pending, so each gets an error
  * rather than staying so. The inputs were refused, so only what checks out is posted on.

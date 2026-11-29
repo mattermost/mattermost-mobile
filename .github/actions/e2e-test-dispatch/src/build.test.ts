@@ -7,6 +7,7 @@ import { test } from "node:test";
 import {
     buildDescription,
     buildRefused,
+    buildSource,
     buildStart,
     buildsFor,
     cache,
@@ -536,4 +537,69 @@ test("build-refused marks the build and only its own lanes, and posts nothing wi
     const none = client({});
     await buildRefused({ REPO, SHA: "nope", TARGET: "ios", LANES: "detox-ios" }, none, io());
     assert.equal(none.posts.length, 0);
+});
+
+const sourceEnv = (over: Env = {}): Env => ({
+    REPO,
+    RUN_ID: "500",
+    SHA,
+    PR: "4",
+    REF: "main",
+    FORK: "false",
+    LANES: JSON.stringify(["detox-android"]),
+    BUILD_RUN_ID: "123",
+    BUILD_FINGERPRINT: "",
+    WAIT_SECONDS: "60",
+    POLL_SECONDS: "15",
+    ...over,
+});
+
+const buildRun = (over: Record<string, unknown> = {}) => ({
+    path: ".github/workflows/e2e-test-app-build.yml",
+    status: "completed",
+    conclusion: "success",
+    display_title: `E2E Tests - App Build · android-detox · PR #4 · ${SHA}`,
+    repository: { full_name: REPO },
+    ...over,
+});
+
+test("build-source builds inline without a build run or fingerprint", async () => {
+    const out = io();
+    await buildSource(sourceEnv({ BUILD_RUN_ID: "" }), client({}), out);
+    assert.equal(out.outputs["build-source"], "inline");
+    assert.equal(out.outputs["artifact-run-id"], "500");
+    assert.equal(out.outputs["build-android-detox"], "true");
+    assert.equal(out.outputs["build-ios"], "false");
+});
+
+test("build-source waits for the build run its finalize started the lanes from, and reads its SHA in any case", async () => {
+    const states = [buildRun({ status: "in_progress", conclusion: null }), buildRun()].map((run) => ({
+        ...run,
+        display_title: `E2E Tests - App Build · android-detox · PR #4 · ${SHA.toUpperCase()}`,
+    }));
+    const waits: number[] = [];
+    const out = io();
+    await buildSource(sourceEnv(), client({ json: () => states.shift() }), out, async (ms) => {
+        waits.push(ms);
+    });
+    assert.deepEqual(waits, [15000]);
+    assert.equal(out.outputs["build-source"], "run");
+    assert.equal(out.outputs["artifact-run-id"], "123");
+    assert.equal(out.outputs["build-android-detox"], "false");
+});
+
+test("build-source refuses a build run that failed, another commit's, or one still running past the wait", async () => {
+    const cases: [Record<string, unknown>, RegExp][] = [
+        [{ conclusion: "failure" }, /completed\/failure/],
+        [{ display_title: `E2E Tests - App Build · android-detox · PR #4 · ${OLD}` }, /not "E2E Tests/],
+        [{ status: "in_progress", conclusion: null }, /still in_progress after 60s/],
+    ];
+    for (const [over, reason] of cases) {
+        const out = io();
+        await assert.rejects(
+            buildSource(sourceEnv(), client({ json: () => buildRun(over) }), out, async () => undefined),
+            Halt,
+        );
+        assert.match(out.errors.join("\n"), reason);
+    }
 });

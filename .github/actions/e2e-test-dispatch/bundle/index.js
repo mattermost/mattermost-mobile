@@ -679,6 +679,69 @@ async function finalize(env, gh, io) {
   });
   io.log(`dispatched E2E Tests for ${lanes2} with build run ${runId}`);
 }
+var sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function buildSource(env, gh, io, wait = sleep) {
+  const repo = envValue(env, "REPO");
+  const sha = envValue(env, "SHA").toLowerCase();
+  const pr = envValue(env, "PR");
+  const ref = envValue(env, "REF");
+  const runId = envValue(env, "BUILD_RUN_ID");
+  const fp = envValue(env, "BUILD_FINGERPRINT");
+  const waitSeconds = Number(envValue(env, "WAIT_SECONDS") || "900");
+  const pollSeconds = Number(envValue(env, "POLL_SECONDS") || "15");
+  let lanes2 = [];
+  try {
+    lanes2 = JSON.parse(envValue(env, "LANES") || "[]");
+  } catch {
+    refuse(io, "lanes must be a JSON array");
+  }
+  const builds = buildsFor(lanes2.join(","));
+  io.output("cache-scope", cacheScope(pr, ref));
+  const outputs = (source, target2, artifactRunId) => {
+    io.output("build-source", source);
+    io.output("build-target", target2);
+    io.output("artifact-run-id", artifactRunId);
+    for (const t of TARGETS)
+      io.output(`build-${t}`, String(source === "inline" && builds.some((b) => b.target === t)));
+  };
+  if (!runId && !fp) return outputs("inline", "", envValue(env, "RUN_ID"));
+  if (builds.length !== 1)
+    refuse(
+      io,
+      `build_run_id and build_fingerprint need lanes that share one build; ${lanes2.join(",")} need ${builds.map((b) => b.target).join(", ")}`
+    );
+  const target = builds[0].target;
+  if (fp) {
+    if (envValue(env, "FORK") === "true") refuse(io, "a fork pull request never uses the build cache");
+    return outputs("cache", target, envValue(env, "RUN_ID"));
+  }
+  if (!RUN_ID.test(runId)) refuse(io, `build_run_id ${runId} is not a run id`);
+  if (!SHA.test(sha) || !REPO_NAME.test(repo)) refuse(io, "build-source needs a commit and repository");
+  const prefix = `E2E Tests - App Build \xB7 ${target} \xB7 ${pr ? `PR #${pr}` : ref} \xB7 `;
+  for (let waited = 0; ; waited += pollSeconds) {
+    let run3;
+    try {
+      run3 = await gh.json(`/repos/${repoPath(repo)}/actions/runs/${runId}`);
+    } catch (e) {
+      if (!(e instanceof GitHubError)) throw e;
+      refuse(io, `build run ${runId} could not be read: ${e.message}`);
+    }
+    const title = run3.display_title ?? "";
+    const problems = [];
+    if (run3.path !== `.github/workflows/${BUILD_WORKFLOW}`) problems.push(`it is a run of ${run3.path}`);
+    if ((run3.repository?.full_name ?? "") !== repo) problems.push("it is not this repository's");
+    if (!title.startsWith(prefix) || title.slice(prefix.length).toLowerCase() !== sha)
+      problems.push(`it is "${title}", not "${prefix}${sha}"`);
+    if (run3.status === "completed" && run3.conclusion !== "success")
+      problems.push(`it is completed/${run3.conclusion}`);
+    if (problems.length > 0) refuse(io, `build run ${runId} cannot serve these lanes: ${problems.join("; ")}`);
+    if (run3.status === "completed") return outputs("run", target, runId);
+    if (waited >= waitSeconds)
+      refuse(io, `build run ${runId} is still ${run3.status} after ${waitSeconds}s; dispatch the lanes again`);
+    io.log(`build run ${runId} is ${run3.status}; waiting ${pollSeconds}s for it to complete`);
+    await wait(pollSeconds * 1e3);
+  }
+}
 async function buildRefused(env, gh, io) {
   const c = {
     repo: envValue(env, "REPO"),
@@ -1195,9 +1258,11 @@ async function run2(name, env) {
       return buildRefused(env, gh, io);
     case "lanes":
       return lanes(io);
+    case "build-source":
+      return buildSource(env, gh, io);
     default:
       throw new ActionError(
-        `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, cache, fingerprint, build-start, finalize, build-refused, lanes`
+        `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, cache, fingerprint, build-start, finalize, build-refused, lanes, build-source`
       );
   }
 }
