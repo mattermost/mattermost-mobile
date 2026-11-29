@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { Lane, Pull } from "./common.ts";
 import { LANES, PR_NUMBER, REPO_NAME, SERVER_IMAGE, SHA, TRUSTED, firstBadLane, repoPath } from "./common.ts";
@@ -573,6 +573,7 @@ export async function finalize(env: Env, gh: Gh, io: Io): Promise<void> {
             queue_seconds: queue ?? null,
             failed_step: step ?? null,
         };
+        await mkdir(dirname(manifestPath), { recursive: true });
         await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
     }
 

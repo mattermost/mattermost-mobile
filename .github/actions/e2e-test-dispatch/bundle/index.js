@@ -35,9 +35,9 @@ var envValue = (env, key) => env[key] ?? "";
 // src/build.ts
 import { execFile } from "child_process";
 import { createHash } from "crypto";
-import { mkdtemp, rm, writeFile } from "fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
 import { promisify } from "util";
 
 // src/common.ts
@@ -552,6 +552,7 @@ async function finalize(env, gh, io) {
       queue_seconds: queue ?? null,
       failed_step: step ?? null
     };
+    await mkdir(dirname(manifestPath), { recursive: true });
     await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}
 `);
   }

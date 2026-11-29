@@ -327,7 +327,7 @@ const finalizeEnv = (over: Env = {}): Env => ({
 
 test("finalize posts the build's status, writes its manifest and dispatches its lanes with the build run", async () => {
     const dir = await mkdtemp(join(tmpdir(), "finalize-"));
-    const manifest = join(dir, "e2e-build-manifest.json");
+    const manifest = join(dir, "manifests", "android-detox", "e2e-build-manifest.json");
     const gh = client({ json: (path) => (path.includes("/jobs") ? jobs("success") : pull()) });
     await finalize(finalizeEnv({ MANIFEST: manifest }), gh, io());
 
