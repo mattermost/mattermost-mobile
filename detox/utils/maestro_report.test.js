@@ -9,7 +9,12 @@ const os = require('node:os');
 const path = require('node:path');
 const {afterEach, beforeEach, describe, it} = require('node:test');
 
-const {writeMaestroJestJsonForTsio, compareMaestroJunitFilenames} = require('./maestro_report');
+const {
+    compareMaestroJunitFilenames,
+    mergeMaestroBatchReportsFromDir,
+    parseMaestroReport,
+    writeMaestroJestJsonForTsio,
+} = require('./maestro_report');
 
 describe('writeMaestroJestJsonForTsio', () => {
     let tmpDir;
@@ -116,5 +121,57 @@ describe('compareMaestroJunitFilenames', () => {
             'maestro-report-T3261_2.xml',
             'maestro-report-T67856_4.xml',
         ]);
+    });
+});
+
+describe('mergeMaestroBatchReportsFromDir', () => {
+    let buildDir;
+    let reportPath;
+
+    const junit = (name, failed) => `<?xml version="1.0"?>
+<testsuites>
+  <testsuite name="s" tests="1" failures="${failed ? 1 : 0}" errors="0" skipped="0" time="1">
+    <testcase name="${name}" classname="account" file="detox/maestro/flows/account/${name}.yml" time="1.0">${failed ? '<failure>boom</failure>' : ''}</testcase>
+  </testsuite>
+</testsuites>`;
+
+    const write = (file, contents) => fs.writeFileSync(path.join(buildDir, file), contents);
+    const summary = () => {
+        const {stats, flows} = parseMaestroReport(reportPath);
+        return {tests: stats.tests, failures: stats.failures, flows: flows.map((f) => `${f.name}:${f.status}`)};
+    };
+
+    beforeEach(() => {
+        buildDir = fs.mkdtempSync(path.join(os.tmpdir(), 'maestro-merge-'));
+        reportPath = path.join(buildDir, 'maestro-report.xml');
+        write('maestro-batch-1.xml', junit('login', false));
+        write('maestro-batch-2.xml', junit('logout', false));
+        write('maestro-report-T3261_1.xml', junit('report_problem_link_mode', true));
+    });
+
+    afterEach(() => {
+        fs.rmSync(buildDir, {recursive: true, force: true});
+    });
+
+    it('should merge the batches and the dedicated steps\' reports', () => {
+        assert.equal(mergeMaestroBatchReportsFromDir(buildDir, reportPath), reportPath);
+        assert.deepEqual(summary(), {
+            tests: 3,
+            failures: 1,
+            flows: ['login:passed', 'logout:passed', 'report_problem_link_mode:failed'],
+        });
+    });
+
+    it('should add the dedicated steps\' reports to an existing report without counting the batches twice', () => {
+        fs.writeFileSync(reportPath, junit('login', false));
+
+        mergeMaestroBatchReportsFromDir(buildDir, reportPath);
+        mergeMaestroBatchReportsFromDir(buildDir, reportPath);
+
+        assert.deepEqual(summary(), {
+            tests: 2,
+            failures: 1,
+            flows: ['login:passed', 'report_problem_link_mode:failed'],
+        });
     });
 });

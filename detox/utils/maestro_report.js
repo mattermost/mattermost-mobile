@@ -249,8 +249,9 @@ function buildScreenshotMapFromCommandLogs(artifactsDir) {
 
 /**
  * Merge multiple Maestro JUnit XML files into one report (CI batch runner).
+ * With replaceSameFlow, a flow (same file and name) from a later file replaces the earlier one in place.
  */
-function mergeMaestroJunitReports(xmlPaths, outputPath) {
+function mergeMaestroJunitReports(xmlPaths, outputPath, {replaceSameFlow = false} = {}) {
     const existing = xmlPaths.filter((p) => fse.existsSync(p));
     if (!existing.length) {
         console.log('No Maestro JUnit files to merge');
@@ -267,7 +268,14 @@ function mergeMaestroJunitReports(xmlPaths, outputPath) {
             continue;
         }
         totalTime += summary.stats.duration || 0;
-        mergedFlows.push(...summary.flows);
+        for (const flow of summary.flows) {
+            const sameFlow = replaceSameFlow ? mergedFlows.findIndex((f) => f.file === flow.file && f.name === flow.name) : -1;
+            if (sameFlow >= 0) {
+                mergedFlows[sameFlow] = flow;
+            } else {
+                mergedFlows.push(flow);
+            }
+        }
         if (!device && summary.stats.device) {
             device = summary.stats.device;
         }
@@ -744,22 +752,28 @@ function compareMaestroJunitFilenames(a, b) {
 }
 
 /**
- * When the batch runner exits before merging (e.g. set -e abort), reconstruct
- * maestro-report.xml from maestro-batch-*.xml so PR status reflects real counts.
+ * Build maestro-report.xml from maestro-batch-*.xml and the dedicated steps'
+ * maestro-report-*.xml so PR status reflects real counts.
+ *
+ * When outputPath already exists it is taken to hold the batches: only the
+ * maestro-report-*.xml files are merged into it, each replacing that flow's
+ * earlier result, so neither the batches nor a repeated call count twice.
  */
 function mergeMaestroBatchReportsFromDir(buildDir, outputPath) {
-    if (fse.existsSync(outputPath)) {
-        return outputPath;
-    }
-
-    if (!fse.existsSync(buildDir)) {
-        return null;
-    }
-
-    const batchFiles = fse.readdirSync(buildDir).
+    const batchFiles = fse.existsSync(buildDir) ? fse.readdirSync(buildDir).
         filter((name) => /^maestro-(batch-\d+|report-[A-Za-z0-9_.-]+)\.xml$/.test(name)).
         sort(compareMaestroJunitFilenames).
-        map((name) => path.join(buildDir, name));
+        map((name) => path.join(buildDir, name)).
+        filter((file) => path.resolve(file) !== path.resolve(outputPath)) : [];
+
+    if (fse.existsSync(outputPath)) {
+        const isolatedFiles = batchFiles.filter((file) => !(/^maestro-batch-\d+\.xml$/).test(path.basename(file)));
+        if (isolatedFiles.length) {
+            console.log(`Merging ${isolatedFiles.length} dedicated-step JUnit files into existing ${outputPath}`);
+            mergeMaestroJunitReports([outputPath, ...isolatedFiles], outputPath, {replaceSameFlow: true});
+        }
+        return outputPath;
+    }
 
     if (!batchFiles.length) {
         return null;
