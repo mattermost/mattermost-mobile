@@ -4,12 +4,12 @@
 #
 #   setup    validates the inputs, names each lane's batch and posts pending e2e-test-stack/<lane> statuses
 #   build-*  the app builds the chosen lanes need, from the S3 build cache or built
-#   lanes    each creates and provisions its own batch and runs:
+#   lanes    each creates its own batch and sets up its own server state, with no provisioning job, and runs:
 #              detox-ios        e2e-ios-template-v2.yml      dt-ios-<type>
 #              detox-ipad       e2e-ios-template-v2.yml      dt-ipad-<type>
 #              detox-android    e2e-android-template-v2.yml  dt-andr-<type>
-#              maestro-ios      e2e-maestro-template.yml  ms-ios-<type>
-#              maestro-android  e2e-maestro-template.yml  ms-andr-<type>
+#              maestro-ios      e2e-maestro-template-v2.yml  ms-ios-<type>
+#              maestro-android  e2e-maestro-template-v2.yml  ms-andr-<type>
 #            <type> is pr with pr_number, else main on main and rel on a release branch.
 #   results  posts each lane's e2e-test-stack/<lane> status and picks the batches to destroy
 #   destroy  collects each picked batch's logs and destroys it
@@ -244,8 +244,9 @@ jobs:
     secrets:
       E2E_TEST_STACK_CREDENTIALS_KEY: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
 
-  # The Maestro lanes run the existing template with run-type NONE and no tsio-config. statuses and issues are what
-  # it declares, and it runs the commit under test with them, so setup refuses a Maestro lane for a fork pull request.
+  # The Maestro lanes post no commit status and report to no Test System IO run: results posts e2e-test-stack/<lane>.
+  # They load local actions and scripts from the commit under test, so setup refuses a Maestro lane for a fork pull
+  # request.
   maestro-ios:
     name: Maestro iOS
     needs: [setup, build-ios]
@@ -256,15 +257,11 @@ jobs:
       contents: read
       actions: read
       id-token: write
-      statuses: write
-      issues: read
-    uses: ./.github/workflows/e2e-maestro-template.yml
+    uses: ./.github/workflows/e2e-maestro-template-v2.yml
     with:
       platform: ios
-      run-type: NONE
-      MOBILE_VERSION: ${{ needs.setup.outputs.commit-sha }}
+      commit_sha: ${{ needs.setup.outputs.commit-sha }}
       artifact_run_id: ${{ github.run_id }}
-      e2e_test_stack: true
       e2e_test_stack_account: ${{ needs.setup.outputs.account }}
       e2e_test_stack_channel: ${{ needs.setup.outputs.channel }}
       e2e_test_stack_server_image: ${{ needs.setup.outputs.server-image }}
@@ -282,15 +279,11 @@ jobs:
       contents: read
       actions: read
       id-token: write
-      statuses: write
-      issues: read
-    uses: ./.github/workflows/e2e-maestro-template.yml
+    uses: ./.github/workflows/e2e-maestro-template-v2.yml
     with:
       platform: android
-      run-type: NONE
-      MOBILE_VERSION: ${{ needs.setup.outputs.commit-sha }}
+      commit_sha: ${{ needs.setup.outputs.commit-sha }}
       artifact_run_id: ${{ github.run_id }}
-      e2e_test_stack: true
       e2e_test_stack_account: ${{ needs.setup.outputs.account }}
       e2e_test_stack_channel: ${{ needs.setup.outputs.channel }}
       e2e_test_stack_server_image: ${{ needs.setup.outputs.server-image }}
