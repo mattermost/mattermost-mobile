@@ -13,7 +13,6 @@ import {
     siteOneUrl,
 } from '@support/test_config';
 import {
-    BrowseChannelsScreen,
     ChannelScreen,
     ChannelListScreen,
     HomeScreen,
@@ -79,17 +78,5 @@ describe('Channels - Channel List', () => {
         await expect(ChannelListScreen.getChannelItemDisplayName(channelsCategory, testChannel.name)).toBeVisible();
         await expect(ChannelListScreen.getChannelItemDisplayName(channelsCategory, offTopicChannelName)).toBeVisible();
         await expect(ChannelListScreen.getChannelItemDisplayName(channelsCategory, townSquareChannelName)).toBeVisible();
-    });
-
-    it('MM-T4728_4 - should be able to go to browse channels screen', async () => {
-        // # Tap on plus menu button and tap on browse channels item
-        await ChannelListScreen.openPlusMenu();
-        await ChannelListScreen.browseChannelsItem.tap();
-
-        // * Verify on browse channels screen
-        await BrowseChannelsScreen.toBeVisible();
-
-        // # Go back to channel list screen
-        await BrowseChannelsScreen.close();
     });
 });

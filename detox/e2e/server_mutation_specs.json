@@ -42,6 +42,7 @@
     {"spec": "detox/e2e/test/products/channels/interactive_dialog/action_button_dialogs.e2e.ts", "target": "B"},
     {"spec": "detox/e2e/test/products/channels/interactive_dialog/action_button_dialogs_2.e2e.ts", "target": "B"},
     {"spec": "detox/e2e/test/products/channels/interactive_dialog/action_button_dialogs_3.e2e.ts", "target": "B"},
-    {"spec": "detox/e2e/test/products/channels/interactive_dialog/action_button_dialogs_loading.e2e.ts", "target": "B"}
+    {"spec": "detox/e2e/test/products/channels/interactive_dialog/action_button_dialogs_loading.e2e.ts", "target": "B"},
+    {"spec": "detox/e2e/test/products/channels/interactive_dialog/action_button_dialogs_error.e2e.ts", "target": "B"}
   ]
 }

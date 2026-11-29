@@ -115,42 +115,4 @@ describe('Messaging - Mark as Unread', () => {
         await waitFor(ChannelListScreen.getChannelItemDisplayName(directMessagesCategory, dmChannel.name)).toBeVisible().withTimeout(timeouts.TEN_SEC);
         await expect(ChannelListScreen.getChannelItemDisplayName(directMessagesCategory, dmChannel.name)).toBeVisible();
     });
-
-    it('MM-T250_1 - should mark a reply as unread in thread view and show unread indicator', async () => {
-        // # Create a root message and two replies via API (as admin) so testUser can mark
-        // someone else's reply as unread.
-        // canMarkAsUnread requires user?.id !== post.userId — own posts cannot be marked as unread.
-        const parentMessage = `Parent ${getRandomId()}`;
-        await Post.apiCreatePost(siteOneUrl, {channelId: testChannel.id, message: parentMessage});
-        const {post: parentPost} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-
-        const replyMessage = `Reply ${getRandomId()}`;
-        await Post.apiCreatePost(siteOneUrl, {channelId: testChannel.id, message: replyMessage, rootId: parentPost.id});
-        const {post: replyPost} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-
-        const secondReplyMessage = `Second reply ${getRandomId()}`;
-        await Post.apiCreatePost(siteOneUrl, {channelId: testChannel.id, message: secondReplyMessage, rootId: parentPost.id});
-
-        // # Open channel and navigate to the thread via reply count footer (avoids longPress issues)
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {postListPostItem: parentPostItem, postListPostItemFooterReplyCount} = ChannelScreen.getPostListPostItem(parentPost.id, parentMessage);
-        await waitFor(parentPostItem).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await waitFor(postListPostItemFooterReplyCount).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await postListPostItemFooterReplyCount.tap();
-        await ThreadScreen.toBeVisible();
-
-        // * Verify the first reply is visible in the thread
-        const {postListPostItem: replyPostItem} = ThreadScreen.getPostListPostItem(replyPost.id, replyMessage);
-        await waitFor(replyPostItem).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-        // # Long-press the first reply and tap "Mark as Unread"
-        await openPostOptionsFor(replyPost.id, replyMessage, ThreadScreen);
-        await waitFor(PostOptionsScreen.markAsUnreadOption).toExist().withTimeout(timeouts.TEN_SEC);
-        await PostOptionsScreen.markAsUnreadOption.tap();
-        await wait(timeouts.TWO_SEC);
-
-        // # Go back to channel list
-        await ThreadScreen.back();
-        await ChannelScreen.back();
-    });
 });

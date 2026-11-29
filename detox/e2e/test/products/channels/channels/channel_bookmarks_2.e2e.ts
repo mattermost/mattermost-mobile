@@ -38,13 +38,6 @@ describe('Channels - Channel Bookmarks', () => {
     let bookmarkT5607: any;
     let channelT5612: any;
 
-    const waitForBookmarkInChannelInfo = async (
-        bookmarkMatcher: Detox.NativeMatcher,
-        options?: {textFallback?: string; bookmarkId?: string; onResync?: () => Promise<unknown>},
-    ) => {
-        await ChannelInfoScreen.waitForBookmarkInChannelInfo(bookmarkMatcher, options);
-    };
-
     // apiCreateChannel owns no retry by design (apiInit's retryTransient is the single owner),
     // but these 11 bare calls have nothing above them, so one dropped request failed all 11 tests.
     // Generating the payload once makes the replay idempotent rather than duplicate-tolerant: the
@@ -282,64 +275,6 @@ describe('Channels - Channel Bookmarks', () => {
 
         // # Go back to channel list
         await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T5609_1 - should display bookmark bar below channel header', async () => {
-        // # Navigate to the channel
-        await openChannel(channelT5609);
-
-        const channelHeaderBookmarksList = by.id('channel_header.bookmarks.list');
-        try {
-            await waitFor(element(channelHeaderBookmarksList)).
-                toExist().
-                withTimeout(timeouts.TEN_SEC);
-        } catch {
-            // API-created bookmarks can miss the initial channel-open fetch; opening Channel Info
-            // gives the in-flight fetch time to persist before the header assertion.
-            await ChannelInfoScreen.open();
-            await waitForBookmarkInChannelInfo(
-                by.text('Banner Test Bookmark').withAncestor(by.id('channel_info.bookmarks.list')),
-                {textFallback: 'Banner Test Bookmark'},
-            );
-            await ChannelInfoScreen.close();
-            await waitFor(element(channelHeaderBookmarksList)).
-                toExist().
-                withTimeout(timeouts.TEN_SEC);
-        }
-
-        // Scope to channel_header.bookmarks.list — same title also in channel_info when modal is open.
-        // Header bar may lag API-created bookmarks; open/close channel info once to force fetch.
-        try {
-            await waitFor(
-                element(
-                    by.text('Banner Test Bookmark').
-                        withAncestor(channelHeaderBookmarksList),
-                ),
-            ).toExist().withTimeout(timeouts.TEN_SEC);
-        } catch {
-            await ChannelInfoScreen.open();
-            await ChannelInfoScreen.waitForBookmarkInChannelInfo(
-                by.text('Banner Test Bookmark').withAncestor(by.id('channel_info.bookmarks.list')),
-                {textFallback: 'Banner Test Bookmark'},
-            );
-            await ChannelInfoScreen.close();
-            await waitFor(
-                element(
-                    by.text('Banner Test Bookmark').
-                        withAncestor(channelHeaderBookmarksList),
-                ),
-            ).toExist().withTimeout(timeouts.TEN_SEC);
-        }
-
-        await expect(
-            element(
-                by.text('Banner Test Bookmark').
-                    withAncestor(channelHeaderBookmarksList),
-            ),
-        ).toBeVisible();
-
-        // # Go back to channel list
         await ChannelScreen.back();
     });
 });

@@ -77,9 +77,6 @@ const NOTE_TITLE = 'INC-301 — Add Note';
 
 // Action button element names from the demo plugin's dialog definitions.
 const BTN_TRIAGE_INC301 = 'btn_INC-301';
-const BTN_ESCALATE_FAIL = 'btn_escalate_fail';
-
-const ACTION_FAILED_TEXT = 'Action failed';
 
 // ===== Helper Functions =====
 
@@ -171,13 +168,6 @@ async function isTextPresent(text: string): Promise<boolean> {
         }
     }
     return false;
-}
-
-/** The given dialog is the one the user is looking at. */
-async function expectTopDialog(title: string) {
-    if (!(await isTextVisible(title))) {
-        throw new Error(`Expected "${title}" to be the visible dialog, but it is not on screen`);
-    }
 }
 
 async function expectNoDialog(title: string) {
@@ -432,17 +422,5 @@ describe('Interactive Dialog - Concurrent action_button Dialogs (Plugin)', () =>
         } finally {
             await setPluginConfig();
         }
-    });
-
-    it('MM-T5006_1 should surface an error and open no child when the action fails', async () => {
-        // # Open the board and tap the always-failing action button
-        await openIncidentBoard();
-        await tapActionButton(BTN_ESCALATE_FAIL);
-
-        // * The button renders its inline error, the board stays put, and no child opened
-        await waitForVisibleText(ACTION_FAILED_TEXT);
-        await expectTopDialog(BOARD_TITLE);
-        await expectNoDialog(TRIAGE_TITLE);
-        await expectNoDialog(NOTE_TITLE);
     });
 });

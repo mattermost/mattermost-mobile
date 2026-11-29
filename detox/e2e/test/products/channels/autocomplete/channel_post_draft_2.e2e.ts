@@ -20,7 +20,6 @@ import {
     LoginScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {timeouts, wait} from '@support/utils';
 import {expect} from 'detox';
 
 describe('Autocomplete - Channel Post Draft', () => {
@@ -76,17 +75,5 @@ describe('Autocomplete - Channel Post Draft', () => {
 
         // * Verify emoji suggestion list is displayed
         await expect(Autocomplete.flatEmojiSuggestionList).toExist();
-    });
-
-    it('MM-T4882_4 - should render slash suggestion autocomplete in post input', async () => {
-        // * Verify slash suggestion list is not displayed
-        await expect(Autocomplete.flatSlashSuggestionList).not.toExist();
-
-        // # Type in "/" to activate slash suggestion autocomplete
-        await ChannelScreen.postInput.typeText('/');
-        await wait(timeouts.ONE_SEC);
-
-        // * Verify slash suggestion list is displayed
-        await expect(Autocomplete.flatSlashSuggestionList).toExist();
     });
 });

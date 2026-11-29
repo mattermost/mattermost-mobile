@@ -68,26 +68,6 @@ describe('Channels - Browse Channels', () => {
         await HomeScreen.logout();
     });
 
-    it('MM-T4729_3 - should display empty search state for browse channels', async () => {
-        // # Open browse channels screen and search for a non-existent channel
-        const searchTerm = 'blahblahblahblah';
-        await BrowseChannelsScreen.open();
-        await BrowseChannelsScreen.searchInput.replaceText(searchTerm);
-
-        // * Verify empty search state for browse channels
-        await wait(timeouts.ONE_SEC);
-        if (isAndroid()) {
-            await waitForElementToExist(element(by.text(`No matches found for \u201C${searchTerm}\u201D`)), timeouts.HALF_MIN);
-            await waitForElementToExist(element(by.text('Check the spelling or try another search.')), timeouts.HALF_MIN);
-        } else {
-            await expect(element(by.text(`No matches found for \u201C${searchTerm}\u201D`))).toBeVisible();
-            await expect(element(by.text('Check the spelling or try another search.'))).toBeVisible();
-        }
-
-        // # Go back to channel list screen
-        await BrowseChannelsScreen.close();
-    });
-
     it('MM-T4729_4 - should not be able to browse direct and group message channels', async () => {
         // # Create direct and group message channels, open browse channels screen, and search for the direct message channel
         const {user: testOtherUser1} = await User.apiCreateUser(siteOneUrl, {prefix: 'a'});

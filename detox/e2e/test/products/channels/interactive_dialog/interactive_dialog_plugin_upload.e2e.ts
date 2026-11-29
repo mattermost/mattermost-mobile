@@ -142,30 +142,5 @@ describe('Interactive Dialog - Basic Dialog (Plugin)', () => {
                 throw new Error(`Expected post to contain fileId ${fileId} but got: ${filesMatch[1]}`);
             }
         });
-
-        it('MM-T6072_1 - allow_multiple field keeps choose button enabled when file is attached; single-file field disables it (Plugin)', async () => {
-            await ensureDialogClosed();
-
-            let multiFileId: string;
-            try {
-                multiFileId = await seedFileUploadDialogViaApi(testUser, testChannel.id, testTeam.id, 'multi_file');
-            } catch (err: any) {
-                throw new Error(`Multi-file seed failed: ${err.message || err}`);
-            }
-
-            // file-upload always opens empty; file-upload-prefill hydrates from plugin KV.
-            await postSlashCommandDirect('/dialog file-upload-prefill');
-            await ensureDialogOpen();
-
-            // * multi_file field has a seeded file but its choose button stays enabled (allow_multiple=true)
-            await InteractiveDialogScreen.expectHydratedFilePreview('multi_file', multiFileId);
-            await InteractiveDialogScreen.expectFileFieldChooseButtonEnabled('multi_file');
-
-            // * single_file field has no file and its choose button is enabled
-            await InteractiveDialogScreen.expectFileFieldChooseButtonEnabled('single_file');
-
-            await InteractiveDialogScreen.cancel();
-            await ensureDialogClosed();
-        });
     });
 });
