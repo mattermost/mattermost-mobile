@@ -194,6 +194,8 @@ The v2 E2E app builds post one status per build, not per lane, from the workflow
 
 With `vars.E2E_TEST_BUILD_DISPATCH` true, E2E Tests Dispatch checks the S3 build cache (a cached build is reported at once and its lanes start with `build_fingerprint`) and dispatches E2E Tests - App Build (`e2e-test-app-build.yml`) for the rest; its finalize job posts the build status and starts the lanes with `build_run_id`, or marks them `not run: <build context> failed`. A by-hand E2E Tests run without either input builds inline and posts the same statuses. Each build uploads `e2e-build-manifest-<target>-<run id>` (commit, fingerprint, cache hit, timings).
 
+The cache check needs two repository secrets an admin creates: `MM_MOBILE_E2E_BUILD_CACHE_READ_AWS_ACCESS_KEY_ID` and `MM_MOBILE_E2E_BUILD_CACHE_READ_AWS_SECRET_ACCESS_KEY`, a read-only key for the build cache. The dispatcher uses it to look up builds (`s3api head-object`), and E2E Tests' `restore-build` job uses it to download a cached one. Its IAM policy needs only `s3:GetObject` on `arn:aws:s3:::mattermost-detox-report/e2e-builds/*` and `s3:ListBucket` on `arn:aws:s3:::mattermost-detox-report` with the prefix `e2e-builds/`. Without these secrets every lookup is a miss and every build runs; builds still save to the cache with `MM_MOBILE_DETOX_AWS_*`. The dispatcher computes the fingerprint from tree metadata only (a blobless fetch and `git ls-tree`; the commit's `paths.json` and `CACHE_VERSION` are read as data), so it never runs pull request code, and fork pull requests never use the cache.
+
 ### Testing Patterns
 
 #### Database Testing
