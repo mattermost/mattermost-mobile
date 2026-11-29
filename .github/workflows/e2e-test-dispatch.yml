@@ -16,6 +16,18 @@
 #
 # The job checks out the workflow's own commit, sparse to .github/actions/e2e-test-dispatch, and runs
 # no pull-request code. It does not assume the CI role.
+#
+# With vars.E2E_TEST_BUILD_DISPATCH true, each build the lanes need is its own run, ahead of its lanes:
+#   cache  for a same-repo commit, computes each build's fingerprint from a blobless fetch (git ls-tree; no
+#          checkout, nothing from the commit runs; its paths.json and CACHE_VERSION are read as data) and
+#          looks for the S3 object with a read-only key (MM_MOBILE_E2E_BUILD_CACHE_READ_AWS_*). A fork, a
+#          missing key or any error is a miss.
+#   start  cancels the pull request's build and lane runs for older commits. A cached build gets a success
+#          e2e-test/<build>-build at once and its lanes start with build_fingerprint. Any other build gets
+#          a pending status, its lanes e2e-test-stack/<lane> "waiting for e2e-test/<build>-build", and an
+#          E2E Tests - App Build run, whose finalize starts the lanes with build_run_id.
+# The builds are e2e-test/ios-build (detox-ios, detox-ipad, maestro-ios), e2e-test/detox-android-build
+# and e2e-test/maestro-android-build. Unset, E2E Tests runs with its lanes and builds together.
 name: E2E Tests Dispatch
 
 on:
@@ -100,6 +112,8 @@ jobs:
       channel: ${{ steps.decide.outputs.channel }}
       server: ${{ steps.decide.outputs.server }}
       server-image: ${{ steps.decide.outputs.server-image }}
+    env:
+      BUILD_CACHE_BUCKET: "mattermost-detox-report"
     steps:
       - name: e2e-dispatch/checkout-action
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -204,6 +218,26 @@ jobs:
               ]
             }
 
+      # An optimization only: a failure here dispatches every build.
+      - name: e2e-dispatch/cache
+        id: cache
+        continue-on-error: true
+        if: >-
+          steps.decide.outputs.start == 'true' && vars.E2E_TEST_BUILD_DISPATCH == 'true' &&
+          steps.decide.outputs.fork != 'true'
+        uses: ./.github/actions/e2e-test-dispatch/cache
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.MM_MOBILE_E2E_BUILD_CACHE_READ_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.MM_MOBILE_E2E_BUILD_CACHE_READ_AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: us-east-1
+        with:
+          sha: ${{ steps.decide.outputs.sha }}
+          pr: ${{ steps.decide.outputs.pr }}
+          ref: ${{ steps.decide.outputs.ref }}
+          lanes: ${{ steps.decide.outputs.lanes }}
+          fork: ${{ steps.decide.outputs.fork }}
+          bucket: ${{ env.BUILD_CACHE_BUCKET }}
+
       - name: e2e-dispatch/start
         if: steps.decide.outputs.start == 'true'
         uses: ./.github/actions/e2e-test-dispatch/start
@@ -216,6 +250,8 @@ jobs:
           channel: ${{ steps.decide.outputs.channel }}
           server: ${{ steps.decide.outputs.server }}
           server-image: ${{ steps.decide.outputs.server-image }}
+          build-dispatch: ${{ vars.E2E_TEST_BUILD_DISPATCH == 'true' && 'true' || 'false' }}
+          cache: ${{ steps.cache.outputs.cache || '{}' }}
 
       # Required contexts, and only when the variable is on and this run is a skip.
       # A hand run with the variable unset leaves e2e-test/* to Matterwick.
