@@ -355,15 +355,20 @@ jobs:
           # link variant (report URL opens in the browser) and always restore.
           # Restore and wait until the client config serves it, so a later step's patch cannot land before this
           # restore and then be lost to it. Exit 3: the installation owns the key, so there is nothing to restore.
+          # Exit 4: the restore timed out and no later patch completed, so its save may still land after the next
+          # step's patch. Only a confirmed restore sets report-a-problem-type-restored, which the mail and link
+          # steps check before they patch.
           restore_report_a_problem_type() {
             local rc=0
-            bash detox/maestro/scripts/apply_client_config_value.sh "${SITE_1_URL}" "$ADMIN_TOKEN" \
+            CONFIG_CONFIRM_TIMED_OUT_WRITE=1 bash detox/maestro/scripts/apply_client_config_value.sh "${SITE_1_URL}" "$ADMIN_TOKEN" \
               '{"SupportSettings":{"ReportAProblemType":"default"}}' ReportAProblemType default > /dev/null || rc=$?
             case "$rc" in
               0) echo "==> Restored ReportAProblemType=default" ;;
               3) echo "==> ReportAProblemType is owned by this installation; nothing to restore" ;;
+              4) echo "::error::ReportAProblemType=default is unconfirmed: the restore timed out and its save may still land"; return 1 ;;
               *) echo "::error::ReportAProblemType=default could not be restored"; return 1 ;;
             esac
+            echo "report-a-problem-type-restored=true" >> "$GITHUB_OUTPUT"
           }
           trap restore_report_a_problem_type EXIT
           echo "==> Patching SupportSettings.ReportAProblemType=link on ${SITE_1_URL}"
@@ -450,22 +455,41 @@ jobs:
         # the main batch report stays authoritative.
         if: always() && hashFiles('detox/maestro/.maestro-test-env.sh') != '' && steps.maestro-ios-preflight.conclusion == 'success'
         continue-on-error: true
+        env:
+          PRIOR_RESTORES: maestro-batch=${{ steps.maestro-batch.outcome }}/${{ steps.maestro-batch.outputs.report-a-problem-type-restored }}
         run: |
           set -a
           source detox/maestro/.maestro-test-env.sh
           set +a
 
+          # Every earlier step that patched ReportAProblemType must have confirmed its restore. Otherwise a save
+          # may still be in flight and land after this step's patch, so this step writes nothing and fails.
+          for prior in $PRIOR_RESTORES; do
+            if [ "${prior#*=}" != skipped/ ] && [ "${prior##*/}" != true ]; then
+              bash detox/maestro/scripts/write_maestro_failure_stub.sh \
+                build/maestro-report-T3261_1.xml \
+                detox/maestro/flows/account/report_problem_link_mode.yml \
+                "Not run: step ${prior%%=*} did not confirm that ReportAProblemType=default was restored, so its save could land after this flow's patch"
+              exit 1
+            fi
+          done
+
           # Restore and wait until the client config serves it, so a later step's patch cannot land before this
           # restore and then be lost to it. Exit 3: the installation owns the key, so there is nothing to restore.
+          # Exit 4: the restore timed out and no later patch completed, so its save may still land after the next
+          # step's patch. Only a confirmed restore sets report-a-problem-type-restored, which the mail and link
+          # steps check before they patch.
           restore_report_a_problem_type() {
             local rc=0
-            bash detox/maestro/scripts/apply_client_config_value.sh "${SITE_1_URL}" "$ADMIN_TOKEN" \
+            CONFIG_CONFIRM_TIMED_OUT_WRITE=1 bash detox/maestro/scripts/apply_client_config_value.sh "${SITE_1_URL}" "$ADMIN_TOKEN" \
               '{"SupportSettings":{"ReportAProblemType":"default"}}' ReportAProblemType default > /dev/null || rc=$?
             case "$rc" in
               0) echo "==> Restored ReportAProblemType=default" ;;
               3) echo "==> ReportAProblemType is owned by this installation; nothing to restore" ;;
+              4) echo "::error::ReportAProblemType=default is unconfirmed: the restore timed out and its save may still land"; return 1 ;;
               *) echo "::error::ReportAProblemType=default could not be restored"; return 1 ;;
             esac
+            echo "report-a-problem-type-restored=true" >> "$GITHUB_OUTPUT"
           }
           trap restore_report_a_problem_type EXIT
 
@@ -1011,15 +1035,20 @@ jobs:
           # Same link-mode patch as the iOS batch — see the iOS step's comment.
           # Restore and wait until the client config serves it, so a later step's patch cannot land before this
           # restore and then be lost to it. Exit 3: the installation owns the key, so there is nothing to restore.
+          # Exit 4: the restore timed out and no later patch completed, so its save may still land after the next
+          # step's patch. Only a confirmed restore sets report-a-problem-type-restored, which the mail and link
+          # steps check before they patch.
           restore_report_a_problem_type() {
             local rc=0
-            bash detox/maestro/scripts/apply_client_config_value.sh "${SITE_1_URL}" "$ADMIN_TOKEN" \
+            CONFIG_CONFIRM_TIMED_OUT_WRITE=1 bash detox/maestro/scripts/apply_client_config_value.sh "${SITE_1_URL}" "$ADMIN_TOKEN" \
               '{"SupportSettings":{"ReportAProblemType":"default"}}' ReportAProblemType default > /dev/null || rc=$?
             case "$rc" in
               0) echo "==> Restored ReportAProblemType=default" ;;
               3) echo "==> ReportAProblemType is owned by this installation; nothing to restore" ;;
+              4) echo "::error::ReportAProblemType=default is unconfirmed: the restore timed out and its save may still land"; return 1 ;;
               *) echo "::error::ReportAProblemType=default could not be restored"; return 1 ;;
             esac
+            echo "report-a-problem-type-restored=true" >> "$GITHUB_OUTPUT"
           }
           trap restore_report_a_problem_type EXIT
           echo "==> Patching SupportSettings.ReportAProblemType=link on ${SITE_1_URL}"
@@ -1118,25 +1147,44 @@ jobs:
         # Mail app. continue-on-error so the main report stays authoritative.
         if: always() && hashFiles('detox/maestro/.maestro-test-env.sh') != '' && steps.android-bootstrap.outcome == 'success'
         continue-on-error: true
+        env:
+          PRIOR_RESTORES: maestro-batch=${{ steps.maestro-batch.outcome }}/${{ steps.maestro-batch.outputs.report-a-problem-type-restored }}
         run: |
           set -a
           source detox/maestro/.maestro-test-env.sh
           set +a
+
+          # Every earlier step that patched ReportAProblemType must have confirmed its restore. Otherwise a save
+          # may still be in flight and land after this step's patch, so this step writes nothing and fails.
+          for prior in $PRIOR_RESTORES; do
+            if [ "${prior#*=}" != skipped/ ] && [ "${prior##*/}" != true ]; then
+              bash detox/maestro/scripts/write_maestro_failure_stub.sh \
+                build/maestro-report-T3261_2.xml \
+                detox/maestro/flows/account/report_problem_mail_mode.yml \
+                "Not run: step ${prior%%=*} did not confirm that ReportAProblemType=default was restored, so its save could land after this flow's patch"
+              exit 1
+            fi
+          done
 
           echo "==> Clearing Gmail so MM-T3261_2 hits first-run onboarding"
           adb shell pm clear com.google.android.gm || true
 
           # Restore and wait until the client config serves it, so a later step's patch cannot land before this
           # restore and then be lost to it. Exit 3: the installation owns the key, so there is nothing to restore.
+          # Exit 4: the restore timed out and no later patch completed, so its save may still land after the next
+          # step's patch. Only a confirmed restore sets report-a-problem-type-restored, which the mail and link
+          # steps check before they patch.
           restore_report_a_problem_type() {
             local rc=0
-            bash detox/maestro/scripts/apply_client_config_value.sh "${SITE_1_URL}" "$ADMIN_TOKEN" \
+            CONFIG_CONFIRM_TIMED_OUT_WRITE=1 bash detox/maestro/scripts/apply_client_config_value.sh "${SITE_1_URL}" "$ADMIN_TOKEN" \
               '{"SupportSettings":{"ReportAProblemType":"default"}}' ReportAProblemType default > /dev/null || rc=$?
             case "$rc" in
               0) echo "==> Restored ReportAProblemType=default" ;;
               3) echo "==> ReportAProblemType is owned by this installation; nothing to restore" ;;
+              4) echo "::error::ReportAProblemType=default is unconfirmed: the restore timed out and its save may still land"; return 1 ;;
               *) echo "::error::ReportAProblemType=default could not be restored"; return 1 ;;
             esac
+            echo "report-a-problem-type-restored=true" >> "$GITHUB_OUTPUT"
           }
           trap restore_report_a_problem_type EXIT
 
@@ -1195,22 +1243,41 @@ jobs:
         # the main batch report stays authoritative.
         if: always() && hashFiles('detox/maestro/.maestro-test-env.sh') != '' && steps.android-bootstrap.outcome == 'success'
         continue-on-error: true
+        env:
+          PRIOR_RESTORES: maestro-batch=${{ steps.maestro-batch.outcome }}/${{ steps.maestro-batch.outputs.report-a-problem-type-restored }} maestro-t3261-2=${{ steps.maestro-t3261-2.outcome }}/${{ steps.maestro-t3261-2.outputs.report-a-problem-type-restored }}
         run: |
           set -a
           source detox/maestro/.maestro-test-env.sh
           set +a
 
+          # Every earlier step that patched ReportAProblemType must have confirmed its restore. Otherwise a save
+          # may still be in flight and land after this step's patch, so this step writes nothing and fails.
+          for prior in $PRIOR_RESTORES; do
+            if [ "${prior#*=}" != skipped/ ] && [ "${prior##*/}" != true ]; then
+              bash detox/maestro/scripts/write_maestro_failure_stub.sh \
+                build/maestro-report-T3261_1.xml \
+                detox/maestro/flows/account/report_problem_link_mode.yml \
+                "Not run: step ${prior%%=*} did not confirm that ReportAProblemType=default was restored, so its save could land after this flow's patch"
+              exit 1
+            fi
+          done
+
           # Restore and wait until the client config serves it, so a later step's patch cannot land before this
           # restore and then be lost to it. Exit 3: the installation owns the key, so there is nothing to restore.
+          # Exit 4: the restore timed out and no later patch completed, so its save may still land after the next
+          # step's patch. Only a confirmed restore sets report-a-problem-type-restored, which the mail and link
+          # steps check before they patch.
           restore_report_a_problem_type() {
             local rc=0
-            bash detox/maestro/scripts/apply_client_config_value.sh "${SITE_1_URL}" "$ADMIN_TOKEN" \
+            CONFIG_CONFIRM_TIMED_OUT_WRITE=1 bash detox/maestro/scripts/apply_client_config_value.sh "${SITE_1_URL}" "$ADMIN_TOKEN" \
               '{"SupportSettings":{"ReportAProblemType":"default"}}' ReportAProblemType default > /dev/null || rc=$?
             case "$rc" in
               0) echo "==> Restored ReportAProblemType=default" ;;
               3) echo "==> ReportAProblemType is owned by this installation; nothing to restore" ;;
+              4) echo "::error::ReportAProblemType=default is unconfirmed: the restore timed out and its save may still land"; return 1 ;;
               *) echo "::error::ReportAProblemType=default could not be restored"; return 1 ;;
             esac
+            echo "report-a-problem-type-restored=true" >> "$GITHUB_OUTPUT"
           }
           trap restore_report_a_problem_type EXIT
 
