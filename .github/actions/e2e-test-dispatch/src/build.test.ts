@@ -55,7 +55,7 @@ function io(): Io & { outputs: Record<string, string>; errors: string[]; logs: s
 }
 
 function client(routes: {
-    json?: (path: string) => unknown;
+    json?: (path: string, options?: { timeoutMs?: number }) => unknown;
     text?: (path: string) => string;
     pages?: (path: string) => unknown[];
     post?: (path: string) => void;
@@ -63,9 +63,9 @@ function client(routes: {
     const posts: { path: string; body: Record<string, unknown> }[] = [];
     return {
         posts,
-        json: async (path) => {
+        json: async (path, options) => {
             if (!routes.json) throw new Error(`unexpected json ${path}`);
-            return routes.json(path);
+            return routes.json(path, options);
         },
         text: async (path) => {
             if (!routes.text) throw new Error(`unexpected text ${path}`);
@@ -713,10 +713,18 @@ test("build-source waits for the build run its finalize started the lanes from, 
         display_title: `E2E Tests - App Build · android-detox · PR #4 · ${SHA.toUpperCase()}`,
     }));
     const waits: number[] = [];
+    let t = 0;
     const out = io();
-    await buildSource(sourceEnv(), client({ json: () => states.shift() }), out, async (ms) => {
-        waits.push(ms);
-    });
+    await buildSource(
+        sourceEnv(),
+        client({ json: () => states.shift() }),
+        out,
+        async (ms) => {
+            waits.push(ms);
+            t += ms;
+        },
+        () => t,
+    );
     assert.deepEqual(waits, [15000]);
     assert.equal(out.outputs["build-source"], "run");
     assert.equal(out.outputs["artifact-run-id"], "123");
@@ -727,14 +735,54 @@ test("build-source refuses a build run that failed, another commit's, or one sti
     const cases: [Record<string, unknown>, RegExp][] = [
         [{ conclusion: "failure" }, /completed\/failure/],
         [{ display_title: `E2E Tests - App Build · android-detox · PR #4 · ${OLD}` }, /not "E2E Tests/],
-        [{ status: "in_progress", conclusion: null }, /still in_progress after 60s/],
+        [{ status: "in_progress", conclusion: null }, /did not complete within 60s/],
     ];
     for (const [over, reason] of cases) {
         const out = io();
+        let t = 0;
         await assert.rejects(
-            buildSource(sourceEnv(), client({ json: () => buildRun(over) }), out, async () => undefined),
+            buildSource(
+                sourceEnv(),
+                client({ json: () => buildRun(over) }),
+                out,
+                async (ms) => {
+                    t += ms;
+                },
+                () => t,
+            ),
             Halt,
         );
         assert.match(out.errors.join("\n"), reason);
     }
+});
+
+test("build-source counts its requests against the wait, sleeps only what is left, and refuses a success seen past it", async () => {
+    let t = 0;
+    const timeouts: (number | undefined)[] = [];
+    const states = [buildRun({ status: "in_progress", conclusion: null }), buildRun()];
+    const gh = client({
+        json: (_path, options) => {
+            timeouts.push(options?.timeoutMs);
+            t += 6000;
+            return states.shift();
+        },
+    });
+    const waits: number[] = [];
+    const out = io();
+    await assert.rejects(
+        buildSource(
+            sourceEnv({ WAIT_SECONDS: "20" }),
+            gh,
+            out,
+            async (ms) => {
+                waits.push(ms);
+                t += ms;
+            },
+            () => t,
+        ),
+        Halt,
+    );
+    assert.deepEqual(waits, [14000]);
+    assert.deepEqual(timeouts, [25000, 5000]);
+    assert.match(out.errors.join("\n"), /did not complete within 20s/);
 });

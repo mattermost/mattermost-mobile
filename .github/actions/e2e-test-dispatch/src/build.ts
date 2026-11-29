@@ -727,6 +727,7 @@ export async function finalize(env: Env, gh: Gh, io: Io): Promise<void> {
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const READ_GRACE_MS = 5000;
 
 interface Run {
     path?: string;
@@ -747,6 +748,7 @@ export async function buildSource(
     gh: Gh,
     io: Io,
     wait: (ms: number) => Promise<void> = sleep,
+    now: () => number = () => performance.now(),
 ): Promise<void> {
     const repo = envValue(env, "REPO");
     const sha = envValue(env, "SHA").toLowerCase();
@@ -788,11 +790,19 @@ export async function buildSource(
 
     // The run-name keeps commit_sha as it was typed; build-start lowercased it, so compare it the same way.
     const prefix = `E2E Tests - App Build · ${target} · ${pr ? `PR #${pr}` : ref} · `;
-    for (let waited = 0; ; waited += pollSeconds) {
+    // A monotonic deadline that counts the requests too. A read started by then gets READ_GRACE_MS past it, never more,
+    // and its answer counts only if it arrives within that.
+    const deadline = now() + waitSeconds * 1000;
+    const late = () =>
+        refuse(io, `build run ${runId} did not complete within ${waitSeconds}s; dispatch the lanes again`);
+    for (;;) {
         let run: Run;
         try {
-            run = (await gh.json(`/repos/${repoPath(repo)}/actions/runs/${runId}`)) as Run;
+            run = (await gh.json(`/repos/${repoPath(repo)}/actions/runs/${runId}`, {
+                timeoutMs: Math.max(deadline - now(), 0) + READ_GRACE_MS,
+            })) as Run;
         } catch (e) {
+            if (now() >= deadline) late();
             if (!(e instanceof GitHubError)) throw e;
             refuse(io, `build run ${runId} could not be read: ${e.message}`);
         }
@@ -805,11 +815,13 @@ export async function buildSource(
         if (run.status === "completed" && run.conclusion !== "success")
             problems.push(`it is completed/${run.conclusion}`);
         if (problems.length > 0) refuse(io, `build run ${runId} cannot serve these lanes: ${problems.join("; ")}`);
+        const remaining = deadline - now();
+        if (remaining < -READ_GRACE_MS) late();
         if (run.status === "completed") return outputs("run", target, runId);
-        if (waited >= waitSeconds)
-            refuse(io, `build run ${runId} is still ${run.status} after ${waitSeconds}s; dispatch the lanes again`);
-        io.log(`build run ${runId} is ${run.status}; waiting ${pollSeconds}s for it to complete`);
-        await wait(pollSeconds * 1000);
+        if (remaining <= 0) late();
+        const pause = Math.min(pollSeconds * 1000, remaining);
+        io.log(`build run ${runId} is ${run.status}; waiting ${Math.ceil(pause / 1000)}s for it to complete`);
+        await wait(pause);
     }
 }
 

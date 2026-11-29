@@ -124,8 +124,9 @@ function github(token, fetchImpl = fetch) {
     return res;
   };
   return {
-    async json(path) {
-      return send(path, { method: "GET" }, "application/vnd.github+json").then(
+    async json(path, options) {
+      const signal = options?.timeoutMs === void 0 ? void 0 : AbortSignal.timeout(options.timeoutMs);
+      return send(path, { method: "GET", signal }, "application/vnd.github+json").then(
         (res) => res.json()
       );
     },
@@ -690,7 +691,8 @@ async function finalize(env, gh, io) {
   io.log(`dispatched E2E Tests for ${lanes2} with build run ${runId}`);
 }
 var sleep = (ms) => new Promise((resolve2) => setTimeout(resolve2, ms));
-async function buildSource(env, gh, io, wait = sleep) {
+var READ_GRACE_MS = 5e3;
+async function buildSource(env, gh, io, wait = sleep, now = () => performance.now()) {
   const repo = envValue(env, "REPO");
   const sha = envValue(env, "SHA").toLowerCase();
   const pr = envValue(env, "PR");
@@ -728,11 +730,16 @@ async function buildSource(env, gh, io, wait = sleep) {
   if (!RUN_ID.test(runId)) refuse(io, `build_run_id ${runId} is not a run id`);
   if (!SHA.test(sha) || !REPO_NAME.test(repo)) refuse(io, "build-source needs a commit and repository");
   const prefix = `E2E Tests - App Build \xB7 ${target} \xB7 ${pr ? `PR #${pr}` : ref} \xB7 `;
-  for (let waited = 0; ; waited += pollSeconds) {
+  const deadline = now() + waitSeconds * 1e3;
+  const late = () => refuse(io, `build run ${runId} did not complete within ${waitSeconds}s; dispatch the lanes again`);
+  for (; ; ) {
     let run4;
     try {
-      run4 = await gh.json(`/repos/${repoPath(repo)}/actions/runs/${runId}`);
+      run4 = await gh.json(`/repos/${repoPath(repo)}/actions/runs/${runId}`, {
+        timeoutMs: Math.max(deadline - now(), 0) + READ_GRACE_MS
+      });
     } catch (e) {
+      if (now() >= deadline) late();
       if (!(e instanceof GitHubError)) throw e;
       refuse(io, `build run ${runId} could not be read: ${e.message}`);
     }
@@ -745,11 +752,13 @@ async function buildSource(env, gh, io, wait = sleep) {
     if (run4.status === "completed" && run4.conclusion !== "success")
       problems.push(`it is completed/${run4.conclusion}`);
     if (problems.length > 0) refuse(io, `build run ${runId} cannot serve these lanes: ${problems.join("; ")}`);
+    const remaining = deadline - now();
+    if (remaining < -READ_GRACE_MS) late();
     if (run4.status === "completed") return outputs("run", target, runId);
-    if (waited >= waitSeconds)
-      refuse(io, `build run ${runId} is still ${run4.status} after ${waitSeconds}s; dispatch the lanes again`);
-    io.log(`build run ${runId} is ${run4.status}; waiting ${pollSeconds}s for it to complete`);
-    await wait(pollSeconds * 1e3);
+    if (remaining <= 0) late();
+    const pause = Math.min(pollSeconds * 1e3, remaining);
+    io.log(`build run ${runId} is ${run4.status}; waiting ${Math.ceil(pause / 1e3)}s for it to complete`);
+    await wait(pause);
   }
 }
 async function restoreFallback(env, gh, io) {
