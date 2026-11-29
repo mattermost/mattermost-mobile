@@ -378,7 +378,8 @@ async function pullMoved(gh, c) {
   return void 0;
 }
 var RUN_TITLE = /· PR #([1-9][0-9]{0,6}) · ([0-9a-f]{40})(?: ·|$)/;
-async function cancelStale(gh, repo, pr, sha, io) {
+async function cancelStale(gh, c, io) {
+  const { repo, pr, sha } = c;
   for (const workflow of [BUILD_WORKFLOW, LANE_WORKFLOW]) {
     for (const status of ["queued", "in_progress"]) {
       let runs;
@@ -395,6 +396,11 @@ async function cancelStale(gh, repo, pr, sha, io) {
       for (const r of runs) {
         const match = (r.display_title ?? "").match(RUN_TITLE);
         if (!match || match[1] !== pr || match[2] === sha || r.id == null) continue;
+        const moved = await pullMoved(gh, c);
+        if (moved) {
+          io.log(`stopped cancelling: pull request ${pr} ${moved}`);
+          return moved;
+        }
         try {
           await gh.post(`/repos/${repoPath(repo)}/actions/runs/${r.id}/cancel`, {});
           io.log(`cancelled ${workflow} run ${r.id} for ${match[2]}, superseded by ${sha}`);
@@ -405,20 +411,29 @@ async function cancelStale(gh, repo, pr, sha, io) {
       }
     }
   }
+  return void 0;
 }
+var messageOf = (e) => e instanceof Error ? e.message : String(e);
 async function startBuilds(env, gh, io, c, lanes2) {
   const url = envValue(env, "URL");
   const raw = envValue(env, "CACHE") || "{}";
   const hits = JSON.parse(raw);
   if (c.pr) {
-    const moved = await pullMoved(gh, c);
+    const moved = await pullMoved(gh, c) ?? await cancelStale(gh, c, io);
     if (moved) {
       io.notice(`not starting builds or lanes for ${c.sha}: pull request ${c.pr} ${moved}`);
       return;
     }
-    await cancelStale(gh, c.repo, c.pr, c.sha, io);
   }
   const failed = [];
+  const write = async (context, state, description) => {
+    try {
+      await postStatus(gh, c, context, state, description, url);
+    } catch (e) {
+      io.error(`${context}: could not post ${state}: ${messageOf(e)}`);
+      failed.push(`${context} (${state} status)`);
+    }
+  };
   const dispatchOrSettle = async (target, buildLanes, workflow, inputs) => {
     const context = BUILD_CONTEXT[target];
     try {
@@ -428,26 +443,12 @@ async function startBuilds(env, gh, io, c, lanes2) {
       });
       return true;
     } catch (e) {
-      if (!(e instanceof GitHubError)) throw e;
-      io.error(`${context}: could not dispatch ${workflow}: ${e.message}`);
+      const why = e instanceof GitHubError ? "could not be dispatched" : "dispatch got no response and was not retried";
+      io.error(`${context}: ${workflow} ${why}: ${messageOf(e)}`);
       failed.push(context);
-      await postStatus(
-        gh,
-        c,
-        context,
-        "error",
-        `${BUILD_NAME[target]}: ${workflow} could not be dispatched`,
-        url
-      );
+      await write(context, "error", `${BUILD_NAME[target]}: ${workflow} ${why}`);
       for (const lane of buildLanes)
-        await postStatus(
-          gh,
-          c,
-          laneContext(lane),
-          "error",
-          laneDescription(lane, `not run: ${workflow} could not be dispatched`),
-          url
-        );
+        await write(laneContext(lane), "error", laneDescription(lane, `not run: ${workflow} ${why}`));
       return false;
     }
   };
@@ -456,13 +457,10 @@ async function startBuilds(env, gh, io, c, lanes2) {
     const hit = hits[build.target];
     const context = BUILD_CONTEXT[build.target];
     if (hit && FINGERPRINT.test(hit.fingerprint) && /^(?:main|pr-[0-9]+|branch-[A-Za-z0-9._-]+)$/.test(hit.scope)) {
-      await postStatus(
-        gh,
-        c,
+      await write(
         context,
         "pending",
-        `${BUILD_NAME[build.target]}: restoring from cache (${hit.scope}, ${hit.fingerprint.slice(0, 12)})`,
-        url
+        `${BUILD_NAME[build.target]}: restoring from cache (${hit.scope}, ${hit.fingerprint.slice(0, 12)})`
       );
       if (await dispatchOrSettle(build.target, build.lanes, LANE_WORKFLOW, {
         ...laneInputs(c, subset),
@@ -471,9 +469,9 @@ async function startBuilds(env, gh, io, c, lanes2) {
         io.log(`${context}: cached; dispatched E2E Tests for ${subset}`);
       continue;
     }
-    await postStatus(gh, c, context, "pending", `${BUILD_NAME[build.target]}: queued`, url);
+    await write(context, "pending", `${BUILD_NAME[build.target]}: queued`);
     for (const lane of build.lanes)
-      await postStatus(gh, c, laneContext(lane), "pending", laneDescription(lane, `waiting for ${context}`), url);
+      await write(laneContext(lane), "pending", laneDescription(lane, `waiting for ${context}`));
     if (await dispatchOrSettle(build.target, build.lanes, BUILD_WORKFLOW, {
       ...laneInputs(c, subset),
       target: build.target
@@ -481,7 +479,7 @@ async function startBuilds(env, gh, io, c, lanes2) {
       io.log(`${context}: dispatched E2E Tests - App Build for ${subset}`);
   }
   if (failed.length > 0) {
-    io.error(`not every build started: ${failed.join(", ")}`);
+    io.error(`not every build started or was reported: ${failed.join(", ")}`);
     throw new Halt(1);
   }
 }

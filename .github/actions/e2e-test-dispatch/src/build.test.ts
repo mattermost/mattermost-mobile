@@ -272,7 +272,79 @@ test("start settles a build whose dispatch fails, still starts the others, then 
         dispatchesOf(gh).map((p) => (p.body.inputs as Record<string, string>).target),
         ["android-detox"],
     );
-    assert.match(out.errors.join("\n"), /not every build started: e2e-test\/ios-simulator-build/);
+    assert.match(out.errors.join("\n"), /not every build started or was reported: e2e-test\/ios-simulator-build/);
+});
+
+test("start stops cancelling, and starts nothing, once the pull request moves while it cancels", async () => {
+    const NEW = "d".repeat(40);
+    const heads = [SHA, NEW];
+    const gh = client({
+        json: (path) =>
+            path.endsWith("/pulls/4")
+                ? pull({ head: { sha: heads.shift() ?? NEW, repo: { full_name: REPO } } })
+                : path.includes("e2e-test-ci.yml/runs") && path.includes("queued")
+                  ? { workflow_runs: [{ id: 11, display_title: `E2E Tests · PR #4 · ${NEW} · detox-ios` }] }
+                  : { workflow_runs: [] },
+    });
+    await start(startEnv(), gh, io());
+    assert.deepEqual(gh.posts, []);
+});
+
+test("start keeps going when a settlement status cannot be written, and fails at the end", async () => {
+    let refusedError = false;
+    const gh = client({
+        json: (path) => (path.endsWith("/pulls/4") ? pull() : { workflow_runs: [] }),
+        post: (path) => {
+            if (path.endsWith("e2e-test-app-build.yml/dispatches") && dispatchCount++ === 0)
+                throw new GitHubError(422, "dispatch refused");
+            if (path.includes("/statuses/") && dispatchCount === 1 && !refusedError) {
+                refusedError = true;
+                throw new GitHubError(503, "unavailable");
+            }
+        },
+    });
+    let dispatchCount = 0;
+    const out = io();
+    await assert.rejects(start(startEnv({ LANES: "detox-ios,detox-android" }), gh, out), Halt);
+    assert.deepEqual(statusesOf(gh), [
+        "e2e-test/ios-simulator-build=pending",
+        "e2e-test/detox-ios-iphone-17-pro=pending",
+        "e2e-test/detox-ios-iphone-17-pro=error",
+        "e2e-test/android-debug-build=pending",
+        "e2e-test/detox-android-pixel-8-api-35=pending",
+    ]);
+    assert.deepEqual(
+        dispatchesOf(gh).map((p) => (p.body.inputs as Record<string, string>).target),
+        ["android-detox"],
+    );
+    assert.match(out.errors.join("\n"), /e2e-test\/ios-simulator-build: could not post error: unavailable/);
+    assert.match(
+        out.errors.join("\n"),
+        /not every build started or was reported: .*ios-simulator-build \(error status\)/,
+    );
+});
+
+test("start settles a dispatch that got no response without sending it again, and starts the others", async () => {
+    const sent: string[] = [];
+    const gh = client({
+        json: (path) => (path.endsWith("/pulls/4") ? pull() : { workflow_runs: [] }),
+        post: (path) => {
+            if (!path.endsWith("/dispatches")) return;
+            sent.push(path);
+            if (sent.length === 1) throw new TypeError("fetch failed");
+        },
+    });
+    const out = io();
+    await assert.rejects(start(startEnv({ LANES: "detox-ios,detox-android" }), gh, out), Halt);
+    assert.equal(sent.length, 2);
+    assert.match(sent[1], /e2e-test-app-build\.yml\/dispatches$/);
+    assert.equal((dispatchesOf(gh)[0].body.inputs as Record<string, string>).target, "android-detox");
+    assert.equal(
+        gh.posts.find((p) => p.body.context === "e2e-test/ios-simulator-build" && p.body.state === "error")?.body
+            .description,
+        "iOS simulator app for detox-ios, detox-ipad, maestro-ios: e2e-test-app-build.yml dispatch got no response and was not retried",
+    );
+    assert.ok(statusesOf(gh).includes("e2e-test/detox-ios-iphone-17-pro=error"));
 });
 
 test("start ignores a cache entry it cannot use", async () => {

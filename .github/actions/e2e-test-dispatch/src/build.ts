@@ -348,8 +348,13 @@ async function pullMoved(gh: Gh, c: Common): Promise<string | undefined> {
 /** The run-name both workflows set, which the dispatcher reads to find a pull request's older runs. */
 const RUN_TITLE = /· PR #([1-9][0-9]{0,6}) · ([0-9a-f]{40})(?: ·|$)/;
 
-/** Cancels the pull request's queued or running build and lane runs for any other commit. */
-export async function cancelStale(gh: Gh, repo: string, pr: string, sha: string, io: Io): Promise<void> {
+/**
+ * Cancels the pull request's queued or running build and lane runs for any other commit. The pull request is read again
+ * before each cancel, and once its head is not this commit nothing more is cancelled: a run for the new head is never a
+ * stale one. Returns why the pull request moved, if it did.
+ */
+export async function cancelStale(gh: Gh, c: Common, io: Io): Promise<string | undefined> {
+    const { repo, pr, sha } = c;
     for (const workflow of [BUILD_WORKFLOW, LANE_WORKFLOW]) {
         for (const status of ["queued", "in_progress"]) {
             let runs: { id?: number; display_title?: string }[];
@@ -366,6 +371,11 @@ export async function cancelStale(gh: Gh, repo: string, pr: string, sha: string,
             for (const r of runs) {
                 const match = (r.display_title ?? "").match(RUN_TITLE);
                 if (!match || match[1] !== pr || match[2] === sha || r.id == null) continue;
+                const moved = await pullMoved(gh, c);
+                if (moved) {
+                    io.log(`stopped cancelling: pull request ${pr} ${moved}`);
+                    return moved;
+                }
                 try {
                     await gh.post(`/repos/${repoPath(repo)}/actions/runs/${r.id}/cancel`, {});
                     io.log(`cancelled ${workflow} run ${r.id} for ${match[2]}, superseded by ${sha}`);
@@ -376,7 +386,10 @@ export async function cancelStale(gh: Gh, repo: string, pr: string, sha: string,
             }
         }
     }
+    return undefined;
 }
+
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
  * The dispatcher's start when builds are dispatched on their own. A cached build is reported and its lanes start at
@@ -388,15 +401,24 @@ export async function startBuilds(env: Env, gh: Gh, io: Io, c: Common, lanes: st
     const hits = JSON.parse(raw) as Partial<Record<string, CacheHit>>;
     if (c.pr) {
         // decide checked the head, but the cache step ran since: a newer commit's runs must not be cancelled.
-        const moved = await pullMoved(gh, c);
+        const moved = (await pullMoved(gh, c)) ?? (await cancelStale(gh, c, io));
         if (moved) {
             io.notice(`not starting builds or lanes for ${c.sha}: pull request ${c.pr} ${moved}`);
             return;
         }
-        await cancelStale(gh, c.repo, c.pr, c.sha, io);
     }
     const failed: string[] = [];
-    // A refused dispatch leaves no run to settle its statuses: they are settled here, and the other builds still start.
+    // Every status write is tried on its own: one GitHub refuses must not keep the other builds from starting.
+    const write = async (context: string, state: string, description: string) => {
+        try {
+            await postStatus(gh, c, context, state, description, url);
+        } catch (e) {
+            io.error(`${context}: could not post ${state}: ${messageOf(e)}`);
+            failed.push(`${context} (${state} status)`);
+        }
+    };
+    // A failed dispatch leaves no run to settle its statuses: they are settled here, and the other builds still start.
+    // A dispatch that got no response may have been accepted, so it is reported, never sent again.
     const dispatchOrSettle = async (target: Target, buildLanes: Lane[], workflow: string, inputs: object) => {
         const context = BUILD_CONTEXT[target];
         try {
@@ -406,26 +428,13 @@ export async function startBuilds(env: Env, gh: Gh, io: Io, c: Common, lanes: st
             });
             return true;
         } catch (e) {
-            if (!(e instanceof GitHubError)) throw e;
-            io.error(`${context}: could not dispatch ${workflow}: ${e.message}`);
+            const why =
+                e instanceof GitHubError ? "could not be dispatched" : "dispatch got no response and was not retried";
+            io.error(`${context}: ${workflow} ${why}: ${messageOf(e)}`);
             failed.push(context);
-            await postStatus(
-                gh,
-                c,
-                context,
-                "error",
-                `${BUILD_NAME[target]}: ${workflow} could not be dispatched`,
-                url,
-            );
+            await write(context, "error", `${BUILD_NAME[target]}: ${workflow} ${why}`);
             for (const lane of buildLanes)
-                await postStatus(
-                    gh,
-                    c,
-                    laneContext(lane),
-                    "error",
-                    laneDescription(lane, `not run: ${workflow} could not be dispatched`),
-                    url,
-                );
+                await write(laneContext(lane), "error", laneDescription(lane, `not run: ${workflow} ${why}`));
             return false;
         }
     };
@@ -434,14 +443,11 @@ export async function startBuilds(env: Env, gh: Gh, io: Io, c: Common, lanes: st
         const hit = hits[build.target];
         const context = BUILD_CONTEXT[build.target];
         if (hit && FINGERPRINT.test(hit.fingerprint) && /^(?:main|pr-[0-9]+|branch-[A-Za-z0-9._-]+)$/.test(hit.scope)) {
-            // Pending until the lane run's restore-build has the artifact uploaded; it posts the result.
-            await postStatus(
-                gh,
-                c,
+            // Pending until the lane run's restore-build has the artifact uploaded; its restore-status posts the result.
+            await write(
                 context,
                 "pending",
                 `${BUILD_NAME[build.target]}: restoring from cache (${hit.scope}, ${hit.fingerprint.slice(0, 12)})`,
-                url,
             );
             if (
                 await dispatchOrSettle(build.target, build.lanes, LANE_WORKFLOW, {
@@ -452,9 +458,9 @@ export async function startBuilds(env: Env, gh: Gh, io: Io, c: Common, lanes: st
                 io.log(`${context}: cached; dispatched E2E Tests for ${subset}`);
             continue;
         }
-        await postStatus(gh, c, context, "pending", `${BUILD_NAME[build.target]}: queued`, url);
+        await write(context, "pending", `${BUILD_NAME[build.target]}: queued`);
         for (const lane of build.lanes)
-            await postStatus(gh, c, laneContext(lane), "pending", laneDescription(lane, `waiting for ${context}`), url);
+            await write(laneContext(lane), "pending", laneDescription(lane, `waiting for ${context}`));
         if (
             await dispatchOrSettle(build.target, build.lanes, BUILD_WORKFLOW, {
                 ...laneInputs(c, subset),
@@ -464,7 +470,7 @@ export async function startBuilds(env: Env, gh: Gh, io: Io, c: Common, lanes: st
             io.log(`${context}: dispatched E2E Tests - App Build for ${subset}`);
     }
     if (failed.length > 0) {
-        io.error(`not every build started: ${failed.join(", ")}`);
+        io.error(`not every build started or was reported: ${failed.join(", ")}`);
         throw new Halt(1);
     }
 }
