@@ -309,11 +309,11 @@ async function cache(env, gh, io, git = systemGit(), store) {
     return done(`the fingerprints could not be computed, so every build runs: ${e.message}`);
   }
   const s3 = store ?? awsStore((line) => io.log(line));
-  const lines = [];
+  const lines2 = [];
   for (const target of targets) {
     const fingerprint2 = fingerprints[target];
     if (!fingerprint2) {
-      lines.push(`- ${target}: no fingerprint, builds`);
+      lines2.push(`- ${target}: no fingerprint, builds`);
       continue;
     }
     let found = "";
@@ -324,13 +324,13 @@ async function cache(env, gh, io, git = systemGit(), store) {
       }
     }
     if (found) hits[target] = { fingerprint: fingerprint2, scope: found };
-    lines.push(
+    lines2.push(
       `- ${target}: \`${fingerprint2.slice(0, 12)}\` ${found ? `cached in ${found}` : "not cached, builds"}`
     );
   }
   io.summary(`### Build cache
 
-${lines.join("\n")}
+${lines2.join("\n")}
 `);
   done(`cache hits: ${Object.keys(hits).join(", ") || "none"}`);
 }
@@ -691,7 +691,7 @@ async function finalize(env, gh, io) {
   });
   io.log(`dispatched E2E Tests for ${lanes2} with build run ${runId}`);
 }
-var sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+var sleep = (ms) => new Promise((resolve2) => setTimeout(resolve2, ms));
 async function buildSource(env, gh, io, wait = sleep) {
   const repo = envValue(env, "REPO");
   const sha = envValue(env, "SHA").toLowerCase();
@@ -731,26 +731,26 @@ async function buildSource(env, gh, io, wait = sleep) {
   if (!SHA.test(sha) || !REPO_NAME.test(repo)) refuse(io, "build-source needs a commit and repository");
   const prefix = `E2E Tests - App Build \xB7 ${target} \xB7 ${pr ? `PR #${pr}` : ref} \xB7 `;
   for (let waited = 0; ; waited += pollSeconds) {
-    let run3;
+    let run4;
     try {
-      run3 = await gh.json(`/repos/${repoPath(repo)}/actions/runs/${runId}`);
+      run4 = await gh.json(`/repos/${repoPath(repo)}/actions/runs/${runId}`);
     } catch (e) {
       if (!(e instanceof GitHubError)) throw e;
       refuse(io, `build run ${runId} could not be read: ${e.message}`);
     }
-    const title = run3.display_title ?? "";
+    const title = run4.display_title ?? "";
     const problems = [];
-    if (run3.path !== `.github/workflows/${BUILD_WORKFLOW}`) problems.push(`it is a run of ${run3.path}`);
-    if ((run3.repository?.full_name ?? "") !== repo) problems.push("it is not this repository's");
+    if (run4.path !== `.github/workflows/${BUILD_WORKFLOW}`) problems.push(`it is a run of ${run4.path}`);
+    if ((run4.repository?.full_name ?? "") !== repo) problems.push("it is not this repository's");
     if (!title.startsWith(prefix) || title.slice(prefix.length).toLowerCase() !== sha)
       problems.push(`it is "${title}", not "${prefix}${sha}"`);
-    if (run3.status === "completed" && run3.conclusion !== "success")
-      problems.push(`it is completed/${run3.conclusion}`);
+    if (run4.status === "completed" && run4.conclusion !== "success")
+      problems.push(`it is completed/${run4.conclusion}`);
     if (problems.length > 0) refuse(io, `build run ${runId} cannot serve these lanes: ${problems.join("; ")}`);
-    if (run3.status === "completed") return outputs("run", target, runId);
+    if (run4.status === "completed") return outputs("run", target, runId);
     if (waited >= waitSeconds)
-      refuse(io, `build run ${runId} is still ${run3.status} after ${waitSeconds}s; dispatch the lanes again`);
-    io.log(`build run ${runId} is ${run3.status}; waiting ${pollSeconds}s for it to complete`);
+      refuse(io, `build run ${runId} is still ${run4.status} after ${waitSeconds}s; dispatch the lanes again`);
+    io.log(`build run ${runId} is ${run4.status}; waiting ${pollSeconds}s for it to complete`);
     await wait(pollSeconds * 1e3);
   }
 }
@@ -1090,10 +1090,10 @@ async function decide(env, gh, io) {
     const body = await gh.json(
       `/repos/${repoPath(repo)}/actions/workflows/ci.yml/runs?head_sha=${sha}&per_page=1`
     );
-    const run3 = body.workflow_runs?.[0];
-    if (!run3) return finish(io, event, dryRun, "refuse", `commit ${sha} has no ci run`, true);
-    const status = run3.status == null ? "null" : String(run3.status);
-    const conclusion = run3.conclusion == null ? "" : String(run3.conclusion);
+    const run4 = body.workflow_runs?.[0];
+    if (!run4) return finish(io, event, dryRun, "refuse", `commit ${sha} has no ci run`, true);
+    const status = run4.status == null ? "null" : String(run4.status);
+    const conclusion = run4.conclusion == null ? "" : String(run4.conclusion);
     if (status !== "completed" || conclusion !== "success")
       return finish(io, event, dryRun, "refuse", `ci for ${sha} is ${status}/${conclusion}, not success`, true);
   }
@@ -1131,11 +1131,11 @@ async function decide(env, gh, io) {
   io.output("server-image", image);
   io.output("fork", String(fork));
   io.log(`${decision}: ${reason}`);
-  const lines = ["### E2E Tests Dispatch", "", `- Decision: \`${decision}\``, `- ${reason}`];
-  if (pr) lines.push(`- Pull request: ${pr}`);
-  lines.push(`- Ref: \`${ref}\``, `- Commit: \`${sha}\``);
-  if (dryRun) lines.push("- Dry run: nothing dispatched");
-  io.summary(`${lines.join("\n")}
+  const lines2 = ["### E2E Tests Dispatch", "", `- Decision: \`${decision}\``, `- ${reason}`];
+  if (pr) lines2.push(`- Pull request: ${pr}`);
+  lines2.push(`- Ref: \`${ref}\``, `- Commit: \`${sha}\``);
+  if (dryRun) lines2.push("- Dry run: nothing dispatched");
+  io.summary(`${lines2.join("\n")}
 `);
 }
 async function start(env, gh, io) {
@@ -1203,9 +1203,9 @@ function finish(io, event, dryRun, decision, reason, fail2) {
   io.output("decision", decision);
   io.output("reason", reason);
   io.log(`${decision}: ${reason}`);
-  const lines = ["### E2E Tests Dispatch", "", `- Decision: \`${decision}\``, `- ${reason}`];
-  if (dryRun) lines.push("- Dry run: nothing dispatched");
-  io.summary(`${lines.join("\n")}
+  const lines2 = ["### E2E Tests Dispatch", "", `- Decision: \`${decision}\``, `- ${reason}`];
+  if (dryRun) lines2.push("- Dry run: nothing dispatched");
+  io.summary(`${lines2.join("\n")}
 `);
   if (fail2 && event === "workflow_dispatch") {
     io.error(reason);
@@ -1308,11 +1308,113 @@ function cleanLanes(raw) {
   return { lanes: lanes2.join(",") };
 }
 
+// src/restore.ts
+import { execFile as execFile2 } from "child_process";
+import { mkdir as mkdir2, mkdtemp as mkdtemp2, readdir, rm as rm2 } from "fs/promises";
+import { tmpdir as tmpdir2 } from "os";
+import { isAbsolute, join as join2, relative, resolve } from "path";
+import { promisify as promisify2 } from "util";
+var ARCHIVE_MEMBERS = {
+  ios: /^Mattermost-simulator-[^/]+\.app\.zip$/,
+  "android-detox": /^android\/app\/build(?:\/|$)/,
+  "android-maestro": /^android\/app\/build\/outputs\/apk\/release(?:\/|$)/
+};
+var SCOPE = /^(?:main|pr-[1-9][0-9]{0,6}|branch-[A-Za-z0-9._-]{1,60})$/;
+var run2 = promisify2(execFile2);
+var lines = (text) => text.split("\n").filter((line) => line !== "");
+function systemTar() {
+  const tar = (args) => run2("tar", args, { maxBuffer: 256 * 1024 * 1024 });
+  return {
+    async list(archive) {
+      const [names, verbose] = await Promise.all([
+        tar(["--quoting-style=escape", "-tzf", archive]),
+        tar(["--quoting-style=escape", "-tvzf", archive])
+      ]);
+      return { names: lines(names.stdout), types: lines(verbose.stdout).map((line) => line[0]) };
+    },
+    async extract(archive, dest) {
+      await tar(["-xzf", archive, "-C", dest, "--no-same-owner", "--no-same-permissions"]);
+    }
+  };
+}
+function awsDownload() {
+  return async (bucket, key, file) => {
+    await run2("aws", ["s3", "cp", "--only-show-errors", `s3://${bucket}/${key}`, file], { env: process.env });
+  };
+}
+function archiveProblem(target, names, types) {
+  if (names.length !== types.length) return "its listing could not be read";
+  for (const [i, name] of names.entries()) {
+    if (types[i] !== "-" && types[i] !== "d") return `${name} is not a regular file or directory`;
+    if (name.startsWith("/") || name.split("/").includes("..")) return `${name} leaves the build's paths`;
+    if (!ARCHIVE_MEMBERS[target].test(name)) return `${name} is not part of the ${target} build`;
+  }
+  if (!types.includes("-")) return "it holds no file";
+  return void 0;
+}
+var within = (dir, path) => {
+  const rel = relative(resolve(dir), resolve(path));
+  return rel === "" || !rel.startsWith("..") && !isAbsolute(rel);
+};
+async function restore(env, io, tar = systemTar(), download = awsDownload()) {
+  const target = envValue(env, "TARGET");
+  const scope = envValue(env, "SCOPE");
+  const fingerprint2 = envValue(env, "FINGERPRINT");
+  const bucket = envValue(env, "BUCKET");
+  const dest = envValue(env, "DEST");
+  const workspace = envValue(env, "GITHUB_WORKSPACE");
+  if (!isTarget(target) || !SCOPE.test(scope) || !FINGERPRINT.test(fingerprint2) || !bucket)
+    refuse(io, "restore needs a target, scope, fingerprint and bucket");
+  if (!isAbsolute(dest) || workspace && within(workspace, dest))
+    refuse(io, `restore unpacks only into an absolute path outside the workspace, not ${dest}`);
+  await mkdir2(dest, { recursive: true });
+  if ((await readdir(dest)).length > 0) refuse(io, `${dest} is not empty`);
+  const work = await mkdtemp2(join2(tmpdir2(), "e2e-restore-"));
+  try {
+    for (const from of readScopes(scope)) {
+      const key = cacheKey(from, target, fingerprint2);
+      const archive = join2(work, `${from}.tar.gz`);
+      try {
+        await download(bucket, key, archive);
+      } catch (e) {
+        io.log(`s3://${bucket}/${key}: could not be downloaded: ${firstLine(e)}`);
+        continue;
+      }
+      let problem;
+      try {
+        const { names, types } = await tar.list(archive);
+        problem = archiveProblem(target, names, types);
+      } catch (e) {
+        problem = `it could not be listed: ${firstLine(e)}`;
+      }
+      if (problem) {
+        io.error(`refusing s3://${bucket}/${key}: ${problem}`);
+        continue;
+      }
+      try {
+        await tar.extract(archive, dest);
+      } catch (e) {
+        io.error(`s3://${bucket}/${key} could not be unpacked: ${firstLine(e)}`);
+        await rm2(dest, { recursive: true, force: true });
+        await mkdir2(dest, { recursive: true });
+        continue;
+      }
+      io.output("restored-scope", from);
+      io.log(`restored the ${target} build ${fingerprint2.slice(0, 12)} from ${from} into ${dest}`);
+      return;
+    }
+  } finally {
+    await rm2(work, { recursive: true, force: true });
+  }
+  refuse(io, `no usable ${target} build ${fingerprint2.slice(0, 12)} in ${readScopes(scope).join(", ")}`);
+}
+var firstLine = (e) => String(e.stderr || (e instanceof Error ? e.message : e)).trim().split("\n")[0];
+
 // src/run.ts
 var ActionError = class extends Error {
 };
 ActionError.prototype.name = "ActionError";
-async function run2(name, env) {
+async function run3(name, env) {
   const io = runnerIo(env);
   const gh = github(envValue(env, "GH_TOKEN"));
   switch (name) {
@@ -1338,9 +1440,11 @@ async function run2(name, env) {
       return buildSource(env, gh, io);
     case "restore-fallback":
       return restoreFallback(env, gh, io);
+    case "restore":
+      return restore(env, io);
     default:
       throw new ActionError(
-        `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, cache, fingerprint, build-start, finalize, build-refused, lanes, build-source, restore-fallback`
+        `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, cache, fingerprint, build-start, finalize, build-refused, lanes, build-source, restore-fallback, restore`
       );
   }
 }
@@ -1355,4 +1459,4 @@ function fail(e) {
   console.error(`::error::${message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")}`);
   process.exitCode = 1;
 }
-run2(process.argv[2], process.env).catch(fail);
+run3(process.argv[2], process.env).catch(fail);

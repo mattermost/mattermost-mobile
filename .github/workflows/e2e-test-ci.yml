@@ -8,9 +8,10 @@
 #            e2e-test/android-debug-build, e2e-test/android-release-build) and uploads its
 #            e2e-build-manifest
 #   restore-build  with build_fingerprint: checks it against the commit and turns the S3 object into the lanes'
-#            artifact, with a read-only key, then posts the build's success. When that fails it dispatches
-#            E2E Tests - App Build for the build instead, which starts the lanes again. With build_run_id the
-#            lanes download that run's artifact instead.
+#            artifact, with a read-only key and a read-only token, checking each archive member and unpacking
+#            outside the checkout. With build_run_id the lanes download that run's artifact instead.
+#   restore-status  posts the restored build's success, or when the restore failed dispatches E2E Tests - App
+#            Build for the build instead, which starts the lanes again. It never downloads the archive.
 #   lanes    each creates its own batch and sets up its own server state, with no provisioning job, and runs:
 #              detox-ios        e2e-ios-template-v2.yml      dt-ios-<type>
 #              detox-ipad       e2e-ios-template-v2.yml      dt-ipad-<type>
@@ -185,12 +186,12 @@ jobs:
       MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID: ${{ needs.setup.outputs.fork == 'true' && 'none' || secrets.MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID }}
       MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY: ${{ needs.setup.outputs.fork == 'true' && 'none' || secrets.MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY }}
 
-  # A cached build the dispatcher found: the lanes have no AWS keys, so this job, which runs no code from the commit,
-  # recomputes the fingerprint from a blobless fetch, refuses one that does not match, restores the object with a
-  # read-only key and uploads it under the name the build would have. The dispatcher posted the build's status.
-  # Checks out only this workflow's commit and runs nothing from the commit under test. It posts the build's status:
-  # success once the artifact is uploaded. When the restore fails, it dispatches E2E Tests - App Build for the build
-  # instead (restore-fallback), whose finalize starts the lanes again, so a cache-only route is never retried.
+  # A cached build the dispatcher found: the lanes have no AWS keys, so this job recomputes the fingerprint from a
+  # blobless fetch, refuses one that does not match, restores the object with a read-only key and uploads it under the
+  # name the build would have. A pull request scope's object was written by a build of the commit under test, so it is
+  # data: restore checks every member against what the build saves and unpacks it into runner.temp, outside the
+  # checkout, and after that only pinned upload actions run. The job's token is read-only; restore-status, which never
+  # sees the archive, posts the result.
   restore-build:
     name: Restore cached build
     needs: setup
@@ -198,12 +199,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
-      actions: write
       contents: read
-      pull-requests: read
-      statuses: write
-    outputs:
-      rebuilding: ${{ steps.fallback.outputs.rebuilding }}
     env:
       TARGET: ${{ needs.setup.outputs.build-target }}
     steps:
@@ -212,9 +208,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          sparse-checkout: |
-            .github/actions/e2e-test-dispatch
-            .github/actions/s3-build-cache
+          sparse-checkout: .github/actions/e2e-test-dispatch
 
       - name: e2e-tests/setup-node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -238,35 +232,28 @@ jobs:
             exit 1
           fi
 
-      - name: e2e-tests/restore
-        id: restore
-        uses: ./.github/actions/s3-build-cache
-        env:
-          DETOX_AWS_ACCESS_KEY_ID: ${{ secrets.MM_MOBILE_E2E_BUILD_CACHE_READ_AWS_ACCESS_KEY_ID }}
-          DETOX_AWS_SECRET_ACCESS_KEY: ${{ secrets.MM_MOBILE_E2E_BUILD_CACHE_READ_AWS_SECRET_ACCESS_KEY }}
+      - name: e2e-tests/aws-credentials
+        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
         with:
-          fingerprint: ${{ inputs.build_fingerprint }}
-          scope: ${{ needs.setup.outputs.cache-scope }}
-          platform: ${{ needs.setup.outputs.build-target }}
-          bucket: mattermost-detox-report
-          cache-path: unused-on-restore
-          mode: restore
+          aws-access-key-id: ${{ secrets.MM_MOBILE_E2E_BUILD_CACHE_READ_AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.MM_MOBILE_E2E_BUILD_CACHE_READ_AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-1
 
-      - name: e2e-tests/check-restore
-        env:
-          HIT: ${{ steps.restore.outputs.cache-hit }}
-        run: |
-          if [ "$HIT" != true ]; then
-            echo "::error::the cached ${TARGET} build could not be restored"
-            exit 1
-          fi
+      # The last step that runs code from the checkout; it unpacks nothing into it.
+      - name: e2e-tests/restore
+        uses: ./.github/actions/e2e-test-dispatch/restore
+        with:
+          target: ${{ needs.setup.outputs.build-target }}
+          scope: ${{ needs.setup.outputs.cache-scope }}
+          fingerprint: ${{ inputs.build_fingerprint }}
+          dest: ${{ runner.temp }}/e2e-build
 
       - name: Upload iOS Simulator Build
         if: env.TARGET == 'ios'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ios-build-simulator-${{ github.run_id }}
-          path: Mattermost-simulator-*.app.zip
+          path: ${{ runner.temp }}/e2e-build/Mattermost-simulator-*.app.zip
           if-no-files-found: error
           overwrite: true
           retention-days: 14
@@ -276,7 +263,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: android-build-files-${{ github.run_id }}
-          path: "android/app/build/**/*"
+          path: "${{ runner.temp }}/e2e-build/android/app/build/**/*"
           if-no-files-found: error
           overwrite: true
           retention-days: 14
@@ -286,12 +273,45 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: android-maestro-build-files-${{ github.run_id }}
-          path: android/app/build/outputs/apk/release/
+          path: ${{ runner.temp }}/e2e-build/android/app/build/outputs/apk/release/
           if-no-files-found: error
           overwrite: true
           retention-days: 14
 
+  # restore-build's result, from a job that checks out only this workflow's actions and never downloads the archive:
+  # success and the build manifest once the artifact is uploaded. When the restore failed, it dispatches
+  # E2E Tests - App Build for the build instead (restore-fallback), whose finalize starts the lanes again, so a
+  # cache-only route is never retried. A cancelled restore posts nothing.
+  restore-status:
+    name: Restore status
+    needs: [setup, restore-build]
+    if: >-
+      always() && needs.setup.result == 'success' && needs.setup.outputs.build-source == 'cache' &&
+      (needs.restore-build.result == 'success' || needs.restore-build.result == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+      statuses: write
+    outputs:
+      rebuilding: ${{ steps.fallback.outputs.rebuilding }}
+    steps:
+      - name: e2e-tests/checkout-actions
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/actions/e2e-test-dispatch
+
+      - name: e2e-tests/setup-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+
       - name: e2e-tests/manifest
+        if: needs.restore-build.result == 'success'
         uses: ./.github/actions/e2e-test-dispatch/finalize
         with:
           mode: restore
@@ -304,7 +324,10 @@ jobs:
           cache-hit: "true"
           manifest: ${{ github.workspace }}/e2e-build-manifest.json
 
+      # A record of the build, not something the lanes read.
       - name: e2e-tests/upload-manifest
+        if: needs.restore-build.result == 'success'
+        continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: e2e-build-manifest-${{ needs.setup.outputs.build-target }}-${{ github.run_id }}
@@ -314,7 +337,7 @@ jobs:
 
       - name: e2e-tests/restore-fallback
         id: fallback
-        if: failure()
+        if: needs.restore-build.result == 'failure'
         uses: ./.github/actions/e2e-test-dispatch/restore-fallback
         with:
           sha: ${{ needs.setup.outputs.commit-sha }}
@@ -616,6 +639,7 @@ jobs:
       - build-android-detox
       - build-android-maestro
       - restore-build
+      - restore-status
       - detox-ios
       - detox-ipad
       - detox-android
@@ -679,7 +703,7 @@ jobs:
             "maestro-android": "${{ needs.maestro-android.outputs.report-url }}"}
           SOURCE: ${{ needs.setup.outputs.build-source }}
           RESTORE: ${{ needs.restore-build.result }}
-          REBUILDING: ${{ needs.restore-build.outputs.rebuilding }}
+          REBUILDING: ${{ needs.restore-status.outputs.rebuilding }}
           BUILDS: >-
             {"ios": "${{ needs.build-ios.result }}", "android-detox": "${{ needs.build-android-detox.result }}",
             "android-maestro": "${{ needs.build-android-maestro.result }}"}

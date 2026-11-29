@@ -69,7 +69,7 @@ export function artifactName(target: Target, runId: string): string {
     return `${prefix[target]}-${runId}`;
 }
 
-const FINGERPRINT = /^[0-9a-f]{64}$/;
+export const FINGERPRINT = /^[0-9a-f]{64}$/;
 const RUN_ID = /^[1-9][0-9]{0,19}$/;
 const BUILD_WORKFLOW = "e2e-test-app-build.yml";
 const LANE_WORKFLOW = "e2e-test-ci.yml";
@@ -933,7 +933,7 @@ export function lanes(io: Io): void {
     );
 }
 
-function refuse(io: Io, reason: string): never {
+export function refuse(io: Io, reason: string): never {
     io.error(reason);
     throw new Halt(1);
 }
