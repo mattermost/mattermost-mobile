@@ -637,8 +637,9 @@ jobs:
         id: redact-secrets
         # Maestro gets these through --env, and its debug output (commands-*.json, maestro.log) can hold them. build/
         # is uploaded below, so each is replaced there first; the upload waits for this step, which fails when a scan
-        # cannot finish or a value survives. Values under 8 characters are left alone: replacing a short common string
-        # would corrupt unrelated files, and the seed never makes one (a 26-character token, a 32-character password).
+        # cannot finish or a value survives. A value under 8 characters fails the step too: replacing a short common
+        # string would corrupt unrelated files, and leaving it in would upload it. The seed generates a 26-character
+        # token and a 32-character password, but TEST_USER_PASSWORD can also come from the environment.
         if: always()
         run: |
           set -euo pipefail
@@ -653,8 +654,8 @@ jobs:
               continue
             fi
             if [ "${#REDACT_VALUE}" -lt 8 ]; then
-              echo "::warning::${name} is shorter than 8 characters, so it is not redacted from build/"
-              continue
+              echo "::error::${name} is shorter than 8 characters, too short to redact safely; not uploading build/"
+              exit 1
             fi
             list=$(mktemp)
             status=0
@@ -1388,8 +1389,9 @@ jobs:
         id: redact-secrets
         # Maestro gets these through --env, and its debug output (commands-*.json, maestro.log) can hold them. build/
         # is uploaded below, so each is replaced there first; the upload waits for this step, which fails when a scan
-        # cannot finish or a value survives. Values under 8 characters are left alone: replacing a short common string
-        # would corrupt unrelated files, and the seed never makes one (a 26-character token, a 32-character password).
+        # cannot finish or a value survives. A value under 8 characters fails the step too: replacing a short common
+        # string would corrupt unrelated files, and leaving it in would upload it. The seed generates a 26-character
+        # token and a 32-character password, but TEST_USER_PASSWORD can also come from the environment.
         if: always()
         run: |
           set -euo pipefail
@@ -1404,8 +1406,8 @@ jobs:
               continue
             fi
             if [ "${#REDACT_VALUE}" -lt 8 ]; then
-              echo "::warning::${name} is shorter than 8 characters, so it is not redacted from build/"
-              continue
+              echo "::error::${name} is shorter than 8 characters, too short to redact safely; not uploading build/"
+              exit 1
             fi
             list=$(mktemp)
             status=0
