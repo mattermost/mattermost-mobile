@@ -507,19 +507,19 @@ Quick regression of core flows. Used when CMT runs against non-latest server ver
 | File | Key Coverage |
 |------|-------------|
 | `at_mention.e2e.ts` / `_2` | @ suggestions in post draft |
-| `channel_mention.e2e.ts` | ~ suggestions in post draft |
+| `channel_mention.e2e.ts` / `_2` | ~ suggestions in post draft |
 | `emoji_suggestion.e2e.ts` | : emoji suggestions |
 | `slash_suggestion.e2e.ts` | / command suggestions |
-| `channel_post_draft.e2e.ts` / `_2` | Combined autocomplete in channel draft |
+| `channel_post_draft.e2e.ts` / `_2` / `_slash` | Combined autocomplete in channel draft |
 | `channel_post_draft_typing.e2e.ts` / `channel_post_draft_3.e2e.ts` | Autocomplete triggered by typing :, @, ~, / in channel draft |
 | `edit_post.e2e.ts` | Autocomplete in edit mode |
 | `thread_post_draft.e2e.ts` | Autocomplete in thread reply draft |
 
 ### Other Areas
 
-- **messaging/** (98 files) — sending, editing, reactions, attachments, markdown
-- **channels/** (70 files) — create, archive, join, leave, DMs, group messages
-- **account/** (37 files) — profile, notifications, preferences, timezone
+- **messaging/** (102 files) — sending, editing, reactions, attachments, markdown
+- **channels/** (74 files) — create, archive, join, leave, DMs, group messages
+- **account/** (38 files) — profile, notifications, preferences, timezone
 - **threads/** (19 files) — thread replies, following, unread
 
 ---
