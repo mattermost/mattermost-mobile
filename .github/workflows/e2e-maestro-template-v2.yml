@@ -158,7 +158,8 @@ jobs:
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/.maestro
-          key: maestro-c8c361be1cc89b2e742f185466a302a22778be6b-macos
+          # The commit under test's pinned version, so a cache warmed by another pin is never reused.
+          key: maestro-${{ hashFiles('detox/maestro/maestro-version.json') }}-macos
 
       - name: Install Maestro CLI
         if: steps.maestro-cache.outputs.cache-hit != 'true'
@@ -177,7 +178,15 @@ jobs:
           "$MAESTRO_BIN" --version
 
       - name: Verify Maestro installation
-        run: ~/.maestro/bin/maestro --version
+        run: |
+          set -euo pipefail
+          want=$(jq -r .version detox/maestro/maestro-version.json)
+          have=$(~/.maestro/bin/maestro --version 2>&1 | tail -1)
+          echo "Maestro ${have}; maestro-version.json pins ${want}"
+          if [[ "$have" != *"$want"* ]]; then
+            echo "::error::Maestro ${have} is installed, but detox/maestro/maestro-version.json pins ${want}"
+            exit 1
+          fi
 
       - name: Download iOS Simulator Build
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -320,6 +329,7 @@ jobs:
           exit 1
 
       - name: Run Maestro Flows (iOS)
+        id: maestro-batch
         # CI 33936010053: this step ran 64m then the runner died (completed_at
         # null, logs BlobNotFound). Cap the step so the always() artifact and report steps run.
         timeout-minutes: 50
@@ -354,26 +364,8 @@ jobs:
           chmod +x detox/maestro/scripts/run_ci_batches.sh
           detox/maestro/scripts/run_ci_batches.sh --platform ios --device "$SIMULATOR_ID"
 
-      - name: Stop iOS Simulator device log capture
-        if: always()
-        run: |
-          if [ -f build/sim-device.pid ]; then
-            pid=$(cat build/sim-device.pid)
-            kill "$pid" 2>/dev/null || true
-            wait "$pid" 2>/dev/null || true
-            echo "==> Device log capture stopped (pid $pid)"
-          fi
-          # Print log tail for quick failure scans without downloading the artifact.
-          if [ -f build/sim-device.log ]; then
-            sz=$(wc -c < build/sim-device.log)
-            echo "==> build/sim-device.log size=${sz}B"
-            echo "==> Last 100 lines of sim-device.log:"
-            tail -100 build/sim-device.log || true
-            echo "==> Lines matching calls/webrtc/peer/timed-out:"
-            grep -iE 'calls:|RTCPeer|WebRTC|peer connect|unable to get media|wired ?headset|timed out waiting' build/sim-device.log | head -100 || true
-          fi
-
       - name: Run MM-T67856_4 with AllowDownloadLogs=false (iOS)
+        id: maestro-t67856-4
         if: always() && hashFiles('detox/maestro/.maestro-test-env.sh') != '' && steps.maestro-ios-preflight.conclusion == 'success'
         continue-on-error: true
         run: |
@@ -439,6 +431,7 @@ jobs:
             detox/maestro/flows/account/attach_logs_disabled_when_download_logs_off.yml
 
       - name: Run MM-T3261_1 with ReportAProblemType=link (iOS)
+        id: maestro-t3261-1
         # Isolated step: patch ReportAProblemType=link plus the report link, run the
         # link-mode flow, restore the default on exit. The flow has no onFlowStart hook
         # of its own, so the patch and the trap restore live here. continue-on-error so
@@ -508,6 +501,25 @@ jobs:
             --env MAESTRO_APP_ID="com.mattermost.rnbeta" \
             detox/maestro/flows/account/report_problem_link_mode.yml
 
+      - name: Stop iOS Simulator device log capture
+        if: always()
+        run: |
+          if [ -f build/sim-device.pid ]; then
+            pid=$(cat build/sim-device.pid)
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            echo "==> Device log capture stopped (pid $pid)"
+          fi
+          # Print log tail for quick failure scans without downloading the artifact.
+          if [ -f build/sim-device.log ]; then
+            sz=$(wc -c < build/sim-device.log)
+            echo "==> build/sim-device.log size=${sz}B"
+            echo "==> Last 100 lines of sim-device.log:"
+            tail -100 build/sim-device.log || true
+            echo "==> Lines matching calls/webrtc/peer/timed-out:"
+            grep -iE 'calls:|RTCPeer|WebRTC|peer connect|unable to get media|wired ?headset|timed out waiting' build/sim-device.log | head -100 || true
+          fi
+
       - name: Restore AllowDownloadLogs baseline (self-healing)
         if: always() && hashFiles('detox/maestro/.maestro-test-env.sh') != ''
         continue-on-error: true
@@ -528,13 +540,6 @@ jobs:
             "${SITE_1_URL}" "$ADMIN_TOKEN" '{"SupportSettings":{"AllowDownloadLogs":true}}' \
             AllowDownloadLogs true && \
             echo "==> Restored AllowDownloadLogs=true"
-
-      - name: Upload Maestro Artifacts
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: maestro-ios-results-${{ github.run_id }}
-          path: build/
 
       - name: Parse Maestro Report
         id: summary
@@ -585,6 +590,13 @@ jobs:
             }
           "
 
+      - name: Upload Maestro Artifacts
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: maestro-ios-results-${{ github.run_id }}
+          path: build/
+
       - name: Record job cancellation
         id: shard-cancelled
         if: always()
@@ -604,9 +616,20 @@ jobs:
           TOTAL: ${{ steps.summary.outputs.TOTAL }}
           NO_REPORT: ${{ steps.summary.outputs.NO_REPORT }}
           SHARD_CANCELLED: ${{ steps.shard-cancelled.outputs.CANCELLED }}
+          # continue-on-error keeps a flow step's failure out of the job's result, and a step that fails before it
+          # writes JUnit (a config patch that never landed) leaves nothing for the report to count. Its outcome is
+          # still failure; a step that skipped on purpose exits 0, and one that never ran has no outcome.
+          STEP_OUTCOMES: maestro-batch=${{ steps.maestro-batch.outcome }} maestro-t67856-4=${{ steps.maestro-t67856-4.outcome }} maestro-t3261-1=${{ steps.maestro-t3261-1.outcome }}
         run: |
+          failed_steps=()
+          for entry in $STEP_OUTCOMES; do
+            if [[ "${entry#*=}" == failure ]]; then failed_steps+=("${entry%%=*}"); fi
+          done
           if [[ "${SHARD_CANCELLED}" == "true" ]]; then
             echo "STATUS=error" >> "$GITHUB_OUTPUT"
+          elif ((${#failed_steps[@]})); then
+            echo "::error::Maestro steps failed: ${failed_steps[*]}"
+            echo "STATUS=failure" >> "$GITHUB_OUTPUT"
           elif [[ "${FAILURES:-0}" == "-1" || "${FAILURES:-0}" -gt 0 || "${ERRORS:-0}" -gt 0 || "${TOTAL:-0}" -eq 0 || "${NO_REPORT:-}" == "true" ]]; then
             echo "STATUS=failure" >> "$GITHUB_OUTPUT"
           else
@@ -688,7 +711,8 @@ jobs:
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/.maestro
-          key: maestro-c8c361be1cc89b2e742f185466a302a22778be6b-linux
+          # The commit under test's pinned version, so a cache warmed by another pin is never reused.
+          key: maestro-${{ hashFiles('detox/maestro/maestro-version.json') }}-linux
 
       - name: Install Maestro CLI
         if: steps.maestro-cache.outputs.cache-hit != 'true'
@@ -707,7 +731,15 @@ jobs:
           "$MAESTRO_BIN" --version
 
       - name: Verify Maestro installation
-        run: ~/.maestro/bin/maestro --version
+        run: |
+          set -euo pipefail
+          want=$(jq -r .version detox/maestro/maestro-version.json)
+          have=$(~/.maestro/bin/maestro --version 2>&1 | tail -1)
+          echo "Maestro ${have}; maestro-version.json pins ${want}"
+          if [[ "$have" != *"$want"* ]]; then
+            echo "::error::Maestro ${have} is installed, but detox/maestro/maestro-version.json pins ${want}"
+            exit 1
+          fi
 
       - name: Download Maestro Android Build
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -882,6 +914,7 @@ jobs:
           echo "==> logcat capture started (pid $(cat build/android-logcat.pid))"
 
       - name: Run Maestro Flows (Android)
+        id: maestro-batch
         continue-on-error: true
         env:
           MAESTRO_DRIVER_STARTUP_TIMEOUT: "180000"
@@ -908,6 +941,7 @@ jobs:
           detox/maestro/scripts/run_ci_batches.sh --platform android
 
       - name: Run MM-T67856_4 with AllowDownloadLogs=false (Android)
+        id: maestro-t67856-4
         # Isolated step: the flow patches AllowDownloadLogs=false in onFlowStart and
         # restores it in onFlowComplete, so it must not share a batch with attach_logs.yml.
         # continue-on-error keeps the main batch report authoritative.
@@ -986,6 +1020,7 @@ jobs:
             echo "==> Restored AllowDownloadLogs=true"
 
       - name: Run MM-T3261_2 with ReportAProblemType=email (Android)
+        id: maestro-t3261-2
         # Isolated step: clear Gmail, patch ReportAProblemType=email, run the
         # mail-mode flow, restore on exit. Android-only — iOS simulators have no
         # Mail app. continue-on-error so the main report stays authoritative.
@@ -1054,6 +1089,7 @@ jobs:
             detox/maestro/flows/account/report_problem_mail_mode.yml
 
       - name: Run MM-T3261_1 with ReportAProblemType=link (Android)
+        id: maestro-t3261-1
         # Isolated step: patch ReportAProblemType=link plus the report link, run the
         # link-mode flow, restore the default on exit. The flow has no onFlowStart hook
         # of its own, so the patch and the trap restore live here. continue-on-error so
@@ -1127,13 +1163,6 @@ jobs:
             echo "==> logcat size: $(wc -c < build/android-logcat.log) bytes"
           fi
 
-      - name: Upload Maestro Artifacts
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: maestro-android-results-${{ github.run_id }}
-          path: build/
-
       - name: Parse Maestro Report
         id: summary
         if: always()
@@ -1182,6 +1211,13 @@ jobs:
             }
           "
 
+      - name: Upload Maestro Artifacts
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: maestro-android-results-${{ github.run_id }}
+          path: build/
+
       - name: Record shard cancellation
         id: shard-cancelled
         if: always()
@@ -1201,9 +1237,20 @@ jobs:
           TOTAL: ${{ steps.summary.outputs.TOTAL }}
           NO_REPORT: ${{ steps.summary.outputs.NO_REPORT }}
           SHARD_CANCELLED: ${{ steps.shard-cancelled.outputs.CANCELLED }}
+          # continue-on-error keeps a flow step's failure out of the job's result, and a step that fails before it
+          # writes JUnit (a config patch that never landed) leaves nothing for the report to count. Its outcome is
+          # still failure; a step that skipped on purpose exits 0, and one that never ran has no outcome.
+          STEP_OUTCOMES: maestro-batch=${{ steps.maestro-batch.outcome }} maestro-t67856-4=${{ steps.maestro-t67856-4.outcome }} maestro-t3261-2=${{ steps.maestro-t3261-2.outcome }} maestro-t3261-1=${{ steps.maestro-t3261-1.outcome }}
         run: |
+          failed_steps=()
+          for entry in $STEP_OUTCOMES; do
+            if [[ "${entry#*=}" == failure ]]; then failed_steps+=("${entry%%=*}"); fi
+          done
           if [[ "${SHARD_CANCELLED}" == "true" ]]; then
             echo "STATUS=error" >> "$GITHUB_OUTPUT"
+          elif ((${#failed_steps[@]})); then
+            echo "::error::Maestro steps failed: ${failed_steps[*]}"
+            echo "STATUS=failure" >> "$GITHUB_OUTPUT"
           elif [[ "${FAILURES:-0}" == "-1" || "${FAILURES:-0}" -gt 0 || "${ERRORS:-0}" -gt 0 || "${TOTAL:-0}" -eq 0 || "${NO_REPORT:-}" == "true" ]]; then
             echo "STATUS=failure" >> "$GITHUB_OUTPUT"
           else
