@@ -517,9 +517,14 @@ function generateMaestroHtmlReport({xmlPath, artifactsDir, outputPath, platform,
     const artifactDirHref = 'maestro-artifacts';
 
     const passPct = parseFloat(stats.passPercent);
-    const overallBadge = stats.failures + stats.errors === 0 ?
-        '<span class="badge passed">ALL PASSED</span>' :
-        '<span class="badge failed">FAILURES</span>';
+
+    // A run where every flow skipped tested nothing; the lane fails it, so the report must not say it passed.
+    let overallBadge = '<span class="badge passed">ALL PASSED</span>';
+    if (stats.failures + stats.errors > 0) {
+        overallBadge = '<span class="badge failed">FAILURES</span>';
+    } else if (stats.passes === 0) {
+        overallBadge = '<span class="badge failed">NO FLOWS PASSED</span>';
+    }
 
     const sortedFlows = [...flows].sort((a, b) => {
         const rank = (s) => ({failed: 0, error: 0, skipped: 1, passed: 2}[s] ?? 3);

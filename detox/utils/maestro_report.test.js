@@ -11,6 +11,7 @@ const {afterEach, beforeEach, describe, it} = require('node:test');
 
 const {
     compareMaestroJunitFilenames,
+    generateMaestroHtmlReport,
     mergeMaestroBatchReportsFromDir,
     parseMaestroReport,
     writeMaestroJestJsonForTsio,
@@ -173,5 +174,43 @@ describe('mergeMaestroBatchReportsFromDir', () => {
             failures: 1,
             flows: ['login:passed', 'report_problem_link_mode:failed'],
         });
+    });
+});
+
+describe('generateMaestroHtmlReport', () => {
+    let tmpDir;
+
+    beforeEach(() => {
+        tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'maestro-html-'));
+    });
+
+    afterEach(() => {
+        fs.rmSync(tmpDir, {recursive: true, force: true});
+    });
+
+    const testcase = (name, skipped) =>
+        `<testcase name="${name}" classname="account" file="detox/maestro/flows/account/${name}.yml" time="1.0">${skipped ? '<skipped/>' : ''}</testcase>`;
+
+    const verdictOf = (testcases) => {
+        const xmlPath = path.join(tmpDir, 'maestro-report.xml');
+        const skipped = testcases.filter((t) => t.includes('<skipped/>')).length;
+        fs.writeFileSync(xmlPath, `<?xml version="1.0"?>
+<testsuites>
+  <testsuite name="s" tests="${testcases.length}" failures="0" errors="0" skipped="${skipped}" time="1">
+    ${testcases.join('\n    ')}
+  </testsuite>
+</testsuites>`);
+        const outputPath = path.join(tmpDir, 'maestro-report.html');
+        assert.equal(generateMaestroHtmlReport({xmlPath, artifactsDir: path.join(tmpDir, 'maestro-artifacts'), outputPath, platform: 'Android'}), true);
+        const html = fs.readFileSync(outputPath, 'utf8');
+        return ['NO FLOWS PASSED', 'ALL PASSED', 'FAILURES'].filter((badge) => html.includes(`>${badge}</span>`));
+    };
+
+    it('should not report a run where every flow skipped as passed', () => {
+        assert.deepEqual(verdictOf([testcase('report_problem_link_mode', true)]), ['NO FLOWS PASSED']);
+    });
+
+    it('should report a run with passes and intentional skips as passed', () => {
+        assert.deepEqual(verdictOf([testcase('login', false), testcase('report_problem_link_mode', true)]), ['ALL PASSED']);
     });
 });
