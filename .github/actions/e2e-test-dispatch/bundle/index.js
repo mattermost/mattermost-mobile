@@ -460,8 +460,8 @@ async function startBuilds(env, gh, io, c, lanes2) {
         gh,
         c,
         context,
-        "success",
-        `${BUILD_NAME[build.target]}: restored from cache (${hit.scope}, ${hit.fingerprint.slice(0, 12)})`,
+        "pending",
+        `${BUILD_NAME[build.target]}: restoring from cache (${hit.scope}, ${hit.fingerprint.slice(0, 12)})`,
         url
       );
       if (await dispatchOrSettle(build.target, build.lanes, LANE_WORKFLOW, {
@@ -641,7 +641,19 @@ async function finalize(env, gh, io) {
   ];
   io.summary(`${rows.join("\n")}
 `);
-  if (mode === "restore") return;
+  if (mode === "restore") {
+    if (result !== "success") return;
+    await postStatus(
+      gh,
+      c,
+      context,
+      "success",
+      `${BUILD_NAME[target]}: restored from cache${fp ? ` (${fp.slice(0, 12)})` : ""}`,
+      runUrl
+    );
+    io.log(`${context}: success`);
+    return;
+  }
   const state = result === "success" ? "success" : result === "failure" ? "failure" : "error";
   await postStatus(gh, c, context, state, buildDescription(target, result, { duration, cacheHit, step }), jobUrl);
   io.log(`${context}: ${state}`);
@@ -741,6 +753,70 @@ async function buildSource(env, gh, io, wait = sleep) {
     io.log(`build run ${runId} is ${run3.status}; waiting ${pollSeconds}s for it to complete`);
     await wait(pollSeconds * 1e3);
   }
+}
+async function restoreFallback(env, gh, io) {
+  const target = envValue(env, "TARGET");
+  const lanes2 = envValue(env, "LANES").replace(/\s/g, "");
+  const url = envValue(env, "URL");
+  const c = {
+    repo: envValue(env, "REPO"),
+    ref: envValue(env, "REF"),
+    sha: envValue(env, "SHA").toLowerCase(),
+    pr: envValue(env, "PR"),
+    account: envValue(env, "ACCOUNT"),
+    channel: envValue(env, "CHANNEL"),
+    server: envValue(env, "SERVER"),
+    image: envValue(env, "IMAGE")
+  };
+  io.output("rebuilding", "false");
+  if (!isTarget(target)) refuse(io, `unknown target ${target}`);
+  if (!SHA.test(c.sha) || !REPO_NAME.test(c.repo)) refuse(io, "restore-fallback needs a commit and repository");
+  if (c.pr && !PR_NUMBER.test(c.pr)) refuse(io, `refusing pull request ${c.pr}`);
+  if (!lanes2 || firstBadLane(lanes2) !== void 0 || buildsFor(lanes2).some((build) => build.target !== target))
+    refuse(io, `lanes ${lanes2} are not all served by the ${target} build`);
+  if (!TRUSTED.test(c.ref)) refuse(io, `refusing to dispatch onto ${c.ref}`);
+  if (c.account !== "prod" && c.account !== "dev") refuse(io, `refusing account ${c.account}`);
+  if (c.channel !== "v1" && c.channel !== "edge") refuse(io, `refusing channel ${c.channel}`);
+  if (c.server !== "master" && c.server !== "latest" && c.server !== "esr") refuse(io, `refusing server ${c.server}`);
+  if (c.image && !SERVER_IMAGE.test(c.image)) refuse(io, "refusing server image");
+  const context = BUILD_CONTEXT[target];
+  const name = BUILD_NAME[target];
+  const why = c.pr ? await pullMoved(gh, c) : void 0;
+  if (why) {
+    await postStatus(
+      gh,
+      c,
+      context,
+      "error",
+      `${name}: the cached build could not be restored; PR #${c.pr} ${why}`,
+      url
+    );
+    io.log(`not rebuilding: pull request ${c.pr} ${why}`);
+    return;
+  }
+  await postStatus(gh, c, context, "pending", `${name}: the cached build could not be restored; rebuilding`, url);
+  for (const lane of lanes2.split(",").filter(isLane))
+    await postStatus(gh, c, laneContext(lane), "pending", laneDescription(lane, `waiting for ${context}`), url);
+  try {
+    await gh.post(`/repos/${repoPath(c.repo)}/actions/workflows/${BUILD_WORKFLOW}/dispatches`, {
+      ref: c.ref,
+      inputs: { ...laneInputs(c, lanes2), target }
+    });
+  } catch (e) {
+    if (!(e instanceof GitHubError)) throw e;
+    io.error(`could not dispatch ${BUILD_WORKFLOW}: ${e.message}`);
+    await postStatus(
+      gh,
+      c,
+      context,
+      "error",
+      `${name}: the cached build could not be restored, and ${BUILD_WORKFLOW} could not be dispatched`,
+      url
+    );
+    return;
+  }
+  io.output("rebuilding", "true");
+  io.log(`${context}: the cached build could not be restored; dispatched ${BUILD_WORKFLOW} for ${lanes2}`);
 }
 async function buildRefused(env, gh, io) {
   const c = {
@@ -1260,9 +1336,11 @@ async function run2(name, env) {
       return lanes(io);
     case "build-source":
       return buildSource(env, gh, io);
+    case "restore-fallback":
+      return restoreFallback(env, gh, io);
     default:
       throw new ActionError(
-        `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, cache, fingerprint, build-start, finalize, build-refused, lanes, build-source`
+        `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, cache, fingerprint, build-start, finalize, build-refused, lanes, build-source, restore-fallback`
       );
   }
 }

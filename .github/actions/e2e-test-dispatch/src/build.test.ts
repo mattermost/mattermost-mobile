@@ -17,6 +17,7 @@ import {
     fingerprintOf,
     lanes,
     pathsFor,
+    restoreFallback,
 } from "./build.ts";
 import type { Git, Store } from "./build.ts";
 import { start } from "./dispatch.ts";
@@ -210,7 +211,7 @@ test("start with build dispatch reports a cached build and starts its lanes, and
         [`/repos/mattermost/mattermost-mobile/actions/runs/7/cancel`],
     );
     assert.deepEqual(statusesOf(gh), [
-        "e2e-test/ios-simulator-build=success",
+        "e2e-test/ios-simulator-build=pending",
         "e2e-test/android-debug-build=pending",
         "e2e-test/detox-android-pixel-8-api-35=pending",
     ]);
@@ -429,7 +430,7 @@ test("finalize does not start lanes for a commit the pull request moved past", a
     assert.equal(dispatchesOf(gh).length, 0);
 });
 
-test("finalize inline only posts the status, and a restore only writes the manifest", async () => {
+test("finalize inline only posts the status, and a restore posts success only once the build is restored", async () => {
     const inline = client({ json: () => jobs("success") });
     await finalize(finalizeEnv({ MODE: "inline", JOB_PREFIX: "Build Android Detox APKs" }), inline, io());
     assert.deepEqual(statusesOf(inline), ["e2e-test/android-debug-build=success"]);
@@ -438,7 +439,69 @@ test("finalize inline only posts the status, and a restore only writes the manif
 
     const restore = client({});
     await finalize(finalizeEnv({ MODE: "restore", CACHE_HIT: "true" }), restore, io());
-    assert.equal(restore.posts.length, 0);
+    assert.deepEqual(statusesOf(restore), ["e2e-test/android-debug-build=success"]);
+    assert.equal(restore.posts[0].body.description, "Android Detox debug APKs: restored from cache (dddddddddddd)");
+    assert.equal(dispatchesOf(restore).length, 0);
+
+    const failed = client({});
+    await finalize(finalizeEnv({ MODE: "restore", CACHE_HIT: "true", RESULT: "failure" }), failed, io());
+    assert.equal(failed.posts.length, 0);
+});
+
+const fallbackEnv = (over: Env = {}): Env => ({
+    REPO,
+    REF: "main",
+    SHA,
+    PR: "4",
+    TARGET: "ios",
+    LANES: "detox-ios,detox-ipad",
+    ACCOUNT: "prod",
+    CHANNEL: "v1",
+    SERVER: "master",
+    IMAGE: "",
+    URL: "https://example.test/lanes",
+    ...over,
+});
+
+test("restore-fallback starts the app build when the cached build could not be restored", async () => {
+    const gh = client({ json: () => pull() });
+    const out = io();
+    await restoreFallback(fallbackEnv(), gh, out);
+    assert.deepEqual(statusesOf(gh), [
+        "e2e-test/ios-simulator-build=pending",
+        "e2e-test/detox-ios-iphone-17-pro=pending",
+        "e2e-test/detox-ios-ipad-pro-13-inch-m5=pending",
+    ]);
+    assert.equal(
+        gh.posts[0].body.description,
+        "iOS simulator app for detox-ios, detox-ipad, maestro-ios: the cached build could not be restored; rebuilding",
+    );
+    const [build] = dispatchesOf(gh);
+    assert.match(build.path, /e2e-test-app-build\.yml\/dispatches$/);
+    assert.equal((build.body.inputs as Record<string, string>).target, "ios");
+    assert.equal((build.body.inputs as Record<string, string>).lanes, "detox-ios,detox-ipad");
+    assert.equal("build_fingerprint" in (build.body.inputs as Record<string, string>), false);
+    assert.equal(out.outputs.rebuilding, "true");
+});
+
+test("restore-fallback starts nothing for a pull request that moved on, or when the dispatch is refused", async () => {
+    const moved = client({ json: () => pull({ head: { sha: OLD, repo: { full_name: REPO } } }) });
+    const movedOut = io();
+    await restoreFallback(fallbackEnv(), moved, movedOut);
+    assert.deepEqual(statusesOf(moved), ["e2e-test/ios-simulator-build=error"]);
+    assert.equal(dispatchesOf(moved).length, 0);
+    assert.equal(movedOut.outputs.rebuilding, "false");
+
+    const refused = client({
+        json: () => pull(),
+        post: (path) => {
+            if (path.endsWith("/dispatches")) throw new GitHubError(422, "no");
+        },
+    });
+    const refusedOut = io();
+    await restoreFallback(fallbackEnv(), refused, refusedOut);
+    assert.equal(statusesOf(refused).at(-1), "e2e-test/ios-simulator-build=error");
+    assert.equal(refusedOut.outputs.rebuilding, "false");
 });
 
 test("finalize still reports the build when the jobs cannot be read", async () => {

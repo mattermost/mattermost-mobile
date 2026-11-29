@@ -23,8 +23,9 @@
 #          checkout, nothing from the commit runs; its paths.json and CACHE_VERSION are read as data) and
 #          looks for the S3 object with a read-only key (MM_MOBILE_E2E_BUILD_CACHE_READ_AWS_*). A fork, a
 #          missing key or any error is a miss.
-#   start  cancels the pull request's build and lane runs for older commits. A cached build gets a success
-#          status at once and its lanes start with build_fingerprint. Any other build gets a pending status,
+#   start  rechecks the pull request head, then cancels its build and lane runs for older commits. A cached
+#          build reads pending until the lane run's restore-build uploads it, and its lanes start with
+#          build_fingerprint. Any other build gets a pending status,
 #          its lanes' statuses "waiting for" it, and an E2E Tests - App Build run, whose finalize starts the
 #          lanes with build_run_id.
 # The builds are e2e-test/ios-simulator-build (detox-ios, detox-ipad, maestro-ios),

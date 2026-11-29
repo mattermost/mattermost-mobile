@@ -8,7 +8,9 @@
 #            e2e-test/android-debug-build, e2e-test/android-release-build) and uploads its
 #            e2e-build-manifest
 #   restore-build  with build_fingerprint: checks it against the commit and turns the S3 object into the lanes'
-#            artifact, with a read-only key. With build_run_id the lanes download that run's artifact instead.
+#            artifact, with a read-only key, then posts the build's success. When that fails it dispatches
+#            E2E Tests - App Build for the build instead, which starts the lanes again. With build_run_id the
+#            lanes download that run's artifact instead.
 #   lanes    each creates its own batch and sets up its own server state, with no provisioning job, and runs:
 #              detox-ios        e2e-ios-template-v2.yml      dt-ios-<type>
 #              detox-ipad       e2e-ios-template-v2.yml      dt-ipad-<type>
@@ -186,6 +188,9 @@ jobs:
   # A cached build the dispatcher found: the lanes have no AWS keys, so this job, which runs no code from the commit,
   # recomputes the fingerprint from a blobless fetch, refuses one that does not match, restores the object with a
   # read-only key and uploads it under the name the build would have. The dispatcher posted the build's status.
+  # Checks out only this workflow's commit and runs nothing from the commit under test. It posts the build's status:
+  # success once the artifact is uploaded. When the restore fails, it dispatches E2E Tests - App Build for the build
+  # instead (restore-fallback), whose finalize starts the lanes again, so a cache-only route is never retried.
   restore-build:
     name: Restore cached build
     needs: setup
@@ -193,7 +198,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
+      actions: write
       contents: read
+      pull-requests: read
+      statuses: write
+    outputs:
+      rebuilding: ${{ steps.fallback.outputs.rebuilding }}
     env:
       TARGET: ${{ needs.setup.outputs.build-target }}
     steps:
@@ -301,6 +311,20 @@ jobs:
           path: e2e-build-manifest.json
           overwrite: true
           retention-days: 14
+
+      - name: e2e-tests/restore-fallback
+        id: fallback
+        if: failure()
+        uses: ./.github/actions/e2e-test-dispatch/restore-fallback
+        with:
+          sha: ${{ needs.setup.outputs.commit-sha }}
+          pr: ${{ inputs.pr_number }}
+          target: ${{ needs.setup.outputs.build-target }}
+          lanes: ${{ join(fromJSON(needs.setup.outputs.lanes), ',') }}
+          account: ${{ inputs.e2e_test_stack_account }}
+          channel: ${{ inputs.e2e_test_stack_channel }}
+          server: ${{ inputs.e2e_test_stack_server }}
+          server-image: ${{ inputs.e2e_test_stack_server_image }}
 
   # One e2e-test/*-build status per build this run made, whichever lanes share it, and its manifest. Reads only
   # the run's jobs and the build outputs, never the built files.
@@ -655,6 +679,7 @@ jobs:
             "maestro-android": "${{ needs.maestro-android.outputs.report-url }}"}
           SOURCE: ${{ needs.setup.outputs.build-source }}
           RESTORE: ${{ needs.restore-build.result }}
+          REBUILDING: ${{ needs.restore-build.outputs.rebuilding }}
           BUILDS: >-
             {"ios": "${{ needs.build-ios.result }}", "android-detox": "${{ needs.build-android-detox.result }}",
             "android-maestro": "${{ needs.build-android-maestro.result }}"}
@@ -673,6 +698,12 @@ jobs:
             esac
             context=$(jq -er --arg b "$build" '.[$b].context' <<< "$BUILD_CONTEXTS")
             built=$(jq -r --arg b "$build" '.[$b]' <<< "$BUILDS")
+            # restore-fallback started the build instead and set this lane "waiting for" it; its finalize starts the
+            # lane again.
+            if [ "$SOURCE" = cache ] && [ "$RESTORE" != success ] && [ "$REBUILDING" = true ] && [ "$result" = skipped ]; then
+              echo "${lane_context}: left waiting for ${context}, rebuilt after the cached build could not be restored"
+              continue
+            fi
             # A lane its build stopped reads as the build's, not the tests'.
             not_run="did not run"
             if [ "$SOURCE" = inline ] && [ "$built" = failure ]; then

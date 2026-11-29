@@ -11,8 +11,8 @@ name: E2E Tests - Setup
 #   inline  e2e-test-ci.yml builds it, and this posts each build's pending status: e2e-test/ios-simulator-build,
 #           e2e-test/android-debug-build or e2e-test/android-release-build
 #   run     build_run_id: a successful E2E Tests - App Build run of this commit for the lanes' build
-#   cache   build_fingerprint: e2e-test-ci.yml's restore-build job checks it against the commit and restores the
-#           S3 object, which the dispatcher found and already reported
+#   cache   build_fingerprint: e2e-test-ci.yml's restore-build job checks it against the commit, restores the S3
+#           object the dispatcher found and posts the build's status, or starts the build when the restore fails
 # run and cache need every chosen lane to share one build.
 
 on:
