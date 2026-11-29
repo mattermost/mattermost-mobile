@@ -56,6 +56,29 @@ function firstBadLane(raw) {
   }
   return void 0;
 }
+var IPHONE = { platform: "ios", name: "iPhone 17 Pro", os: "iOS 26.2" };
+var PIXEL = { platform: "android", avd: "detox_pixel_8", apiLevel: "35" };
+var LANE_DEVICE = {
+  "detox-ios": IPHONE,
+  "detox-ipad": { platform: "ios", name: "iPad Pro 13-inch (M5)", os: "iOS 26.2" },
+  "detox-android": PIXEL,
+  "maestro-ios": IPHONE,
+  "maestro-android": PIXEL
+};
+var slug = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+function deviceSlug(device) {
+  if (device.platform === "ios") return slug(device.name);
+  return `${slug(device.avd.replace(/^detox_/, ""))}-api-${device.apiLevel}`;
+}
+function laneContext(lane) {
+  const device = LANE_DEVICE[lane];
+  return `e2e-test/${lane.split("-")[0]}-${device.platform}-${deviceSlug(device)}`;
+}
+function deviceInputs(lane) {
+  const device = LANE_DEVICE[lane];
+  if (device.platform === "ios") return { ios_device_name: device.name, ios_device_os_name: device.os };
+  return { android_avd_name: device.avd, android_api_level: device.apiLevel };
+}
 function repoPath(repo) {
   const [owner, name] = repo.split("/");
   if (!owner || !name || repo.split("/").length !== 2)
@@ -131,9 +154,9 @@ function github(token, fetchImpl = fetch) {
 // src/build.ts
 var TARGETS = ["ios", "android-detox", "android-maestro"];
 var BUILD_CONTEXT = {
-  ios: "e2e-test/ios-build",
-  "android-detox": "e2e-test/detox-android-build",
-  "android-maestro": "e2e-test/maestro-android-build"
+  ios: "e2e-test/detox-ios-simulator-build",
+  "android-detox": "e2e-test/detox-android-debug-build",
+  "android-maestro": "e2e-test/maestro-android-release-build"
 };
 var LANE_TARGET = {
   "detox-ios": "ios",
@@ -149,9 +172,9 @@ var BUILD_JOB = {
 };
 var FINGERPRINT_JOB = "Compute build fingerprint";
 var BUILD_NAME = {
-  ios: "iOS simulator app",
-  "android-detox": "Android Detox APKs",
-  "android-maestro": "Android Maestro APK"
+  ios: "iOS simulator app for detox-ios, detox-ipad, maestro-ios",
+  "android-detox": "Android Detox debug APKs",
+  "android-maestro": "Android Maestro release APK"
 };
 function artifactName(target, runId) {
   const prefix = {
@@ -170,8 +193,8 @@ var KEY_PREFIX = "e2e-builds/";
 function isTarget(name) {
   return TARGETS.includes(name);
 }
-function buildsFor(lanes) {
-  const chosen = lanes.split(",").filter((lane) => LANES.includes(lane));
+function buildsFor(lanes2) {
+  const chosen = lanes2.split(",").filter((lane) => LANES.includes(lane));
   return TARGETS.map((target) => ({ target, lanes: chosen.filter((lane) => LANE_TARGET[lane] === target) })).filter(
     (build) => build.lanes.length > 0
   );
@@ -321,10 +344,10 @@ async function fingerprint(env, gh, io, git = systemGit()) {
   io.output("fingerprint", fingerprints[target] ?? "");
   io.log(`${target} at ${sha}: ${fingerprints[target] ?? "no fingerprint"}`);
 }
-function laneInputs(c, lanes) {
+function laneInputs(c, lanes2) {
   const inputs = {
     commit_sha: c.sha,
-    lanes,
+    lanes: lanes2,
     e2e_test_stack_account: c.account,
     e2e_test_stack_channel: c.channel,
     e2e_test_stack_server: c.server
@@ -371,12 +394,12 @@ async function cancelStale(gh, repo, pr, sha, io) {
     }
   }
 }
-async function startBuilds(env, gh, io, c, lanes) {
+async function startBuilds(env, gh, io, c, lanes2) {
   const url = envValue(env, "URL");
   const raw = envValue(env, "CACHE") || "{}";
   const hits = JSON.parse(raw);
   if (c.pr) await cancelStale(gh, c.repo, c.pr, c.sha, io);
-  for (const build of buildsFor(lanes)) {
+  for (const build of buildsFor(lanes2)) {
     const subset = build.lanes.join(",");
     const hit = hits[build.target];
     const context = BUILD_CONTEXT[build.target];
@@ -398,14 +421,7 @@ async function startBuilds(env, gh, io, c, lanes) {
     }
     await postStatus(gh, c, context, "pending", `${BUILD_NAME[build.target]}: queued`, url);
     for (const lane of build.lanes)
-      await postStatus(
-        gh,
-        c,
-        `e2e-test-stack/${lane}`,
-        "pending",
-        laneDescription(lane, `waiting for ${context}`),
-        url
-      );
+      await postStatus(gh, c, laneContext(lane), "pending", laneDescription(lane, `waiting for ${context}`), url);
     await gh.post(`/repos/${repoPath(c.repo)}/actions/workflows/${BUILD_WORKFLOW}/dispatches`, {
       ref: c.ref,
       inputs: { ...laneInputs(c, subset), target: build.target }
@@ -419,17 +435,17 @@ async function buildStart(env, gh, io) {
   const sha = envValue(env, "SHA").toLowerCase();
   const pr = envValue(env, "PR");
   const target = envValue(env, "TARGET");
-  const lanes = envValue(env, "LANES").replace(/\s/g, "");
+  const lanes2 = envValue(env, "LANES").replace(/\s/g, "");
   if (!REPO_NAME.test(repo)) refuse(io, "no repository");
   if (!TRUSTED.test(ref))
     refuse(io, `E2E Tests - App Build runs only from main or a release-<major>.<minor> branch, not ${ref}`);
   if (!SHA.test(sha)) refuse(io, "commit_sha must be a full 40-character commit SHA");
   if (pr && !PR_NUMBER.test(pr)) refuse(io, "pr_number must be a pull request number, or empty");
   if (!isTarget(target)) refuse(io, "target must be ios, android-detox or android-maestro");
-  if (!lanes || firstBadLane(lanes) !== void 0) refuse(io, "lanes must name lanes");
-  const builds = buildsFor(lanes);
+  if (!lanes2 || firstBadLane(lanes2) !== void 0) refuse(io, "lanes must name lanes");
+  const builds = buildsFor(lanes2);
   if (builds.length !== 1 || builds[0].target !== target)
-    refuse(io, `lanes ${lanes} are not all served by the ${target} build`);
+    refuse(io, `lanes ${lanes2} are not all served by the ${target} build`);
   let fork = false;
   if (pr) {
     let pull;
@@ -450,7 +466,7 @@ async function buildStart(env, gh, io) {
       if (!TRUSTED.test(pull.base?.ref ?? "")) refuse(io, `fork pull request ${pr} targets ${pull.base?.ref}`);
       if (pull.state !== "open") refuse(io, `fork pull request ${pr} is ${pull.state}`);
       if (pull.head?.sha !== sha) refuse(io, `fork pull request ${pr} head is ${pull.head?.sha}, not ${sha}`);
-      if (lanes.split(",").some((lane) => lane.startsWith("maestro-")))
+      if (lanes2.split(",").some((lane) => lane.startsWith("maestro-")))
         refuse(io, `fork pull request ${pr}: the Maestro lanes do not run a fork pull request`);
     }
   } else {
@@ -487,7 +503,7 @@ async function finalize(env, gh, io) {
   const attempt = envValue(env, "RUN_ATTEMPT") || "1";
   const result = envValue(env, "RESULT");
   const prefix = envValue(env, "JOB_PREFIX");
-  const lanes = envValue(env, "LANES").replace(/\s/g, "");
+  const lanes2 = envValue(env, "LANES").replace(/\s/g, "");
   const c = {
     repo: envValue(env, "REPO"),
     ref: envValue(env, "REF"),
@@ -574,12 +590,12 @@ async function finalize(env, gh, io) {
   await postStatus(gh, c, context, state, buildDescription(target, result, { duration, cacheHit, step }), jobUrl);
   io.log(`${context}: ${state}`);
   if (mode === "inline") return;
-  const chosen = lanes.split(",").filter(Boolean);
-  if (firstBadLane(lanes) !== void 0 || buildsFor(lanes).some((build) => build.target !== target))
-    refuse(io, `lanes ${lanes} are not all served by the ${target} build`);
+  const chosen = lanes2.split(",").filter(isLane);
+  if (firstBadLane(lanes2) !== void 0 || buildsFor(lanes2).some((build) => build.target !== target))
+    refuse(io, `lanes ${lanes2} are not all served by the ${target} build`);
   const notRun = async (text, url) => {
     for (const lane of chosen)
-      await postStatus(gh, c, `e2e-test-stack/${lane}`, "error", laneDescription(lane, text), url);
+      await postStatus(gh, c, laneContext(lane), "error", laneDescription(lane, text), url);
   };
   if (result !== "success") {
     await notRun(
@@ -609,9 +625,52 @@ async function finalize(env, gh, io) {
   if (c.image && !SERVER_IMAGE.test(c.image)) refuse(io, "refusing server image");
   await gh.post(`/repos/${repoPath(c.repo)}/actions/workflows/${LANE_WORKFLOW}/dispatches`, {
     ref: c.ref,
-    inputs: { ...laneInputs(c, lanes), build_run_id: runId }
+    inputs: { ...laneInputs(c, lanes2), build_run_id: runId }
   });
-  io.log(`dispatched E2E Tests for ${lanes} with build run ${runId}`);
+  io.log(`dispatched E2E Tests for ${lanes2} with build run ${runId}`);
+}
+async function buildRefused(env, gh, io) {
+  const c = {
+    repo: envValue(env, "REPO"),
+    ref: "",
+    sha: envValue(env, "SHA").toLowerCase(),
+    pr: "",
+    account: "",
+    channel: "",
+    server: "",
+    image: ""
+  };
+  const target = envValue(env, "TARGET");
+  if (!REPO_NAME.test(c.repo) || !SHA.test(c.sha) || !isTarget(target)) {
+    io.log("no commit or build to post on");
+    return;
+  }
+  const url = envValue(env, "URL");
+  const context = BUILD_CONTEXT[target];
+  await postStatus(gh, c, context, "error", `${BUILD_NAME[target]}: did not start, its inputs were refused`, url);
+  const lanes2 = envValue(env, "LANES").replace(/\s/g, "").split(",").filter(isLane);
+  for (const lane of lanes2.filter((lane2) => LANE_TARGET[lane2] === target))
+    await postStatus(
+      gh,
+      c,
+      laneContext(lane),
+      "error",
+      laneDescription(lane, `not run: ${context} did not start`),
+      url
+    );
+  io.log(`${context}: error; ${lanes2.length} lane(s) not run`);
+}
+function lanes(io) {
+  io.output("contexts", JSON.stringify(Object.fromEntries(LANES.map((lane) => [lane, laneContext(lane)]))));
+  io.output("devices", JSON.stringify(Object.fromEntries(LANES.map((lane) => [lane, deviceInputs(lane)]))));
+  io.output(
+    "builds",
+    JSON.stringify(
+      Object.fromEntries(
+        TARGETS.map((target) => [target, { context: BUILD_CONTEXT[target], name: BUILD_NAME[target] }])
+      )
+    )
+  );
 }
 function refuse(io, reason) {
   io.error(reason);
@@ -692,7 +751,7 @@ async function decide(env, gh, io) {
   const hand = event === "workflow_dispatch";
   let sha;
   let pr;
-  let lanes;
+  let lanes2;
   let account;
   let channel;
   let server;
@@ -700,7 +759,7 @@ async function decide(env, gh, io) {
   if (hand) {
     sha = envValue(env, "INPUT_SHA").toLowerCase();
     pr = envValue(env, "INPUT_PR").replace(/\s/g, "");
-    lanes = envValue(env, "INPUT_LANES").replace(/\s/g, "");
+    lanes2 = envValue(env, "INPUT_LANES").replace(/\s/g, "");
     account = envValue(env, "INPUT_ACCOUNT") || "prod";
     channel = envValue(env, "INPUT_CHANNEL") || "v1";
     server = envValue(env, "INPUT_SERVER") || "master";
@@ -708,7 +767,7 @@ async function decide(env, gh, io) {
   } else {
     sha = envValue(env, "RUN_SHA").toLowerCase();
     pr = "";
-    lanes = DEFAULT_LANES;
+    lanes2 = DEFAULT_LANES;
     account = "prod";
     channel = "v1";
     server = "master";
@@ -717,9 +776,9 @@ async function decide(env, gh, io) {
   if (!SHA.test(sha)) return finish(io, event, dryRun, "refuse", "commit_sha must be a full 40-character SHA", true);
   if (pr && !PR_NUMBER.test(pr))
     return finish(io, event, dryRun, "refuse", "pr_number must be a pull request number, or empty", true);
-  const cleaned = cleanLanes(lanes);
+  const cleaned = cleanLanes(lanes2);
   if (cleaned.error) return finish(io, event, dryRun, "refuse", cleaned.error, true);
-  lanes = cleaned.lanes;
+  lanes2 = cleaned.lanes;
   if (account !== "prod" && account !== "dev")
     return finish(io, event, dryRun, "refuse", "e2e_test_stack_account must be prod or dev", true);
   if (channel !== "v1" && channel !== "edge")
@@ -827,8 +886,8 @@ async function decide(env, gh, io) {
     changedFiles = pull.changed_files == null ? "" : String(pull.changed_files);
   }
   if (fork) {
-    lanes = lanes.split(",").filter((lane) => !lane.startsWith("maestro-")).join(",");
-    if (!lanes)
+    lanes2 = lanes2.split(",").filter((lane) => !lane.startsWith("maestro-")).join(",");
+    if (!lanes2)
       return finish(
         io,
         event,
@@ -852,7 +911,7 @@ async function decide(env, gh, io) {
   let decision = "dispatch";
   let reason;
   if (fork) {
-    reason = `pull request ${pr} is from a fork; running ${lanes}`;
+    reason = `pull request ${pr} is from a fork; running ${lanes2}`;
   } else if (pr) {
     const filtered = await filterPullRequest(gh, repo, pr, envValue(env, "PATHS"), changedFiles);
     decision = filtered.decision;
@@ -876,7 +935,7 @@ async function decide(env, gh, io) {
   io.output("ref", ref);
   io.output("sha", sha);
   io.output("pr", pr);
-  io.output("lanes", lanes);
+  io.output("lanes", lanes2);
   io.output("account", account);
   io.output("channel", channel);
   io.output("server", server);
@@ -894,7 +953,7 @@ async function start(env, gh, io) {
   const ref = envValue(env, "REF");
   const sha = envValue(env, "SHA");
   const pr = envValue(env, "PR");
-  const lanes = envValue(env, "LANES");
+  const lanes2 = envValue(env, "LANES");
   const account = envValue(env, "ACCOUNT");
   const channel = envValue(env, "CHANNEL");
   const server = envValue(env, "SERVER");
@@ -908,14 +967,14 @@ async function start(env, gh, io) {
   if (channel !== "v1" && channel !== "edge") return refuseStart(io, `refusing channel ${channel}`);
   if (server !== "master" && server !== "latest" && server !== "esr")
     return refuseStart(io, `refusing server ${server}`);
-  const bad = firstBadLane(lanes);
+  const bad = firstBadLane(lanes2);
   if (bad !== void 0) return refuseStart(io, `refusing lane ${bad}`);
   if (image && !SERVER_IMAGE.test(image)) return refuseStart(io, "refusing server image");
   if (envValue(env, "BUILD_DISPATCH") === "true")
-    return startBuilds(env, gh, io, { repo, ref, sha, pr, account, channel, server, image }, lanes);
+    return startBuilds(env, gh, io, { repo, ref, sha, pr, account, channel, server, image }, lanes2);
   const inputs = {
     commit_sha: sha,
-    lanes,
+    lanes: lanes2,
     e2e_test_stack_account: account,
     e2e_test_stack_channel: channel,
     e2e_test_stack_server: server
@@ -1047,17 +1106,17 @@ async function skipBlocker(gh, repo, pr, sha) {
 }
 function cleanLanes(raw) {
   const seen = /* @__PURE__ */ new Set();
-  const lanes = [];
+  const lanes2 = [];
   for (const name of raw.split(",")) {
     if (!name) continue;
     if (!isLane(name)) return { lanes: "", error: `unknown lane ${name}` };
     if (!seen.has(name)) {
       seen.add(name);
-      lanes.push(name);
+      lanes2.push(name);
     }
   }
-  if (lanes.length === 0) return { lanes: "", error: "lanes names no lane" };
-  return { lanes: lanes.join(",") };
+  if (lanes2.length === 0) return { lanes: "", error: "lanes names no lane" };
+  return { lanes: lanes2.join(",") };
 }
 
 // src/run.ts
@@ -1082,9 +1141,13 @@ async function run2(name, env) {
       return buildStart(env, gh, io);
     case "finalize":
       return finalize(env, gh, io);
+    case "build-refused":
+      return buildRefused(env, gh, io);
+    case "lanes":
+      return lanes(io);
     default:
       throw new ActionError(
-        `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, cache, fingerprint, build-start, finalize`
+        `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, cache, fingerprint, build-start, finalize, build-refused, lanes`
       );
   }
 }

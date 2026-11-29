@@ -1,7 +1,7 @@
 ---
 name: E2E Tests build start
 description: >-
-  Check an E2E Tests - App Build run's inputs and post its pending e2e-test/<build>-build status. Node 26 must be set
+  Check an E2E Tests - App Build run's inputs and post its pending e2e-test/*-build status. Node 26 must be set
   up first.
 author: Mattermost
 inputs:

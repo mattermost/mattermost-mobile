@@ -5,7 +5,19 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { Lane, Pull } from "./common.ts";
-import { LANES, PR_NUMBER, REPO_NAME, SERVER_IMAGE, SHA, TRUSTED, firstBadLane, repoPath } from "./common.ts";
+import {
+    LANES,
+    PR_NUMBER,
+    REPO_NAME,
+    SERVER_IMAGE,
+    SHA,
+    TRUSTED,
+    deviceInputs,
+    firstBadLane,
+    isLane,
+    laneContext,
+    repoPath,
+} from "./common.ts";
 import { GitHubError } from "./github.ts";
 import type { Gh } from "./github.ts";
 import { Halt, envValue } from "./io.ts";
@@ -14,11 +26,15 @@ import type { Env, Io } from "./io.ts";
 export const TARGETS = ["ios", "android-detox", "android-maestro"] as const;
 export type Target = (typeof TARGETS)[number];
 
-/** One commit status per build. The iOS simulator app is shared by detox-ios, detox-ipad and maestro-ios. */
+/**
+ * One commit status per build, e2e-test/<detox|maestro>-<ios|android>-<release|debug|simulator>-build. The iOS app,
+ * fastlane's simulator lane (the Release configuration for the iphonesimulator SDK), is shared by detox-ios,
+ * detox-ipad and maestro-ios. The Detox APKs are detox/.detoxrc.json's android.debug, the Maestro APK a release build.
+ */
 export const BUILD_CONTEXT: Record<Target, string> = {
-    ios: "e2e-test/ios-build",
-    "android-detox": "e2e-test/detox-android-build",
-    "android-maestro": "e2e-test/maestro-android-build",
+    ios: "e2e-test/detox-ios-simulator-build",
+    "android-detox": "e2e-test/detox-android-debug-build",
+    "android-maestro": "e2e-test/maestro-android-release-build",
 };
 
 const LANE_TARGET: Record<Lane, Target> = {
@@ -38,9 +54,9 @@ const BUILD_JOB: Record<Target, string> = {
 const FINGERPRINT_JOB = "Compute build fingerprint";
 
 const BUILD_NAME: Record<Target, string> = {
-    ios: "iOS simulator app",
-    "android-detox": "Android Detox APKs",
-    "android-maestro": "Android Maestro APK",
+    ios: "iOS simulator app for detox-ios, detox-ipad, maestro-ios",
+    "android-detox": "Android Detox debug APKs",
+    "android-maestro": "Android Maestro release APK",
 };
 
 /** The artifact e2e-test-build.yml uploads, which the lane templates download by run id. */
@@ -376,14 +392,7 @@ export async function startBuilds(env: Env, gh: Gh, io: Io, c: Common, lanes: st
         }
         await postStatus(gh, c, context, "pending", `${BUILD_NAME[build.target]}: queued`, url);
         for (const lane of build.lanes)
-            await postStatus(
-                gh,
-                c,
-                `e2e-test-stack/${lane}`,
-                "pending",
-                laneDescription(lane, `waiting for ${context}`),
-                url,
-            );
+            await postStatus(gh, c, laneContext(lane), "pending", laneDescription(lane, `waiting for ${context}`), url);
         await gh.post(`/repos/${repoPath(c.repo)}/actions/workflows/${BUILD_WORKFLOW}/dispatches`, {
             ref: c.ref,
             inputs: { ...laneInputs(c, subset), target: build.target },
@@ -494,7 +503,7 @@ export function buildDescription(
 }
 
 /**
- * After a build: posts its e2e-test/<build>-build status and writes its manifest. In a build run (mode dispatch) it
+ * After a build: posts the build's e2e-test/*-build status and writes its manifest. In a build run (mode dispatch) it
  * then starts the lanes on success, or marks them not run. Inline, in a lane run, the lanes follow on their own. A
  * restore only writes the manifest: the dispatcher already posted the status.
  */
@@ -596,12 +605,12 @@ export async function finalize(env: Env, gh: Gh, io: Io): Promise<void> {
     io.log(`${context}: ${state}`);
     if (mode === "inline") return;
 
-    const chosen = lanes.split(",").filter(Boolean);
+    const chosen = lanes.split(",").filter(isLane);
     if (firstBadLane(lanes) !== undefined || buildsFor(lanes).some((build) => build.target !== target))
         refuse(io, `lanes ${lanes} are not all served by the ${target} build`);
     const notRun = async (text: string, url: string) => {
         for (const lane of chosen)
-            await postStatus(gh, c, `e2e-test-stack/${lane}`, "error", laneDescription(lane, text), url);
+            await postStatus(gh, c, laneContext(lane), "error", laneDescription(lane, text), url);
     };
     if (result !== "success") {
         await notRun(
@@ -638,6 +647,59 @@ export async function finalize(env: Env, gh: Gh, io: Io): Promise<void> {
         inputs: { ...laneInputs(c, lanes), build_run_id: runId },
     });
     io.log(`dispatched E2E Tests for ${lanes} with build run ${runId}`);
+}
+
+/**
+ * In a build run whose start failed: the dispatcher posted the build and its lanes pending, so each gets an error
+ * rather than staying so. The inputs were refused, so only what checks out is posted on.
+ */
+export async function buildRefused(env: Env, gh: Gh, io: Io): Promise<void> {
+    const c: Common = {
+        repo: envValue(env, "REPO"),
+        ref: "",
+        sha: envValue(env, "SHA").toLowerCase(),
+        pr: "",
+        account: "",
+        channel: "",
+        server: "",
+        image: "",
+    };
+    const target = envValue(env, "TARGET");
+    if (!REPO_NAME.test(c.repo) || !SHA.test(c.sha) || !isTarget(target)) {
+        io.log("no commit or build to post on");
+        return;
+    }
+    const url = envValue(env, "URL");
+    const context = BUILD_CONTEXT[target];
+    await postStatus(gh, c, context, "error", `${BUILD_NAME[target]}: did not start, its inputs were refused`, url);
+    const lanes = envValue(env, "LANES").replace(/\s/g, "").split(",").filter(isLane);
+    for (const lane of lanes.filter((lane) => LANE_TARGET[lane] === target))
+        await postStatus(
+            gh,
+            c,
+            laneContext(lane),
+            "error",
+            laneDescription(lane, `not run: ${context} did not start`),
+            url,
+        );
+    io.log(`${context}: error; ${lanes.length} lane(s) not run`);
+}
+
+/**
+ * The lanes' and builds' commit statuses, and each lane's device inputs, for workflows that post or pass them:
+ * contexts and devices by lane, builds (context and name) by target.
+ */
+export function lanes(io: Io): void {
+    io.output("contexts", JSON.stringify(Object.fromEntries(LANES.map((lane) => [lane, laneContext(lane)]))));
+    io.output("devices", JSON.stringify(Object.fromEntries(LANES.map((lane) => [lane, deviceInputs(lane)]))));
+    io.output(
+        "builds",
+        JSON.stringify(
+            Object.fromEntries(
+                TARGETS.map((target) => [target, { context: BUILD_CONTEXT[target], name: BUILD_NAME[target] }]),
+            ),
+        ),
+    );
 }
 
 function refuse(io: Io, reason: string): never {

@@ -1,7 +1,7 @@
 ---
 name: E2E Tests build finalize
 description: >-
-  After a build: write its e2e-build-manifest.json and, except for a restore, post its e2e-test/<build>-build status.
+  After a build: write its e2e-build-manifest.json and, except for a restore, post the build's e2e-test/*-build status.
   In a build run (mode dispatch) it then dispatches the lanes on success, or marks them not run. Reads only the run's
   jobs and its own inputs, never the build's files. Node 26 must be set up first.
 author: Mattermost

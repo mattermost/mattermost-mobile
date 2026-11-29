@@ -27,6 +27,50 @@ export function firstBadLane(raw: string): string | undefined {
     return undefined;
 }
 
+export type Device =
+    { platform: "ios"; name: string; os: string } | { platform: "android"; avd: string; apiLevel: string };
+
+const IPHONE: Device = { platform: "ios", name: "iPhone 17 Pro", os: "iOS 26.2" };
+const PIXEL: Device = { platform: "android", avd: "detox_pixel_8", apiLevel: "35" };
+
+/**
+ * Each lane's simulator or emulator. E2E Tests passes it to the lane's template, and the lane's commit status is
+ * named after it, so a device change renames the status. detox-ios and maestro-ios match detox/.detoxrc.json's
+ * ios.simulator; the Android templates create the AVD <avd>_api_<level>, detox/.detoxrc.json's android.emulator.
+ */
+export const LANE_DEVICE: Record<Lane, Device> = {
+    "detox-ios": IPHONE,
+    "detox-ipad": { platform: "ios", name: "iPad Pro 13-inch (M5)", os: "iOS 26.2" },
+    "detox-android": PIXEL,
+    "maestro-ios": IPHONE,
+    "maestro-android": PIXEL,
+};
+
+const slug = (text: string) =>
+    text
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "");
+
+/** iphone-17-pro, ipad-pro-13-inch-m5, pixel-8-api-35. */
+export function deviceSlug(device: Device): string {
+    if (device.platform === "ios") return slug(device.name);
+    return `${slug(device.avd.replace(/^detox_/, ""))}-api-${device.apiLevel}`;
+}
+
+/** The lane's commit status: e2e-test/<detox|maestro>-<ios|android>-<device>, e.g. e2e-test/detox-ios-iphone-17-pro. */
+export function laneContext(lane: Lane): string {
+    const device = LANE_DEVICE[lane];
+    return `e2e-test/${lane.split("-")[0]}-${device.platform}-${deviceSlug(device)}`;
+}
+
+/** The template inputs that pick the lane's device. */
+export function deviceInputs(lane: Lane): Record<string, string> {
+    const device = LANE_DEVICE[lane];
+    if (device.platform === "ios") return { ios_device_name: device.name, ios_device_os_name: device.os };
+    return { android_avd_name: device.avd, android_api_level: device.apiLevel };
+}
+
 export function repoPath(repo: string): string {
     const [owner, name] = repo.split("/");
     if (!owner || !name || repo.split("/").length !== 2)

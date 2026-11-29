@@ -1,4 +1,4 @@
-import { buildStart, cache, finalize, fingerprint } from "./build.ts";
+import { buildRefused, buildStart, cache, finalize, fingerprint, lanes } from "./build.ts";
 import { decide, start, statuses } from "./dispatch.ts";
 import { github } from "./github.ts";
 import type { Env } from "./io.ts";
@@ -27,9 +27,13 @@ export async function run(name: string | undefined, env: Env): Promise<void> {
             return buildStart(env, gh, io);
         case "finalize":
             return finalize(env, gh, io);
+        case "build-refused":
+            return buildRefused(env, gh, io);
+        case "lanes":
+            return lanes(io);
         default:
             throw new ActionError(
-                `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, cache, fingerprint, build-start, finalize`,
+                `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, cache, fingerprint, build-start, finalize, build-refused, lanes`,
             );
     }
 }
