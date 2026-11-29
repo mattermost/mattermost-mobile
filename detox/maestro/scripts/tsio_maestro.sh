@@ -12,9 +12,10 @@
 #   1. confirms a config restore an earlier flow on this worker left pending (a flow killed at dispatch-run's
 #      maestro-timeout-ms never restores); while it is unconfirmed, the flow does not run
 #   2. resets the app: on iOS reinstalls it (reset_ios_app.sh), so the flows skip clearState's racy reinstall
-#   3. patches the server config a config-gated flow needs (config_for_flow) and waits until the client config serves it
+#   3. patches the server config a config-gated flow needs (config_for_flow) and waits until the client config serves
+#      it, with CONFIG_CONFIRM_TIMED_OUT_WRITE=1 so a timed-out patch cannot land after the restore
 #   4. runs the real Maestro with dispatch-run's arguments, adding only --debug-output beside XML
-#   5. restores that config, with CONFIG_CONFIRM_TIMED_OUT_WRITE=1 so a timed-out save cannot land after the next
+#   5. restores that config, also with CONFIG_CONFIRM_TIMED_OUT_WRITE=1 so a timed-out save cannot land after the next
 #      flow's patch; the pending marker stays until a restore is confirmed
 #   6. replaces the seeded secrets in everything Maestro wrote, before dispatch-run reads or uploads it; when it
 #      cannot, it removes the flow's output, so Test System IO reports the flow interrupted
@@ -256,9 +257,12 @@ run_test() {
     gated=true
     printf '%s\n%s\n%s\n' "$CFG_KEY" "$CFG_RESTORE_VALUE" "$CFG_RESTORE_PATCH" > "$MARKER"
     echo "==> Patching SupportSettings.${CFG_KEY}=${CFG_VALUE} on ${SITE_1_URL} for ${repo_flow}"
-    bash "$SCRIPT_DIR/apply_client_config_value.sh" "$SITE_1_URL" "$ADMIN_TOKEN" "$CFG_PATCH" "$CFG_KEY" "$CFG_VALUE" || patch_rc=$?
+    CONFIG_CONFIRM_TIMED_OUT_WRITE=1 bash "$SCRIPT_DIR/apply_client_config_value.sh" \
+      "$SITE_1_URL" "$ADMIN_TOKEN" "$CFG_PATCH" "$CFG_KEY" "$CFG_VALUE" || patch_rc=$?
     if ((patch_rc == 3)); then
       echo "::error::Not run: ${CFG_KEY}=${CFG_VALUE} is not writable on this server (set by environment variable)"
+    elif ((patch_rc == 4)); then
+      echo "::error::Not run: ${CFG_KEY}=${CFG_VALUE} is unconfirmed: the patch timed out and its save may still land"
     elif ((patch_rc != 0)); then
       echo "::error::Not run: ${CFG_KEY}=${CFG_VALUE} never reached the client config"
     fi

@@ -22,8 +22,9 @@ const TOKEN = 'seeded-admin-token-abcdefghij';
 
 // A Mattermost stand-in for apply_client_config_value.sh: config/patch sets SupportSettings values, which the client
 // config serves as strings. A patch to a value in failValues answers 500; a key in envOwned is set by environment.
-function startServer({envOwned = [], failValues = []} = {}) {
-    const state = {config: {ReportAProblemType: 'default', AllowDownloadLogs: 'true'}, patches: [], envOwned, failValues};
+// The first patch to a value in slowValues is saved at once but answered only after slowMs, past the client's timeout.
+function startServer({envOwned = [], failValues = [], slowValues = [], slowMs = 3000} = {}) {
+    const state = {config: {ReportAProblemType: 'default', AllowDownloadLogs: 'true'}, patches: [], envOwned, failValues, slowValues};
     const server = http.createServer((req, res) => {
         let body = '';
         req.on('data', (chunk) => {
@@ -45,7 +46,13 @@ function startServer({envOwned = [], failValues = []} = {}) {
                 for (const [key, value] of Object.entries(support)) {
                     state.config[key] = String(value);
                 }
-                json({});
+                const slow = Object.values(support).find((v) => state.slowValues.includes(String(v)));
+                if (slow === undefined) {
+                    json({});
+                    return;
+                }
+                state.slowValues = state.slowValues.filter((v) => v !== String(slow));
+                setTimeout(() => json({}), slowMs);
             } else if (req.url === '/api/v4/config/client?format=old') {
                 json(state.config);
             } else if (req.url === '/api/v4/config/environment') {
@@ -155,6 +162,7 @@ describe('tsio_maestro.sh', () => {
             FAKE_PASSWORD: password,
             FAKE_APP: path.join(tmpDir, 'Fake.app'),
             CONFIG_MAX_TIME_SECS: '2',
+            CONFIG_TIMED_OUT_WRITE_SETTLE_SECS: '0',
         };
         delete env.SYNC_TOKEN;
         delete env.MAESTRO_APP_ID;
@@ -215,6 +223,19 @@ describe('tsio_maestro.sh', () => {
         const result = await run(unit('report_problem_link_mode.yml'), env);
 
         assert.equal(result.code, 0, result.stdout + result.stderr);
+        assert.match(log(), /seen=link/);
+        assert.equal(mock.state.config.ReportAProblemType, 'default');
+        assert.equal(fs.existsSync(marker()), false);
+    });
+
+    it('should re-apply a timed-out config patch instead of accepting a matching read', async () => {
+        await setup({slowValues: ['link']});
+
+        const result = await run(unit('report_problem_link_mode.yml'), env);
+
+        assert.equal(result.code, 0, result.stdout + result.stderr);
+        assert.deepEqual(mock.state.patches.map((patch) => patch.ReportAProblemType), ['link', 'link', 'default']);
+        assert.match(result.stderr, /config\/patch timed out on attempt 1; waiting 0s for the save to finish before re-applying it/);
         assert.match(log(), /seen=link/);
         assert.equal(mock.state.config.ReportAProblemType, 'default');
         assert.equal(fs.existsSync(marker()), false);
