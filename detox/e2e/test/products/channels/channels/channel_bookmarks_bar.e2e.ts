@@ -30,12 +30,7 @@ describe('Channels - Channel Bookmarks', () => {
     const serverOneDisplayName = 'Server 1';
     let testTeam: any;
     let testUser: any;
-    let channelT5605: any;
-    let channelT5606: any;
-    let channelT5607: any;
     let channelT5609: any;
-    let channelT5610: any;
-    let channelT5612: any;
 
     const waitForBookmarkInChannelInfo = async (
         bookmarkMatcher: Detox.NativeMatcher,
@@ -45,7 +40,7 @@ describe('Channels - Channel Bookmarks', () => {
     };
 
     // apiCreateChannel owns no retry by design (apiInit's retryTransient is the single owner),
-    // but these 11 bare calls have nothing above them, so one dropped request failed all 11 tests.
+    // but this bare call has nothing above it, so one dropped request would fail the test.
     // Generating the payload once makes the replay idempotent rather than duplicate-tolerant: the
     // server rejects a second channel with the same name, so a lost response is recovered by
     // fetching that name instead of leaving an untracked channel behind.
@@ -120,58 +115,18 @@ describe('Channels - Channel Bookmarks', () => {
         testTeam = team;
         testUser = user;
 
-        // ── Create all test channels ──────────────────────────────────────────
-        await createChannel();
-        await createChannel();
-        await createChannel();
-        await createChannel();
-        channelT5605 = await createChannel();
-        channelT5606 = await createChannel();
-        channelT5607 = await createChannel();
-        await createChannel();
+        // ── Create the test channel ───────────────────────────────────────────
         channelT5609 = await createChannel();
-        channelT5610 = await createChannel();
-        channelT5612 = await createChannel();
 
         // Connect before creating bookmarks so the client receives the WebSocket events; these
         // tests exercise bookmark UI, not the eventually-consistent channel-open fetch.
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
         await LoginScreen.login(testUser);
 
-        // ── Pre-create bookmarks ──────────────────────────────────────────────
-        const {bookmark: bT5610} = await ChannelBookmark.apiCreateChannelBookmarkLink(
-            siteOneUrl, channelT5610.id, 'Original Bookmark', 'https://mattermost.com',
-        );
-        if (!bT5610?.id) {
-            throw new Error('[beforeAll] Failed to create bookmarkT5610');
-        }
-
-        await ChannelBookmark.apiCreateChannelBookmarkLink(
-            siteOneUrl, channelT5605.id, 'No Favicon Bookmark', 'https://example.com',
-        );
-        const {bookmark: bT5606} = await ChannelBookmark.apiCreateChannelBookmarkLink(
-            siteOneUrl, channelT5606.id, 'Emoji Icon Test', 'https://example.com',
-        );
-        if (!bT5606?.id) {
-            throw new Error('[beforeAll] Failed to create bookmarkT5606');
-        }
-        const {bookmark: bT5607} = await ChannelBookmark.apiCreateChannelBookmarkLink(
-            siteOneUrl, channelT5607.id, 'Revert Emoji Test', 'https://example.com',
-        );
-        if (!bT5607?.id) {
-            throw new Error('[beforeAll] Failed to create bookmarkT5607');
-        }
+        // ── Pre-create the bookmark ───────────────────────────────────────────
         await ChannelBookmark.apiCreateChannelBookmarkLink(
             siteOneUrl, channelT5609.id, 'Banner Test Bookmark', 'https://mattermost.com',
         );
-
-        /* eslint-disable no-await-in-loop */
-        for (let i = 1; i <= 12; i++) {
-            await ChannelBookmark.apiCreateChannelBookmarkLink(
-                siteOneUrl, channelT5612.id, `Scroll Bookmark ${i}`, `https://example.com/${i}`,
-            );
-        }
-        /* eslint-enable no-await-in-loop */
 
         // Reload after the WebSocket-backed setup has settled.
         await wait(timeouts.TWO_SEC);
