@@ -56,6 +56,7 @@ function client(routes: {
     json?: (path: string) => unknown;
     text?: (path: string) => string;
     pages?: (path: string) => unknown[];
+    post?: (path: string) => void;
 }): Gh & { posts: { path: string; body: Record<string, unknown> }[] } {
     const posts: { path: string; body: Record<string, unknown> }[] = [];
     return {
@@ -73,6 +74,7 @@ function client(routes: {
             return routes.pages(path);
         },
         post: async (path, body) => {
+            routes.post?.(path);
             posts.push({ path, body: body as Record<string, unknown> });
         },
     };
@@ -238,6 +240,37 @@ test("start cancels and dispatches nothing once the pull request has moved past 
     const out = io();
     await start(startEnv(), gh, out);
     assert.deepEqual(gh.posts, []);
+});
+
+test("start settles a build whose dispatch fails, still starts the others, then fails", async () => {
+    const gh = client({
+        json: (path) => (path.endsWith("/pulls/4") ? pull() : { workflow_runs: [] }),
+        post: (path) => {
+            if (path.endsWith("e2e-test-app-build.yml/dispatches") && dispatchCount++ === 0)
+                throw new GitHubError(422, "dispatch refused");
+        },
+    });
+    let dispatchCount = 0;
+    const out = io();
+    await assert.rejects(start(startEnv({ LANES: "detox-ios,detox-android" }), gh, out), Halt);
+    assert.deepEqual(statusesOf(gh), [
+        "e2e-test/ios-simulator-build=pending",
+        "e2e-test/detox-ios-iphone-17-pro=pending",
+        "e2e-test/ios-simulator-build=error",
+        "e2e-test/detox-ios-iphone-17-pro=error",
+        "e2e-test/android-debug-build=pending",
+        "e2e-test/detox-android-pixel-8-api-35=pending",
+    ]);
+    assert.equal(
+        gh.posts.find((p) => p.body.context === "e2e-test/detox-ios-iphone-17-pro" && p.body.state === "error")?.body
+            .description,
+        "Mobile E2E on e2e-test-stack (detox-ios): not run: e2e-test-app-build.yml could not be dispatched",
+    );
+    assert.deepEqual(
+        dispatchesOf(gh).map((p) => (p.body.inputs as Record<string, string>).target),
+        ["android-detox"],
+    );
+    assert.match(out.errors.join("\n"), /not every build started: e2e-test\/ios-simulator-build/);
 });
 
 test("start ignores a cache entry it cannot use", async () => {
