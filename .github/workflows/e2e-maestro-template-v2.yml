@@ -353,12 +353,19 @@ jobs:
           # open on iOS simulators (no Mail accounts) — the app then shows an
           # error alert and the report screen never dismisses. Patch it to the
           # link variant (report URL opens in the browser) and always restore.
-          trap 'curl -f -sS --show-error -X PUT \
-            -H "Authorization: Bearer $ADMIN_TOKEN" \
-            -H "Content-Type: application/json" \
-            -d "{\"SupportSettings\":{\"ReportAProblemType\":\"default\"}}" \
-            "${SITE_1_URL}/api/v4/config/patch" > /dev/null && \
-            echo "==> Restored ReportAProblemType=default"' EXIT
+          # Restore and wait until the client config serves it, so a later step's patch cannot land before this
+          # restore and then be lost to it. Exit 3: the installation owns the key, so there is nothing to restore.
+          restore_report_a_problem_type() {
+            local rc=0
+            bash detox/maestro/scripts/apply_client_config_value.sh "${SITE_1_URL}" "$ADMIN_TOKEN" \
+              '{"SupportSettings":{"ReportAProblemType":"default"}}' ReportAProblemType default > /dev/null || rc=$?
+            case "$rc" in
+              0) echo "==> Restored ReportAProblemType=default" ;;
+              3) echo "==> ReportAProblemType is owned by this installation; nothing to restore" ;;
+              *) echo "::error::ReportAProblemType=default could not be restored"; return 1 ;;
+            esac
+          }
+          trap restore_report_a_problem_type EXIT
           echo "==> Patching SupportSettings.ReportAProblemType=link on ${SITE_1_URL}"
           curl -f -sS --show-error -X PUT \
             -H "Authorization: Bearer $ADMIN_TOKEN" \
@@ -423,7 +430,7 @@ jobs:
             --env MAESTRO_APP_RESET_BY_RUNNER=true \
             --format junit \
             --output build/maestro-report-T67856_4.xml \
-            --test-output-dir build/maestro-artifacts-T67856_4 \
+            --test-output-dir build/maestro-artifacts/T67856_4 \
             --debug-output build/maestro-debug-T67856_4 \
             --flatten-debug-output \
             --env SITE_1_URL="${SITE_1_URL}" \
@@ -448,12 +455,19 @@ jobs:
           source detox/maestro/.maestro-test-env.sh
           set +a
 
-          trap 'curl -f -sS --show-error -X PUT \
-            -H "Authorization: Bearer $ADMIN_TOKEN" \
-            -H "Content-Type: application/json" \
-            -d "{\"SupportSettings\":{\"ReportAProblemType\":\"default\"}}" \
-            "${SITE_1_URL}/api/v4/config/patch" > /dev/null && \
-            echo "==> Restored ReportAProblemType=default"' EXIT
+          # Restore and wait until the client config serves it, so a later step's patch cannot land before this
+          # restore and then be lost to it. Exit 3: the installation owns the key, so there is nothing to restore.
+          restore_report_a_problem_type() {
+            local rc=0
+            bash detox/maestro/scripts/apply_client_config_value.sh "${SITE_1_URL}" "$ADMIN_TOKEN" \
+              '{"SupportSettings":{"ReportAProblemType":"default"}}' ReportAProblemType default > /dev/null || rc=$?
+            case "$rc" in
+              0) echo "==> Restored ReportAProblemType=default" ;;
+              3) echo "==> ReportAProblemType is owned by this installation; nothing to restore" ;;
+              *) echo "::error::ReportAProblemType=default could not be restored"; return 1 ;;
+            esac
+          }
+          trap restore_report_a_problem_type EXIT
 
           # Patch and then confirm the client config actually serves it. Two config writes
           # close together can lose the later one: in run 34344304929 the mail step's trap
@@ -494,7 +508,7 @@ jobs:
             --env MAESTRO_APP_RESET_BY_RUNNER=true \
             --format junit \
             --output build/maestro-report-T3261_1.xml \
-            --test-output-dir build/maestro-artifacts-T3261_1 \
+            --test-output-dir build/maestro-artifacts/T3261_1 \
             --debug-output build/maestro-debug-T3261_1 \
             --flatten-debug-output \
             --env SITE_1_URL="${SITE_1_URL}" \
@@ -595,8 +609,36 @@ jobs:
             }
           "
 
-      - name: Upload Maestro Artifacts
+      - name: Redact the admin token from build/
+        id: redact-token
+        # Maestro gets ADMIN_TOKEN through --env, and its debug output (commands-*.json, maestro.log) can hold it.
+        # build/ is uploaded below, so the token is replaced there first; the upload waits for this step.
         if: always()
+        run: |
+          set -euo pipefail
+          env_file=detox/maestro/.maestro-test-env.sh
+          if [ ! -f "$env_file" ] || [ ! -d build ]; then
+            echo "==> No seed env file or no build/, so no admin token to redact"
+            exit 0
+          fi
+          REDACT_TOKEN=$(set -a; source detox/maestro/.maestro-test-env.sh; printf '%s' "${ADMIN_TOKEN:-}")
+          export REDACT_TOKEN
+          if [ -z "$REDACT_TOKEN" ]; then
+            exit 0
+          fi
+          files=()
+          while IFS= read -r -d '' file; do files+=("$file"); done < <(grep -rlF --null -e "$REDACT_TOKEN" build || true)
+          if ((${#files[@]})); then
+            perl -pi -e 's/\Q$ENV{REDACT_TOKEN}\E/[REDACTED]/g' "${files[@]}"
+          fi
+          if grep -rqF -e "$REDACT_TOKEN" build; then
+            echo "::error::the admin token is still in build/ after redaction; not uploading it"
+            exit 1
+          fi
+          echo "==> Redacted the admin token from ${#files[@]} file(s) in build/"
+
+      - name: Upload Maestro Artifacts
+        if: always() && steps.redact-token.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: maestro-ios-results-${{ github.run_id }}
@@ -619,6 +661,7 @@ jobs:
           FAILURES: ${{ steps.summary.outputs.FAILURES }}
           ERRORS: ${{ steps.summary.outputs.ERRORS }}
           TOTAL: ${{ steps.summary.outputs.TOTAL }}
+          PASSES: ${{ steps.summary.outputs.PASSES }}
           NO_REPORT: ${{ steps.summary.outputs.NO_REPORT }}
           SHARD_CANCELLED: ${{ steps.shard-cancelled.outputs.CANCELLED }}
           # continue-on-error keeps a flow step's failure out of the job's result, and a step that fails before it
@@ -642,6 +685,11 @@ jobs:
             echo "::error::the main Maestro batch left no build/maestro-batch-*.xml, so it never ran"
             echo "STATUS=failure" >> "$GITHUB_OUTPUT"
           elif [[ "${FAILURES:-0}" == "-1" || "${FAILURES:-0}" -gt 0 || "${ERRORS:-0}" -gt 0 || "${TOTAL:-0}" -eq 0 || "${NO_REPORT:-}" == "true" ]]; then
+            echo "STATUS=failure" >> "$GITHUB_OUTPUT"
+          elif [[ "${PASSES:-0}" -lt 1 ]]; then
+            # A flow that skips because the server will not take its config is fine beside others that pass; a run
+            # where nothing passed tested nothing.
+            echo "::error::no Maestro flow passed (${TOTAL} run, all skipped)"
             echo "STATUS=failure" >> "$GITHUB_OUTPUT"
           else
             echo "STATUS=success" >> "$GITHUB_OUTPUT"
@@ -877,6 +925,7 @@ jobs:
 
       # Retry only the boot (infra failures); test failures must not be auto-retried.
       - name: Bootstrap Android emulator
+        id: android-bootstrap
         env:
           BOOTSTRAP_ONLY: "true"
           MAESTRO_ANDROID: "true"
@@ -940,12 +989,19 @@ jobs:
           set +a
 
           # Same link-mode patch as the iOS batch — see the iOS step's comment.
-          trap 'curl -f -sS --show-error -X PUT \
-            -H "Authorization: Bearer $ADMIN_TOKEN" \
-            -H "Content-Type: application/json" \
-            -d "{\"SupportSettings\":{\"ReportAProblemType\":\"default\"}}" \
-            "${SITE_1_URL}/api/v4/config/patch" > /dev/null && \
-            echo "==> Restored ReportAProblemType=default"' EXIT
+          # Restore and wait until the client config serves it, so a later step's patch cannot land before this
+          # restore and then be lost to it. Exit 3: the installation owns the key, so there is nothing to restore.
+          restore_report_a_problem_type() {
+            local rc=0
+            bash detox/maestro/scripts/apply_client_config_value.sh "${SITE_1_URL}" "$ADMIN_TOKEN" \
+              '{"SupportSettings":{"ReportAProblemType":"default"}}' ReportAProblemType default > /dev/null || rc=$?
+            case "$rc" in
+              0) echo "==> Restored ReportAProblemType=default" ;;
+              3) echo "==> ReportAProblemType is owned by this installation; nothing to restore" ;;
+              *) echo "::error::ReportAProblemType=default could not be restored"; return 1 ;;
+            esac
+          }
+          trap restore_report_a_problem_type EXIT
           echo "==> Patching SupportSettings.ReportAProblemType=link on ${SITE_1_URL}"
           curl -f -sS --show-error -X PUT \
             -H "Authorization: Bearer $ADMIN_TOKEN" \
@@ -962,7 +1018,7 @@ jobs:
         # restores it in onFlowComplete, so it must not share a batch with attach_logs.yml.
         # continue-on-error keeps the main batch report authoritative.
         # Skip when seed never wrote the env file (e.g. inactive Matterwick site).
-        if: always() && hashFiles('detox/maestro/.maestro-test-env.sh') != ''
+        if: always() && hashFiles('detox/maestro/.maestro-test-env.sh') != '' && steps.android-bootstrap.outcome == 'success'
         continue-on-error: true
         run: |
           set -a
@@ -1005,7 +1061,7 @@ jobs:
           ~/.maestro/bin/maestro test \
             --format junit \
             --output build/maestro-report-T67856_4.xml \
-            --test-output-dir build/maestro-artifacts-T67856_4 \
+            --test-output-dir build/maestro-artifacts/T67856_4 \
             --debug-output build/maestro-debug-T67856_4 \
             --flatten-debug-output \
             --platform android \
@@ -1040,7 +1096,7 @@ jobs:
         # Isolated step: clear Gmail, patch ReportAProblemType=email, run the
         # mail-mode flow, restore on exit. Android-only — iOS simulators have no
         # Mail app. continue-on-error so the main report stays authoritative.
-        if: always() && hashFiles('detox/maestro/.maestro-test-env.sh') != ''
+        if: always() && hashFiles('detox/maestro/.maestro-test-env.sh') != '' && steps.android-bootstrap.outcome == 'success'
         continue-on-error: true
         run: |
           set -a
@@ -1050,12 +1106,19 @@ jobs:
           echo "==> Clearing Gmail so MM-T3261_2 hits first-run onboarding"
           adb shell pm clear com.google.android.gm || true
 
-          trap 'curl -f -sS --show-error -X PUT \
-            -H "Authorization: Bearer $ADMIN_TOKEN" \
-            -H "Content-Type: application/json" \
-            -d "{\"SupportSettings\":{\"ReportAProblemType\":\"default\"}}" \
-            "${SITE_1_URL}/api/v4/config/patch" > /dev/null && \
-            echo "==> Restored ReportAProblemType=default"' EXIT
+          # Restore and wait until the client config serves it, so a later step's patch cannot land before this
+          # restore and then be lost to it. Exit 3: the installation owns the key, so there is nothing to restore.
+          restore_report_a_problem_type() {
+            local rc=0
+            bash detox/maestro/scripts/apply_client_config_value.sh "${SITE_1_URL}" "$ADMIN_TOKEN" \
+              '{"SupportSettings":{"ReportAProblemType":"default"}}' ReportAProblemType default > /dev/null || rc=$?
+            case "$rc" in
+              0) echo "==> Restored ReportAProblemType=default" ;;
+              3) echo "==> ReportAProblemType is owned by this installation; nothing to restore" ;;
+              *) echo "::error::ReportAProblemType=default could not be restored"; return 1 ;;
+            esac
+          }
+          trap restore_report_a_problem_type EXIT
 
           # ReportAProblemMail is required: the server rejects ReportAProblemType=email
           # without a valid address (model/config.go IsValid — CI 34290629488 got HTTP 400
@@ -1091,7 +1154,7 @@ jobs:
           ~/.maestro/bin/maestro test \
             --format junit \
             --output build/maestro-report-T3261_2.xml \
-            --test-output-dir build/maestro-artifacts-T3261_2 \
+            --test-output-dir build/maestro-artifacts/T3261_2 \
             --debug-output build/maestro-debug-T3261_2 \
             --flatten-debug-output \
             --platform android \
@@ -1110,19 +1173,26 @@ jobs:
         # link-mode flow, restore the default on exit. The flow has no onFlowStart hook
         # of its own, so the patch and the trap restore live here. continue-on-error so
         # the main batch report stays authoritative.
-        if: always() && hashFiles('detox/maestro/.maestro-test-env.sh') != ''
+        if: always() && hashFiles('detox/maestro/.maestro-test-env.sh') != '' && steps.android-bootstrap.outcome == 'success'
         continue-on-error: true
         run: |
           set -a
           source detox/maestro/.maestro-test-env.sh
           set +a
 
-          trap 'curl -f -sS --show-error -X PUT \
-            -H "Authorization: Bearer $ADMIN_TOKEN" \
-            -H "Content-Type: application/json" \
-            -d "{\"SupportSettings\":{\"ReportAProblemType\":\"default\"}}" \
-            "${SITE_1_URL}/api/v4/config/patch" > /dev/null && \
-            echo "==> Restored ReportAProblemType=default"' EXIT
+          # Restore and wait until the client config serves it, so a later step's patch cannot land before this
+          # restore and then be lost to it. Exit 3: the installation owns the key, so there is nothing to restore.
+          restore_report_a_problem_type() {
+            local rc=0
+            bash detox/maestro/scripts/apply_client_config_value.sh "${SITE_1_URL}" "$ADMIN_TOKEN" \
+              '{"SupportSettings":{"ReportAProblemType":"default"}}' ReportAProblemType default > /dev/null || rc=$?
+            case "$rc" in
+              0) echo "==> Restored ReportAProblemType=default" ;;
+              3) echo "==> ReportAProblemType is owned by this installation; nothing to restore" ;;
+              *) echo "::error::ReportAProblemType=default could not be restored"; return 1 ;;
+            esac
+          }
+          trap restore_report_a_problem_type EXIT
 
           # Patch and then confirm the client config actually serves it. Two config writes
           # close together can lose the later one: in run 34344304929 the mail step's trap
@@ -1154,7 +1224,7 @@ jobs:
           ~/.maestro/bin/maestro test \
             --format junit \
             --output build/maestro-report-T3261_1.xml \
-            --test-output-dir build/maestro-artifacts-T3261_1 \
+            --test-output-dir build/maestro-artifacts/T3261_1 \
             --debug-output build/maestro-debug-T3261_1 \
             --flatten-debug-output \
             --platform android \
@@ -1227,8 +1297,36 @@ jobs:
             }
           "
 
-      - name: Upload Maestro Artifacts
+      - name: Redact the admin token from build/
+        id: redact-token
+        # Maestro gets ADMIN_TOKEN through --env, and its debug output (commands-*.json, maestro.log) can hold it.
+        # build/ is uploaded below, so the token is replaced there first; the upload waits for this step.
         if: always()
+        run: |
+          set -euo pipefail
+          env_file=detox/maestro/.maestro-test-env.sh
+          if [ ! -f "$env_file" ] || [ ! -d build ]; then
+            echo "==> No seed env file or no build/, so no admin token to redact"
+            exit 0
+          fi
+          REDACT_TOKEN=$(set -a; source detox/maestro/.maestro-test-env.sh; printf '%s' "${ADMIN_TOKEN:-}")
+          export REDACT_TOKEN
+          if [ -z "$REDACT_TOKEN" ]; then
+            exit 0
+          fi
+          files=()
+          while IFS= read -r -d '' file; do files+=("$file"); done < <(grep -rlF --null -e "$REDACT_TOKEN" build || true)
+          if ((${#files[@]})); then
+            perl -pi -e 's/\Q$ENV{REDACT_TOKEN}\E/[REDACTED]/g' "${files[@]}"
+          fi
+          if grep -rqF -e "$REDACT_TOKEN" build; then
+            echo "::error::the admin token is still in build/ after redaction; not uploading it"
+            exit 1
+          fi
+          echo "==> Redacted the admin token from ${#files[@]} file(s) in build/"
+
+      - name: Upload Maestro Artifacts
+        if: always() && steps.redact-token.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: maestro-android-results-${{ github.run_id }}
@@ -1251,6 +1349,7 @@ jobs:
           FAILURES: ${{ steps.summary.outputs.FAILURES }}
           ERRORS: ${{ steps.summary.outputs.ERRORS }}
           TOTAL: ${{ steps.summary.outputs.TOTAL }}
+          PASSES: ${{ steps.summary.outputs.PASSES }}
           NO_REPORT: ${{ steps.summary.outputs.NO_REPORT }}
           SHARD_CANCELLED: ${{ steps.shard-cancelled.outputs.CANCELLED }}
           # continue-on-error keeps a flow step's failure out of the job's result, and a step that fails before it
@@ -1274,6 +1373,11 @@ jobs:
             echo "::error::the main Maestro batch left no build/maestro-batch-*.xml, so it never ran"
             echo "STATUS=failure" >> "$GITHUB_OUTPUT"
           elif [[ "${FAILURES:-0}" == "-1" || "${FAILURES:-0}" -gt 0 || "${ERRORS:-0}" -gt 0 || "${TOTAL:-0}" -eq 0 || "${NO_REPORT:-}" == "true" ]]; then
+            echo "STATUS=failure" >> "$GITHUB_OUTPUT"
+          elif [[ "${PASSES:-0}" -lt 1 ]]; then
+            # A flow that skips because the server will not take its config is fine beside others that pass; a run
+            # where nothing passed tested nothing.
+            echo "::error::no Maestro flow passed (${TOTAL} run, all skipped)"
             echo "STATUS=failure" >> "$GITHUB_OUTPUT"
           else
             echo "STATUS=success" >> "$GITHUB_OUTPUT"
