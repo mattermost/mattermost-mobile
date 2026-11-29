@@ -5,6 +5,8 @@
 
 import fs from 'fs';
 
+import {timeouts} from '@support/utils';
+import {withTransportRetry} from '@support/utils/transport_retry';
 import FormData from 'form-data';
 
 import {PLUGIN_STATE_FAILED, PLUGIN_STATE_RUNNING} from '../../../provision/constants';
@@ -207,7 +209,10 @@ export const ensureDemoPlugin = async (baseUrl: string): Promise<void> => {
  */
 export const ensureCustomProfileAttributeFields = async (baseUrl: string, names: readonly string[]): Promise<string | undefined> => {
     await adminLogin(baseUrl);
-    const {fields, error} = await CustomProfileAttributes.apiListCustomProfileAttributeFields(baseUrl);
+    const {fields, error} = await withTransportRetry(
+        () => CustomProfileAttributes.apiListCustomProfileAttributeFields(baseUrl),
+        {idempotent: true, label: 'ensureCustomProfileAttributeFields list', budgetMs: timeouts.ONE_MIN},
+    );
     if (error) {
         return `Could not list custom profile fields: ${error.message ?? JSON.stringify(error)}`;
     }

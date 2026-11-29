@@ -29,8 +29,9 @@ const response = (config: InternalAxiosRequestConfig, data: unknown, status = 20
 });
 
 /** A provisioned-or-not legacy server; every request other than a read or the admin login counts as a write. */
-const fakeServer = ({active = [] as string[], inactive = [] as string[], fields = [] as string[], loginErrorId = ''} = {}) => {
+const fakeServer = ({active = [] as string[], inactive = [] as string[], fields = [] as string[], fieldListResets = 0, loginErrorId = ''} = {}) => {
     const requests: Request[] = [];
+    let resetsLeft = fieldListResets;
     client.defaults.adapter = (async (config) => {
         const method = config.method?.toUpperCase() ?? 'GET';
         const path = (config.url ?? '').replace(BASE_URL, '');
@@ -49,6 +50,10 @@ const fakeServer = ({active = [] as string[], inactive = [] as string[], fields 
             return response(config, [...active.map((id) => ({plugin_id: id, state: 2})), ...inactive.map((id) => ({plugin_id: id, state: 0}))]);
         }
         if (path === '/api/v4/custom_profile_attributes/fields') {
+            if (resetsLeft > 0) {
+                resetsLeft--;
+                throw new AxiosError('read ECONNRESET', 'ECONNRESET', config);
+            }
             return response(config, fields.map((name) => ({id: `${name}-id`, name})));
         }
         return response(config, {});
@@ -106,6 +111,15 @@ describe('server setup on the legacy CI pipeline', () => {
 
         assert.equal(reason, 'Missing provisioned fields: Department, Team');
         assert.deepEqual(server.writes(), []);
+    });
+
+    it('should retry a reset profile field list instead of reporting it', async () => {
+        const server = fakeServer({fields: ['Department'], fieldListResets: 1});
+
+        const reason = await ensureCustomProfileAttributeFields(BASE_URL, ['Department']);
+
+        assert.equal(reason, undefined);
+        assert.equal(server.requests.filter(({path}) => path === '/api/v4/custom_profile_attributes/fields').length, 2);
     });
 
     it('should return the admin login error without retrying by email', async () => {
