@@ -1,0 +1,406 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import {
+    buildDescription,
+    buildStart,
+    buildsFor,
+    cache,
+    cacheScope,
+    cacheVersionOf,
+    finalize,
+    fingerprintOf,
+    pathsFor,
+} from "./build.ts";
+import type { Git, Store } from "./build.ts";
+import { start } from "./dispatch.ts";
+import type { Gh } from "./github.ts";
+import { GitHubError } from "./github.ts";
+import { Halt } from "./io.ts";
+import type { Env, Io } from "./io.ts";
+
+const SHA = "a".repeat(40);
+const OLD = "b".repeat(40);
+const REPO = "mattermost/mattermost-mobile";
+const PATHS = JSON.stringify({
+    fingerprintShared: ["app/"],
+    fingerprintByPlatform: { ios: ["ios/"], "android-detox": ["android/"], "android-maestro": ["android/"] },
+    triggerExtra: [],
+});
+const ACTION = "      env:\n        CACHE_VERSION: '1'\n        PLATFORM: x\n";
+
+function io(): Io & { outputs: Record<string, string>; errors: string[]; logs: string[] } {
+    const outputs: Record<string, string> = {};
+    const errors: string[] = [];
+    const logs: string[] = [];
+    return {
+        outputs,
+        errors,
+        logs,
+        output: (name, value) => {
+            outputs[name] = value;
+        },
+        summary: () => undefined,
+        log: (line) => logs.push(line),
+        error: (line) => errors.push(line),
+        notice: () => undefined,
+    };
+}
+
+function client(routes: {
+    json?: (path: string) => unknown;
+    text?: (path: string) => string;
+    pages?: (path: string) => unknown[];
+}): Gh & { posts: { path: string; body: Record<string, unknown> }[] } {
+    const posts: { path: string; body: Record<string, unknown> }[] = [];
+    return {
+        posts,
+        json: async (path) => {
+            if (!routes.json) throw new Error(`unexpected json ${path}`);
+            return routes.json(path);
+        },
+        text: async (path) => {
+            if (!routes.text) throw new Error(`unexpected text ${path}`);
+            return routes.text(path);
+        },
+        pages: async (path) => {
+            if (!routes.pages) throw new Error(`unexpected pages ${path}`);
+            return routes.pages(path);
+        },
+        post: async (path, body) => {
+            posts.push({ path, body: body as Record<string, unknown> });
+        },
+    };
+}
+
+const files = (path: string) => (path.includes("paths.json") ? PATHS : ACTION);
+const statusesOf = (gh: { posts: { path: string; body: Record<string, unknown> }[] }) =>
+    gh.posts
+        .filter((p) => p.path.includes("/statuses/"))
+        .map((p) => `${String(p.body.context)}=${String(p.body.state)}`);
+const dispatchesOf = (gh: { posts: { path: string; body: Record<string, unknown> }[] }) =>
+    gh.posts.filter((p) => p.path.endsWith("/dispatches"));
+
+test("fingerprintOf hashes what compute-e2e-build-fingerprint's printf hashes, without the tree's trailing newlines", () => {
+    const tree = "100644 blob 1111\tapp/a.ts\n100644 blob 2222\tios/b.m\n\n";
+    const expected = createHash("sha256")
+        .update("cache-version=1\n100644 blob 1111\tapp/a.ts\n100644 blob 2222\tios/b.m\n")
+        .digest("hex");
+    assert.equal(fingerprintOf("1", tree), expected);
+});
+
+test("cacheVersionOf and pathsFor read the commit's files as data, and refuse what they cannot use", () => {
+    assert.equal(cacheVersionOf(ACTION), "1");
+    assert.equal(cacheVersionOf("CACHE_VERSION: '$(id)'"), undefined);
+    assert.deepEqual(pathsFor(PATHS, "ios"), ["app/", "ios/"]);
+    assert.throws(() => pathsFor(JSON.stringify({ fingerprintShared: ["app/"], fingerprintByPlatform: {} }), "ios"));
+    assert.throws(() =>
+        pathsFor(JSON.stringify({ fingerprintShared: [1], fingerprintByPlatform: { ios: [] } }), "ios"),
+    );
+});
+
+test("buildsFor groups the lanes by the build they share, in build order", () => {
+    assert.deepEqual(buildsFor("maestro-android,detox-ipad,detox-ios"), [
+        { target: "ios", lanes: ["detox-ipad", "detox-ios"] },
+        { target: "android-maestro", lanes: ["maestro-android"] },
+    ]);
+    assert.equal(cacheScope("12", "main"), "pr-12");
+    assert.equal(cacheScope("", "release-2.40"), "branch-release-2.40");
+});
+
+const cacheEnv = (over: Env = {}): Env => ({
+    REPO,
+    SHA,
+    PR: "4",
+    REF: "main",
+    LANES: "detox-ios,detox-android",
+    FORK: "false",
+    BUCKET: "bucket",
+    AWS_ACCESS_KEY_ID: "id",
+    AWS_SECRET_ACCESS_KEY: "secret",
+    ...over,
+});
+
+test("cache finds each build's object under main, then the pull request's scope", async () => {
+    const seen: string[] = [];
+    const git: Git = { lsTrees: async (_r, _s, sets) => sets.map((set) => `100644 blob 1\t${set.join(",")}\n`) };
+    const iosFp = fingerprintOf("1", "100644 blob 1\tapp/,ios/\n");
+    const store: Store = {
+        exists: async (_b, key) => {
+            seen.push(key);
+            return key === `e2e-builds/pr-4/ios/${iosFp}.tar.gz`;
+        },
+    };
+    const out = io();
+    await cache(cacheEnv(), client({ text: files }), out, git, store);
+    assert.deepEqual(JSON.parse(out.outputs.cache), { ios: { fingerprint: iosFp, scope: "pr-4" } });
+    assert.equal(seen.length, 4);
+    assert.match(seen[0], /^e2e-builds\/main\/ios\//);
+});
+
+test("cache is a miss for a fork, without a key, or when git fails", async () => {
+    const store: Store = { exists: async () => true };
+    const broken: Git = {
+        lsTrees: async () => {
+            throw new Error("fetch failed");
+        },
+    };
+    for (const env of [cacheEnv({ FORK: "true" }), cacheEnv({ AWS_SECRET_ACCESS_KEY: "" })]) {
+        const out = io();
+        await cache(env, client({}), out, broken, store);
+        assert.equal(out.outputs.cache, "{}");
+    }
+    const out = io();
+    await cache(cacheEnv(), client({ text: files }), out, broken, store);
+    assert.equal(out.outputs.cache, "{}");
+    assert.match(out.logs.join("\n"), /fetch failed/);
+});
+
+const startEnv = (over: Env = {}): Env => ({
+    REF: "main",
+    SHA,
+    PR: "4",
+    LANES: "detox-ios,detox-ipad,detox-android",
+    ACCOUNT: "prod",
+    CHANNEL: "v1",
+    SERVER: "master",
+    IMAGE: "",
+    GH_REPO: REPO,
+    BUILD_DISPATCH: "true",
+    URL: "https://example.test/dispatch",
+    ...over,
+});
+
+test("start with build dispatch reports a cached build and starts its lanes, and dispatches the other build", async () => {
+    const fp = "c".repeat(64);
+    const gh = client({
+        json: (path) =>
+            path.includes("e2e-test-ci.yml/runs") && path.includes("in_progress")
+                ? {
+                      workflow_runs: [
+                          { id: 7, display_title: `E2E Tests · PR #4 · ${OLD} · detox-android` },
+                          { id: 8, display_title: `E2E Tests · PR #4 · ${SHA} · detox-ios` },
+                          { id: 9, display_title: `E2E Tests · PR #44 · ${OLD} · detox-ios` },
+                      ],
+                  }
+                : { workflow_runs: [] },
+    });
+    await start(startEnv({ CACHE: JSON.stringify({ ios: { fingerprint: fp, scope: "main" } }) }), gh, io());
+
+    assert.deepEqual(
+        gh.posts.filter((p) => p.path.endsWith("/cancel")).map((p) => p.path),
+        [`/repos/mattermost/mattermost-mobile/actions/runs/7/cancel`],
+    );
+    assert.deepEqual(statusesOf(gh), [
+        "e2e-test/ios-build=success",
+        "e2e-test/detox-android-build=pending",
+        "e2e-test-stack/detox-android=pending",
+    ]);
+    const [lanes, build] = dispatchesOf(gh);
+    assert.match(lanes.path, /e2e-test-ci\.yml\/dispatches$/);
+    assert.deepEqual((lanes.body.inputs as Record<string, string>).lanes, "detox-ios,detox-ipad");
+    assert.equal((lanes.body.inputs as Record<string, string>).build_fingerprint, fp);
+    assert.match(build.path, /e2e-test-app-build\.yml\/dispatches$/);
+    assert.deepEqual(build.body.inputs, {
+        commit_sha: SHA,
+        lanes: "detox-android",
+        e2e_test_stack_account: "prod",
+        e2e_test_stack_channel: "v1",
+        e2e_test_stack_server: "master",
+        pr_number: "4",
+        target: "android-detox",
+    });
+    assert.equal(dispatchesOf(gh).length, 2);
+});
+
+test("start ignores a cache entry it cannot use", async () => {
+    const gh = client({ json: () => ({ workflow_runs: [] }) });
+    await start(
+        startEnv({ LANES: "detox-ios", CACHE: JSON.stringify({ ios: { fingerprint: "x", scope: "main" } }) }),
+        gh,
+        io(),
+    );
+    assert.match(dispatchesOf(gh)[0].path, /e2e-test-app-build\.yml/);
+});
+
+const pull = (over: Record<string, unknown> = {}) => ({
+    number: 4,
+    state: "open",
+    head: { sha: SHA, ref: "branch", repo: { full_name: REPO } },
+    base: { ref: "main" },
+    ...over,
+});
+
+const buildEnv = (over: Env = {}): Env => ({
+    REPO,
+    REF: "main",
+    RUN_SHA: OLD,
+    SHA,
+    PR: "4",
+    TARGET: "ios",
+    LANES: "detox-ios,maestro-ios",
+    URL: "https://example.test/build",
+    ...over,
+});
+
+test("build-start posts the pending build status for a pull request's commit", async () => {
+    const gh = client({ json: () => pull(), pages: () => [{ sha: SHA }] });
+    const out = io();
+    await buildStart(buildEnv(), gh, out);
+    assert.deepEqual(statusesOf(gh), ["e2e-test/ios-build=pending"]);
+    assert.equal(out.outputs.fork, "false");
+});
+
+test("build-start refuses lanes of another build, a commit outside the pull request and Maestro on a fork", async () => {
+    const cases: [Env, Gh, RegExp][] = [
+        [buildEnv({ LANES: "detox-android" }), client({}), /not all served by the ios build/],
+        [buildEnv(), client({ json: () => pull(), pages: () => [{ sha: OLD }] }), /not a commit of pull request 4/],
+        [
+            buildEnv(),
+            client({
+                json: () => pull({ head: { sha: SHA, ref: "b", repo: { full_name: "someone/fork" } } }),
+                pages: () => [{ sha: SHA }],
+            }),
+            /Maestro lanes do not run a fork/,
+        ],
+        [buildEnv({ REF: "feature" }), client({}), /runs only from main/],
+    ];
+    for (const [env, gh, reason] of cases) {
+        const out = io();
+        await assert.rejects(
+            () => buildStart(env, gh, out),
+            (e: unknown) => e instanceof Halt && e.code === 1,
+        );
+        assert.match(out.errors.join("\n"), reason);
+    }
+});
+
+const jobs = (conclusion: string, failedStep?: string) => ({
+    jobs: [
+        {
+            name: "Build / Compute build fingerprint",
+            conclusion: "success",
+            html_url: "https://example.test/job/1",
+            steps: [],
+        },
+        {
+            name: "Build / build-android-apk",
+            conclusion,
+            html_url: "https://example.test/job/2",
+            created_at: "2026-11-29T10:00:00Z",
+            started_at: "2026-11-29T10:02:00Z",
+            completed_at: "2026-11-29T10:27:00Z",
+            steps: [
+                { name: "Checkout Repository", conclusion: "success" },
+                { name: failedStep ?? "Detox build", conclusion: failedStep ? "failure" : "success" },
+            ],
+        },
+    ],
+});
+
+const finalizeEnv = (over: Env = {}): Env => ({
+    MODE: "dispatch",
+    REPO,
+    REF: "main",
+    RUN_ID: "123",
+    RUN_ATTEMPT: "1",
+    SERVER_URL: "https://github.com",
+    WORKFLOW_REF: `${REPO}/.github/workflows/e2e-test-app-build.yml@refs/heads/main`,
+    TARGET: "android-detox",
+    RESULT: "success",
+    JOB_PREFIX: "Build",
+    SHA,
+    PR: "4",
+    FORK: "false",
+    LANES: "detox-android",
+    ACCOUNT: "prod",
+    CHANNEL: "v1",
+    SERVER: "master",
+    IMAGE: "",
+    FINGERPRINT: "d".repeat(64),
+    CACHE_HIT: "false",
+    ...over,
+});
+
+test("finalize posts the build's status, writes its manifest and dispatches its lanes with the build run", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "finalize-"));
+    const manifest = join(dir, "e2e-build-manifest.json");
+    const gh = client({ json: (path) => (path.includes("/jobs") ? jobs("success") : pull()) });
+    await finalize(finalizeEnv({ MANIFEST: manifest }), gh, io());
+
+    const status = gh.posts.find((p) => p.path.includes("/statuses/"));
+    assert.equal(status?.body.context, "e2e-test/detox-android-build");
+    assert.equal(status?.body.state, "success");
+    assert.equal(status?.body.description, "Android Detox APKs: built in 25m (cache miss)");
+    assert.equal(status?.body.target_url, "https://example.test/job/2");
+    const [dispatch] = dispatchesOf(gh);
+    assert.match(dispatch.path, /e2e-test-ci\.yml\/dispatches$/);
+    assert.equal((dispatch.body.inputs as Record<string, string>).build_run_id, "123");
+    assert.equal((dispatch.body.inputs as Record<string, string>).lanes, "detox-android");
+
+    const written = JSON.parse(await readFile(manifest, "utf8")) as Record<string, unknown>;
+    assert.equal(written.artifact, "android-build-files-123");
+    assert.equal(written.workflow, `${REPO}/.github/workflows/e2e-test-app-build.yml`);
+    assert.equal(written.commit_sha, SHA);
+    assert.equal(written.duration_seconds, 1500);
+    assert.equal(written.queue_seconds, 120);
+    assert.equal(written.fork, false);
+});
+
+test("finalize marks the lanes not run when the build failed, naming the failed step", async () => {
+    const gh = client({ json: () => jobs("failure", "Detox build") });
+    await finalize(finalizeEnv({ RESULT: "failure" }), gh, io());
+    assert.deepEqual(statusesOf(gh), ["e2e-test/detox-android-build=failure", "e2e-test-stack/detox-android=error"]);
+    assert.equal(gh.posts[0].body.description, "Android Detox APKs: failed at Detox build after 25m");
+    assert.equal(
+        gh.posts[1].body.description,
+        "Mobile E2E on e2e-test-stack (detox-android): not run: e2e-test/detox-android-build failed",
+    );
+    assert.equal(dispatchesOf(gh).length, 0);
+});
+
+test("finalize does not start lanes for a commit the pull request moved past", async () => {
+    const gh = client({
+        json: (path) =>
+            path.includes("/jobs") ? jobs("success") : pull({ head: { sha: OLD, repo: { full_name: REPO } } }),
+    });
+    await finalize(finalizeEnv(), gh, io());
+    assert.deepEqual(statusesOf(gh), ["e2e-test/detox-android-build=success", "e2e-test-stack/detox-android=error"]);
+    assert.match(String(gh.posts[1].body.description), /not run: PR #4 moved to bbbbbbb/);
+    assert.equal(dispatchesOf(gh).length, 0);
+});
+
+test("finalize inline only posts the status, and a restore only writes the manifest", async () => {
+    const inline = client({ json: () => jobs("success") });
+    await finalize(finalizeEnv({ MODE: "inline", JOB_PREFIX: "Build Android Detox APKs" }), inline, io());
+    assert.deepEqual(statusesOf(inline), ["e2e-test/detox-android-build=success"]);
+    assert.equal(inline.posts[0].body.target_url, "https://github.com/mattermost/mattermost-mobile/actions/runs/123");
+    assert.equal(dispatchesOf(inline).length, 0);
+
+    const restore = client({});
+    await finalize(finalizeEnv({ MODE: "restore", CACHE_HIT: "true" }), restore, io());
+    assert.equal(restore.posts.length, 0);
+});
+
+test("finalize still reports the build when the jobs cannot be read", async () => {
+    const gh = client({
+        json: (path) => {
+            if (path.includes("/jobs")) throw new GitHubError(500, "boom");
+            return pull();
+        },
+    });
+    await finalize(finalizeEnv({ RESULT: "cancelled" }), gh, io());
+    assert.deepEqual(statusesOf(gh), ["e2e-test/detox-android-build=error", "e2e-test-stack/detox-android=error"]);
+    assert.match(String(gh.posts[1].body.description), /was cancelled/);
+});
+
+test("buildDescription stays within a commit status description", () => {
+    assert.equal(
+        buildDescription("ios", "success", { duration: 24, cacheHit: true }),
+        "iOS simulator app: restored from cache in 24s",
+    );
+    assert.ok(buildDescription("ios", "failure", { cacheHit: false, step: "x".repeat(200) }).length <= 140);
+});

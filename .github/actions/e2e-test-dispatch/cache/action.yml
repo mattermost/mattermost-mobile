@@ -1,0 +1,47 @@
+---
+name: E2E Tests dispatch cache
+description: >-
+  For each build the lanes need, compute the fingerprint e2e-test-build.yml would, from a blobless fetch of the commit
+  (git ls-tree only, no checkout, nothing from the commit runs) and the commit's paths.json and CACHE_VERSION read as
+  data, then look for its S3 object with a read-only key. A fork, a missing key or any error is a miss. Node 26 must
+  be set up first.
+author: Mattermost
+inputs:
+  sha:
+    description: The commit under test
+    required: true
+  pr:
+    description: The pull request, or empty
+    required: false
+    default: ""
+  ref:
+    description: The ref the run reports under, for the branch-<ref> scope of a run without a pull request
+    required: true
+  lanes:
+    description: Comma-separated lanes to run
+    required: true
+  fork:
+    description: true for a fork pull request, which never uses the cache
+    required: true
+  bucket:
+    description: The S3 build cache bucket
+    required: true
+outputs:
+  cache:
+    description: JSON object of the cached builds, by target, each with its fingerprint and scope
+    value: ${{ steps.cache.outputs.cache }}
+runs:
+  using: composite
+  steps:
+    - id: cache
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        SHA: ${{ inputs.sha }}
+        PR: ${{ inputs.pr }}
+        REF: ${{ inputs.ref }}
+        LANES: ${{ inputs.lanes }}
+        FORK: ${{ inputs.fork }}
+        BUCKET: ${{ inputs.bucket }}
+      run: bash "${{ github.action_path }}/../run.sh" cache

@@ -1,0 +1,645 @@
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import type { Lane, Pull } from "./common.ts";
+import { LANES, PR_NUMBER, REPO_NAME, SERVER_IMAGE, SHA, TRUSTED, firstBadLane, repoPath } from "./common.ts";
+import { GitHubError } from "./github.ts";
+import type { Gh } from "./github.ts";
+import { Halt, envValue } from "./io.ts";
+import type { Env, Io } from "./io.ts";
+
+export const TARGETS = ["ios", "android-detox", "android-maestro"] as const;
+export type Target = (typeof TARGETS)[number];
+
+/** One commit status per build. The iOS simulator app is shared by detox-ios, detox-ipad and maestro-ios. */
+export const BUILD_CONTEXT: Record<Target, string> = {
+    ios: "e2e-test/ios-build",
+    "android-detox": "e2e-test/detox-android-build",
+    "android-maestro": "e2e-test/maestro-android-build",
+};
+
+const LANE_TARGET: Record<Lane, Target> = {
+    "detox-ios": "ios",
+    "detox-ipad": "ios",
+    "maestro-ios": "ios",
+    "detox-android": "android-detox",
+    "maestro-android": "android-maestro",
+};
+
+/** The job name inside e2e-test-build.yml. The calling job's name comes first: "<caller> / <job>". */
+const BUILD_JOB: Record<Target, string> = {
+    ios: "build-ios-simulator",
+    "android-detox": "build-android-apk",
+    "android-maestro": "build-android-apk-maestro",
+};
+const FINGERPRINT_JOB = "Compute build fingerprint";
+
+const BUILD_NAME: Record<Target, string> = {
+    ios: "iOS simulator app",
+    "android-detox": "Android Detox APKs",
+    "android-maestro": "Android Maestro APK",
+};
+
+/** The artifact e2e-test-build.yml uploads, which the lane templates download by run id. */
+export function artifactName(target: Target, runId: string): string {
+    const prefix = {
+        ios: "ios-build-simulator",
+        "android-detox": "android-build-files",
+        "android-maestro": "android-maestro-build-files",
+    };
+    return `${prefix[target]}-${runId}`;
+}
+
+const FINGERPRINT = /^[0-9a-f]{64}$/;
+const RUN_ID = /^[1-9][0-9]{0,19}$/;
+const BUILD_WORKFLOW = "e2e-test-app-build.yml";
+const LANE_WORKFLOW = "e2e-test-ci.yml";
+const FINGERPRINT_DIR = ".github/actions/compute-e2e-build-fingerprint";
+const KEY_PREFIX = "e2e-builds/";
+
+export function isTarget(name: string): name is Target {
+    return (TARGETS as readonly string[]).includes(name);
+}
+
+/** The builds the lanes need, each with the lanes it serves, in build order. */
+export function buildsFor(lanes: string): { target: Target; lanes: Lane[] }[] {
+    const chosen = lanes.split(",").filter((lane): lane is Lane => (LANES as readonly string[]).includes(lane));
+    return TARGETS.map((target) => ({ target, lanes: chosen.filter((lane) => LANE_TARGET[lane] === target) })).filter(
+        (build) => build.lanes.length > 0,
+    );
+}
+
+/** The cache scope e2e-test-build.yml writes: pr-<number>, else branch-<ref>. */
+export function cacheScope(pr: string, ref: string): string {
+    if (pr) return `pr-${pr.replace(/[^0-9]/g, "")}`;
+    return `branch-${ref.replace(/[^a-zA-Z0-9._-]/g, "-").slice(0, 60)}`;
+}
+
+/** The scopes s3-build-cache restores from, in its order: main, then the run's own. */
+export function readScopes(scope: string): string[] {
+    return scope === "main" ? ["main"] : ["main", scope];
+}
+
+export function cacheKey(scope: string, target: Target, fingerprint: string): string {
+    return `${KEY_PREFIX}${scope}/${target}/${fingerprint}.tar.gz`;
+}
+
+/**
+ * compute-e2e-build-fingerprint's hash: sha256 of "cache-version=<v>\n<git ls-tree -r output>\n". Bash's command
+ * substitution drops the tree's trailing newlines before printf adds one.
+ */
+export function fingerprintOf(cacheVersion: string, tree: string): string {
+    return createHash("sha256")
+        .update(`cache-version=${cacheVersion}\n${tree.replace(/\n+$/, "")}\n`)
+        .digest("hex");
+}
+
+/** CACHE_VERSION from the fingerprint action's action.yml. */
+export function cacheVersionOf(actionYml: string): string | undefined {
+    return actionYml.match(/^\s*CACHE_VERSION:\s*'([A-Za-z0-9._-]{1,32})'\s*$/m)?.[1];
+}
+
+/** paths.js's fingerprintPathsForPlatform, over the commit's paths.json read as data. */
+export function pathsFor(pathsJson: string, target: Target): string[] {
+    const doc = JSON.parse(pathsJson) as {
+        fingerprintShared?: unknown;
+        fingerprintByPlatform?: Record<string, unknown>;
+    };
+    const shared = doc.fingerprintShared;
+    const extra = doc.fingerprintByPlatform?.[target];
+    const list = (value: unknown): string[] => {
+        if (!Array.isArray(value) || !value.every((p) => typeof p === "string" && p !== "" && !p.includes("\n")))
+            throw new Error(`paths.json has no usable fingerprint paths for ${target}`);
+        return value as string[];
+    };
+    return [...list(shared), ...list(extra)];
+}
+
+/** git, run on a blobless fetch of one commit: no checkout, so nothing from the commit is executed or read as code. */
+export interface Git {
+    lsTrees(repo: string, sha: string, pathSets: string[][]): Promise<string[]>;
+}
+
+/** The S3 objects the dispatcher may look at, read-only. */
+export interface Store {
+    exists(bucket: string, key: string): Promise<boolean>;
+}
+
+const run = promisify(execFile);
+
+export function systemGit(): Git {
+    return {
+        async lsTrees(repo, sha, pathSets) {
+            const dir = await mkdtemp(join(tmpdir(), "e2e-fingerprint-"));
+            const env = {
+                ...process.env,
+                GIT_TERMINAL_PROMPT: "0",
+                GIT_CONFIG_NOSYSTEM: "1",
+                GIT_CONFIG_GLOBAL: "/dev/null",
+            };
+            const git = (args: string[]) => run("git", ["-C", dir, ...args], { env, maxBuffer: 256 * 1024 * 1024 });
+            try {
+                await git(["init", "-q"]);
+                await git(["remote", "add", "origin", `https://github.com/${repo}.git`]);
+                await git(["fetch", "-q", "--no-tags", "--depth=1", "--filter=blob:none", "origin", sha]);
+                const trees: string[] = [];
+                for (const paths of pathSets) trees.push((await git(["ls-tree", "-r", sha, "--", ...paths])).stdout);
+                return trees;
+            } finally {
+                await rm(dir, { recursive: true, force: true });
+            }
+        },
+    };
+}
+
+/** aws s3api head-object with the read-only key in the environment. Any error reads as absent. */
+export function awsStore(log: (line: string) => void): Store {
+    return {
+        async exists(bucket, key) {
+            try {
+                await run("aws", ["s3api", "head-object", "--bucket", bucket, "--key", key], { env: process.env });
+                return true;
+            } catch (e) {
+                const detail = String((e as { stderr?: string }).stderr ?? e)
+                    .trim()
+                    .split("\n")[0];
+                log(
+                    `s3://${bucket}/${key}: ${detail.includes("404") || detail.includes("Not Found") ? "absent" : detail}`,
+                );
+                return false;
+            }
+        },
+    };
+}
+
+/**
+ * The fingerprint e2e-test-build.yml computes for each target, from the commit's own paths.json and CACHE_VERSION,
+ * as it does for a same-repo commit. A target whose ls-tree is empty has none, as the action's nocache fallback.
+ */
+export async function fingerprintsFor(
+    gh: Gh,
+    git: Git,
+    repo: string,
+    sha: string,
+    targets: Target[],
+): Promise<Partial<Record<Target, string>>> {
+    const file = (name: string) => gh.text(`/repos/${repoPath(repo)}/contents/${FINGERPRINT_DIR}/${name}?ref=${sha}`);
+    const [pathsJson, actionYml] = await Promise.all([file("paths.json"), file("action.yml")]);
+    const version = cacheVersionOf(actionYml);
+    if (!version) throw new Error(`no CACHE_VERSION in ${FINGERPRINT_DIR}/action.yml at ${sha}`);
+    const trees = await git.lsTrees(
+        repo,
+        sha,
+        targets.map((target) => pathsFor(pathsJson, target)),
+    );
+    const out: Partial<Record<Target, string>> = {};
+    targets.forEach((target, i) => {
+        if (trees[i].trim()) out[target] = fingerprintOf(version, trees[i]);
+    });
+    return out;
+}
+
+export interface CacheHit {
+    fingerprint: string;
+    scope: string;
+}
+
+/**
+ * The dispatcher's cache check: each needed build's fingerprint, then whether its object is in S3 under a scope the
+ * build would restore from. A fork's build never reads the cache. Any failure is a miss: the build runs.
+ */
+export async function cache(env: Env, gh: Gh, io: Io, git: Git = systemGit(), store?: Store): Promise<void> {
+    const repo = envValue(env, "REPO");
+    const sha = envValue(env, "SHA");
+    const pr = envValue(env, "PR");
+    const ref = envValue(env, "REF");
+    const bucket = envValue(env, "BUCKET");
+    const hits: Partial<Record<Target, CacheHit>> = {};
+    const done = (why: string) => {
+        io.log(why);
+        io.output("cache", JSON.stringify(hits));
+    };
+    if (envValue(env, "FORK") === "true") return done("a fork's build does not use the cache");
+    if (!envValue(env, "AWS_ACCESS_KEY_ID") || !envValue(env, "AWS_SECRET_ACCESS_KEY"))
+        return done("no read-only cache key; every build runs");
+    if (
+        !SHA.test(sha) ||
+        !REPO_NAME.test(repo) ||
+        !bucket ||
+        (pr && !PR_NUMBER.test(pr)) ||
+        (!pr && !TRUSTED.test(ref))
+    )
+        return done("the cache check has no usable commit, pull request or ref; every build runs");
+    const targets = buildsFor(envValue(env, "LANES")).map((build) => build.target);
+    let fingerprints: Partial<Record<Target, string>>;
+    try {
+        fingerprints = await fingerprintsFor(gh, git, repo, sha, targets);
+    } catch (e) {
+        return done(`the fingerprints could not be computed, so every build runs: ${(e as Error).message}`);
+    }
+    const s3 = store ?? awsStore((line) => io.log(line));
+    const lines: string[] = [];
+    for (const target of targets) {
+        const fingerprint = fingerprints[target];
+        if (!fingerprint) {
+            lines.push(`- ${target}: no fingerprint, builds`);
+            continue;
+        }
+        let found = "";
+        for (const scope of readScopes(cacheScope(pr, ref))) {
+            if (await s3.exists(bucket, cacheKey(scope, target, fingerprint))) {
+                found = scope;
+                break;
+            }
+        }
+        if (found) hits[target] = { fingerprint, scope: found };
+        lines.push(
+            `- ${target}: \`${fingerprint.slice(0, 12)}\` ${found ? `cached in ${found}` : "not cached, builds"}`,
+        );
+    }
+    io.summary(`### Build cache\n\n${lines.join("\n")}\n`);
+    done(`cache hits: ${Object.keys(hits).join(", ") || "none"}`);
+}
+
+/** The fingerprint of one target at a commit, for a lane run to check the build it was handed. */
+export async function fingerprint(env: Env, gh: Gh, io: Io, git: Git = systemGit()): Promise<void> {
+    const repo = envValue(env, "REPO");
+    const sha = envValue(env, "SHA");
+    const target = envValue(env, "TARGET");
+    if (!SHA.test(sha) || !REPO_NAME.test(repo) || !isTarget(target))
+        refuse(io, "fingerprint needs a commit, repository and target");
+    const fingerprints = await fingerprintsFor(gh, git, repo, sha, [target]);
+    io.output("fingerprint", fingerprints[target] ?? "");
+    io.log(`${target} at ${sha}: ${fingerprints[target] ?? "no fingerprint"}`);
+}
+
+interface Common {
+    repo: string;
+    ref: string;
+    sha: string;
+    pr: string;
+    account: string;
+    channel: string;
+    server: string;
+    image: string;
+}
+
+/** The inputs both dispatched workflows share. */
+function laneInputs(c: Common, lanes: string): Record<string, string> {
+    const inputs: Record<string, string> = {
+        commit_sha: c.sha,
+        lanes,
+        e2e_test_stack_account: c.account,
+        e2e_test_stack_channel: c.channel,
+        e2e_test_stack_server: c.server,
+    };
+    if (c.pr) inputs.pr_number = c.pr;
+    if (c.image) inputs.e2e_test_stack_server_image = c.image;
+    return inputs;
+}
+
+async function postStatus(gh: Gh, c: Common, context: string, state: string, description: string, url: string) {
+    await gh.post(`/repos/${repoPath(c.repo)}/statuses/${c.sha}`, {
+        state,
+        context,
+        description: description.slice(0, 140),
+        target_url: url,
+    });
+}
+
+const laneDescription = (lane: string, text: string) => `Mobile E2E on e2e-test-stack (${lane}): ${text}`;
+
+/** The run-name both workflows set, which the dispatcher reads to find a pull request's older runs. */
+const RUN_TITLE = /· PR #([1-9][0-9]{0,6}) · ([0-9a-f]{40})(?: ·|$)/;
+
+/** Cancels the pull request's queued or running build and lane runs for any other commit. */
+export async function cancelStale(gh: Gh, repo: string, pr: string, sha: string, io: Io): Promise<void> {
+    for (const workflow of [BUILD_WORKFLOW, LANE_WORKFLOW]) {
+        for (const status of ["queued", "in_progress"]) {
+            let runs: { id?: number; display_title?: string }[];
+            try {
+                const body = (await gh.json(
+                    `/repos/${repoPath(repo)}/actions/workflows/${workflow}/runs?event=workflow_dispatch&status=${status}&per_page=100`,
+                )) as { workflow_runs?: { id?: number; display_title?: string }[] };
+                runs = body.workflow_runs ?? [];
+            } catch (e) {
+                if (!(e instanceof GitHubError)) throw e;
+                io.log(`could not list ${status} ${workflow} runs: ${e.message}`);
+                continue;
+            }
+            for (const r of runs) {
+                const match = (r.display_title ?? "").match(RUN_TITLE);
+                if (!match || match[1] !== pr || match[2] === sha || r.id == null) continue;
+                try {
+                    await gh.post(`/repos/${repoPath(repo)}/actions/runs/${r.id}/cancel`, {});
+                    io.log(`cancelled ${workflow} run ${r.id} for ${match[2]}, superseded by ${sha}`);
+                } catch (e) {
+                    if (!(e instanceof GitHubError)) throw e;
+                    io.log(`could not cancel ${workflow} run ${r.id}: ${e.message}`);
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The dispatcher's start when builds are dispatched on their own. A cached build is reported and its lanes start at
+ * once with the fingerprint; any other build is dispatched, and its finalize job starts the lanes.
+ */
+export async function startBuilds(env: Env, gh: Gh, io: Io, c: Common, lanes: string): Promise<void> {
+    const url = envValue(env, "URL");
+    const raw = envValue(env, "CACHE") || "{}";
+    const hits = JSON.parse(raw) as Partial<Record<string, CacheHit>>;
+    if (c.pr) await cancelStale(gh, c.repo, c.pr, c.sha, io);
+    for (const build of buildsFor(lanes)) {
+        const subset = build.lanes.join(",");
+        const hit = hits[build.target];
+        const context = BUILD_CONTEXT[build.target];
+        if (hit && FINGERPRINT.test(hit.fingerprint) && /^(?:main|pr-[0-9]+|branch-[A-Za-z0-9._-]+)$/.test(hit.scope)) {
+            await postStatus(
+                gh,
+                c,
+                context,
+                "success",
+                `${BUILD_NAME[build.target]}: restored from cache (${hit.scope}, ${hit.fingerprint.slice(0, 12)})`,
+                url,
+            );
+            await gh.post(`/repos/${repoPath(c.repo)}/actions/workflows/${LANE_WORKFLOW}/dispatches`, {
+                ref: c.ref,
+                inputs: { ...laneInputs(c, subset), build_fingerprint: hit.fingerprint },
+            });
+            io.log(`${context}: cached; dispatched E2E Tests for ${subset}`);
+            continue;
+        }
+        await postStatus(gh, c, context, "pending", `${BUILD_NAME[build.target]}: queued`, url);
+        for (const lane of build.lanes)
+            await postStatus(
+                gh,
+                c,
+                `e2e-test-stack/${lane}`,
+                "pending",
+                laneDescription(lane, `waiting for ${context}`),
+                url,
+            );
+        await gh.post(`/repos/${repoPath(c.repo)}/actions/workflows/${BUILD_WORKFLOW}/dispatches`, {
+            ref: c.ref,
+            inputs: { ...laneInputs(c, subset), target: build.target },
+        });
+        io.log(`${context}: dispatched E2E Tests - App Build for ${subset}`);
+    }
+}
+
+/**
+ * Checks a build run's inputs, as e2e-test-setup.yml checks a lane run's, and posts its pending status. A fork pull
+ * request must be open with this commit as its head; a same-repo one must contain the commit; without one the commit
+ * must be on the ref.
+ */
+export async function buildStart(env: Env, gh: Gh, io: Io): Promise<void> {
+    const repo = envValue(env, "REPO");
+    const ref = envValue(env, "REF");
+    const sha = envValue(env, "SHA").toLowerCase();
+    const pr = envValue(env, "PR");
+    const target = envValue(env, "TARGET");
+    const lanes = envValue(env, "LANES").replace(/\s/g, "");
+    if (!REPO_NAME.test(repo)) refuse(io, "no repository");
+    if (!TRUSTED.test(ref))
+        refuse(io, `E2E Tests - App Build runs only from main or a release-<major>.<minor> branch, not ${ref}`);
+    if (!SHA.test(sha)) refuse(io, "commit_sha must be a full 40-character commit SHA");
+    if (pr && !PR_NUMBER.test(pr)) refuse(io, "pr_number must be a pull request number, or empty");
+    if (!isTarget(target)) refuse(io, "target must be ios, android-detox or android-maestro");
+    if (!lanes || firstBadLane(lanes) !== undefined) refuse(io, "lanes must name lanes");
+    const builds = buildsFor(lanes);
+    if (builds.length !== 1 || builds[0].target !== target)
+        refuse(io, `lanes ${lanes} are not all served by the ${target} build`);
+
+    let fork = false;
+    if (pr) {
+        let pull: Pull;
+        let commits: { sha?: string }[];
+        try {
+            [pull, commits] = await Promise.all([
+                gh.json(`/repos/${repoPath(repo)}/pulls/${pr}`) as Promise<Pull>,
+                gh.pages(`/repos/${repoPath(repo)}/pulls/${pr}/commits?per_page=100`) as Promise<{ sha?: string }[]>,
+            ]);
+        } catch (e) {
+            if (!(e instanceof GitHubError)) throw e;
+            refuse(io, `pull request ${pr} could not be read`);
+        }
+        if (!commits.some((commit) => commit.sha === sha))
+            refuse(io, `commit ${sha} is not a commit of pull request ${pr}`);
+        fork = (pull.head?.repo?.full_name ?? "") !== repo;
+        if (fork) {
+            if (!TRUSTED.test(pull.base?.ref ?? "")) refuse(io, `fork pull request ${pr} targets ${pull.base?.ref}`);
+            if (pull.state !== "open") refuse(io, `fork pull request ${pr} is ${pull.state}`);
+            if (pull.head?.sha !== sha) refuse(io, `fork pull request ${pr} head is ${pull.head?.sha}, not ${sha}`);
+            if (lanes.split(",").some((lane) => lane.startsWith("maestro-")))
+                refuse(io, `fork pull request ${pr}: the Maestro lanes do not run a fork pull request`);
+        }
+    } else {
+        let status = "";
+        try {
+            const body = (await gh.json(
+                `/repos/${repoPath(repo)}/compare/${sha}...${envValue(env, "RUN_SHA")}?per_page=1`,
+            )) as { status?: string };
+            status = body.status ?? "";
+        } catch (e) {
+            if (!(e instanceof GitHubError)) throw e;
+        }
+        if (status !== "ahead" && status !== "identical")
+            refuse(io, `commit ${sha} is not on ${ref}; set pr_number for a pull request's commit`);
+    }
+    const c = { repo, ref, sha, pr, account: "", channel: "", server: "", image: "" };
+    await postStatus(gh, c, BUILD_CONTEXT[target], "pending", `${BUILD_NAME[target]}: building`, envValue(env, "URL"));
+    io.output("fork", String(fork));
+    io.output("commit-sha", sha);
+    io.log(`${BUILD_CONTEXT[target]}: pending; fork ${fork}`);
+}
+
+interface Job {
+    name?: string;
+    html_url?: string;
+    conclusion?: string | null;
+    created_at?: string;
+    started_at?: string | null;
+    completed_at?: string | null;
+    steps?: { name?: string; conclusion?: string | null }[];
+}
+
+const minutes = (seconds: number) => (seconds < 60 ? `${Math.max(seconds, 0)}s` : `${Math.round(seconds / 60)}m`);
+const seconds = (from?: string | null, to?: string | null) =>
+    from && to ? Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000)) : undefined;
+
+/** The build's own commit status description, at most 140 characters. */
+export function buildDescription(
+    target: Target,
+    result: string,
+    info: { duration?: number; cacheHit: boolean; step?: string },
+): string {
+    const took = info.duration == null ? "" : ` in ${minutes(info.duration)}`;
+    const after = info.duration == null ? "" : ` after ${minutes(info.duration)}`;
+    const text =
+        result === "success"
+            ? info.cacheHit
+                ? `restored from cache${took}`
+                : `built${took} (cache miss)`
+            : result === "failure"
+              ? `failed${info.step ? ` at ${info.step}` : ""}${after}`
+              : result === "cancelled"
+                ? "cancelled"
+                : "did not run";
+    return `${BUILD_NAME[target]}: ${text}`.slice(0, 140);
+}
+
+/**
+ * After a build: posts its e2e-test/<build>-build status and writes its manifest. In a build run (mode dispatch) it
+ * then starts the lanes on success, or marks them not run. Inline, in a lane run, the lanes follow on their own. A
+ * restore only writes the manifest: the dispatcher already posted the status.
+ */
+export async function finalize(env: Env, gh: Gh, io: Io): Promise<void> {
+    const mode = envValue(env, "MODE");
+    const target = envValue(env, "TARGET");
+    const runId = envValue(env, "RUN_ID");
+    const attempt = envValue(env, "RUN_ATTEMPT") || "1";
+    const result = envValue(env, "RESULT");
+    const prefix = envValue(env, "JOB_PREFIX");
+    const lanes = envValue(env, "LANES").replace(/\s/g, "");
+    const c: Common = {
+        repo: envValue(env, "REPO"),
+        ref: envValue(env, "REF"),
+        sha: envValue(env, "SHA").toLowerCase(),
+        pr: envValue(env, "PR"),
+        account: envValue(env, "ACCOUNT"),
+        channel: envValue(env, "CHANNEL"),
+        server: envValue(env, "SERVER"),
+        image: envValue(env, "IMAGE"),
+    };
+    if (mode !== "dispatch" && mode !== "inline" && mode !== "restore") refuse(io, `unknown mode ${mode}`);
+    if (!isTarget(target)) refuse(io, `unknown target ${target}`);
+    if (!SHA.test(c.sha) || !REPO_NAME.test(c.repo) || !RUN_ID.test(runId))
+        refuse(io, "finalize needs a commit, repository and run");
+    if (c.pr && !PR_NUMBER.test(c.pr)) refuse(io, `refusing pull request ${c.pr}`);
+    const raw = envValue(env, "FINGERPRINT");
+    const fp = FINGERPRINT.test(raw) ? raw : "";
+    const cacheHit = envValue(env, "CACHE_HIT") === "true";
+    const runUrl = `${envValue(env, "SERVER_URL") || "https://github.com"}/${c.repo}/actions/runs/${runId}`;
+
+    let job: Job | undefined;
+    let failed: Job | undefined;
+    if (mode !== "restore") {
+        try {
+            const body = (await gh.json(
+                `/repos/${repoPath(c.repo)}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`,
+            )) as { jobs?: Job[] };
+            const jobs = body.jobs ?? [];
+            const named = (name: string) =>
+                jobs.find((j) => j.name === `${prefix} / ${name}` || (!prefix && j.name === name));
+            job = named(BUILD_JOB[target]);
+            failed = [job, named(FINGERPRINT_JOB)].find((j) => j?.conclusion === "failure");
+        } catch (e) {
+            if (!(e instanceof GitHubError)) throw e;
+            io.log(`could not read the run's jobs: ${e.message}`);
+        }
+    }
+    const duration = seconds(job?.started_at, job?.completed_at);
+    const queue = seconds(job?.created_at, job?.started_at);
+    const step = failed?.steps?.find((s) => s.conclusion === "failure")?.name;
+    const jobUrl = (failed ?? job)?.html_url || runUrl;
+    const context = BUILD_CONTEXT[target];
+
+    const manifestPath = envValue(env, "MANIFEST");
+    if (manifestPath) {
+        const manifest = {
+            schema: 1,
+            repository: c.repo,
+            workflow: envValue(env, "WORKFLOW_REF").replace(/@.*$/, ""),
+            run_id: Number(runId),
+            run_attempt: Number(attempt),
+            mode,
+            target,
+            artifact: artifactName(target, runId),
+            commit_sha: c.sha,
+            pr_number: c.pr ? Number(c.pr) : null,
+            ref: c.ref,
+            fork: envValue(env, "FORK") === "true",
+            result,
+            fingerprint: fp || null,
+            cache_hit: cacheHit,
+            cache_scope: envValue(env, "CACHE_SCOPE") || null,
+            build_job_url: job?.html_url ?? null,
+            duration_seconds: duration ?? null,
+            queue_seconds: queue ?? null,
+            failed_step: step ?? null,
+        };
+        await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    }
+
+    const rows = [
+        `### ${context}`,
+        "",
+        "| | |",
+        "|---|---|",
+        `| Result | ${result}${step ? ` at ${step}` : ""} |`,
+        `| Commit | \`${c.sha}\`${c.pr ? ` of PR #${c.pr}` : ""} |`,
+        `| Fingerprint | ${fp ? `\`${fp}\`` : "none"} |`,
+        `| Cache | ${cacheHit ? `hit${envValue(env, "CACHE_SCOPE") ? ` (${envValue(env, "CACHE_SCOPE")})` : ""}` : "miss"} |`,
+        `| Build job | ${duration == null ? "n/a" : minutes(duration)}, queued ${queue == null ? "n/a" : minutes(queue)} |`,
+    ];
+    io.summary(`${rows.join("\n")}\n`);
+    if (mode === "restore") return;
+
+    const state = result === "success" ? "success" : result === "failure" ? "failure" : "error";
+    await postStatus(gh, c, context, state, buildDescription(target, result, { duration, cacheHit, step }), jobUrl);
+    io.log(`${context}: ${state}`);
+    if (mode === "inline") return;
+
+    const chosen = lanes.split(",").filter(Boolean);
+    if (firstBadLane(lanes) !== undefined || buildsFor(lanes).some((build) => build.target !== target))
+        refuse(io, `lanes ${lanes} are not all served by the ${target} build`);
+    const notRun = async (text: string, url: string) => {
+        for (const lane of chosen)
+            await postStatus(gh, c, `e2e-test-stack/${lane}`, "error", laneDescription(lane, text), url);
+    };
+    if (result !== "success") {
+        await notRun(
+            `not run: ${context} ${result === "failure" ? "failed" : result === "cancelled" ? "was cancelled" : "did not run"}`,
+            jobUrl,
+        );
+        return;
+    }
+    if (c.pr) {
+        let pull: Pull | undefined;
+        try {
+            pull = (await gh.json(`/repos/${repoPath(c.repo)}/pulls/${c.pr}`)) as Pull;
+        } catch (e) {
+            if (!(e instanceof GitHubError)) throw e;
+        }
+        if (!pull || pull.state !== "open" || pull.head?.sha !== c.sha) {
+            const why = !pull
+                ? "could not be read"
+                : pull.state !== "open"
+                  ? `is ${pull.state}`
+                  : `moved to ${pull.head?.sha?.slice(0, 7)}`;
+            await notRun(`not run: PR #${c.pr} ${why}`, runUrl);
+            io.log(`not dispatching lanes: pull request ${c.pr} ${why}`);
+            return;
+        }
+    }
+    if (!TRUSTED.test(c.ref)) refuse(io, `refusing to dispatch onto ${c.ref}`);
+    if (c.account !== "prod" && c.account !== "dev") refuse(io, `refusing account ${c.account}`);
+    if (c.channel !== "v1" && c.channel !== "edge") refuse(io, `refusing channel ${c.channel}`);
+    if (c.server !== "master" && c.server !== "latest" && c.server !== "esr") refuse(io, `refusing server ${c.server}`);
+    if (c.image && !SERVER_IMAGE.test(c.image)) refuse(io, "refusing server image");
+    await gh.post(`/repos/${repoPath(c.repo)}/actions/workflows/${LANE_WORKFLOW}/dispatches`, {
+        ref: c.ref,
+        inputs: { ...laneInputs(c, lanes), build_run_id: runId },
+    });
+    io.log(`dispatched E2E Tests for ${lanes} with build run ${runId}`);
+}
+
+function refuse(io: Io, reason: string): never {
+    io.error(reason);
+    throw new Halt(1);
+}

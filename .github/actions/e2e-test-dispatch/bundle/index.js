@@ -32,6 +32,37 @@ function runnerIo(env) {
 }
 var envValue = (env, key) => env[key] ?? "";
 
+// src/build.ts
+import { execFile } from "child_process";
+import { createHash } from "crypto";
+import { mkdtemp, rm, writeFile } from "fs/promises";
+import { tmpdir } from "os";
+import { join } from "path";
+import { promisify } from "util";
+
+// src/common.ts
+var LANES = ["detox-ios", "detox-ipad", "detox-android", "maestro-ios", "maestro-android"];
+var SHA = /^[0-9a-f]{40}$/;
+var PR_NUMBER = /^[1-9][0-9]{0,6}$/;
+var TRUSTED = /^(?:main|release-[0-9]+\.[0-9]+)$/;
+var REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+var SERVER_IMAGE = /^((docker\.io|index\.docker\.io)\/)?(mattermost|mattermostdevelopment)\/mattermost-enterprise(-fips)?-edition:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+function isLane(name) {
+  return LANES.includes(name);
+}
+function firstBadLane(raw) {
+  for (const name of raw.split(",")) {
+    if (!isLane(name)) return name;
+  }
+  return void 0;
+}
+function repoPath(repo) {
+  const [owner, name] = repo.split("/");
+  if (!owner || !name || repo.split("/").length !== 2)
+    throw new Error("refusing to call GitHub without a repository");
+  return `${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+}
+
 // src/github.ts
 var GitHubError = class extends Error {
   status;
@@ -97,6 +128,495 @@ function github(token, fetchImpl = fetch) {
   };
 }
 
+// src/build.ts
+var TARGETS = ["ios", "android-detox", "android-maestro"];
+var BUILD_CONTEXT = {
+  ios: "e2e-test/ios-build",
+  "android-detox": "e2e-test/detox-android-build",
+  "android-maestro": "e2e-test/maestro-android-build"
+};
+var LANE_TARGET = {
+  "detox-ios": "ios",
+  "detox-ipad": "ios",
+  "maestro-ios": "ios",
+  "detox-android": "android-detox",
+  "maestro-android": "android-maestro"
+};
+var BUILD_JOB = {
+  ios: "build-ios-simulator",
+  "android-detox": "build-android-apk",
+  "android-maestro": "build-android-apk-maestro"
+};
+var FINGERPRINT_JOB = "Compute build fingerprint";
+var BUILD_NAME = {
+  ios: "iOS simulator app",
+  "android-detox": "Android Detox APKs",
+  "android-maestro": "Android Maestro APK"
+};
+function artifactName(target, runId) {
+  const prefix = {
+    ios: "ios-build-simulator",
+    "android-detox": "android-build-files",
+    "android-maestro": "android-maestro-build-files"
+  };
+  return `${prefix[target]}-${runId}`;
+}
+var FINGERPRINT = /^[0-9a-f]{64}$/;
+var RUN_ID = /^[1-9][0-9]{0,19}$/;
+var BUILD_WORKFLOW = "e2e-test-app-build.yml";
+var LANE_WORKFLOW = "e2e-test-ci.yml";
+var FINGERPRINT_DIR = ".github/actions/compute-e2e-build-fingerprint";
+var KEY_PREFIX = "e2e-builds/";
+function isTarget(name) {
+  return TARGETS.includes(name);
+}
+function buildsFor(lanes) {
+  const chosen = lanes.split(",").filter((lane) => LANES.includes(lane));
+  return TARGETS.map((target) => ({ target, lanes: chosen.filter((lane) => LANE_TARGET[lane] === target) })).filter(
+    (build) => build.lanes.length > 0
+  );
+}
+function cacheScope(pr, ref) {
+  if (pr) return `pr-${pr.replace(/[^0-9]/g, "")}`;
+  return `branch-${ref.replace(/[^a-zA-Z0-9._-]/g, "-").slice(0, 60)}`;
+}
+function readScopes(scope) {
+  return scope === "main" ? ["main"] : ["main", scope];
+}
+function cacheKey(scope, target, fingerprint2) {
+  return `${KEY_PREFIX}${scope}/${target}/${fingerprint2}.tar.gz`;
+}
+function fingerprintOf(cacheVersion, tree) {
+  return createHash("sha256").update(`cache-version=${cacheVersion}
+${tree.replace(/\n+$/, "")}
+`).digest("hex");
+}
+function cacheVersionOf(actionYml) {
+  return actionYml.match(/^\s*CACHE_VERSION:\s*'([A-Za-z0-9._-]{1,32})'\s*$/m)?.[1];
+}
+function pathsFor(pathsJson, target) {
+  const doc = JSON.parse(pathsJson);
+  const shared = doc.fingerprintShared;
+  const extra = doc.fingerprintByPlatform?.[target];
+  const list = (value) => {
+    if (!Array.isArray(value) || !value.every((p) => typeof p === "string" && p !== "" && !p.includes("\n")))
+      throw new Error(`paths.json has no usable fingerprint paths for ${target}`);
+    return value;
+  };
+  return [...list(shared), ...list(extra)];
+}
+var run = promisify(execFile);
+function systemGit() {
+  return {
+    async lsTrees(repo, sha, pathSets) {
+      const dir = await mkdtemp(join(tmpdir(), "e2e-fingerprint-"));
+      const env = {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null"
+      };
+      const git = (args) => run("git", ["-C", dir, ...args], { env, maxBuffer: 256 * 1024 * 1024 });
+      try {
+        await git(["init", "-q"]);
+        await git(["remote", "add", "origin", `https://github.com/${repo}.git`]);
+        await git(["fetch", "-q", "--no-tags", "--depth=1", "--filter=blob:none", "origin", sha]);
+        const trees = [];
+        for (const paths of pathSets) trees.push((await git(["ls-tree", "-r", sha, "--", ...paths])).stdout);
+        return trees;
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+  };
+}
+function awsStore(log) {
+  return {
+    async exists(bucket, key) {
+      try {
+        await run("aws", ["s3api", "head-object", "--bucket", bucket, "--key", key], { env: process.env });
+        return true;
+      } catch (e) {
+        const detail = String(e.stderr ?? e).trim().split("\n")[0];
+        log(
+          `s3://${bucket}/${key}: ${detail.includes("404") || detail.includes("Not Found") ? "absent" : detail}`
+        );
+        return false;
+      }
+    }
+  };
+}
+async function fingerprintsFor(gh, git, repo, sha, targets) {
+  const file = (name) => gh.text(`/repos/${repoPath(repo)}/contents/${FINGERPRINT_DIR}/${name}?ref=${sha}`);
+  const [pathsJson, actionYml] = await Promise.all([file("paths.json"), file("action.yml")]);
+  const version = cacheVersionOf(actionYml);
+  if (!version) throw new Error(`no CACHE_VERSION in ${FINGERPRINT_DIR}/action.yml at ${sha}`);
+  const trees = await git.lsTrees(
+    repo,
+    sha,
+    targets.map((target) => pathsFor(pathsJson, target))
+  );
+  const out = {};
+  targets.forEach((target, i) => {
+    if (trees[i].trim()) out[target] = fingerprintOf(version, trees[i]);
+  });
+  return out;
+}
+async function cache(env, gh, io, git = systemGit(), store) {
+  const repo = envValue(env, "REPO");
+  const sha = envValue(env, "SHA");
+  const pr = envValue(env, "PR");
+  const ref = envValue(env, "REF");
+  const bucket = envValue(env, "BUCKET");
+  const hits = {};
+  const done = (why) => {
+    io.log(why);
+    io.output("cache", JSON.stringify(hits));
+  };
+  if (envValue(env, "FORK") === "true") return done("a fork's build does not use the cache");
+  if (!envValue(env, "AWS_ACCESS_KEY_ID") || !envValue(env, "AWS_SECRET_ACCESS_KEY"))
+    return done("no read-only cache key; every build runs");
+  if (!SHA.test(sha) || !REPO_NAME.test(repo) || !bucket || pr && !PR_NUMBER.test(pr) || !pr && !TRUSTED.test(ref))
+    return done("the cache check has no usable commit, pull request or ref; every build runs");
+  const targets = buildsFor(envValue(env, "LANES")).map((build) => build.target);
+  let fingerprints;
+  try {
+    fingerprints = await fingerprintsFor(gh, git, repo, sha, targets);
+  } catch (e) {
+    return done(`the fingerprints could not be computed, so every build runs: ${e.message}`);
+  }
+  const s3 = store ?? awsStore((line) => io.log(line));
+  const lines = [];
+  for (const target of targets) {
+    const fingerprint2 = fingerprints[target];
+    if (!fingerprint2) {
+      lines.push(`- ${target}: no fingerprint, builds`);
+      continue;
+    }
+    let found = "";
+    for (const scope of readScopes(cacheScope(pr, ref))) {
+      if (await s3.exists(bucket, cacheKey(scope, target, fingerprint2))) {
+        found = scope;
+        break;
+      }
+    }
+    if (found) hits[target] = { fingerprint: fingerprint2, scope: found };
+    lines.push(
+      `- ${target}: \`${fingerprint2.slice(0, 12)}\` ${found ? `cached in ${found}` : "not cached, builds"}`
+    );
+  }
+  io.summary(`### Build cache
+
+${lines.join("\n")}
+`);
+  done(`cache hits: ${Object.keys(hits).join(", ") || "none"}`);
+}
+async function fingerprint(env, gh, io, git = systemGit()) {
+  const repo = envValue(env, "REPO");
+  const sha = envValue(env, "SHA");
+  const target = envValue(env, "TARGET");
+  if (!SHA.test(sha) || !REPO_NAME.test(repo) || !isTarget(target))
+    refuse(io, "fingerprint needs a commit, repository and target");
+  const fingerprints = await fingerprintsFor(gh, git, repo, sha, [target]);
+  io.output("fingerprint", fingerprints[target] ?? "");
+  io.log(`${target} at ${sha}: ${fingerprints[target] ?? "no fingerprint"}`);
+}
+function laneInputs(c, lanes) {
+  const inputs = {
+    commit_sha: c.sha,
+    lanes,
+    e2e_test_stack_account: c.account,
+    e2e_test_stack_channel: c.channel,
+    e2e_test_stack_server: c.server
+  };
+  if (c.pr) inputs.pr_number = c.pr;
+  if (c.image) inputs.e2e_test_stack_server_image = c.image;
+  return inputs;
+}
+async function postStatus(gh, c, context, state, description, url) {
+  await gh.post(`/repos/${repoPath(c.repo)}/statuses/${c.sha}`, {
+    state,
+    context,
+    description: description.slice(0, 140),
+    target_url: url
+  });
+}
+var laneDescription = (lane, text) => `Mobile E2E on e2e-test-stack (${lane}): ${text}`;
+var RUN_TITLE = /· PR #([1-9][0-9]{0,6}) · ([0-9a-f]{40})(?: ·|$)/;
+async function cancelStale(gh, repo, pr, sha, io) {
+  for (const workflow of [BUILD_WORKFLOW, LANE_WORKFLOW]) {
+    for (const status of ["queued", "in_progress"]) {
+      let runs;
+      try {
+        const body = await gh.json(
+          `/repos/${repoPath(repo)}/actions/workflows/${workflow}/runs?event=workflow_dispatch&status=${status}&per_page=100`
+        );
+        runs = body.workflow_runs ?? [];
+      } catch (e) {
+        if (!(e instanceof GitHubError)) throw e;
+        io.log(`could not list ${status} ${workflow} runs: ${e.message}`);
+        continue;
+      }
+      for (const r of runs) {
+        const match = (r.display_title ?? "").match(RUN_TITLE);
+        if (!match || match[1] !== pr || match[2] === sha || r.id == null) continue;
+        try {
+          await gh.post(`/repos/${repoPath(repo)}/actions/runs/${r.id}/cancel`, {});
+          io.log(`cancelled ${workflow} run ${r.id} for ${match[2]}, superseded by ${sha}`);
+        } catch (e) {
+          if (!(e instanceof GitHubError)) throw e;
+          io.log(`could not cancel ${workflow} run ${r.id}: ${e.message}`);
+        }
+      }
+    }
+  }
+}
+async function startBuilds(env, gh, io, c, lanes) {
+  const url = envValue(env, "URL");
+  const raw = envValue(env, "CACHE") || "{}";
+  const hits = JSON.parse(raw);
+  if (c.pr) await cancelStale(gh, c.repo, c.pr, c.sha, io);
+  for (const build of buildsFor(lanes)) {
+    const subset = build.lanes.join(",");
+    const hit = hits[build.target];
+    const context = BUILD_CONTEXT[build.target];
+    if (hit && FINGERPRINT.test(hit.fingerprint) && /^(?:main|pr-[0-9]+|branch-[A-Za-z0-9._-]+)$/.test(hit.scope)) {
+      await postStatus(
+        gh,
+        c,
+        context,
+        "success",
+        `${BUILD_NAME[build.target]}: restored from cache (${hit.scope}, ${hit.fingerprint.slice(0, 12)})`,
+        url
+      );
+      await gh.post(`/repos/${repoPath(c.repo)}/actions/workflows/${LANE_WORKFLOW}/dispatches`, {
+        ref: c.ref,
+        inputs: { ...laneInputs(c, subset), build_fingerprint: hit.fingerprint }
+      });
+      io.log(`${context}: cached; dispatched E2E Tests for ${subset}`);
+      continue;
+    }
+    await postStatus(gh, c, context, "pending", `${BUILD_NAME[build.target]}: queued`, url);
+    for (const lane of build.lanes)
+      await postStatus(
+        gh,
+        c,
+        `e2e-test-stack/${lane}`,
+        "pending",
+        laneDescription(lane, `waiting for ${context}`),
+        url
+      );
+    await gh.post(`/repos/${repoPath(c.repo)}/actions/workflows/${BUILD_WORKFLOW}/dispatches`, {
+      ref: c.ref,
+      inputs: { ...laneInputs(c, subset), target: build.target }
+    });
+    io.log(`${context}: dispatched E2E Tests - App Build for ${subset}`);
+  }
+}
+async function buildStart(env, gh, io) {
+  const repo = envValue(env, "REPO");
+  const ref = envValue(env, "REF");
+  const sha = envValue(env, "SHA").toLowerCase();
+  const pr = envValue(env, "PR");
+  const target = envValue(env, "TARGET");
+  const lanes = envValue(env, "LANES").replace(/\s/g, "");
+  if (!REPO_NAME.test(repo)) refuse(io, "no repository");
+  if (!TRUSTED.test(ref))
+    refuse(io, `E2E Tests - App Build runs only from main or a release-<major>.<minor> branch, not ${ref}`);
+  if (!SHA.test(sha)) refuse(io, "commit_sha must be a full 40-character commit SHA");
+  if (pr && !PR_NUMBER.test(pr)) refuse(io, "pr_number must be a pull request number, or empty");
+  if (!isTarget(target)) refuse(io, "target must be ios, android-detox or android-maestro");
+  if (!lanes || firstBadLane(lanes) !== void 0) refuse(io, "lanes must name lanes");
+  const builds = buildsFor(lanes);
+  if (builds.length !== 1 || builds[0].target !== target)
+    refuse(io, `lanes ${lanes} are not all served by the ${target} build`);
+  let fork = false;
+  if (pr) {
+    let pull;
+    let commits;
+    try {
+      [pull, commits] = await Promise.all([
+        gh.json(`/repos/${repoPath(repo)}/pulls/${pr}`),
+        gh.pages(`/repos/${repoPath(repo)}/pulls/${pr}/commits?per_page=100`)
+      ]);
+    } catch (e) {
+      if (!(e instanceof GitHubError)) throw e;
+      refuse(io, `pull request ${pr} could not be read`);
+    }
+    if (!commits.some((commit) => commit.sha === sha))
+      refuse(io, `commit ${sha} is not a commit of pull request ${pr}`);
+    fork = (pull.head?.repo?.full_name ?? "") !== repo;
+    if (fork) {
+      if (!TRUSTED.test(pull.base?.ref ?? "")) refuse(io, `fork pull request ${pr} targets ${pull.base?.ref}`);
+      if (pull.state !== "open") refuse(io, `fork pull request ${pr} is ${pull.state}`);
+      if (pull.head?.sha !== sha) refuse(io, `fork pull request ${pr} head is ${pull.head?.sha}, not ${sha}`);
+      if (lanes.split(",").some((lane) => lane.startsWith("maestro-")))
+        refuse(io, `fork pull request ${pr}: the Maestro lanes do not run a fork pull request`);
+    }
+  } else {
+    let status = "";
+    try {
+      const body = await gh.json(
+        `/repos/${repoPath(repo)}/compare/${sha}...${envValue(env, "RUN_SHA")}?per_page=1`
+      );
+      status = body.status ?? "";
+    } catch (e) {
+      if (!(e instanceof GitHubError)) throw e;
+    }
+    if (status !== "ahead" && status !== "identical")
+      refuse(io, `commit ${sha} is not on ${ref}; set pr_number for a pull request's commit`);
+  }
+  const c = { repo, ref, sha, pr, account: "", channel: "", server: "", image: "" };
+  await postStatus(gh, c, BUILD_CONTEXT[target], "pending", `${BUILD_NAME[target]}: building`, envValue(env, "URL"));
+  io.output("fork", String(fork));
+  io.output("commit-sha", sha);
+  io.log(`${BUILD_CONTEXT[target]}: pending; fork ${fork}`);
+}
+var minutes = (seconds2) => seconds2 < 60 ? `${Math.max(seconds2, 0)}s` : `${Math.round(seconds2 / 60)}m`;
+var seconds = (from, to) => from && to ? Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1e3)) : void 0;
+function buildDescription(target, result, info) {
+  const took = info.duration == null ? "" : ` in ${minutes(info.duration)}`;
+  const after = info.duration == null ? "" : ` after ${minutes(info.duration)}`;
+  const text = result === "success" ? info.cacheHit ? `restored from cache${took}` : `built${took} (cache miss)` : result === "failure" ? `failed${info.step ? ` at ${info.step}` : ""}${after}` : result === "cancelled" ? "cancelled" : "did not run";
+  return `${BUILD_NAME[target]}: ${text}`.slice(0, 140);
+}
+async function finalize(env, gh, io) {
+  const mode = envValue(env, "MODE");
+  const target = envValue(env, "TARGET");
+  const runId = envValue(env, "RUN_ID");
+  const attempt = envValue(env, "RUN_ATTEMPT") || "1";
+  const result = envValue(env, "RESULT");
+  const prefix = envValue(env, "JOB_PREFIX");
+  const lanes = envValue(env, "LANES").replace(/\s/g, "");
+  const c = {
+    repo: envValue(env, "REPO"),
+    ref: envValue(env, "REF"),
+    sha: envValue(env, "SHA").toLowerCase(),
+    pr: envValue(env, "PR"),
+    account: envValue(env, "ACCOUNT"),
+    channel: envValue(env, "CHANNEL"),
+    server: envValue(env, "SERVER"),
+    image: envValue(env, "IMAGE")
+  };
+  if (mode !== "dispatch" && mode !== "inline" && mode !== "restore") refuse(io, `unknown mode ${mode}`);
+  if (!isTarget(target)) refuse(io, `unknown target ${target}`);
+  if (!SHA.test(c.sha) || !REPO_NAME.test(c.repo) || !RUN_ID.test(runId))
+    refuse(io, "finalize needs a commit, repository and run");
+  if (c.pr && !PR_NUMBER.test(c.pr)) refuse(io, `refusing pull request ${c.pr}`);
+  const raw = envValue(env, "FINGERPRINT");
+  const fp = FINGERPRINT.test(raw) ? raw : "";
+  const cacheHit = envValue(env, "CACHE_HIT") === "true";
+  const runUrl = `${envValue(env, "SERVER_URL") || "https://github.com"}/${c.repo}/actions/runs/${runId}`;
+  let job;
+  let failed;
+  if (mode !== "restore") {
+    try {
+      const body = await gh.json(
+        `/repos/${repoPath(c.repo)}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`
+      );
+      const jobs = body.jobs ?? [];
+      const named = (name) => jobs.find((j) => j.name === `${prefix} / ${name}` || !prefix && j.name === name);
+      job = named(BUILD_JOB[target]);
+      failed = [job, named(FINGERPRINT_JOB)].find((j) => j?.conclusion === "failure");
+    } catch (e) {
+      if (!(e instanceof GitHubError)) throw e;
+      io.log(`could not read the run's jobs: ${e.message}`);
+    }
+  }
+  const duration = seconds(job?.started_at, job?.completed_at);
+  const queue = seconds(job?.created_at, job?.started_at);
+  const step = failed?.steps?.find((s) => s.conclusion === "failure")?.name;
+  const jobUrl = (failed ?? job)?.html_url || runUrl;
+  const context = BUILD_CONTEXT[target];
+  const manifestPath = envValue(env, "MANIFEST");
+  if (manifestPath) {
+    const manifest = {
+      schema: 1,
+      repository: c.repo,
+      workflow: envValue(env, "WORKFLOW_REF").replace(/@.*$/, ""),
+      run_id: Number(runId),
+      run_attempt: Number(attempt),
+      mode,
+      target,
+      artifact: artifactName(target, runId),
+      commit_sha: c.sha,
+      pr_number: c.pr ? Number(c.pr) : null,
+      ref: c.ref,
+      fork: envValue(env, "FORK") === "true",
+      result,
+      fingerprint: fp || null,
+      cache_hit: cacheHit,
+      cache_scope: envValue(env, "CACHE_SCOPE") || null,
+      build_job_url: job?.html_url ?? null,
+      duration_seconds: duration ?? null,
+      queue_seconds: queue ?? null,
+      failed_step: step ?? null
+    };
+    await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}
+`);
+  }
+  const rows = [
+    `### ${context}`,
+    "",
+    "| | |",
+    "|---|---|",
+    `| Result | ${result}${step ? ` at ${step}` : ""} |`,
+    `| Commit | \`${c.sha}\`${c.pr ? ` of PR #${c.pr}` : ""} |`,
+    `| Fingerprint | ${fp ? `\`${fp}\`` : "none"} |`,
+    `| Cache | ${cacheHit ? `hit${envValue(env, "CACHE_SCOPE") ? ` (${envValue(env, "CACHE_SCOPE")})` : ""}` : "miss"} |`,
+    `| Build job | ${duration == null ? "n/a" : minutes(duration)}, queued ${queue == null ? "n/a" : minutes(queue)} |`
+  ];
+  io.summary(`${rows.join("\n")}
+`);
+  if (mode === "restore") return;
+  const state = result === "success" ? "success" : result === "failure" ? "failure" : "error";
+  await postStatus(gh, c, context, state, buildDescription(target, result, { duration, cacheHit, step }), jobUrl);
+  io.log(`${context}: ${state}`);
+  if (mode === "inline") return;
+  const chosen = lanes.split(",").filter(Boolean);
+  if (firstBadLane(lanes) !== void 0 || buildsFor(lanes).some((build) => build.target !== target))
+    refuse(io, `lanes ${lanes} are not all served by the ${target} build`);
+  const notRun = async (text, url) => {
+    for (const lane of chosen)
+      await postStatus(gh, c, `e2e-test-stack/${lane}`, "error", laneDescription(lane, text), url);
+  };
+  if (result !== "success") {
+    await notRun(
+      `not run: ${context} ${result === "failure" ? "failed" : result === "cancelled" ? "was cancelled" : "did not run"}`,
+      jobUrl
+    );
+    return;
+  }
+  if (c.pr) {
+    let pull;
+    try {
+      pull = await gh.json(`/repos/${repoPath(c.repo)}/pulls/${c.pr}`);
+    } catch (e) {
+      if (!(e instanceof GitHubError)) throw e;
+    }
+    if (!pull || pull.state !== "open" || pull.head?.sha !== c.sha) {
+      const why = !pull ? "could not be read" : pull.state !== "open" ? `is ${pull.state}` : `moved to ${pull.head?.sha?.slice(0, 7)}`;
+      await notRun(`not run: PR #${c.pr} ${why}`, runUrl);
+      io.log(`not dispatching lanes: pull request ${c.pr} ${why}`);
+      return;
+    }
+  }
+  if (!TRUSTED.test(c.ref)) refuse(io, `refusing to dispatch onto ${c.ref}`);
+  if (c.account !== "prod" && c.account !== "dev") refuse(io, `refusing account ${c.account}`);
+  if (c.channel !== "v1" && c.channel !== "edge") refuse(io, `refusing channel ${c.channel}`);
+  if (c.server !== "master" && c.server !== "latest" && c.server !== "esr") refuse(io, `refusing server ${c.server}`);
+  if (c.image && !SERVER_IMAGE.test(c.image)) refuse(io, "refusing server image");
+  await gh.post(`/repos/${repoPath(c.repo)}/actions/workflows/${LANE_WORKFLOW}/dispatches`, {
+    ref: c.ref,
+    inputs: { ...laneInputs(c, lanes), build_run_id: runId }
+  });
+  io.log(`dispatched E2E Tests for ${lanes} with build run ${runId}`);
+}
+function refuse(io, reason) {
+  io.error(reason);
+  throw new Halt(1);
+}
+
 // src/impact.ts
 function globs(doc) {
   const pats = [];
@@ -155,13 +675,7 @@ function asList(value) {
 }
 
 // src/dispatch.ts
-var LANES = ["detox-ios", "detox-ipad", "detox-android", "maestro-ios", "maestro-android"];
 var DEFAULT_LANES = LANES.join(",");
-var SHA = /^[0-9a-f]{40}$/;
-var PR_NUMBER = /^[1-9][0-9]{0,6}$/;
-var TRUSTED = /^(?:main|release-[0-9]+\.[0-9]+)$/;
-var REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-var SERVER_IMAGE = /^((docker\.io|index\.docker\.io)\/)?(mattermost|mattermostdevelopment)\/mattermost-enterprise(-fips)?-edition:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
 var REQUIRED = [
   "e2e-test/detox-ios",
   "e2e-test/detox-android",
@@ -327,10 +841,10 @@ async function decide(env, gh, io) {
     const body = await gh.json(
       `/repos/${repoPath(repo)}/actions/workflows/ci.yml/runs?head_sha=${sha}&per_page=1`
     );
-    const run2 = body.workflow_runs?.[0];
-    if (!run2) return finish(io, event, dryRun, "refuse", `commit ${sha} has no ci run`, true);
-    const status = run2.status == null ? "null" : String(run2.status);
-    const conclusion = run2.conclusion == null ? "" : String(run2.conclusion);
+    const run3 = body.workflow_runs?.[0];
+    if (!run3) return finish(io, event, dryRun, "refuse", `commit ${sha} has no ci run`, true);
+    const status = run3.status == null ? "null" : String(run3.status);
+    const conclusion = run3.conclusion == null ? "" : String(run3.conclusion);
     if (status !== "completed" || conclusion !== "success")
       return finish(io, event, dryRun, "refuse", `ci for ${sha} is ${status}/${conclusion}, not success`, true);
   }
@@ -366,6 +880,7 @@ async function decide(env, gh, io) {
   io.output("channel", channel);
   io.output("server", server);
   io.output("server-image", image);
+  io.output("fork", String(fork));
   io.log(`${decision}: ${reason}`);
   const lines = ["### E2E Tests Dispatch", "", `- Decision: \`${decision}\``, `- ${reason}`];
   if (pr) lines.push(`- Pull request: ${pr}`);
@@ -395,6 +910,8 @@ async function start(env, gh, io) {
   const bad = firstBadLane(lanes);
   if (bad !== void 0) return refuseStart(io, `refusing lane ${bad}`);
   if (image && !SERVER_IMAGE.test(image)) return refuseStart(io, "refusing server image");
+  if (envValue(env, "BUILD_DISPATCH") === "true")
+    return startBuilds(env, gh, io, { repo, ref, sha, pr, account, channel, server, image }, lanes);
   const inputs = {
     commit_sha: sha,
     lanes,
@@ -541,27 +1058,12 @@ function cleanLanes(raw) {
   if (lanes.length === 0) return { lanes: "", error: "lanes names no lane" };
   return { lanes: lanes.join(",") };
 }
-function isLane(name) {
-  return LANES.includes(name);
-}
-function firstBadLane(raw) {
-  for (const name of raw.split(",")) {
-    if (!isLane(name)) return name;
-  }
-  return void 0;
-}
-function repoPath(repo) {
-  const [owner, name] = repo.split("/");
-  if (!owner || !name || repo.split("/").length !== 2)
-    throw new Error("refusing to call GitHub without a repository");
-  return `${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
-}
 
 // src/run.ts
 var ActionError = class extends Error {
 };
 ActionError.prototype.name = "ActionError";
-async function run(name, env) {
+async function run2(name, env) {
   const io = runnerIo(env);
   const gh = github(envValue(env, "GH_TOKEN"));
   switch (name) {
@@ -571,8 +1073,18 @@ async function run(name, env) {
       return start(env, gh, io);
     case "statuses":
       return statuses(env, gh, io);
+    case "cache":
+      return cache(env, gh, io);
+    case "fingerprint":
+      return fingerprint(env, gh, io);
+    case "build-start":
+      return buildStart(env, gh, io);
+    case "finalize":
+      return finalize(env, gh, io);
     default:
-      throw new ActionError(`no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses`);
+      throw new ActionError(
+        `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, cache, fingerprint, build-start, finalize`
+      );
   }
 }
 
@@ -586,4 +1098,4 @@ function fail(e) {
   console.error(`::error::${message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")}`);
   process.exitCode = 1;
 }
-run(process.argv[2], process.env).catch(fail);
+run2(process.argv[2], process.env).catch(fail);
