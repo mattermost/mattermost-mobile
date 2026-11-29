@@ -53,6 +53,9 @@ describe('Channels', () => {
         privateChannel = privateChannelData;
 
         await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, privateChannel.id);
+
+        // MM-T3188 browses for testChannel, which Browse Channels lists only for non-members
+        await Channel.apiRemoveUserFromChannel(siteOneUrl, testChannel.id, testUser.id);
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
         await LoginScreen.login(testUser);
     }, 480000);
