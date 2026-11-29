@@ -109,8 +109,9 @@ jest.setTimeout(360000);
         await System.apiDeleteAllRemoteClusters(siteOneUrl);
 
         // Hand the shared server back as provisioning left it. TC-MOB-02 switches the workspace
-        // flags off mid-suite, so leaving them would strand later shards without shared channels.
-        await System.apiPatchConfig(siteOneUrl, {
+        // flags off and is the last case here, so a failed restore must fail this spec rather than the
+        // next Shared Channels spec.
+        const {error: restoreError} = await System.apiPatchConfig(siteOneUrl, {
             ...(originalAutoTranslationEnabled === undefined ? {} : {AutoTranslationSettings: {Enable: originalAutoTranslationEnabled}}),
             ConnectedWorkspacesSettings: {
                 EnableSharedChannels: true,
@@ -118,6 +119,9 @@ jest.setTimeout(360000);
             },
         });
         await HomeScreen.logout();
+        if (restoreError) {
+            throw new Error(`[afterAll] Failed to restore Shared Channels config: ${JSON.stringify(restoreError)}`);
+        }
     });
 
     const navigateToConfiguration = async (channelName: string = testChannel.name) => {
