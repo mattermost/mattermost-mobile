@@ -296,8 +296,9 @@ function mergeMaestroJunitReports(xmlPaths, outputPath, {replaceSameFlow = false
         } else if (f.status === 'error') {
             innerBlock = f.failureMessage ?
                 `\n      <error>${escapeXmlText(f.failureMessage)}</error>` : '\n      <error/>';
-        } else if (f.failureMessage) {
-            innerBlock = `\n      <failure>${escapeXmlText(f.failureMessage)}</failure>`;
+        } else if (f.status === 'failed') {
+            innerBlock = f.failureMessage ?
+                `\n      <failure>${escapeXmlText(f.failureMessage)}</failure>` : '\n      <failure/>';
         }
         return `    <testcase id="${escapeXmlAttr(f.name)}" name="${escapeXmlAttr(f.name)}" classname="${escapeXmlAttr(classname)}"${fileAttr} time="${f.time.toFixed(1)}" status="${statusAttr}">${innerBlock}\n    </testcase>`;
     };

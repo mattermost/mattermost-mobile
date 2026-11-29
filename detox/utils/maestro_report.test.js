@@ -163,6 +163,19 @@ describe('mergeMaestroBatchReportsFromDir', () => {
         });
     });
 
+    it('should keep a failure that has no message when the report is merged again', () => {
+        fs.writeFileSync(reportPath, junit('login', false).replace('time="1.0"></testcase>', 'time="1.0"><failure/></testcase>'));
+
+        mergeMaestroBatchReportsFromDir(buildDir, reportPath);
+        mergeMaestroBatchReportsFromDir(buildDir, reportPath);
+
+        assert.deepEqual(summary(), {
+            tests: 2,
+            failures: 2,
+            flows: ['login:failed', 'report_problem_link_mode:failed'],
+        });
+    });
+
     it('should add the dedicated steps\' reports to an existing report without counting the batches twice', () => {
         fs.writeFileSync(reportPath, junit('login', false));
 
