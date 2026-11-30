@@ -34,7 +34,6 @@ const ERROR_HEIGHT = 16;
 const SHEET_HANDLE_HEIGHT = 24;
 const MAX_FIXED_OPTIONS = 2;
 const IOS_DATE_TIME_PICKER_HEIGHT = 6 * ITEM_HEIGHT;
-const ANDROID_DATE_TIME_PICKER_HEIGHT = 2 * ITEM_HEIGHT;
 const TOGGLE_OPTION_MARGIN_TOP = 16;
 
 export const SCHEDULED_POST_OPTIONS_BUTTON = 'close-scheduled-post-options';
@@ -92,7 +91,7 @@ export function ScheduledPostOptions({currentUserTimezone, hasFiles, isRecurring
 
     const snapPoints = useMemo(() => {
         const optionsHeight = OPTIONS_PADDING + (MAX_FIXED_OPTIONS * ITEM_HEIGHT) + OPTIONS_SEPARATOR_HEIGHT + ITEM_HEIGHT;
-        const pickerHeight = Platform.select({ios: IOS_DATE_TIME_PICKER_HEIGHT, default: ANDROID_DATE_TIME_PICKER_HEIGHT}) ?? 0;
+        const pickerHeight = Platform.select({ios: IOS_DATE_TIME_PICKER_HEIGHT, default: ITEM_HEIGHT}) ?? 0;
         const dateTimePickerHeight = customTimeSelected ? pickerHeight : 0;
         const errorHeight = isError ? ERROR_HEIGHT : 0;
         const repeatWeeklyHeight = offerRepeatWeekly ? OPTIONS_SEPARATOR_HEIGHT + TOGGLE_OPTION_MARGIN_TOP + ITEM_HEIGHT : 0;
