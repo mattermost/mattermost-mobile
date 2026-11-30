@@ -738,7 +738,7 @@ const Markdown = ({
             if (!disableLinks && !isUnsafeLinksPost) {
                 ast = autolinkPhoneNumbers(ast);
             }
-            ast = processInlineEntities(ast, serverUrl);
+            ast = processInlineEntities(ast, serverUrl, customUrlSchemes);
             if (mentionKeys) {
                 ast = highlightMentions(ast, mentionKeys);
             }
@@ -801,7 +801,7 @@ const Markdown = ({
                 />
             );
         }
-    }, [channelId, disableLinks, highlightKeys, isEdited, isUnsafeLinksPost, mentionKeys, parser, postId, renderer, searchPatterns, serverUrl, style.errorMessage, value]);
+    }, [channelId, customUrlSchemes, disableLinks, highlightKeys, isEdited, isUnsafeLinksPost, mentionKeys, parser, postId, renderer, searchPatterns, serverUrl, style.errorMessage, value]);
 
     return output;
 };
