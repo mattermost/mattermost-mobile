@@ -527,7 +527,7 @@ const Markdown = ({
         }
 
         if (hasUrlScheme(href) && !isValidAutoLink(href, customUrlSchemes)) {
-            return children;
+            return <Text>{children}</Text>;
         }
 
         return (
