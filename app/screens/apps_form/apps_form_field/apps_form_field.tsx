@@ -44,8 +44,9 @@ export type Props = {
     accessibilityLabel?: string;
 
     // Renders controls compactly for tight spaces (a grid cell): an
-    // action_button becomes an extra-small button, a bool is only its switch, and
-    // a text input gives its value more of the width.
+    // action_button becomes an extra-small button, a bool is only its switch, a
+    // text input gives its value more of the width, and a select drops its own
+    // border so the cell can box it.
     compact?: boolean;
     errorText?: string;
     value: AppFormValue;
@@ -294,6 +295,7 @@ const AppsFormFieldComponent = React.memo(({
                     isMultiselect={field.multiselect}
                     testID={testID}
                     location={Screens.APPS_FORM}
+                    compact={compact}
                 />
             );
         }

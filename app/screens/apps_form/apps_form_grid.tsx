@@ -137,6 +137,14 @@ const INLINE_CELL_TYPES = new Set<AppFieldType>([
     AppFieldTypes.MARKDOWN,
 ]);
 
+const BOXED_CELL_TYPES = new Set<AppFieldType>([
+    AppFieldTypes.TEXT,
+    AppFieldTypes.STATIC_SELECT,
+    AppFieldTypes.DYNAMIC_SELECT,
+    AppFieldTypes.USER,
+    AppFieldTypes.CHANNEL,
+]);
+
 const rendersInlineInCell = (field: AppField): boolean =>
     Boolean(field.type && INLINE_CELL_TYPES.has(field.type)) && field.subtype !== 'textarea';
 
@@ -236,9 +244,9 @@ const getStyleFromTheme = makeStyleSheetFromTheme((theme: Theme) => {
             width: '100%',
         },
 
-        // A bare text input renders borderless, so inside a cell it reads as
-        // plain text. Box it so an editable text cell looks tappable. Selects
-        // and switches already carry their own affordance.
+        // Text inputs and selects render without a border in a cell, so box
+        // them like the summary cells to read as tappable. Switches already
+        // carry their own affordance.
         //
         // No width here. A 100% width plus these horizontal margins is wider
         // than the cell, and the cell clips the border.
@@ -485,6 +493,15 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
             const count = Array.isArray(value) ? value.length : 0;
             return count ? intl.formatMessage(messages.selectedCount, {count}) : '';
         }
+        if (cell.type === AppFieldTypes.COLLAPSIBLE) {
+            return (cell.collapsible_config?.fields ?? []).map((child): string => {
+                if (child.type === AppFieldTypes.BOOL) {
+                    const on = child.name ? secureGetFromRecord(values, child.name) === true : false;
+                    return on ? child.label || child.name || '' : '';
+                }
+                return summarizeCell(child);
+            }).filter(Boolean).join(', ');
+        }
         return displayCellValue(cell, value, userTimezone);
     };
 
@@ -572,7 +589,7 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
                 testID={testID}
             >
                 {Boolean(cell) && (
-                    <View style={cell.type === AppFieldTypes.TEXT ? style.cellTextInput : style.cellInput}>
+                    <View style={cell.type && BOXED_CELL_TYPES.has(cell.type) ? style.cellTextInput : style.cellInput}>
                         {renderCell(cell)}
                     </View>
                 )}

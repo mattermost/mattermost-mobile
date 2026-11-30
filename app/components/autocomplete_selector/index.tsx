@@ -4,7 +4,7 @@
 import {withDatabase, withObservables} from '@nozbe/watermelondb/react';
 import React, {useCallback, useEffect, useState} from 'react';
 import {type IntlShape, useIntl} from 'react-intl';
-import {Text, View} from 'react-native';
+import {Text, View, type StyleProp, type TextStyle, type ViewStyle} from 'react-native';
 
 import CompassIcon from '@components/compass_icon';
 import Footer from '@components/settings/footer';
@@ -58,6 +58,10 @@ type AutoCompleteSelectorProps = {
     // break any existing features that rely on it, until
     // we apply blocks in all integration surfaces.
     omitMargins?: boolean;
+
+    // Drops the margins and the field's own border so a container (a grid
+    // cell) can box it, and uses the cell's smaller text.
+    compact?: boolean;
 }
 
 const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
@@ -105,6 +109,24 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
             marginBottom: 0,
             marginRight: 0,
             marginTop: 0,
+        },
+        compactInput: {
+            height: 40,
+            justifyContent: 'center',
+            paddingLeft: 10,
+            paddingRight: 30,
+        },
+        compactText: {
+            ...typography('Body', 100),
+            color: theme.centerChannelColor,
+        },
+        compactPlaceholder: {
+            color: changeOpacity(theme.centerChannelColor, 0.48),
+        },
+        compactIcon: {
+            position: 'absolute',
+            top: 11,
+            right: 6,
         },
     };
 });
@@ -186,6 +208,7 @@ function AutoCompleteSelector({
     testID,
     location,
     omitMargins = false,
+    compact = false,
 }: AutoCompleteSelectorProps) {
     const intl = useIntl();
     const theme = useTheme();
@@ -242,8 +265,15 @@ function AutoCompleteSelector({
         });
     }, [dataSource, teammateNameDisplay, intl, options, selected, serverUrl]);
 
+    let inputStyle: StyleProp<ViewStyle> = roundedBorders ? style.roundedInput : style.input;
+    let textStyle: StyleProp<TextStyle> = itemText ? style.dropdownSelected : style.dropdownPlaceholder;
+    if (compact) {
+        inputStyle = style.compactInput;
+        textStyle = [style.compactText, !itemText && style.compactPlaceholder];
+    }
+
     return (
-        <View style={[style.container, omitMargins && style.noMargins]}>
+        <View style={[style.container, (omitMargins || compact) && style.noMargins]}>
             {Boolean(label) && (
                 <Label
                     label={label!}
@@ -263,18 +293,18 @@ function AutoCompleteSelector({
                 type='opacity'
                 testID={`${testID}.select.button`}
             >
-                <View style={roundedBorders ? style.roundedInput : style.input}>
+                <View style={inputStyle}>
                     <Text
                         numberOfLines={1}
-                        style={itemText ? style.dropdownSelected : style.dropdownPlaceholder}
+                        style={textStyle}
                     >
                         {itemText || title}
                     </Text>
                     <CompassIcon
                         name='chevron-down'
-                        size={20}
-                        color={changeOpacity(theme.centerChannelColor, 0.5)}
-                        style={style.icon}
+                        size={compact ? 18 : 20}
+                        color={changeOpacity(theme.centerChannelColor, compact ? 0.48 : 0.5)}
+                        style={compact ? style.compactIcon : style.icon}
                     />
                 </View>
             </TouchableWithFeedback>

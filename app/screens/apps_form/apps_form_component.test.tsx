@@ -437,6 +437,39 @@ describe('AppsFormComponent grid layout', () => {
         expect(queryByTestId('apps_form_cell_editor')).toBeNull();
     });
 
+    it('should summarize a nested section cell from its fields', () => {
+        const form: Partial<AppForm> = {
+            fields: [{
+                name: 'orders',
+                type: 'collapsible',
+                label: 'Orders',
+                collapsible_config: {
+                    layout: 'grid',
+                    fields: [{
+                        name: 'row1',
+                        type: 'collapsible',
+                        label: 'Row 1',
+                        collapsible_config: {fields: [
+                            {name: 'cell_order', type: 'text', label: 'Order'},
+                            {name: 'cell_more',
+                                type: 'collapsible',
+                                label: 'More',
+                                collapsible_config: {fields: [
+                                    {name: 'cell_carrier', type: 'text', label: 'Carrier', value: 'Courier'},
+                                    {name: 'cell_signed', type: 'bool', label: 'Signed', value: true},
+                                    {name: 'cell_insured', type: 'bool', label: 'Insured', value: false},
+                                ]}},
+                        ]},
+                    } as AppField],
+                },
+            } as AppField],
+        };
+
+        const {getByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
+
+        expect(within(getByTestId('apps_form_grid.cell.cell_more')).queryByText('Courier, Signed')).toBeTruthy();
+    });
+
     it('makes a cell of every field type editable', () => {
         Object.keys(mockFieldProps).forEach((k) => delete mockFieldProps[k]);
 
