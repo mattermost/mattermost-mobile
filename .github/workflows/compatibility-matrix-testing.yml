@@ -333,6 +333,13 @@ jobs:
           npm ci --prefer-offline --no-audit --no-fund
           npm run e2e:android-build
 
+      - name: Verify Detox APKs
+        run: |
+          for apk in android/app/build/outputs/apk/debug/app-debug.apk \
+                     android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk; do
+            [ -f "$apk" ] || { echo "::error::Missing $apk"; exit 1; }
+          done
+
       - name: Upload Android Build
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -342,7 +349,6 @@ jobs:
           path: |
             android/app/build/**/outputs/apk/debug/app-debug.apk
             android/app/build/**/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          if-no-files-found: error
 
   build-android-apk-maestro:
     runs-on: ubuntu-latest-8-cores

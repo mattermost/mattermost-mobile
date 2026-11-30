@@ -644,6 +644,13 @@ jobs:
           npm ci --prefer-offline --no-audit --no-fund
           npm run e2e:android-build
 
+      - name: Verify Detox APKs
+        run: |
+          for apk in android/app/build/outputs/apk/debug/app-debug.apk \
+                     android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk; do
+            [ -f "$apk" ] || { echo "::error::Missing $apk"; exit 1; }
+          done
+
       # Always upload artifact (from cache or fresh build) so test jobs can download it.
       - name: Upload Android Build
         if: always() && hashFiles('android/app/build/**/*') != ''
@@ -655,7 +662,6 @@ jobs:
           path: |
             android/app/build/**/outputs/apk/debug/app-debug.apk
             android/app/build/**/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          if-no-files-found: error
 
       - name: Save Android Detox build to S3
         if: env.SKIP_BUILD != 'true' && hashFiles('android/app/build/**/*') != ''
