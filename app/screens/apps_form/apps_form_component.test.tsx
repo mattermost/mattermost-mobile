@@ -470,6 +470,49 @@ describe('AppsFormComponent grid layout', () => {
         expect(within(getByTestId('apps_form_grid.cell.cell_more')).queryByText('Courier, Signed')).toBeTruthy();
     });
 
+    it('should give the open cell sheet a refreshed field definition, and close it if the field is removed', () => {
+        const form = (options: AppSelectOption[] | undefined): Partial<AppForm> => ({
+            fields: [{
+                name: 'orders',
+                type: 'collapsible',
+                collapsible_config: {
+                    layout: 'grid',
+                    fields: [{
+                        name: 'row1',
+                        type: 'collapsible',
+                        collapsible_config: {fields: [
+                            {name: 'cell_order', type: 'text', label: 'Order'},
+                            ...(options ? [{name: 'cell_status', type: 'radio', label: 'Status', options} as AppField] : []),
+                        ]},
+                    } as AppField],
+                },
+            } as AppField],
+        });
+        const props = getProps(form([{label: 'New', value: 'new'}]));
+        const {getByTestId, queryByTestId, rerender} = renderWithEverything(<AppsFormComponent {...props}/>, {database, serverUrl});
+
+        act(() => {
+            fireEvent.press(getByTestId('apps_form_grid.cell.cell_status.edit'));
+        });
+
+        const refreshed = [{label: 'New', value: 'new'}, {label: 'Held', value: 'held'}];
+        rerender(
+            <AppsFormComponent
+                {...props}
+                form={{...props.form, ...form(refreshed)}}
+            />,
+        );
+        expect(mockFieldProps.cell_status.field.options).toEqual(refreshed);
+
+        rerender(
+            <AppsFormComponent
+                {...props}
+                form={{...props.form, ...form(undefined)}}
+            />,
+        );
+        expect(queryByTestId('apps_form_cell_editor')).toBeNull();
+    });
+
     it('makes a cell of every field type editable', () => {
         Object.keys(mockFieldProps).forEach((k) => delete mockFieldProps[k]);
 
@@ -558,6 +601,23 @@ describe('AppsFormComponent grid layout', () => {
             expect(dismissBottomSheet).toHaveBeenCalled();
             expect(executeDialogAction).toHaveBeenCalledWith(serverUrl, '/r1_track', undefined);
             expect(showSnackBar).toHaveBeenCalledWith({barType: SNACK_BAR_TYPE.DIALOG_ACTION_ERROR});
+        });
+
+        it('should not run a readonly action from the menu', async () => {
+            const form = actionsForm([
+                row('row1', [action('r1_details', 'Details'), {...action('r1_track', 'Track'), readonly: true}]),
+            ]);
+            const {getByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
+
+            fireEvent.press(getByTestId('apps_form_grid.row.row1.actions'));
+            const renderContent = jest.mocked(bottomSheet).mock.calls[0][0];
+            const menu = renderWithEverything(<>{renderContent()}</>, {database, serverUrl});
+            await act(async () => {
+                fireEvent.press(menu.getByText('Track'));
+            });
+
+            expect(executeDialogAction).not.toHaveBeenCalled();
+            expect(dismissBottomSheet).not.toHaveBeenCalled();
         });
 
         it('shows the action itself when every row has just one', () => {
@@ -776,6 +836,89 @@ describe('AppsFormComponent grid layout', () => {
             buttons?.find((b) => b.style === 'destructive')?.onPress?.();
             expect(mockDispatch).toHaveBeenCalledWith(action);
         });
+
+        it('should keep asking after a field refresh replaces the form', async () => {
+            const refreshForm: Partial<AppForm> = {
+                fields: [{
+                    name: 'orders',
+                    type: 'collapsible',
+                    collapsible_config: {
+                        layout: 'grid',
+                        fields: [{
+                            name: 'row1',
+                            type: 'collapsible',
+                            collapsible_config: {fields: [{name: 'cell_order', type: 'text', label: 'Order', refresh: true}]},
+                        } as AppField],
+                    },
+                } as AppField],
+            };
+            const props = {...getProps(refreshForm), refreshOnSelect: jest.fn().mockResolvedValue({data: {type: 'form'}})};
+            const {rerender} = renderWithEverything(<AppsFormComponent {...props}/>, {database, serverUrl});
+
+            await act(async () => {
+                mockFieldProps.cell_order.onChange('cell_order', 'SO-9');
+            });
+            expect(props.refreshOnSelect).toHaveBeenCalledTimes(1);
+
+            rerender(
+                <AppsFormComponent
+                    {...props}
+                    form={{...props.form}}
+                />,
+            );
+            expect(prevented()?.[0]).toBe(true);
+        });
+
+        it('should stop asking when the form is replaced by anything but a field refresh', () => {
+            const props = getProps(gridForm);
+            const {rerender} = renderWithEverything(<AppsFormComponent {...props}/>, {database, serverUrl});
+
+            act(() => {
+                mockFieldProps.cell_order.onChange('cell_order', 'SO-9');
+            });
+            expect(prevented()?.[0]).toBe(true);
+
+            rerender(
+                <AppsFormComponent
+                    {...props}
+                    form={{...props.form}}
+                />,
+            );
+            expect(prevented()?.[0]).toBe(false);
+        });
+    });
+
+    it('should show the fields of an unnamed section in the row view', () => {
+        const form: Partial<AppForm> = {
+            fields: [{
+                name: 'orders',
+                type: 'collapsible',
+                collapsible_config: {
+                    layout: 'grid',
+                    fields: [{
+                        name: 'row1',
+                        type: 'collapsible',
+                        collapsible_config: {fields: [
+                            {name: 'cell_order', type: 'text', label: 'Order'},
+                            {type: 'collapsible',
+                                label: 'Address',
+                                collapsible_config: {fields: [
+                                    {name: 'street', type: 'text', label: 'Street', is_required: true},
+                                ]}} as AppField,
+                        ]},
+                    } as AppField],
+                },
+            } as AppField],
+        };
+        Object.keys(mockFieldProps).forEach((k) => delete mockFieldProps[k]);
+        const {getByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
+        expect(mockFieldProps.street).toBeUndefined();
+
+        act(() => {
+            fireEvent.press(getByTestId('apps_form_grid.row.row1.open'));
+        });
+
+        expect(mockFieldProps.street).toBeTruthy();
     });
 
     it('keeps a nameless row in a nameless grid reachable by its tree path', () => {

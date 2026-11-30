@@ -309,6 +309,10 @@ function AppsFormComponent({
     const userValuesRef = useRef<AppFormValues>({});
     const [edited, setEdited] = useState(false);
 
+    // Set while a field refresh is pending. The form it returns carries the
+    // user's unsubmitted edits, so they stay protected by the discard prompt.
+    const fieldRefreshPendingRef = useRef(false);
+
     // The fields as they were when a refresh on return started; set while one is pending.
     const refreshPreviousFieldsRef = useRef<Map<string, AppField> | undefined>(undefined);
     const refreshSeqRef = useRef(0);
@@ -321,6 +325,9 @@ function AppsFormComponent({
     }, []);
 
     useDidUpdate(() => {
+        const fromFieldRefresh = fieldRefreshPendingRef.current;
+        fieldRefreshPendingRef.current = false;
+
         const previousFields = refreshPreviousFieldsRef.current;
         if (previousFields) {
             refreshPreviousFieldsRef.current = undefined;
@@ -339,7 +346,9 @@ function AppsFormComponent({
         }
 
         userValuesRef.current = {};
-        setEdited(false);
+        if (!fromFieldRefresh) {
+            setEdited(false);
+        }
         dispatchValues({elements: form.fields});
     }, [form]);
 
@@ -401,10 +410,16 @@ function AppsFormComponent({
 
         if (field.refresh) {
             cancelRefreshOnReturn();
+            fieldRefreshPendingRef.current = true;
             refreshOnSelect(field, newValues, value).then((res) => {
                 // Check if component is still mounted before updating state
                 if (!isMountedRef.current) {
                     return;
+                }
+
+                // Only a form response replaces the form; clear the flag otherwise.
+                if (res.error || res.data?.type !== AppCallResponseTypes.FORM) {
+                    fieldRefreshPendingRef.current = false;
                 }
 
                 if (res.error) {
@@ -445,6 +460,8 @@ function AppsFormComponent({
                         }));
                 }
             }).catch((err) => {
+                fieldRefreshPendingRef.current = false;
+
                 // Handle promise rejection gracefully
                 if (isMountedRef.current) {
                     logWarning('RefreshOnSelect failed:', err);
@@ -492,6 +509,7 @@ function AppsFormComponent({
         submittingRef.current = true;
         setSubmitting(true);
         cancelRefreshOnReturn();
+        fieldRefreshPendingRef.current = false;
 
         const res = await submit(submission);
 
@@ -850,12 +868,11 @@ function AppsFormComponent({
         );
     }, [values, errors, expandVersions, performLookup, onChange, setFieldUploading, channelId, serverUrl, form.submit_buttons, renderGridCell, setOpenRowName]);
 
-    // A grid row's cells are leaf fields, so they render through the normal
-    // field path with full label, help text and error. They are never
-    // collapsibles, so the tree path renderField uses for expand keys is inert
-    // here; keying on the field name is enough.
+    // A grid row's cells render through the normal field path with full label,
+    // help text and error. An unnamed section among them is keyed by its
+    // position in the row so two of them don't collide.
     const renderRowDetailField = useCallback(
-        (field: AppField): React.ReactNode => renderField(field, field.name || ''),
+        (field: AppField, index: number): React.ReactNode => renderField(field, field.name || `row_detail/${index}`),
         [renderField],
     );
 

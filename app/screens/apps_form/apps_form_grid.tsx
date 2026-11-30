@@ -16,6 +16,7 @@ import {SNACK_BAR_TYPE} from '@constants/snack_bar';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
 import useDidMount from '@hooks/did_mount';
+import useDidUpdate from '@hooks/did_update';
 import {observeCurrentUser} from '@queries/servers/user';
 import {bottomSheet, dismissBottomSheet} from '@screens/navigation';
 import {getDateValue} from '@utils/date_utils';
@@ -308,6 +309,9 @@ const getStyleFromTheme = makeStyleSheetFromTheme((theme: Theme) => {
         expandIcon: {
             color: theme.buttonBg,
         },
+        actionDisabled: {
+            color: changeOpacity(theme.centerChannelColor, 0.32),
+        },
         cellError: {
             bottom: 4,
             color: theme.errorTextColor,
@@ -333,6 +337,9 @@ const getStyleFromTheme = makeStyleSheetFromTheme((theme: Theme) => {
 const isRow = (child: AppField) => child.type === AppFieldTypes.COLLAPSIBLE;
 
 const isAction = (field: AppField) => field.type === AppFieldTypes.ACTION_BUTTON;
+
+// Matches when AppsFormActionButton disables its button.
+const isActionEnabled = (action: AppField) => !action.readonly && Boolean(action.action_button_url);
 
 const cellFields = (row: AppField, excludeName?: string): AppField[] =>
     (row.collapsible_config?.fields || []).filter((f) => f.name && f.name !== excludeName);
@@ -400,7 +407,7 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
     const style = getStyleFromTheme(theme);
     const userTimezone = useAccountTimezone();
     const serverUrl = useServerUrl();
-    const [editing, setEditing] = useState<{cell: AppField; title: string}>();
+    const [editing, setEditing] = useState<{name: string; title: string}>();
     const closeEditor = useCallback(() => setEditing(undefined), []);
 
     // The table usually extends past the screen. Flash the scrollbar once so
@@ -442,6 +449,15 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
     const rowCells = rowFields.map((fields) => fields.filter((f) => !isAction(f)));
     const rowActions = rowFields.map((fields) => fields.filter(isAction));
     const hasActions = rowActions.some((actions) => actions.length > 0);
+
+    // Looked up on every render so a refresh's new definition (options,
+    // readonly) reaches the open sheet. A removed field closes it.
+    const editingCell = editing ? rowCells.flat().find((cell) => cell.name === editing.name) : undefined;
+    useDidUpdate(() => {
+        if (editing && !editingCell) {
+            setEditing(undefined);
+        }
+    }, [Boolean(editingCell)]);
 
     // One affordance for the whole column: if any row has several actions,
     // every row's actions sit behind the menu, so rows don't look different.
@@ -527,7 +543,7 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
         if (cell && !rendersInlineInCell(cell)) {
             const text = summarizeCell(cell);
             const label = cell.label || cell.name || '';
-            const openEditor = () => setEditing({cell, title: rowTitle(rowIndex)});
+            const openEditor = () => setEditing({name: cell.name || '', title: rowTitle(rowIndex)});
             return (
                 <View
                     key={key}
@@ -653,10 +669,10 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
     );
 
     const runAction = async (action: AppField) => {
-        await dismissBottomSheet();
-        if (!action.action_button_url) {
+        if (!isActionEnabled(action) || !action.action_button_url) {
             return;
         }
+        await dismissBottomSheet();
         const result = await executeDialogAction(serverUrl, action.action_button_url, action.action_button_context);
         if ('error' in result) {
             showSnackBar({barType: SNACK_BAR_TYPE.DIALOG_ACTION_ERROR});
@@ -671,6 +687,7 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
                         key={action.name}
                         onPress={() => runAction(action)}
                         text={action.modal_label || action.label || action.name || ''}
+                        textStyles={isActionEnabled(action) ? undefined : style.actionDisabled}
                         testID={`apps_form_grid.actions_menu.${action.name}`}
                     />
                 ))}
@@ -776,7 +793,7 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
             </View>
             {strays.map((child) => renderField(child))}
             <AppsFormCellEditor
-                field={editing?.cell}
+                field={editingCell}
                 title={editing?.title ?? ''}
                 renderField={renderField}
                 onClose={closeEditor}
