@@ -756,6 +756,38 @@ test("build-source refuses a build run that failed, another commit's, or one sti
     }
 });
 
+test("build-source refuses another workflow's run or another repository's at once, without waiting", async () => {
+    const cases: [Record<string, unknown>, RegExp][] = [
+        [{ path: ".github/workflows/e2e-test-ci.yml" }, /it is a run of \.github\/workflows\/e2e-test-ci\.yml/],
+        [{ repository: { full_name: "someone/mattermost-mobile" } }, /it is not this repository's/],
+    ];
+    for (const [over, reason] of cases) {
+        let reads = 0;
+        const waits: number[] = [];
+        const out = io();
+        await assert.rejects(
+            buildSource(
+                sourceEnv(),
+                client({
+                    json: () => {
+                        reads++;
+                        return buildRun({ status: "in_progress", conclusion: null, ...over });
+                    },
+                }),
+                out,
+                async (ms) => {
+                    waits.push(ms);
+                },
+                () => 0,
+            ),
+            Halt,
+        );
+        assert.equal(reads, 1);
+        assert.deepEqual(waits, []);
+        assert.match(out.errors.join("\n"), reason);
+    }
+});
+
 test("build-source counts its requests against the wait, sleeps only what is left, and refuses a success seen past it", async () => {
     let t = 0;
     const timeouts: (number | undefined)[] = [];
