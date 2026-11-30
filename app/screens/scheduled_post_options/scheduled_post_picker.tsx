@@ -3,6 +3,7 @@
 
 import React, {useCallback, useMemo, useState} from 'react';
 import {Platform, View} from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import FormattedText from '@components/formatted_text';
 import {Screens} from '@constants';
@@ -10,7 +11,6 @@ import {useTheme} from '@context/theme';
 import {usePreventDoubleTap} from '@hooks/utils';
 import BottomSheet from '@screens/bottom_sheet';
 import {dismissBottomSheet} from '@screens/navigation';
-import {FOOTER_HEIGHT} from '@screens/post_priority_picker/footer';
 import ScheduledPostCoreOptions from '@screens/scheduled_post_options/core_options';
 import CallbackStore from '@store/callback_store';
 import {logDebug} from '@utils/log';
@@ -19,7 +19,7 @@ import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 import {typography} from '@utils/typography';
 import {getTimezone} from '@utils/user';
 
-import ScheduledPostFooter from './footer';
+import ScheduledPostFooter, {FOOTER_HEIGHT} from './footer';
 
 import type {BottomSheetFooterProps} from '@gorhom/bottom-sheet';
 
@@ -28,13 +28,16 @@ const OPTIONS_SEPARATOR_HEIGHT = 1;
 const TITLE_HEIGHT = 54;
 const ITEM_HEIGHT = 48;
 const ERROR_HEIGHT = 16;
+const SHEET_HANDLE_HEIGHT = 24;
+const MAX_FIXED_OPTIONS = 2;
+const IOS_DATE_TIME_PICKER_HEIGHT = 6 * ITEM_HEIGHT;
+const ANDROID_DATE_TIME_PICKER_HEIGHT = 2 * ITEM_HEIGHT;
 
 export const SCHEDULED_POST_OPTIONS_BUTTON = 'close-scheduled-post-options';
 
 const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     container: {
         backgroundColor: theme.centerChannelBg,
-        height: 200,
     },
     titleContainer: {
         alignItems: 'center',
@@ -63,6 +66,7 @@ type ScheduledPostOptionsProps = {
 
 export function ScheduledPostOptions({currentUserTimezone}: ScheduledPostOptionsProps) {
     const theme = useTheme();
+    const {bottom} = useSafeAreaInsets();
     const [isScheduling, setIsScheduling] = useState(false);
     const [selectedTime, setSelectedTime] = useState<string | null>(null);
     const [customTimeSelected, setCustomTimeSelected] = useState(false);
@@ -72,16 +76,13 @@ export function ScheduledPostOptions({currentUserTimezone}: ScheduledPostOptions
     const style = getStyleSheet(theme);
 
     const snapPoints = useMemo(() => {
-        const bottomSheetAdjust = Platform.select({ios: 0, default: 20});
-
-        // 9 items to display inline date-time picker, 4 items otherwise
-        const iosNumberOfItems = customTimeSelected ? 9 : 4;
-        const andriodNumberOfItems = customTimeSelected ? 5 : 4;
+        const optionsHeight = OPTIONS_PADDING + (MAX_FIXED_OPTIONS * ITEM_HEIGHT) + OPTIONS_SEPARATOR_HEIGHT + ITEM_HEIGHT;
+        const pickerHeight = Platform.select({ios: IOS_DATE_TIME_PICKER_HEIGHT, default: ANDROID_DATE_TIME_PICKER_HEIGHT}) ?? 0;
+        const dateTimePickerHeight = customTimeSelected ? pickerHeight : 0;
         const errorHeight = isError ? ERROR_HEIGHT : 0;
-        const numberOfItems = Platform.select({ios: iosNumberOfItems, default: andriodNumberOfItems});
-        const componentHeight = TITLE_HEIGHT + (numberOfItems * ITEM_HEIGHT) + FOOTER_HEIGHT + errorHeight + bottomSheetAdjust;
+        const componentHeight = SHEET_HANDLE_HEIGHT + TITLE_HEIGHT + optionsHeight + dateTimePickerHeight + errorHeight + FOOTER_HEIGHT + bottom;
         return [1, componentHeight];
-    }, [customTimeSelected, isError]);
+    }, [bottom, customTimeSelected, isError]);
 
     const onSelectTime = useCallback((selectedValue: string) => {
         setIsError(false);
