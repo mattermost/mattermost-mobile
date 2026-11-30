@@ -44,6 +44,9 @@ const getStyleSheet = makeStyleSheetFromTheme((theme) => {
         disabled: {
             backgroundColor: changeOpacity(theme.centerChannelColor, 0.1),
         },
+        compact: {
+            paddingHorizontal: 8,
+        },
     };
 });
 
@@ -68,6 +71,9 @@ type Props = {
     textContentType?: TextInputProps['textContentType'];
     testID: string;
     location: AvailableScreens;
+
+    // Narrower side padding for tight spaces such as a grid cell.
+    compact?: boolean;
 }
 function TextSetting({
     label,
@@ -87,12 +93,16 @@ function TextSetting({
     textContentType,
     testID,
     location,
+    compact,
 }: Props) {
     const theme = useTheme();
     const style = getStyleSheet(theme);
 
     const inputContainerStyle = useMemo(() => (disabled ? [style.inputContainer, style.disabled] : style.inputContainer), [style, disabled]);
-    const inputStyle = useMemo(() => (multiline ? style.multiline : style.input), [multiline, style]);
+    const inputStyle = useMemo(() => {
+        const base = multiline ? style.multiline : style.input;
+        return compact ? [base, style.compact] : base;
+    }, [multiline, compact, style]);
 
     const actualKeyboardType: KeyboardTypeOptions = keyboardType === 'url' ? Platform.select({android: 'default', default: 'url'}) : keyboardType;
 

@@ -9,9 +9,11 @@ import {executeDialogAction} from '@actions/remote/integrations';
 import Button from '@components/button';
 import Markdown from '@components/markdown';
 import {Screens} from '@constants';
+import {SNACK_BAR_TYPE} from '@constants/snack_bar';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
 import {usePreventDoubleTap} from '@hooks/utils';
+import {showSnackBar} from '@utils/snack_bar';
 import {makeStyleSheetFromTheme} from '@utils/theme';
 import {typography} from '@utils/typography';
 
@@ -19,8 +21,8 @@ type Props = {
     field: AppField;
     testID: string;
 
-    // Renders as a small text-link rather than a full filled button, for tight
-    // spaces like a grid cell where a primary button would dominate the row.
+    // Renders an extra-small button with no description, for tight spaces
+    // like a grid cell.
     compact?: boolean;
 };
 
@@ -32,10 +34,15 @@ const messages = defineMessages({
 });
 
 const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
-    container: {marginTop: 15, marginBottom: 10, marginLeft: 15, marginRight: 15},
+
+    // Sized to its label and left-aligned, so it reads as one more control in
+    // the form rather than the bottom button that finishes it.
+    container: {alignItems: 'flex-start', marginTop: 15, marginBottom: 10, marginLeft: 15, marginRight: 15},
+
+    compactContainer: {alignItems: 'center', marginHorizontal: 6},
 
     // Description beside the button; it takes the remaining width and wraps.
-    row: {flexDirection: 'row', alignItems: 'center', gap: 8},
+    row: {flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch', gap: 8},
     description: {flex: 1, minWidth: 0},
     descriptionText: {color: theme.centerChannelColor, ...typography('Body', 100, 'Regular')},
     errorText: {color: theme.errorTextColor, marginTop: 4, ...typography('Body', 75, 'Regular')},
@@ -61,9 +68,15 @@ const AppsFormActionButton = ({field, testID, compact}: Props) => {
 
         setLoading(false);
         if ('error' in result) {
-            setError(intl.formatMessage(messages.actionFailed));
+            // A grid cell has no room for an error line, so it reports the way
+            // the grid's actions menu does.
+            if (compact) {
+                showSnackBar({barType: SNACK_BAR_TYPE.DIALOG_ACTION_ERROR});
+            } else {
+                setError(intl.formatMessage(messages.actionFailed));
+            }
         }
-    }, [field.action_button_url, field.action_button_context, serverUrl, intl]));
+    }, [field.action_button_url, field.action_button_context, serverUrl, intl, compact]));
 
     const button = (
         <Button
@@ -71,12 +84,16 @@ const AppsFormActionButton = ({field, testID, compact}: Props) => {
             text={field.modal_label || field.label || ''}
             theme={theme}
             size={compact ? 'xs' : undefined}
-            emphasis={compact ? 'link' : undefined}
+            emphasis='tertiary'
             showLoader={loading}
             disabled={loading || Boolean(field.readonly) || !field.action_button_url}
             testID={testID}
         />
     );
+
+    if (compact) {
+        return <View style={style.compactContainer}>{button}</View>;
+    }
 
     return (
         <View style={style.container}>

@@ -44,7 +44,8 @@ export type Props = {
     accessibilityLabel?: string;
 
     // Renders controls compactly for tight spaces (a grid cell): an
-    // action_button becomes a small text-link rather than a full filled button.
+    // action_button becomes an extra-small button, a bool is only its switch, and
+    // a text input gives its value more of the width.
     compact?: boolean;
     errorText?: string;
     value: AppFormValue;
@@ -267,6 +268,7 @@ const AppsFormFieldComponent = React.memo(({
                     disabled={Boolean(field.readonly)}
                     testID={testID}
                     location={Screens.APPS_FORM}
+                    compact={compact}
                 />
             );
         }
@@ -310,6 +312,7 @@ const AppsFormFieldComponent = React.memo(({
                     testID={testID}
                     location={Screens.APPS_FORM}
                     labelPosition={field.label_position}
+                    compact={compact}
                 />
             );
         }

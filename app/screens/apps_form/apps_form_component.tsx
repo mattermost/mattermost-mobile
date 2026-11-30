@@ -1,11 +1,12 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import {usePreventRemove} from '@react-navigation/native';
 import {useNavigation} from 'expo-router';
 import moment from 'moment-timezone';
 import React, {useCallback, useEffect, useMemo, useReducer, useRef, useState} from 'react';
 import {useIntl} from 'react-intl';
-import {Keyboard, View} from 'react-native';
+import {ActionSheetIOS, Alert, Keyboard, Platform, View} from 'react-native';
 import {KeyboardAwareScrollView, type KeyboardAwareScrollViewRef} from 'react-native-keyboard-controller';
 import {SafeAreaView} from 'react-native-safe-area-context';
 
@@ -18,6 +19,7 @@ import {AppCallResponseTypes, AppFieldTypes, DEFAULT_TIME_INTERVAL_MINUTES} from
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
 import useDidUpdate from '@hooks/did_update';
+import {getModalHeaderOptions} from '@hooks/navigation_header';
 import {navigateBack} from '@screens/navigation';
 import {filterEmptyOptions} from '@utils/apps';
 import {resolveRelativeDate, parseDateInTimezone} from '@utils/date_utils';
@@ -137,6 +139,11 @@ function sectionHasError(field: AppField, errors: Errors): boolean {
 // when unnamed. renderField must derive the path the same way (same unfiltered arrays).
 function sectionKeyFor(field: AppField, path: string): string {
     return field.name || path;
+}
+
+function containsGrid(fields?: AppField[]): boolean {
+    return Boolean(fields?.some((f) => f.type === AppFieldTypes.COLLAPSIBLE &&
+        (f.collapsible_config?.layout === 'grid' || containsGrid(f.collapsible_config?.fields))));
 }
 
 function childPath(parentPath: string, index: number): string {
@@ -300,6 +307,7 @@ function AppsFormComponent({
     // on return so user input survives (including edits made while the refresh was in
     // flight) while untouched fields pick up new server values.
     const userValuesRef = useRef<AppFormValues>({});
+    const [edited, setEdited] = useState(false);
 
     // The fields as they were when a refresh on return started; set while one is pending.
     const refreshPreviousFieldsRef = useRef<Map<string, AppField> | undefined>(undefined);
@@ -331,6 +339,7 @@ function AppsFormComponent({
         }
 
         userValuesRef.current = {};
+        setEdited(false);
         dispatchValues({elements: form.fields});
     }, [form]);
 
@@ -386,6 +395,9 @@ function AppsFormComponent({
 
         const newValues = {...values, [name]: value};
         userValuesRef.current[name] = value;
+        if (values[name] !== value) {
+            setEdited(true);
+        }
 
         if (field.refresh) {
             cancelRefreshOnReturn();
@@ -572,18 +584,20 @@ function AppsFormComponent({
     // forms with their own submit_buttons keep those inline instead.
     const hasSubmitButtonsField = Boolean(submitButtons?.options?.length);
     const submitLabel = form.submit_label || intl.formatMessage({id: 'interactive_dialog.submit', defaultMessage: 'Submit'});
+    const rowDoneLabel = intl.formatMessage({id: 'interactive_dialog.grid.row_done', defaultMessage: 'Done'});
     useEffect(() => {
-        // Inside a grid row, the header leaves that row rather than submitting the
-        // dialog. Submitting from a row would send the whole form while the user
-        // is looking at one record of it, with the other rows not even on screen.
+        // Inside a grid row the header check means "done with this row" and
+        // returns to the table. Submitting from here would send the whole
+        // form while one record is on screen.
         if (openRow) {
             navigation.setOptions({
                 headerRight: () => (
-                    <View testID='interactive_dialog.row_done.button'>
+                    <View testID='apps_form_row_detail.done'>
                         <NavigationButton
                             onPress={closeRow}
-                            disabled={false}
-                            text={intl.formatMessage({id: 'interactive_dialog.grid.done', defaultMessage: 'Done'})}
+                            iconName='check'
+                            iconSize={24}
+                            accessibilityLabel={rowDoneLabel}
                         />
                     </View>
                 ),
@@ -610,7 +624,58 @@ function AppsFormComponent({
                 </View>
             ),
         });
-    }, [navigation, hasSubmitButtonsField, submitting, uploadingFields, submitLabel, handleSubmit, style, openRow, closeRow, intl]);
+    }, [navigation, hasSubmitButtonsField, submitting, uploadingFields, submitLabel, handleSubmit, openRow, closeRow, rowDoneLabel]);
+
+    // A table can hold many rows of edits, and a swipe down, the close button
+    // or Android back would drop them all. Ask first. A submit closes the
+    // dialog while submitting, so it is never asked about.
+    const hasGrid = useMemo(() => containsGrid(form.fields), [form.fields]);
+    usePreventRemove(hasGrid && edited && !submitting, ({data}) => {
+        Keyboard.dismiss();
+        const message = intl.formatMessage({id: 'interactive_dialog.discard.message', defaultMessage: 'Your edits have not been submitted and will be lost.'});
+        const keep = intl.formatMessage({id: 'interactive_dialog.discard.keep', defaultMessage: 'Keep editing'});
+        const discard = intl.formatMessage({id: 'interactive_dialog.discard.confirm', defaultMessage: 'Discard changes'});
+        const leave = () => navigation.dispatch(data.action);
+
+        // Each platform's own confirmation: an action sheet on iOS, a dialog
+        // on Android.
+        if (Platform.OS === 'ios') {
+            ActionSheetIOS.showActionSheetWithOptions(
+                {message, options: [discard, keep], destructiveButtonIndex: 0, cancelButtonIndex: 1},
+                (index) => index === 0 && leave(),
+            );
+            return;
+        }
+        Alert.alert(
+            intl.formatMessage({id: 'interactive_dialog.discard.title', defaultMessage: 'Discard changes?'}),
+            message,
+            [
+                {text: keep, style: 'cancel'},
+                {text: discard, style: 'destructive', onPress: leave},
+            ],
+        );
+    });
+
+    // Inside a row the corner close would discard the whole table, so it goes
+    // back to the table instead, as any screen pushed inside a modal does, and
+    // the header names the row. The dialog itself has no header title.
+    const backToTableLabel = intl.formatMessage({id: 'interactive_dialog.grid.back_to_table_label', defaultMessage: 'Back to table'});
+    const openRowTitle = openRow ? rowTitle(openRow) : '';
+    useDidUpdate(() => {
+        navigation.setOptions({
+            headerTitle: openRowTitle,
+            headerLeft: openRow ? () => (
+                <View testID='apps_form_row_detail.back'>
+                    <NavigationButton
+                        onPress={closeRow}
+                        iconName='chevron-left'
+                        iconSize={24}
+                        accessibilityLabel={backToTableLabel}
+                    />
+                </View>
+            ) : getModalHeaderOptions(theme, close, 'close.apps_form.button').headerLeft,
+        });
+    }, [Boolean(openRow), openRowTitle]);
 
     const performLookup = useCallback(async (name: string, userInput: string): Promise<AppSelectOption[]> => {
         const field = flattenAppFields(form.fields || []).find((f) => f.name === name);
@@ -826,10 +891,8 @@ function AppsFormComponent({
                 {openRow ? (
                     <AppsFormRowDetail
                         row={openRow}
-                        title={rowTitle(openRow)}
                         excludeName={form.submit_buttons}
                         renderField={renderRowDetailField}
-                        onBack={closeRow}
                     />
                 ) : (form.fields || []).map((field, index) => renderField(field, childPath('', index)))}
                 {!openRow && hasSubmitButtonsField && (

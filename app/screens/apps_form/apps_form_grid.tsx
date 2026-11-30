@@ -2,27 +2,41 @@
 // See LICENSE.txt for license information.
 
 import {useDatabase} from '@nozbe/watermelondb/react';
-import React, {useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {defineMessages, useIntl} from 'react-intl';
 import {Pressable, type PressableStateCallbackType, ScrollView, Text, View} from 'react-native';
 import {of as of$} from 'rxjs';
 import {switchMap} from 'rxjs/operators';
 
+import {executeDialogAction} from '@actions/remote/integrations';
 import CompassIcon from '@components/compass_icon';
+import SlideUpPanelItem, {ITEM_HEIGHT} from '@components/slide_up_panel_item';
 import {AppFieldTypes} from '@constants/apps';
+import {SNACK_BAR_TYPE} from '@constants/snack_bar';
+import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
+import useDidMount from '@hooks/did_mount';
 import {observeCurrentUser} from '@queries/servers/user';
+import {bottomSheet, dismissBottomSheet} from '@screens/navigation';
 import {getDateValue} from '@utils/date_utils';
 import {isAppSelectOption} from '@utils/dialog_utils';
+import {bottomSheetSnapPoint} from '@utils/helpers';
+import {showSnackBar} from '@utils/snack_bar';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 import {secureGetFromRecord} from '@utils/types';
 import {typography} from '@utils/typography';
 import {getTimezone} from '@utils/user';
 
+import AppsFormCellEditor from './apps_form_cell_editor';
 import {gridRowKey} from './use_grid_row';
 
 const messages = defineMessages({
-    openRow: {id: 'interactive_dialog.grid.open_row', defaultMessage: 'Open row {number}'},
+    openRow: {id: 'interactive_dialog.grid.open_named_row', defaultMessage: 'Open {title}'},
+    editCell: {id: 'interactive_dialog.grid.edit_cell', defaultMessage: 'Edit'},
+    fileCount: {id: 'interactive_dialog.grid.file_count', defaultMessage: '{count, plural, one {# file} other {# files}}'},
+    selectedCount: {id: 'interactive_dialog.grid.selected_count', defaultMessage: '{count} selected'},
+    actions: {id: 'interactive_dialog.grid.actions', defaultMessage: 'Actions'},
+    actionsFor: {id: 'interactive_dialog.grid.actions_for', defaultMessage: 'Actions for {title}'},
 });
 
 type Props = {
@@ -41,21 +55,15 @@ type Props = {
     // error itself because it has to know the row's height before it lays out
     // either pane. The label survives as the cell's accessibilityLabel, the
     // way the webapp keeps a visually hidden label in the DOM.
-    //
-    // Only used where the table edits in place; a narrow viewport shows values
-    // instead and edits a row on its own screen.
     renderCell: (field: AppField) => React.ReactNode;
 
-    // Renders a leaf field in full — label, help text and its own error — the
-    // way the form renders any other field. Used for fields that fall outside
-    // the table: a stray leaf among the rows, or a misconfigured container with
-    // no rows at all. These have no column header to carry their label and no
-    // reserved strip for their error, so the stripped cell renderer would hide
-    // both; a failed required stray would then block submission invisibly.
+    // Renders a field in full — label, help text and its own error. Used for
+    // fields outside the table (a stray leaf, a container with no rows) and
+    // in the sheet that edits a cell too tall for a row.
     renderField: (field: AppField) => React.ReactNode;
 
-    // Read here (not inside a cell) because the table sizes a row around its
-    // error strip, and because a non-inline cell shows its value as a summary.
+    // Read here because the table sizes a row around its error strip, and a
+    // tall cell shows its value in the row and edits it in a sheet.
     values: AppFormValues;
     errors: {[name: string]: string};
 
@@ -88,12 +96,23 @@ function useAccountTimezone(): string {
 // column is narrower because it is always on screen and so is the one paying
 // for the others' width.
 const COLUMN_WIDTH = 150;
-const STICKY_COLUMN_WIDTH = 124;
+const STICKY_COLUMN_WIDTH = 108;
 
-// A narrow frozen column that holds only the open-row (expand) control.
-const EXPAND_COLUMN_WIDTH = 44;
+// The open-row chevron trails the first cell. It is narrow so the frozen side
+// leaves most of a phone's width to the scrolling columns; the whole cell
+// height is still the tap target.
+const EXPAND_COLUMN_WIDTH = 32;
 
+// The Actions column when its rows' actions sit behind a menu: just the
+// menu button.
+const ACTIONS_MENU_WIDTH = 56;
+
+// Room for a two-line heading, so a label like "Weight (kg)" wraps rather
+// than being cut off.
 const HEADER_HEIGHT = 38;
+
+// Long enough for the modal's slide-in to finish, or the flash is missed.
+const FLASH_DELAY_MS = 500;
 
 // Tall enough for the 40pt input every settings component renders, plus a
 // little room around it. The cell centres whatever it holds, so a select —
@@ -101,13 +120,12 @@ const HEADER_HEIGHT = 38;
 // without the grid having to know the difference.
 const CELL_HEIGHT = 46;
 
-// Shown in place of a password value in a read-only summary cell.
 const MASKED_VALUE = '••••••';
 
-// Field types compact enough to edit inside a single-line cell. Everything else
-// — a radio's stacked options, a date picker, a file control, a nested section,
-// a multi-line textarea — is too tall for the fixed row height, so the cell
-// shows a read-only summary and the field is edited in the row's own screen.
+// Field types whose control fits a single-line cell. Everything else — a
+// radio's stacked options, a date picker, a file control, a nested section, a
+// multi-line textarea — is too tall for the row, so the cell shows its value
+// and a tap edits it in a sheet over the table.
 const INLINE_CELL_TYPES = new Set<AppFieldType>([
     AppFieldTypes.TEXT,
     AppFieldTypes.STATIC_SELECT,
@@ -122,8 +140,8 @@ const INLINE_CELL_TYPES = new Set<AppFieldType>([
 const rendersInlineInCell = (field: AppField): boolean =>
     Boolean(field.type && INLINE_CELL_TYPES.has(field.type)) && field.subtype !== 'textarea';
 
-// Reserved only on a row that actually has an error, and only where the cells
-// are edited in place. Both panes derive it from the same errors object, which
+// Reserved only on a row that actually has an error. Both panes derive it from
+// the same errors object, which
 // is what keeps the sticky column lined up with the scrolling one without
 // measuring anything. See rowHeights below.
 //
@@ -219,9 +237,8 @@ const getStyleFromTheme = makeStyleSheetFromTheme((theme: Theme) => {
         },
 
         // A bare text input renders borderless, so inside a cell it reads as
-        // plain text. Box it so an editable text cell looks tappable and reads
-        // apart from a read-only summary cell. Selects and switches already
-        // carry their own affordance, so only text gets this.
+        // plain text. Box it so an editable text cell looks tappable. Selects
+        // and switches already carry their own affordance.
         //
         // No width here. A 100% width plus these horizontal margins is wider
         // than the cell, and the cell clips the border.
@@ -236,39 +253,49 @@ const getStyleFromTheme = makeStyleSheetFromTheme((theme: Theme) => {
             justifyContent: 'center',
         },
 
-        // A summary cell shows one line of text (a taller control is edited on
-        // the row's own screen), so it lays its value out horizontally with a
-        // little side padding rather than centring an input.
-        summaryCell: {
-            flexDirection: 'row',
+        // A tall control's cell: its value on one line in the same box as a
+        // text input, with a chevron, so it reads as tappable. A tap opens the
+        // control in a sheet.
+        summaryBox: {
             alignItems: 'center',
-            paddingHorizontal: 12,
+            flexDirection: 'row',
+            gap: 4,
+            minHeight: 40,
+            paddingLeft: 10,
+            paddingRight: 6,
+        },
+        summaryBoxPressed: {
+            backgroundColor: changeOpacity(theme.centerChannelColor, 0.08),
         },
         summaryText: {
             color: theme.centerChannelColor,
-            flexShrink: 1,
+            flex: 1,
             ...typography('Body', 100),
         },
-
-        // An empty summary shows a dash, so a blank column reads as "not filled
-        // in" rather than as a rendering fault.
         summaryEmpty: {
-            color: changeOpacity(theme.centerChannelColor, 0.4),
+            color: changeOpacity(theme.centerChannelColor, 0.48),
         },
         summaryInvalid: {
             color: theme.errorTextColor,
         },
+        summaryIcon: {
+            color: changeOpacity(theme.centerChannelColor, 0.48),
+        },
 
-        // The expand control's own narrow column: the icon centred, a light
-        // tint so the column reads as an action rather than an empty gutter
-        // (kept visible in dark mode too).
+        // A disclosure chevron, the familiar "this row opens" mark. The first
+        // cell draws no divider before it, so the two read as one cell.
         expandCell: {
             alignItems: 'center',
             justifyContent: 'center',
-            backgroundColor: changeOpacity(theme.buttonBg, 0.08),
         },
         expandCellPressed: {
-            backgroundColor: changeOpacity(theme.buttonBg, 0.16),
+            backgroundColor: changeOpacity(theme.buttonBg, 0.08),
+        },
+        joinedToExpand: {
+            borderRightWidth: 0,
+        },
+        actionsCell: {
+            alignItems: 'center',
         },
         expandIcon: {
             color: theme.buttonBg,
@@ -297,15 +324,16 @@ const getStyleFromTheme = makeStyleSheetFromTheme((theme: Theme) => {
 // rendered underneath the table rather than silently dropped.
 const isRow = (child: AppField) => child.type === AppFieldTypes.COLLAPSIBLE;
 
+const isAction = (field: AppField) => field.type === AppFieldTypes.ACTION_BUTTON;
+
 const cellFields = (row: AppField, excludeName?: string): AppField[] =>
     (row.collapsible_config?.fields || []).filter((f) => f.name && f.name !== excludeName);
 
 /**
- * What a non-inline cell shows: a one-line summary of its value, since the
- * control itself is too tall to edit here. A select carries its label on the
- * chosen option, a multiselect a list of them, a date an ISO string nobody
- * wants to read across a table; a password is never shown. The row's own screen
- * edits each of these in its real control.
+ * The one line a tall cell shows. A select carries its label on the chosen
+ * option, a multiselect a list of them, a date an ISO string nobody wants to
+ * read across a table; a password is never shown. File and matrix counts are
+ * worded by the grid, which has the intl object.
  */
 export function displayCellValue(field: AppField | undefined, value: AppFormValue | undefined, userTimezone?: string): string {
     if (value === undefined || value === null || value === false || value === '') {
@@ -353,25 +381,27 @@ export function displayCellValue(field: AppField | undefined, value: AppFormValu
  * both size row N from the same rowHeights array, so neither has to measure
  * the other.
  *
- * Where it parts company with the webapp is editing. Given room — a tablet —
- * the cells are live inputs, as on the web. On a phone they are not, and the
- * table is for reading only: a row is opened and filled in on its own screen.
- *
- * That is not a concession, it is the only thing that works. Three of five
- * columns fit on a phone, so filling a row in place means scrolling sideways,
- * and the scroll belongs to the whole table, so reaching the last column drags
- * every other row along with it. The keyboard then covers half of what is
- * left, which would need the view to chase the focused cell on both axes at
- * once. Worse, a horizontal drag that starts on a text input is taken by the
- * input as a cursor drag, so the table does not scroll at all where the user
- * naturally swipes it. Taking the inputs out of the table removes all of that:
- * nothing in it is focusable, so the swipe is unambiguous.
+ * Every cell is editable. A control that fits one line edits in place; a
+ * taller one shows its value and edits in a sheet over the table, so rows stay
+ * one line tall and several fit on a phone. The expand column opens a whole
+ * row on its own screen.
  */
 const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors, excludeName, onOpenRow}: Props) => {
     const intl = useIntl();
     const theme = useTheme();
     const style = getStyleFromTheme(theme);
     const userTimezone = useAccountTimezone();
+    const serverUrl = useServerUrl();
+    const [editing, setEditing] = useState<{cell: AppField; title: string}>();
+    const closeEditor = useCallback(() => setEditing(undefined), []);
+
+    // The table usually extends past the screen. Flash the scrollbar once so
+    // the columns out of sight are discoverable.
+    const scrollRef = useRef<ScrollView>(null);
+    useDidMount(() => {
+        const timer = setTimeout(() => scrollRef.current?.flashScrollIndicators(), FLASH_DELAY_MS);
+        return () => clearTimeout(timer);
+    });
 
     // A row keeps its place even without a name: its cells are addressed by
     // their own names, and a nameless row still needs to render so a required
@@ -398,7 +428,17 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
     // gridRowKey: a named row uses its name, a nameless one its tree path.
     const rowKeys = rows.map((row, index) => gridRowKey(gridPath, row, rowRawIndices[index]));
 
-    const rowCells = rows.map((row) => cellFields(row, excludeName));
+    // Action buttons leave the data columns and share one trailing Actions
+    // column, so several of them don't each take a full column of width.
+    const rowFields = rows.map((row) => cellFields(row, excludeName));
+    const rowCells = rowFields.map((fields) => fields.filter((f) => !isAction(f)));
+    const rowActions = rowFields.map((fields) => fields.filter(isAction));
+    const hasActions = rowActions.some((actions) => actions.length > 0);
+
+    // One affordance for the whole column: if any row has several actions,
+    // every row's actions sit behind the menu, so rows don't look different.
+    const actionsInMenu = rowActions.some((actions) => actions.length > 1);
+    const actionsWidth = actionsInMenu ? ACTIONS_MENU_WIDTH : COLUMN_WIDTH;
 
     // Math.max of an empty list is -Infinity; guard it. A grid with no rows, or
     // whose only rows have no cells, has no columns to lay out — rendering the
@@ -417,20 +457,36 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
     // from colliding.
     const columns = Array.from({length: columnCount}, (_, columnIndex) => {
         const source = rowCells.find((cells) => cells[columnIndex])?.[columnIndex];
-
-        // An action_button carries its own label on the button itself, so its
-        // column header is left blank to avoid repeating the word in both places.
-        const isActionButton = source?.type === AppFieldTypes.ACTION_BUTTON;
         return {
-            label: (source && !isActionButton) ? (source.label || source.name || '') : '',
+            label: source ? (source.label || source.name || '') : '',
             key: source ? source.name : `column-${columnIndex}`,
         };
     });
 
-    const rowHasError = rowCells.map((cells) => cells.some((cell) => cell.name && Boolean(secureGetFromRecord(errors, cell.name))));
+    const rowHasError = rowFields.map((cells) => cells.some((cell) => cell.name && Boolean(secureGetFromRecord(errors, cell.name))));
 
     // A row with an error reserves room below its inputs for the message.
     const rowHeights = rowHasError.map((hasError) => CELL_HEIGHT + (hasError ? ERROR_HEIGHT : 0));
+
+    // The row's first cell names it, as in the sticky column.
+    const rowTitle = (rowIndex: number) => {
+        const first = rowCells[rowIndex][0];
+        const fromFirst = first && first.subtype !== 'password' ? summarizeCell(first) : '';
+        return fromFirst || rows[rowIndex].label || rows[rowIndex].name || '';
+    };
+
+    const summarizeCell = (cell: AppField): string => {
+        const value = cell.name ? secureGetFromRecord(values, cell.name) : undefined;
+        if (cell.type === AppFieldTypes.FILE) {
+            const count = typeof value === 'string' ? value.split(',').filter((id) => id.trim()).length : 0;
+            return count ? intl.formatMessage(messages.fileCount, {count}) : '';
+        }
+        if (cell.type === AppFieldTypes.CHECKBOX_MATRIX) {
+            const count = Array.isArray(value) ? value.length : 0;
+            return count ? intl.formatMessage(messages.selectedCount, {count}) : '';
+        }
+        return displayCellValue(cell, value, userTimezone);
+    };
 
     const renderCellAt = (rowIndex: number, columnIndex: number, width: number) => {
         const cell = rowCells[rowIndex][columnIndex];
@@ -449,42 +505,56 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
             </Text>
         );
 
-        // A cell compact enough to fit the row edits in place. A taller control
-        // (radio, date, file, a nested section) shows a one-line summary of its
-        // value instead and is edited on the row's own screen, which has room.
-        const inline = Boolean(cell) && rendersInlineInCell(cell);
-
-        if (!inline) {
-            const text = cell?.name ? displayCellValue(cell, secureGetFromRecord(values, cell.name), userTimezone) : '';
+        // A control that fits the row edits in place. A taller one shows its
+        // value and opens in a sheet; see AppsFormCellEditor.
+        if (cell && !rendersInlineInCell(cell)) {
+            const text = summarizeCell(cell);
+            const label = cell.label || cell.name || '';
+            const openEditor = () => setEditing({cell, title: rowTitle(rowIndex)});
             return (
                 <View
                     key={key}
                     style={[
                         style.cell,
-                        style.summaryCell,
                         {
                             width,
                             height: rowHeights[rowIndex],
                             paddingBottom: rowHasError[rowIndex] ? ERROR_HEIGHT : 0,
                         },
+                        isSticky && style.joinedToExpand,
                         isSticky && rowHasError[rowIndex] && style.errorMark,
                     ]}
-                    accessibilityLabel={cell?.label}
                     testID={testID}
                 >
-                    <Text
-                        style={[style.summaryText, !text && style.summaryEmpty, Boolean(error) && style.summaryInvalid]}
-                        numberOfLines={1}
+                    <Pressable
+                        onPress={openEditor}
+                        accessibilityRole='button'
+                        accessibilityLabel={label}
+                        accessibilityValue={{text: text || intl.formatMessage(messages.editCell)}}
+                        style={({pressed}: PressableStateCallbackType) => [
+                            style.cellTextInput,
+                            style.summaryBox,
+                            pressed && style.summaryBoxPressed,
+                        ]}
+                        testID={`${testID}.edit`}
                     >
-                        {text || '—'}
-                    </Text>
+                        <Text
+                            style={[style.summaryText, !text && style.summaryEmpty, Boolean(error) && style.summaryInvalid]}
+                            numberOfLines={1}
+                        >
+                            {text || intl.formatMessage(messages.editCell)}
+                        </Text>
+                        <CompassIcon
+                            name='chevron-down'
+                            size={18}
+                            style={style.summaryIcon}
+                        />
+                    </Pressable>
                     {errorNode}
                 </View>
             );
         }
 
-        // The row is opened from its own expand column (see renderExpandCell),
-        // so no cell carries an open control.
         return (
             <View
                 key={key}
@@ -495,6 +565,7 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
                         height: rowHeights[rowIndex],
                         paddingBottom: rowHasError[rowIndex] ? ERROR_HEIGHT : 0,
                     },
+                    isSticky && style.joinedToExpand,
                     isSticky && rowHasError[rowIndex] && style.errorMark,
                 ]}
                 accessibilityLabel={cell?.label}
@@ -510,14 +581,14 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
         );
     };
 
-    // The expand control sits in its own narrow frozen column so it never
-    // crowds the first cell's value. The whole cell is the tap target.
+    // The open-row control trails the first cell in the frozen pane, so every
+    // row's way in stays on screen while the other columns scroll.
     const renderExpandCell = (rowIndex: number) => (
         <Pressable
             key={`expand-${rowKeys[rowIndex]}`}
             onPress={() => onOpenRow?.(rowKeys[rowIndex])}
             accessibilityRole='button'
-            accessibilityLabel={rows[rowIndex].label || rows[rowIndex].name || intl.formatMessage(messages.openRow, {number: rowIndex + 1})}
+            accessibilityLabel={intl.formatMessage(messages.openRow, {title: rowTitle(rowIndex) || rowIndex + 1})}
             style={({pressed}: PressableStateCallbackType) => [
                 style.cell,
                 style.expandCell,
@@ -527,15 +598,15 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
             testID={`apps_form_grid.row.${rowKeys[rowIndex]}.open`}
         >
             <CompassIcon
-                name='arrow-expand'
-                size={16}
+                name='chevron-right'
+                size={22}
                 style={style.expandIcon}
             />
         </Pressable>
     );
 
     const expandHeaderCell = () => (
-        <View style={[style.headerCell, style.expandCell, {width: EXPAND_COLUMN_WIDTH, height: HEADER_HEIGHT}]}/>
+        <View style={[style.headerCell, {width: EXPAND_COLUMN_WIDTH, height: HEADER_HEIGHT}]}/>
     );
 
     // Cells edit in place and the row opens from its own expand column, so a
@@ -552,14 +623,87 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
     const headerCell = (columnIndex: number, width: number) => (
         <View
             key={columns[columnIndex].key}
-            style={[style.headerCell, {width, height: HEADER_HEIGHT}]}
+            style={[style.headerCell, columnIndex === 0 && style.joinedToExpand, {width, height: HEADER_HEIGHT}]}
             testID={`apps_form_grid.header.${columns[columnIndex].key}`}
         >
             <Text
                 style={style.headerText}
-                numberOfLines={1}
+                numberOfLines={2}
             >
                 {columns[columnIndex].label}
+            </Text>
+        </View>
+    );
+
+    const runAction = async (action: AppField) => {
+        await dismissBottomSheet();
+        if (!action.action_button_url) {
+            return;
+        }
+        const result = await executeDialogAction(serverUrl, action.action_button_url, action.action_button_context);
+        if ('error' in result) {
+            showSnackBar({barType: SNACK_BAR_TYPE.DIALOG_ACTION_ERROR});
+        }
+    };
+
+    const openActionsMenu = (actions: AppField[]) => {
+        const renderContent = () => (
+            <View testID='apps_form_grid.actions_menu'>
+                {actions.map((action) => (
+                    <SlideUpPanelItem
+                        key={action.name}
+                        onPress={() => runAction(action)}
+                        text={action.modal_label || action.label || action.name || ''}
+                        testID={`apps_form_grid.actions_menu.${action.name}`}
+                    />
+                ))}
+            </View>
+        );
+        bottomSheet(renderContent, [1, bottomSheetSnapPoint(actions.length, ITEM_HEIGHT)]);
+    };
+
+    const renderActionsCell = (rowIndex: number) => {
+        const actions = rowActions[rowIndex];
+        const cellStyle = [
+            style.cell,
+            style.actionsCell,
+            {width: actionsWidth, height: rowHeights[rowIndex], paddingBottom: rowHasError[rowIndex] ? ERROR_HEIGHT : 0},
+        ];
+        if (actionsInMenu && actions.length) {
+            return (
+                <Pressable
+                    key={`actions-${rowKeys[rowIndex]}`}
+                    onPress={() => openActionsMenu(actions)}
+                    accessibilityRole='button'
+                    accessibilityLabel={intl.formatMessage(messages.actionsFor, {title: rowTitle(rowIndex) || rowIndex + 1})}
+                    style={({pressed}: PressableStateCallbackType) => [cellStyle, pressed && style.expandCellPressed]}
+                    testID={`apps_form_grid.row.${rowKeys[rowIndex]}.actions`}
+                >
+                    <CompassIcon
+                        name='dots-horizontal'
+                        size={22}
+                        style={style.expandIcon}
+                    />
+                </Pressable>
+            );
+        }
+        return (
+            <View
+                key={`actions-${rowKeys[rowIndex]}`}
+                style={cellStyle}
+            >
+                {Boolean(actions.length) && renderCell(actions[0])}
+            </View>
+        );
+    };
+
+    const actionsHeaderCell = () => (
+        <View style={[style.headerCell, {width: actionsWidth, height: HEADER_HEIGHT}]}>
+            <Text
+                style={style.headerText}
+                numberOfLines={1}
+            >
+                {intl.formatMessage(messages.actions)}
             </Text>
         </View>
     );
@@ -588,6 +732,7 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
                     )))}
                 </View>
                 <ScrollView
+                    ref={scrollRef}
                     horizontal={true}
                     showsHorizontalScrollIndicator={true}
                     style={style.scroll}
@@ -600,15 +745,25 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
                     <View>
                         <View style={style.headerRow}>
                             {scrollingColumns.map((columnIndex) => headerCell(columnIndex, COLUMN_WIDTH))}
+                            {hasActions && actionsHeaderCell()}
                         </View>
                         {rows.map((_, rowIndex) => renderRow(
                             rowIndex,
-                            scrollingColumns.map((columnIndex) => renderCellAt(rowIndex, columnIndex, COLUMN_WIDTH)),
+                            <>
+                                {scrollingColumns.map((columnIndex) => renderCellAt(rowIndex, columnIndex, COLUMN_WIDTH))}
+                                {hasActions && renderActionsCell(rowIndex)}
+                            </>,
                         ))}
                     </View>
                 </ScrollView>
             </View>
             {strays.map((child) => renderField(child))}
+            <AppsFormCellEditor
+                field={editing?.cell}
+                title={editing?.title ?? ''}
+                renderField={renderField}
+                onClose={closeEditor}
+            />
         </View>
     );
 };
