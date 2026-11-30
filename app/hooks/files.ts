@@ -72,7 +72,7 @@ export const useImageAttachments = (filesInfo: FileInfo[]) => {
             // so they display as file cards instead of broken image previews
             const isRejected = file.id && EphemeralStore.isFileRejected(file.id);
 
-            if ((imageFile || videoFile || audioFile) && !isRejected) {
+            if ((imageFile || videoFile) && !isRejected) {
                 let uri;
                 if (file.localPath) {
                     uri = file.localPath;
@@ -81,9 +81,12 @@ export const useImageAttachments = (filesInfo: FileInfo[]) => {
                     if (!file.id) {
                         return {images, nonImages};
                     }
-                    uri = (isGif(file) || videoFile || audioFile) ? buildFileUrl(serverUrl, file.id) : buildFilePreviewUrl(serverUrl, file.id);
+                    uri = (isGif(file) || videoFile) ? buildFileUrl(serverUrl, file.id) : buildFilePreviewUrl(serverUrl, file.id);
                 }
                 images.push({...file, uri});
+            } else if (audioFile && !isRejected) {
+                const uri = file.localPath || (file.id ? buildFileUrl(serverUrl, file.id) : file.uri);
+                nonImages.push({...file, uri});
             } else {
                 nonImages.push({...file});
             }
