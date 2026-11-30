@@ -271,6 +271,28 @@ describe('mergeDurations', () => {
     });
 });
 
+describe('platform-specific specs', () => {
+    it("should drop the other platform's specs when walking and when given spec files", () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'split-tests-'));
+        try {
+            for (const name of ['a.e2e.ts', 'b.ios.e2e.ts', 'c.android.e2e.ts']) {
+                fs.writeFileSync(path.join(dir, name), '');
+            }
+            const specsFor = (platform) => new Specs(dir, 1, new DeviceInfo('iPhone', 'iOS 26.2'), {}, {platform});
+
+            const android = specsFor('android');
+            android.findFiles();
+            expect(android.rawFiles.map((f) => path.basename(f)).sort()).toEqual(['a.e2e.ts', 'c.android.e2e.ts']);
+
+            const ios = specsFor('ios');
+            ios.useFiles(['a.e2e.ts', 'b.ios.e2e.ts', 'c.android.e2e.ts'].map((name) => path.join(dir, name)));
+            expect(ios.rawFiles.map((f) => path.basename(f)).sort()).toEqual(['a.e2e.ts', 'b.ios.e2e.ts']);
+        } finally {
+            fs.rmSync(dir, {recursive: true, force: true});
+        }
+    });
+});
+
 describe('server mutation isolation', () => {
     const pool = [
         'detox/e2e/test/a.e2e.ts',
@@ -447,5 +469,23 @@ describe('mutation manifest and target helpers', () => {
         expect(resolveMutationTarget('site3', ['site3'])).toBe('site3');
         expect(resolveMutationTarget('B', [])).toBe('A');
         expect(() => resolveMutationTarget('B', ['site3'])).toThrow(/mutation target B is not available/);
+    });
+});
+
+describe('Specs.useFiles', () => {
+    it('keeps only existing specs under the search path, once each', () => {
+        const s = new Specs('detox/e2e/test', 1, new DeviceInfo('iPhone', 'iOS 26.2'));
+        s.useFiles([
+            'detox/e2e/test/products/channels/smoke_test/account.e2e.ts',
+            'detox/e2e/test/products/channels/smoke_test/account.e2e.ts',
+            'detox/e2e/test/products/channels/smoke_test/channels.e2e.ts',
+            'detox/e2e/test/products/channels/smoke_test/no_such_spec.e2e.ts',
+            'detox/e2e/test/../support/server_api/client.ts',
+            'detox/maestro/flows/timezone/clock_display.yml',
+        ]);
+        expect(s.rawFiles).toEqual([
+            'detox/e2e/test/products/channels/smoke_test/account.e2e.ts',
+            'detox/e2e/test/products/channels/smoke_test/channels.e2e.ts',
+        ]);
     });
 });

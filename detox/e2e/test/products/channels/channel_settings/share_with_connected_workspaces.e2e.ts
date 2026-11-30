@@ -1,6 +1,8 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+// Tags: @server_mutation
+
 // *******************************************************************
 // Share with connected workspaces — needs Shared Channels license, EnableSharedChannels, MANAGE_SHARED_CHANNELS.
 // *******************************************************************
@@ -22,15 +24,15 @@ import {
     ServerScreen,
     HomeScreen,
 } from '@support/ui/screen';
-import {tapNativeBackButton, timeouts, wait} from '@support/utils';
-import {expect, device, element, by, waitFor} from 'detox';
+import {reloadApp, tapNativeBackButton, timeouts, wait} from '@support/utils';
+import {expect, element, by, waitFor} from 'detox';
 
 // beforeAll: apiInit + config + login under CI load — 6min hook timeout.
 jest.setTimeout(360000);
 
-(hasSharedChannels ? describe : describe.skip)('Share with connected workspaces', () => {
-    // Runs only where the license and remote-cluster service support it (probed in global_setup.js), alone
-    // on the mutation server because it turns shared channels off and deletes remote clusters.
+// CI servers boot with Shared Channels running, so on CI a missing service fails the suite instead of skipping it.
+(hasSharedChannels || process.env.CI === 'true' ? describe : describe.skip)('Share with connected workspaces', () => {
+    // Runs alone on the mutation server because it turns shared channels off and deletes remote clusters.
     const serverOneDisplayName = 'Server 1';
     const channelsCategory = 'channels';
     let testUser: any;
@@ -69,6 +71,9 @@ jest.setTimeout(360000);
 
     beforeAll(async () => {
         requireMutationServer('share_with_connected_workspaces');
+        if (!hasSharedChannels) {
+            throw new Error('Shared Channels is not available on this server (the reason is in "[globalSetup] Shared Channels available" in the shard log)');
+        }
 
         const {user, channel, team} = await Setup.apiInit(siteOneUrl);
         testUser = user;
@@ -191,7 +196,7 @@ jest.setTimeout(360000);
     it('TC-MOB-01: Section visible when all conditions are met', async () => {
         await setSharedChannelsFeature(true);
         await grantUserSystemAdminRole(testUser.id);
-        await device.reloadReactNative();
+        await reloadApp();
         await wait(timeouts.THREE_SEC);
 
         await navigateToConfiguration();
@@ -209,7 +214,7 @@ jest.setTimeout(360000);
     it('TC-MOB-02: Section hidden when feature disabled', async () => {
         await setSharedChannelsFeature(false);
         await grantUserSystemAdminRole(testUser.id);
-        await device.reloadReactNative();
+        await reloadApp();
         await wait(timeouts.THREE_SEC);
 
         await navigateToConfiguration();
@@ -224,7 +229,7 @@ jest.setTimeout(360000);
         await setSharedChannelsFeature(true);
         await System.apiDeleteAllRemoteClusters(siteOneUrl);
         await grantUserSystemAdminRole(testUser.id);
-        await device.reloadReactNative();
+        await reloadApp();
         await wait(timeouts.THREE_SEC);
 
         await navigateToConfiguration();
@@ -242,7 +247,7 @@ jest.setTimeout(360000);
     it('TC-MOB-04: Section hidden for users without Shared channel manager role', async () => {
         await setSharedChannelsFeature(true);
         await removeUserSystemAdminRole(testUser.id);
-        await device.reloadReactNative();
+        await reloadApp();
         await wait(timeouts.THREE_SEC);
 
         await ChannelScreen.open(channelsCategory, testChannel.name);
@@ -282,7 +287,7 @@ jest.setTimeout(360000);
         };
         await System.apiEnsureSingleRemoteCluster(siteOneUrl, testTeam.id, mobE2eRemote);
         await grantUserSystemAdminRole(testUser.id);
-        await device.reloadReactNative();
+        await reloadApp();
         await wait(timeouts.THREE_SEC);
 
         await navigateToConfiguration(shareTestChannel.name);
@@ -352,7 +357,7 @@ jest.setTimeout(360000);
         }
 
         await grantUserSystemAdminRole(testUser.id);
-        await device.reloadReactNative();
+        await reloadApp();
         await wait(timeouts.THREE_SEC);
 
         await navigateToConfiguration(shareTestChannel.name);

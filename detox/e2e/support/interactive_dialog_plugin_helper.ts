@@ -7,8 +7,6 @@ import path from 'path';
 
 import {
     Command,
-    DemoPlugin,
-    Plugin,
     Setup,
     User,
     Post,
@@ -29,7 +27,7 @@ import {
     LoginScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {wait, isAndroid, safeEnableSynchronization, timeouts, waitForElementToBeVisible, waitForElementToExist} from '@support/utils';
+import {disableSynchronization, enableSynchronization, isAndroid, timeouts, wait, waitForElementToBeVisible, waitForElementToExist} from '@support/utils';
 import {expect} from 'detox';
 
 const FILE_UPLOAD_FIXTURE = path.resolve(__dirname, 'fixtures/sample.txt');
@@ -257,11 +255,11 @@ export async function ensureDialogClosed() {
 
 export async function ensureDialogOpen() {
     // Disable sync so the bottom sheet animation does not block the poll.
-    await device.disableSynchronization();
+    await disableSynchronization();
     try {
         await waitForElementToBeVisible(InteractiveDialogScreen.interactiveDialogScreen, timeouts.HALF_MIN);
     } finally {
-        await safeEnableSynchronization();
+        await enableSynchronization();
     }
 }
 
@@ -285,13 +283,10 @@ export async function setUpDialogSuite(channelsCategory: string) {
 
     await User.apiAdminLogin(siteOneUrl);
 
-    // Provisioning owns these settings; the suite only checks them.
+    // The baseline owns these settings; the suite only checks them.
     await assertServerBaseline(siteOneUrl, ['ServiceSettings.EnableGifPicker', 'FileSettings.EnablePublicLink', 'FileSettings.EnableFileAttachments', 'FileSettings.EnableMobileUpload']);
 
-    const statusCheck = await Plugin.apiGetPluginStatus(siteOneUrl, DemoPlugin.id);
-    if (!statusCheck.isActive) {
-        throw new Error(`Demo plugin (${DemoPlugin.id}) is not active. It is installed only on server B: route this spec to B in detox/e2e/server_mutation_specs.json and provision B with --demo-plugin.`);
-    }
+    await Setup.ensureDemoPlugin(siteOneUrl);
     await Command.waitForSlashCommandTrigger(siteOneUrl, testChannel.team_id, 'dialog', {timeoutMs: 60000});
 
     await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);

@@ -1,6 +1,8 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+// Tags: @server_mutation
+
 // *******************************************************************
 // - [#] indicates a test step (e.g. # Go to a screen)
 // - [*] indicates an assertion (e.g. * Check the title)
@@ -12,16 +14,17 @@ import {
     openChannel,
     requireOption,
     TEST_FIELD_OPTIONS,
+    withArchivedChannel,
 } from '@support/channel_attributes_fixtures';
-import {disableChannelAttributes, enableChannelAttributes} from '@support/channel_attributes_test_helper';
+import {disableChannelAttributes, enableChannelAttributes, setChannelAttributesRequired} from '@support/channel_attributes_test_helper';
 import {enableClassificationMarkings} from '@support/classification_test_helper';
-import {Channel, Properties, System, Team, User} from '@support/server_api';
+import {Channel, Properties, Team, User} from '@support/server_api';
 import {canMutateServer, requireMutationServer} from '@support/server_role';
 import {hasChannelAttributes, serverOneUrl, siteOneUrl} from '@support/test_config';
-import {ChannelAttributeLabels} from '@support/ui/component';
+import {ChannelAttributeLabels, ChannelInfoAttributes} from '@support/ui/component';
 import {ChannelInfoScreen, ChannelListScreen, ChannelScreen, HomeScreen, LoginScreen, ServerScreen} from '@support/ui/screen';
-import {timeouts} from '@support/utils';
-import {device, waitFor} from 'detox';
+import {reloadApp, timeouts} from '@support/utils';
+import {waitFor} from 'detox';
 
 jest.setTimeout(timeouts.ONE_MIN * 30);
 
@@ -89,48 +92,31 @@ const {TEST_FIELD_NAME, ALL_TEST_FIELD_NAMES} = makeChannelAttributeFieldNames()
     });
 
     describe('with a required attribute', () => {
-        // The server refuses to create a required channel attribute unless this flag is on (off by default).
-        // Read back after each write: a lost or env-pinned write still returns success.
-        const setRequiredAttributes = async (enabled: boolean) => {
-            let actual: unknown;
-            for (let attempt = 1; attempt <= 3; attempt++) {
-                // eslint-disable-next-line no-await-in-loop -- each attempt checks the previous write
-                const {error} = await System.apiPatchFeatureFlags(siteOneUrl, {ChannelAttributesRequired: enabled});
-                if (error) {
-                    throw new Error(`Failed to set FeatureFlags.ChannelAttributesRequired=${enabled}: ${JSON.stringify(error)}`);
-                }
-                // eslint-disable-next-line no-await-in-loop -- read-back of this attempt's write
-                const {config} = await System.apiGetConfig(siteOneUrl);
-                actual = config?.FeatureFlags?.ChannelAttributesRequired;
-                if (actual === enabled) {
-                    return;
-                }
-            }
-            throw new Error(`FeatureFlags.ChannelAttributesRequired stayed ${String(actual)} after 3 writes of ${enabled}`);
-        };
-
         beforeAll(async () => {
             if (canMutateServer) {
-                await setRequiredAttributes(true);
+                await setChannelAttributesRequired(siteOneUrl, true);
             }
         });
 
         afterAll(async () => {
             if (canMutateServer) {
-                await setRequiredAttributes(false);
+                await setChannelAttributesRequired(siteOneUrl, false);
             }
         });
 
         it('MM-T6306_1 - should show "Not set" for a required attribute with no value in Channel Info', async () => {
-            // # Create the channel BEFORE the required attribute field exists. The server enforces
-            // # required attribute values only at channel creation time. Creating the field after the
-            // # channel means the existing channel has no value — exactly what we want to verify.
+            // # Create the channel BEFORE the required attribute field exists, then archive it
+            // # around field setup so the required-attribute backfill skips it (MM-70717), leaving
+            // # this active channel without a value after restore.
             const {channel} = await Channel.apiCreateChannel(siteOneUrl, {teamId: testTeam.id, prefix: 'channel'});
             testChannel = channel;
             await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, channel.id);
 
-            // # Now create the required field (no value set on the channel).
-            await Properties.apiSetupChannelAttributeField(
+            // Channel Info shows a required-but-unset attribute only to channel admins.
+            await Channel.apiUpdateChannelMemberSchemeRoles(siteOneUrl, testUser.id, channel.id, true);
+
+            // # Now create the required field while the channel is archived so backfill skips it.
+            await withArchivedChannel(siteOneUrl, channel.id, () => Properties.apiSetupChannelAttributeField(
                 siteOneUrl,
                 {
                     fieldName: TEST_FIELD_NAME,
@@ -138,8 +124,9 @@ const {TEST_FIELD_NAME, ALL_TEST_FIELD_NAMES} = makeChannelAttributeFieldNames()
                     actions: ['display_label_info'],
                     required: true,
                 },
-            );
-            await device.reloadReactNative();
+            ));
+
+            await reloadApp();
 
             await ChannelListScreen.toBeVisible();
             await openChannel(channel.name);
@@ -192,7 +179,7 @@ const {TEST_FIELD_NAME, ALL_TEST_FIELD_NAMES} = makeChannelAttributeFieldNames()
             testChannel = channel;
             await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, channel.id);
             await Properties.apiSetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId, requireOption(optionIdsByName, 'HIGH'));
-            await device.reloadReactNative();
+            await reloadApp();
 
             // # Navigate to the channel.
             await ChannelListScreen.toBeVisible();
@@ -220,7 +207,7 @@ const {TEST_FIELD_NAME, ALL_TEST_FIELD_NAMES} = makeChannelAttributeFieldNames()
             testChannel = channel;
             await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, channel.id);
             await Properties.apiSetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId, requireOption(optionIdsByName, 'HIGH'));
-            await device.reloadReactNative();
+            await reloadApp();
 
             await ChannelListScreen.toBeVisible();
             await openChannel(channel.name);
@@ -254,7 +241,7 @@ const {TEST_FIELD_NAME, ALL_TEST_FIELD_NAMES} = makeChannelAttributeFieldNames()
             testChannel = channel;
             await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, channel.id);
             await Properties.apiSetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId, requireOption(optionIdsByName, 'HIGH'));
-            await device.reloadReactNative();
+            await reloadApp();
 
             await ChannelListScreen.toBeVisible();
             await openChannel(channel.name);
@@ -262,6 +249,34 @@ const {TEST_FIELD_NAME, ALL_TEST_FIELD_NAMES} = makeChannelAttributeFieldNames()
             // * No channel attribute chips because ChannelAttributes flag is off.
             await ChannelAttributeLabels.toNotBeVisible();
 
+            await ChannelScreen.back();
+        });
+
+        it('MM-T6324_1 - should not offer editing when the ChannelAttributes flag is off', async () => {
+            const {channelFieldId, optionIdsByName} = await Properties.apiSetupChannelAttributeField(
+                siteOneUrl,
+                {
+                    fieldName: TEST_FIELD_NAME,
+                    options: TEST_FIELD_OPTIONS,
+                    actions: ['display_label_info', 'display_label_header'],
+                    permissionValues: 'member',
+                },
+            );
+
+            const {channel} = await Channel.apiCreateChannel(siteOneUrl, {teamId: testTeam.id, prefix: 'channel'});
+            testChannel = channel;
+            await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, channel.id);
+            await Properties.apiSetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId, requireOption(optionIdsByName, 'HIGH'));
+            await reloadApp();
+
+            await ChannelListScreen.toBeVisible();
+            await openChannel(channel.name);
+            await ChannelInfoScreen.open();
+
+            // * The whole section is absent, so there is nothing to edit.
+            await ChannelInfoAttributes.toNotBeVisible();
+
+            await ChannelInfoScreen.close();
             await ChannelScreen.back();
         });
     });
