@@ -651,9 +651,8 @@ jobs:
             [ -f "$apk" ] || { echo "::error::Missing $apk"; exit 1; }
           done
 
-      # Always upload artifact (from cache or fresh build) so test jobs can download it.
+      # Upload the APKs (from cache or fresh build) so test jobs can download them.
       - name: Upload Android Build
-        if: always() && hashFiles('android/app/build/**/*') != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: android-build-files-${{ github.run_id }}
