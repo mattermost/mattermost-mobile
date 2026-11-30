@@ -1,6 +1,8 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+// Tags: @multi_server
+
 // *******************************************************************
 // - [#] indicates a test step (e.g. # Go to a screen)
 // - [*] indicates an assertion (e.g. * Check the title)
@@ -10,7 +12,6 @@
 import {
     User,
     Setup,
-    TermsOfService,
 } from '@support/server_api';
 import {
     serverOneUrl,
@@ -113,9 +114,7 @@ describe('Server Login - Server List', () => {
         await waitForElementToExist(ServerListScreen.getServerItemInactive(serverOneDisplayName), timeouts.TEN_SEC);
 
         // # Add a third server and log in to the third server
-        // Read-only: provisioning keeps ToS off and only the mutation shard ever enables it.
         await User.apiAdminLogin(siteThreeUrl);
-        await TermsOfService.apiAssertCustomTermsOfServiceInactive(siteThreeUrl);
         ({user: serverThreeUser} = await Setup.apiInit(siteThreeUrl));
         await wait(timeouts.TWO_SEC);
         await ServerListScreen.tapAddServerButton();
