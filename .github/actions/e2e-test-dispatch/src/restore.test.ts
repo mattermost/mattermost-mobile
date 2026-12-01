@@ -67,7 +67,7 @@ async function restoreEnv(over: Env = {}): Promise<Env> {
 const RELEASE = "android/app/build/outputs/apk/release";
 
 test("restore unpacks the first scope's build that passes the check, outside the workspace", async () => {
-    const good = await archive({ [`${RELEASE}/app-release.apk`]: "apk" }, [`${RELEASE}/`]);
+    const good = await archive({ [`${RELEASE}/app-release.apk`]: "apk" }, [`${RELEASE}/app-release.apk`]);
     const env = await restoreEnv();
     const out = io();
     await restore(env, out, undefined, objects({ [`e2e-builds/pr-4/android-maestro/${FP}.tar.gz`]: good }));
@@ -78,17 +78,17 @@ test("restore unpacks the first scope's build that passes the check, outside the
 test("restore refuses an archive that reaches outside the build, and unpacks none of it", async () => {
     const outside = await archive(
         { [`${RELEASE}/app-release.apk`]: "apk", ".github/actions/e2e-test-dispatch/run.sh": "evil" },
-        [`${RELEASE}/`, ".github"],
+        [`${RELEASE}/app-release.apk`, ".github/actions/e2e-test-dispatch/run.sh"],
     );
-    const link = await archive({ [`${RELEASE}/app-release.apk`]: "->/etc/passwd" }, [`${RELEASE}/`]);
+    const link = await archive({ [`${RELEASE}/app-release.apk`]: "->/etc/passwd" }, [`${RELEASE}/app-release.apk`]);
     const parent = await archive(
         { [`${RELEASE}/app-release.apk`]: "apk" },
         [`${RELEASE}/app-release.apk`],
         ["-P", `--transform=s,^,${RELEASE}/../../../../../../,`],
     );
     for (const [bad, reason] of [
-        [outside, /\.github\/ is not part of the android-maestro build/],
-        [link, /app-release\.apk is not a regular file or directory/],
+        [outside, /run\.sh is not part of the android-maestro build/],
+        [link, /app-release\.apk is not a regular file/],
         [parent, /leaves the build's paths/],
     ] as const) {
         const env = await restoreEnv();
@@ -111,7 +111,7 @@ test("restore refuses an archive that reaches outside the build, and unpacks non
 });
 
 test("restore unpacks only into an empty directory outside the workspace", async () => {
-    const good = await archive({ [`${RELEASE}/app-release.apk`]: "apk" }, [`${RELEASE}/`]);
+    const good = await archive({ [`${RELEASE}/app-release.apk`]: "apk" }, [`${RELEASE}/app-release.apk`]);
     const store = objects({ [`e2e-builds/main/android-maestro/${FP}.tar.gz`]: good });
     const inside = await restoreEnv();
     inside.DEST = join(inside.GITHUB_WORKSPACE ?? "", "e2e-build");
@@ -123,13 +123,38 @@ test("restore unpacks only into an empty directory outside the workspace", async
     await assert.rejects(restore(full, io(), undefined, store), Halt);
 });
 
-test("archiveProblem allows only what each build saves", () => {
+test("restore refuses every archive while the build cache is off", async () => {
+    const env = await restoreEnv();
+    const out = io();
+    await assert.rejects(restore(env, out), Halt);
+    assert.match(out.errors.join("\n"), /no usable android-maestro build/);
+    assert.deepEqual(await readdir(env.DEST ?? ""), []);
+});
+
+test("archiveProblem allows only the files builds-manifest.json names for each build", () => {
+    const debug = "android/app/build/outputs/apk/debug/app-debug.apk";
+    const test = "android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk";
     assert.equal(archiveProblem("ios", ["Mattermost-simulator-x86_64.app.zip"], ["-"]), undefined);
+    assert.equal(archiveProblem("android-detox", [debug, test], ["-", "-"]), undefined);
+    assert.equal(archiveProblem("android-maestro", [`${RELEASE}/app-release.apk`], ["-"]), undefined);
     assert.match(archiveProblem("ios", ["android/app/build/x.apk"], ["-"]) ?? "", /not part of the ios build/);
-    assert.equal(
-        archiveProblem("android-detox", ["android/app/build/", "android/app/build/a.apk"], ["d", "-"]),
-        undefined,
+    assert.match(
+        archiveProblem(
+            "android-detox",
+            [debug, test, "android/app/build/outputs/apk/debug/extra.apk"],
+            ["-", "-", "-"],
+        ) ?? "",
+        /extra\.apk is not part of the android-detox build/,
     );
-    assert.match(archiveProblem("android-detox", ["android/app/build/"], ["d"]) ?? "", /holds no file/);
+    assert.match(
+        archiveProblem("android-detox", ["android/app/build/", debug, test], ["d", "-", "-"]) ?? "",
+        /android\/app\/build\/ is not a regular file/,
+    );
+    assert.match(archiveProblem("android-detox", [debug], ["-"]) ?? "", /app-debug-androidTest\.apk matches 0 files/);
+    assert.match(
+        archiveProblem("android-maestro", [`${RELEASE}/a.apk`, `${RELEASE}/b.apk`], ["-", "-"]) ?? "",
+        /matches 2 files, not one/,
+    );
     assert.match(archiveProblem("android-detox", ["/android/app/build/a"], ["-"]) ?? "", /leaves/);
+    assert.match(archiveProblem("android-detox", ["android/app/build/../x"], ["-"]) ?? "", /leaves/);
 });

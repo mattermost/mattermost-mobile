@@ -55,7 +55,7 @@ inputs:
     required: false
     default: ""
   cache-hit:
-    description: true when the build was restored from the S3 cache
+    description: true when the build was restored from the build cache
     required: false
     default: "false"
   cache-scope:

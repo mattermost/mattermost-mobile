@@ -3,13 +3,14 @@
 # release-<major>.<minor> branch, the refs the e2e-test-stack CI role trusts, with the commit to test.
 #
 #   setup    validates the inputs, names each lane's batch and posts each lane's pending status
-#   build-*  the app builds the chosen lanes need, from the S3 build cache or built, when the run is not handed one;
+#   build-*  the app builds the chosen lanes need, always built, when the run is not handed one;
 #            build-statuses posts each one's status (e2e-test/ios-simulator-build,
 #            e2e-test/android-debug-build, e2e-test/android-release-build) and uploads its
 #            e2e-build-manifest
-#   restore-build  with build_fingerprint: checks it against the commit and turns the S3 object into the lanes'
-#            artifact, with a read-only key and a read-only token, checking each archive member and unpacking
-#            outside the checkout. With build_run_id the lanes download that run's artifact instead.
+#   restore-build  with build_fingerprint: checks it against the commit and turns a cached build into the lanes'
+#            artifact, checking each archive member against builds-manifest.json and unpacking outside the checkout.
+#            The build cache is off until it is wired to the shared OIDC cache, so nothing starts it for now.
+#            With build_run_id the lanes download that run's artifact instead.
 #   restore-status  posts the restored build's success, or when the restore failed dispatches E2E Tests - App
 #            Build for the build instead, which starts the lanes again. It never downloads the archive.
 #   lanes    each creates its own batch and sets up its own server state, with no provisioning job, and runs:
@@ -89,7 +90,7 @@ on:
         type: string
         default: ""
       build_fingerprint:
-        description: "Restore this cached build from S3 instead of building; its lanes must share one build"
+        description: "Restore this cached build instead of building; its lanes must share one build"
         required: false
         type: string
         default: ""
@@ -148,11 +149,7 @@ jobs:
     with:
       target: ios
       commit_sha: ${{ needs.setup.outputs.commit-sha }}
-      pr_number: ${{ inputs.pr_number }}
       fork: ${{ needs.setup.outputs.fork == 'true' }}
-    secrets:
-      MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID: ${{ needs.setup.outputs.fork == 'true' && 'none' || secrets.MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID }}
-      MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY: ${{ needs.setup.outputs.fork == 'true' && 'none' || secrets.MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY }}
 
   build-android-detox:
     name: Build Android Detox APKs
@@ -164,11 +161,7 @@ jobs:
     with:
       target: android-detox
       commit_sha: ${{ needs.setup.outputs.commit-sha }}
-      pr_number: ${{ inputs.pr_number }}
       fork: ${{ needs.setup.outputs.fork == 'true' }}
-    secrets:
-      MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID: ${{ needs.setup.outputs.fork == 'true' && 'none' || secrets.MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID }}
-      MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY: ${{ needs.setup.outputs.fork == 'true' && 'none' || secrets.MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY }}
 
   build-android-maestro:
     name: Build Android Maestro APK
@@ -180,18 +173,14 @@ jobs:
     with:
       target: android-maestro
       commit_sha: ${{ needs.setup.outputs.commit-sha }}
-      pr_number: ${{ inputs.pr_number }}
       fork: ${{ needs.setup.outputs.fork == 'true' }}
-    secrets:
-      MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID: ${{ needs.setup.outputs.fork == 'true' && 'none' || secrets.MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID }}
-      MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY: ${{ needs.setup.outputs.fork == 'true' && 'none' || secrets.MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY }}
 
-  # A cached build the dispatcher found: the lanes have no AWS keys, so this job recomputes the fingerprint from a
-  # blobless fetch, refuses one that does not match, restores the object with a read-only key and uploads it under the
-  # name the build would have. A pull request scope's object was written by a build of the commit under test, so it is
-  # data: restore checks every member against what the build saves and unpacks it into runner.temp, outside the
-  # checkout, and after that only pinned upload actions run. The job's token is read-only; restore-status, which never
-  # sees the archive, posts the result.
+  # A cached build the dispatcher found, which it cannot until the build cache is wired to the shared OIDC cache: this
+  # job recomputes the fingerprint from a blobless fetch, refuses one that does not match, restores the build and
+  # uploads it under the name the build would have, only the files builds-manifest.json lists. A pull request scope's
+  # object was written by a build of the commit under test, so it is data: restore checks every member against the
+  # manifest and unpacks it into runner.temp, outside the checkout, and after that only pinned upload actions run.
+  # The job's token is read-only; restore-status, which never sees the archive, posts the result.
   restore-build:
     name: Restore cached build
     needs: setup
@@ -232,13 +221,6 @@ jobs:
             exit 1
           fi
 
-      - name: e2e-tests/aws-credentials
-        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
-        with:
-          aws-access-key-id: ${{ secrets.MM_MOBILE_E2E_BUILD_CACHE_READ_AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.MM_MOBILE_E2E_BUILD_CACHE_READ_AWS_SECRET_ACCESS_KEY }}
-          aws-region: us-east-1
-
       # The last step that runs code from the checkout; it unpacks nothing into it.
       - name: e2e-tests/restore
         uses: ./.github/actions/e2e-test-dispatch/restore
@@ -263,7 +245,10 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: android-build-files-${{ github.run_id }}
-          path: "${{ runner.temp }}/e2e-build/android/app/build/**/*"
+          # The leading ** keeps outputs/apk/... in the artifact, the layout the lanes download.
+          path: |
+            ${{ runner.temp }}/e2e-build/android/app/build/**/outputs/apk/debug/app-debug.apk
+            ${{ runner.temp }}/e2e-build/android/app/build/**/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           if-no-files-found: error
           overwrite: true
           retention-days: 14
@@ -273,7 +258,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: android-maestro-build-files-${{ github.run_id }}
-          path: ${{ runner.temp }}/e2e-build/android/app/build/outputs/apk/release/
+          path: ${{ runner.temp }}/e2e-build/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           overwrite: true
           retention-days: 14
@@ -332,6 +317,8 @@ jobs:
         with:
           name: e2e-build-manifest-${{ needs.setup.outputs.build-target }}-${{ github.run_id }}
           path: e2e-build-manifest.json
+          # A record of the build, absent when the build did not run.
+          if-no-files-found: ignore
           overwrite: true
           retention-days: 14
 
@@ -386,7 +373,6 @@ jobs:
           pr: ${{ inputs.pr_number }}
           fork: ${{ needs.setup.outputs.fork }}
           fingerprint: ${{ needs.build-ios.outputs.fingerprint }}
-          cache-hit: ${{ needs.build-ios.outputs.cache-hit }}
           manifest: ${{ github.workspace }}/manifests/ios/e2e-build-manifest.json
 
       - name: e2e-tests/android-debug-build
@@ -401,7 +387,6 @@ jobs:
           pr: ${{ inputs.pr_number }}
           fork: ${{ needs.setup.outputs.fork }}
           fingerprint: ${{ needs.build-android-detox.outputs.fingerprint }}
-          cache-hit: ${{ needs.build-android-detox.outputs.cache-hit }}
           manifest: ${{ github.workspace }}/manifests/android-detox/e2e-build-manifest.json
 
       - name: e2e-tests/android-release-build
@@ -416,33 +401,38 @@ jobs:
           pr: ${{ inputs.pr_number }}
           fork: ${{ needs.setup.outputs.fork }}
           fingerprint: ${{ needs.build-android-maestro.outputs.fingerprint }}
-          cache-hit: ${{ needs.build-android-maestro.outputs.cache-hit }}
           manifest: ${{ github.workspace }}/manifests/android-maestro/e2e-build-manifest.json
 
       - name: e2e-tests/upload-ios-manifest
-        if: always() && hashFiles('manifests/ios/e2e-build-manifest.json') != ''
+        if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: e2e-build-manifest-ios-${{ github.run_id }}
           path: manifests/ios/e2e-build-manifest.json
+          # A record of the build, absent when the build did not run.
+          if-no-files-found: ignore
           overwrite: true
           retention-days: 14
 
       - name: e2e-tests/upload-detox-android-manifest
-        if: always() && hashFiles('manifests/android-detox/e2e-build-manifest.json') != ''
+        if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: e2e-build-manifest-android-detox-${{ github.run_id }}
           path: manifests/android-detox/e2e-build-manifest.json
+          # A record of the build, absent when the build did not run.
+          if-no-files-found: ignore
           overwrite: true
           retention-days: 14
 
       - name: e2e-tests/upload-maestro-android-manifest
-        if: always() && hashFiles('manifests/android-maestro/e2e-build-manifest.json') != ''
+        if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: e2e-build-manifest-android-maestro-${{ github.run_id }}
           path: manifests/android-maestro/e2e-build-manifest.json
+          # A record of the build, absent when the build did not run.
+          if-no-files-found: ignore
           overwrite: true
           retention-days: 14
 

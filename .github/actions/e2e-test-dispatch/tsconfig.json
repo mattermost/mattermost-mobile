@@ -11,6 +11,7 @@
         "allowImportingTsExtensions": true,
         "declaration": false,
         "isolatedModules": true,
+        "resolveJsonModule": true,
         "noEmit": true
     },
     "include": ["src/**/*"],

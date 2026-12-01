@@ -125,8 +125,6 @@ const cacheEnv = (over: Env = {}): Env => ({
     LANES: "detox-ios,detox-android",
     FORK: "false",
     BUCKET: "bucket",
-    AWS_ACCESS_KEY_ID: "id",
-    AWS_SECRET_ACCESS_KEY: "secret",
     ...over,
 });
 
@@ -147,14 +145,14 @@ test("cache finds each build's object under main, then the pull request's scope"
     assert.match(seen[0], /^e2e-builds\/main\/ios\//);
 });
 
-test("cache is a miss for a fork, without a key, or when git fails", async () => {
+test("cache is a miss for a fork or when git fails", async () => {
     const store: Store = { exists: async () => true };
     const broken: Git = {
         lsTrees: async () => {
             throw new Error("fetch failed");
         },
     };
-    for (const env of [cacheEnv({ FORK: "true" }), cacheEnv({ AWS_SECRET_ACCESS_KEY: "" })]) {
+    for (const env of [cacheEnv({ FORK: "true" })]) {
         const out = io();
         await cache(env, client({}), out, broken, store);
         assert.equal(out.outputs.cache, "{}");
@@ -163,6 +161,18 @@ test("cache is a miss for a fork, without a key, or when git fails", async () =>
     await cache(cacheEnv(), client({ text: files }), out, broken, store);
     assert.equal(out.outputs.cache, "{}");
     assert.match(out.logs.join("\n"), /fetch failed/);
+});
+
+test("cache is off without a store: every build runs and git is not asked", async () => {
+    const git: Git = {
+        lsTrees: async () => {
+            throw new Error("must not be called");
+        },
+    };
+    const out = io();
+    await cache(cacheEnv(), client({}), out, git);
+    assert.equal(out.outputs.cache, "{}");
+    assert.match(out.logs.join("\n"), /build cache is off/);
 });
 
 const pull = (over: Record<string, unknown> = {}) => ({

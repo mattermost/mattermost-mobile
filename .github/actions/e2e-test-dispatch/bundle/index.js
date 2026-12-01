@@ -152,12 +152,47 @@ function github(token, fetchImpl = fetch) {
   };
 }
 
+// builds-manifest.json
+var builds_manifest_default = {
+  "ios-simulator-build": ["Mattermost-simulator-*.app.zip"],
+  "android-debug-build": [
+    "android/app/build/outputs/apk/debug/app-debug.apk",
+    "android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+  ],
+  "android-release-build": ["android/app/build/outputs/apk/release/*.apk"]
+};
+
+// src/manifest.ts
+var BUILD_NAME_OF = {
+  ios: "ios-simulator-build",
+  "android-detox": "android-debug-build",
+  "android-maestro": "android-release-build"
+};
+function memberPatterns(target) {
+  return builds_manifest_default[BUILD_NAME_OF[target]];
+}
+function patternRegExp(pattern) {
+  const body = pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\/-]/g, "\\$&")).join("[^/]+");
+  return new RegExp(`^${body}$`);
+}
+function membersProblem(target, files) {
+  const patterns = memberPatterns(target).map((pattern) => ({ pattern, regExp: patternRegExp(pattern) }));
+  for (const file of files) {
+    if (!patterns.some(({ regExp }) => regExp.test(file))) return `${file} is not part of the ${target} build`;
+  }
+  for (const { pattern, regExp } of patterns) {
+    const count = files.filter((file) => regExp.test(file)).length;
+    if (count !== 1) return `${pattern} matches ${count} files, not one`;
+  }
+  return void 0;
+}
+
 // src/build.ts
 var TARGETS = ["ios", "android-detox", "android-maestro"];
 var BUILD_CONTEXT = {
-  ios: "e2e-test/ios-simulator-build",
-  "android-detox": "e2e-test/android-debug-build",
-  "android-maestro": "e2e-test/android-release-build"
+  ios: `e2e-test/${BUILD_NAME_OF.ios}`,
+  "android-detox": `e2e-test/${BUILD_NAME_OF["android-detox"]}`,
+  "android-maestro": `e2e-test/${BUILD_NAME_OF["android-maestro"]}`
 };
 var LANE_TARGET = {
   "detox-ios": "ios",
@@ -254,22 +289,6 @@ function systemGit() {
     }
   };
 }
-function awsStore(log) {
-  return {
-    async exists(bucket, key) {
-      try {
-        await run("aws", ["s3api", "head-object", "--bucket", bucket, "--key", key], { env: process.env });
-        return true;
-      } catch (e) {
-        const detail = String(e.stderr ?? e).trim().split("\n")[0];
-        log(
-          `s3://${bucket}/${key}: ${detail.includes("404") || detail.includes("Not Found") ? "absent" : detail}`
-        );
-        return false;
-      }
-    }
-  };
-}
 async function fingerprintsFor(gh, git, repo, sha, targets) {
   const file = (name) => gh.text(`/repos/${repoPath(repo)}/contents/${FINGERPRINT_DIR}/${name}?ref=${sha}`);
   const [pathsJson, actionYml] = await Promise.all([file("paths.json"), file("action.yml")]);
@@ -298,8 +317,7 @@ async function cache(env, gh, io, git = systemGit(), store) {
     io.output("cache", JSON.stringify(hits));
   };
   if (envValue(env, "FORK") === "true") return done("a fork's build does not use the cache");
-  if (!envValue(env, "AWS_ACCESS_KEY_ID") || !envValue(env, "AWS_SECRET_ACCESS_KEY"))
-    return done("no read-only cache key; every build runs");
+  if (!store) return done("the build cache is off until it is wired to the shared OIDC cache; every build runs");
   if (!SHA.test(sha) || !REPO_NAME.test(repo) || !bucket || pr && !PR_NUMBER.test(pr) || !pr && !TRUSTED.test(ref))
     return done("the cache check has no usable commit, pull request or ref; every build runs");
   const targets = buildsFor(envValue(env, "LANES")).map((build) => build.target);
@@ -309,7 +327,6 @@ async function cache(env, gh, io, git = systemGit(), store) {
   } catch (e) {
     return done(`the fingerprints could not be computed, so every build runs: ${e.message}`);
   }
-  const s3 = store ?? awsStore((line) => io.log(line));
   const lines2 = [];
   for (const target of targets) {
     const fingerprint2 = fingerprints[target];
@@ -319,7 +336,7 @@ async function cache(env, gh, io, git = systemGit(), store) {
     }
     let found = "";
     for (const scope of readScopes(cacheScope(pr, ref))) {
-      if (await s3.exists(bucket, cacheKey(scope, target, fingerprint2))) {
+      if (await store.exists(bucket, cacheKey(scope, target, fingerprint2))) {
         found = scope;
         break;
       }
@@ -1321,11 +1338,6 @@ import { mkdir as mkdir2, mkdtemp as mkdtemp2, readdir, rm as rm2 } from "fs/pro
 import { tmpdir as tmpdir2 } from "os";
 import { isAbsolute, join as join2, relative, resolve } from "path";
 import { promisify as promisify2 } from "util";
-var ARCHIVE_MEMBERS = {
-  ios: /^Mattermost-simulator-[^/]+\.app\.zip$/,
-  "android-detox": /^android\/app\/build(?:\/|$)/,
-  "android-maestro": /^android\/app\/build\/outputs\/apk\/release(?:\/|$)/
-};
 var SCOPE = /^(?:main|pr-[1-9][0-9]{0,6}|branch-[A-Za-z0-9._-]{1,60})$/;
 var run2 = promisify2(execFile2);
 var lines = (text) => text.split("\n").filter((line) => line !== "");
@@ -1344,26 +1356,20 @@ function systemTar() {
     }
   };
 }
-function awsDownload() {
-  return async (bucket, key, file) => {
-    await run2("aws", ["s3", "cp", "--only-show-errors", `s3://${bucket}/${key}`, file], { env: process.env });
-  };
-}
+var cacheOff = () => Promise.reject(new Error("the build cache is off"));
 function archiveProblem(target, names, types) {
   if (names.length !== types.length) return "its listing could not be read";
   for (const [i, name] of names.entries()) {
-    if (types[i] !== "-" && types[i] !== "d") return `${name} is not a regular file or directory`;
+    if (types[i] !== "-") return `${name} is not a regular file`;
     if (name.startsWith("/") || name.split("/").includes("..")) return `${name} leaves the build's paths`;
-    if (!ARCHIVE_MEMBERS[target].test(name)) return `${name} is not part of the ${target} build`;
   }
-  if (!types.includes("-")) return "it holds no file";
-  return void 0;
+  return membersProblem(target, names);
 }
 var within = (dir, path) => {
   const rel = relative(resolve(dir), resolve(path));
   return rel === "" || !rel.startsWith("..") && !isAbsolute(rel);
 };
-async function restore(env, io, tar = systemTar(), download = awsDownload()) {
+async function restore(env, io, tar = systemTar(), download = cacheOff) {
   const target = envValue(env, "TARGET");
   const scope = envValue(env, "SCOPE");
   const fingerprint2 = envValue(env, "FINGERPRINT");

@@ -43,7 +43,7 @@ outputs:
     description: The run the lanes download the app from
     value: ${{ steps.source.outputs.artifact-run-id }}
   cache-scope:
-    description: "The S3 cache scope the run owns: pr-<number>, else branch-<ref>"
+    description: "The build cache scope the run owns: pr-<number>, else branch-<ref>"
     value: ${{ steps.source.outputs.cache-scope }}
   build-ios:
     description: Whether this run builds the iOS simulator app

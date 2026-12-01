@@ -1,11 +1,11 @@
 ---
 # One E2E app build as its own run, which E2E Tests Dispatch starts for each build the chosen lanes need when
-# vars.E2E_TEST_BUILD_DISPATCH is true and the build is not already in the S3 cache. Run it from main or a
-# release-<major>.<minor> branch with the commit to build.
+# vars.E2E_TEST_BUILD_DISPATCH is true. The build cache is off until it is wired to the shared OIDC cache, so every
+# build is built. Run it from main or a release-<major>.<minor> branch with the commit to build.
 #
 #   start     checks the inputs as e2e-test-setup.yml does and posts a pending status for the build
-#   build     e2e-test-build.yml: the fingerprint, the S3 cache, and the build on a miss
-#   finalize  posts the build's status, linked to its job, with its time and cache result, and uploads
+#   build     e2e-test-build.yml: the fingerprint and the build
+#   finalize  posts the build's status, linked to its job, with its time, and uploads
 #             e2e-build-manifest-<target>-<run id>. On success it dispatches E2E Tests for the lanes with
 #             build_run_id, unless the pull request has moved past the commit. Otherwise it marks each lane's
 #             status (e2e-test/<detox|maestro>-<ios|android>-<device>) not run.
@@ -17,7 +17,7 @@
 #   android-maestro  e2e-test/android-release-build  the Maestro release APK; maestro-android
 # None is required, and E2E/Override, E2E/Verified and the dispatch skip leave them alone.
 #
-# The build job runs the commit's code, a fork's too, so it has only contents: read and, for a fork, no AWS keys.
+# The build job runs the commit's code, a fork's too, so it has only contents: read and no secrets.
 # start and finalize run no code from the commit: they hold statuses: write and finalize holds actions: write to
 # dispatch the lanes, which GITHUB_TOKEN may do.
 name: E2E Tests - App Build
@@ -36,7 +36,7 @@ on:
         required: true
         type: string
       pr_number:
-        description: "The pull request the commit belongs to, if any: its cache scope"
+        description: "The pull request the commit belongs to, if any"
         required: false
         type: string
         default: ""
@@ -128,11 +128,7 @@ jobs:
     with:
       target: ${{ inputs.target }}
       commit_sha: ${{ needs.start.outputs.commit-sha }}
-      pr_number: ${{ inputs.pr_number }}
       fork: ${{ needs.start.outputs.fork == 'true' }}
-    secrets:
-      MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID: ${{ needs.start.outputs.fork == 'true' && 'none' || secrets.MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID }}
-      MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY: ${{ needs.start.outputs.fork == 'true' && 'none' || secrets.MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY }}
 
   # Runs on cancel too, so a superseded build reads cancelled rather than staying pending. It checks out this
   # workflow's commit, never the one built, and reads only the run's jobs and its own inputs.
@@ -176,14 +172,15 @@ jobs:
           server: ${{ inputs.e2e_test_stack_server }}
           server-image: ${{ inputs.e2e_test_stack_server_image }}
           fingerprint: ${{ needs.build.outputs.fingerprint }}
-          cache-hit: ${{ needs.build.outputs.cache-hit }}
           manifest: ${{ github.workspace }}/e2e-build-manifest.json
 
       - name: e2e-build/upload-manifest
-        if: always() && hashFiles('e2e-build-manifest.json') != ''
+        if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: e2e-build-manifest-${{ inputs.target }}-${{ github.run_id }}
           path: e2e-build-manifest.json
+          # A record of the build, absent when the build did not run.
+          if-no-files-found: ignore
           overwrite: true
           retention-days: 14

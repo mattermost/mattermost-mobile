@@ -3,8 +3,8 @@ name: E2E Tests dispatch cache
 description: >-
   For each build the lanes need, compute the fingerprint e2e-test-build.yml would, from a blobless fetch of the commit
   (git ls-tree only, no checkout, nothing from the commit runs) and the commit's paths.json and CACHE_VERSION read as
-  data, then look for its S3 object with a read-only key. A fork, a missing key or any error is a miss. Node 26 must
-  be set up first.
+  data, then look for a cached build. The build cache is off until it is wired to the shared OIDC cache: every lookup is a
+  miss and nothing calls S3. A fork or any error is a miss. Node 26 must be set up first.
 author: Mattermost
 inputs:
   sha:

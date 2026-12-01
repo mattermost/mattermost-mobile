@@ -11,9 +11,9 @@ name: E2E Tests - Setup
 #   inline  e2e-test-ci.yml builds it, and this posts each build's pending status: e2e-test/ios-simulator-build,
 #           e2e-test/android-debug-build or e2e-test/android-release-build
 #   run     build_run_id: a successful E2E Tests - App Build run of this commit for the lanes' build
-#   cache   build_fingerprint: e2e-test-ci.yml's restore-build job checks it against the commit and restores the S3
-#           object the dispatcher found; restore-status posts the build's status, or starts the build when the
-#           restore fails
+#   cache   build_fingerprint: e2e-test-ci.yml's restore-build job checks it against the commit and restores the
+#           cached build the dispatcher found, which it cannot until the build cache is wired to the shared OIDC
+#           cache; restore-status posts the build's status, or starts the build when the restore fails
 # run and cache need every chosen lane to share one build.
 
 on:
@@ -96,7 +96,7 @@ on:
         description: "The run the lanes download the app from"
         value: ${{ jobs.setup.outputs.artifact-run-id }}
       cache-scope:
-        description: "The S3 cache scope the run owns: pr-<number>, else branch-<ref>"
+        description: "The build cache scope the run owns: pr-<number>, else branch-<ref>"
         value: ${{ jobs.setup.outputs.cache-scope }}
       contexts:
         description: "JSON object of every lane's commit status context, by lane"

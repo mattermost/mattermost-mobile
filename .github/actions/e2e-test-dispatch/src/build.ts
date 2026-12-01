@@ -22,6 +22,7 @@ import { GitHubError } from "./github.ts";
 import type { Gh } from "./github.ts";
 import { Halt, envValue } from "./io.ts";
 import type { Env, Io } from "./io.ts";
+import { BUILD_NAME_OF } from "./manifest.ts";
 
 export const TARGETS = ["ios", "android-detox", "android-maestro"] as const;
 export type Target = (typeof TARGETS)[number];
@@ -32,9 +33,9 @@ export type Target = (typeof TARGETS)[number];
  * detox-ipad and maestro-ios. The Detox APKs are detox/.detoxrc.json's android.debug, the Maestro APK a release build.
  */
 export const BUILD_CONTEXT: Record<Target, string> = {
-    ios: "e2e-test/ios-simulator-build",
-    "android-detox": "e2e-test/android-debug-build",
-    "android-maestro": "e2e-test/android-release-build",
+    ios: `e2e-test/${BUILD_NAME_OF.ios}`,
+    "android-detox": `e2e-test/${BUILD_NAME_OF["android-detox"]}`,
+    "android-maestro": `e2e-test/${BUILD_NAME_OF["android-maestro"]}`,
 };
 
 const LANE_TARGET: Record<Lane, Target> = {
@@ -139,7 +140,7 @@ export interface Git {
     lsTrees(repo: string, sha: string, pathSets: string[][]): Promise<string[]>;
 }
 
-/** The S3 objects the dispatcher may look at, read-only. */
+/** The cached builds the dispatcher may look for. None is wired until the shared OIDC cache: see cache(). */
 export interface Store {
     exists(bucket: string, key: string): Promise<boolean>;
 }
@@ -166,26 +167,6 @@ export function systemGit(): Git {
                 return trees;
             } finally {
                 await rm(dir, { recursive: true, force: true });
-            }
-        },
-    };
-}
-
-/** aws s3api head-object with the read-only key in the environment. Any error reads as absent. */
-export function awsStore(log: (line: string) => void): Store {
-    return {
-        async exists(bucket, key) {
-            try {
-                await run("aws", ["s3api", "head-object", "--bucket", bucket, "--key", key], { env: process.env });
-                return true;
-            } catch (e) {
-                const detail = String((e as { stderr?: string }).stderr ?? e)
-                    .trim()
-                    .split("\n")[0];
-                log(
-                    `s3://${bucket}/${key}: ${detail.includes("404") || detail.includes("Not Found") ? "absent" : detail}`,
-                );
-                return false;
             }
         },
     };
@@ -224,8 +205,9 @@ export interface CacheHit {
 }
 
 /**
- * The dispatcher's cache check: each needed build's fingerprint, then whether its object is in S3 under a scope the
- * build would restore from. A fork's build never reads the cache. Any failure is a miss: the build runs.
+ * The dispatcher's cache check: each needed build's fingerprint, then whether its object is in the store under a scope
+ * the build would restore from. A fork's build never reads the cache. Any failure is a miss: the build runs. Without
+ * a store, which is every real run until the cache is wired to the shared OIDC cache, it is off: no lookup at all.
  */
 export async function cache(env: Env, gh: Gh, io: Io, git: Git = systemGit(), store?: Store): Promise<void> {
     const repo = envValue(env, "REPO");
@@ -239,8 +221,7 @@ export async function cache(env: Env, gh: Gh, io: Io, git: Git = systemGit(), st
         io.output("cache", JSON.stringify(hits));
     };
     if (envValue(env, "FORK") === "true") return done("a fork's build does not use the cache");
-    if (!envValue(env, "AWS_ACCESS_KEY_ID") || !envValue(env, "AWS_SECRET_ACCESS_KEY"))
-        return done("no read-only cache key; every build runs");
+    if (!store) return done("the build cache is off until it is wired to the shared OIDC cache; every build runs");
     if (
         !SHA.test(sha) ||
         !REPO_NAME.test(repo) ||
@@ -256,7 +237,6 @@ export async function cache(env: Env, gh: Gh, io: Io, git: Git = systemGit(), st
     } catch (e) {
         return done(`the fingerprints could not be computed, so every build runs: ${(e as Error).message}`);
     }
-    const s3 = store ?? awsStore((line) => io.log(line));
     const lines: string[] = [];
     for (const target of targets) {
         const fingerprint = fingerprints[target];
@@ -266,7 +246,7 @@ export async function cache(env: Env, gh: Gh, io: Io, git: Git = systemGit(), st
         }
         let found = "";
         for (const scope of readScopes(cacheScope(pr, ref))) {
-            if (await s3.exists(bucket, cacheKey(scope, target, fingerprint))) {
+            if (await store.exists(bucket, cacheKey(scope, target, fingerprint))) {
                 found = scope;
                 break;
             }
