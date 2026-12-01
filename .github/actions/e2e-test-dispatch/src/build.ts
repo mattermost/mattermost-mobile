@@ -557,6 +557,11 @@ const restoredHint = (scope: string, fp: string) => {
     return hint ? ` (${hint})` : "";
 };
 
+/**
+ * Why the toolkit's save mode wrote nothing on purpose: the text before the first colon of its reason, as it is
+ * `exists`, `fork`, `no-scope: <why>` or `manifest: <why>`. Any other reason is an error text from the action (role,
+ * S3, the archive), which is a failed save, not a skipped one.
+ */
 const SAVE_REASONS: Record<string, string> = {
     fork: "fork",
     "no-scope": "no cache scope for this commit",
@@ -582,7 +587,8 @@ export function saveText(env: Env, fingerprint: string): string | undefined {
     if (envValue(env, "SAVED") === "true") return `saved to cache (${hint})`;
     const reason = envValue(env, "SAVE_REASON");
     if (reason === "exists") return `already cached (${hint})`;
-    return `cache save skipped: ${SAVE_REASONS[reason] ?? `not saved, ${reason.replace(/[^A-Za-z0-9 ._-]/g, "").slice(0, 40) || "no reason"}`}`;
+    const skipped = SAVE_REASONS[reason.split(":")[0]];
+    return skipped ? `cache save skipped: ${skipped}` : "cache save failed";
 }
 
 /** The build's own commit status description, at most 140 characters. */

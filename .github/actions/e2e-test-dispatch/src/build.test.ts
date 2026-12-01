@@ -208,10 +208,18 @@ test("saveText says whether a build was saved, already cached or why not, with a
         "already cached (main, cccccccccccc)",
     );
     assert.equal(
-        text({ SAVED: "false", SAVE_REASON: "no-scope" }),
+        text({ SAVED: "false", SAVE_REASON: "no-scope: the pull request's head is not the built commit" }),
         "cache save skipped: no cache scope for this commit",
     );
-    assert.equal(text({ SAVED: "false", SAVE_REASON: "boom\n<b>x" }), "cache save skipped: not saved, boombx");
+    assert.equal(
+        text({ SAVED: "false", SAVE_REASON: "manifest: a file is missing" }),
+        "cache save skipped: files do not match the manifest",
+    );
+    assert.equal(
+        text({ SAVED: "false", SAVE_REASON: "AccessDenied: not authorized to perform s3:PutObject" }),
+        "cache save failed",
+    );
+    assert.equal(text({ SAVED: "false", SAVE_REASON: "" }), "cache save failed");
     assert.equal(text({ SAVE_OUTCOME: "failure" }), "cache save failed");
     assert.equal(text({ SAVE_RESULT: "failure" }), "cache save failed");
     assert.equal(

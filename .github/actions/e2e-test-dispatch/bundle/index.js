@@ -592,7 +592,8 @@ function saveText(env, fingerprint2) {
   if (envValue(env, "SAVED") === "true") return `saved to cache (${hint})`;
   const reason = envValue(env, "SAVE_REASON");
   if (reason === "exists") return `already cached (${hint})`;
-  return `cache save skipped: ${SAVE_REASONS[reason] ?? `not saved, ${reason.replace(/[^A-Za-z0-9 ._-]/g, "").slice(0, 40) || "no reason"}`}`;
+  const skipped = SAVE_REASONS[reason.split(":")[0]];
+  return skipped ? `cache save skipped: ${skipped}` : "cache save failed";
 }
 function buildDescription(target, result, info) {
   const took = info.duration == null ? "" : ` in ${minutes(info.duration)}`;
