@@ -15,20 +15,23 @@
 # A fork pull request into those branches runs the Detox lanes after its ci succeeds. The Maestro
 # lanes run the existing template, which is not fork-safe, so a fork never gets them.
 #
-# The job checks out the workflow's own commit, sparse to .github/actions/e2e-test-dispatch, and runs
+# The gate job checks out the workflow's own commit, sparse to .github/actions/e2e-test-dispatch, and runs
 # no pull-request code. It does not assume the CI role.
 #
 # With vars.E2E_TEST_BUILD_DISPATCH true, each build the lanes need is its own run, ahead of its lanes:
-#   cache  for a same-repo commit, computes each build's fingerprint from a blobless fetch (git ls-tree; no
-#          checkout, nothing from the commit runs; its paths.json and CACHE_VERSION are read as data) and
-#          would look for a cached build. The build cache is off until it is wired to the shared OIDC cache, so
-#          every lookup is a miss, with no call to S3. A fork or any error is a miss too.
-#   start  rechecks the pull request head, then cancels its build and lane runs for older commits, reading the
-#          head again before each cancel. A cached build reads pending until the lane run restores it, and its
-#          lanes start with
-#          build_fingerprint. Any other build gets a pending status,
-#          its lanes' statuses "waiting for" it, and an E2E Tests - App Build run, whose finalize starts the
-#          lanes with build_run_id.
+#   gate     decides, and for a same-repo commit computes each build's fingerprint from a blobless fetch (git ls-tree;
+#            no checkout, nothing from the commit runs; its paths.json and CACHE_VERSION are read as data). It holds no
+#            AWS credentials. A fork or any error gives no fingerprint, so no lookup and a build.
+#   lookup-* one job per build, which calls e2e-test-stack-cache.yml to look the fingerprint up in the shared build
+#            cache. That file is the only one that touches AWS: its role trusts only it, on this repository's main and
+#            release-<major>.<minor> branches, and only these jobs hold id-token: write. A lookup that fails in any way
+#            is a miss, never a failure of the dispatch, and the build's status says it failed.
+#   start    rechecks the pull request head, then cancels its build and lane runs for older commits, reading the
+#            head again before each cancel. A cached build reads pending until the lane run restores it (it looks the
+#            build up again, downloads it with the role and unpacks it with no credentials), and its lanes start with
+#            build_fingerprint. Any other build gets a pending status, its lanes' statuses "waiting for" it, and an
+#            E2E Tests - App Build run, which saves the build to the cache and whose finalize starts the lanes with
+#            build_run_id.
 # The builds are e2e-test/ios-simulator-build (detox-ios, detox-ipad, maestro-ios),
 # e2e-test/android-debug-build and e2e-test/android-release-build. Unset, E2E Tests runs
 # with its lanes and builds together.
@@ -116,8 +119,10 @@ jobs:
       channel: ${{ steps.decide.outputs.channel }}
       server: ${{ steps.decide.outputs.server }}
       server-image: ${{ steps.decide.outputs.server-image }}
-    env:
-      BUILD_CACHE_BUCKET: "mattermost-detox-report"
+      start: ${{ steps.decide.outputs.start }}
+      fingerprint-ios: ${{ steps.fingerprints.outputs.fingerprint-ios }}
+      fingerprint-android-detox: ${{ steps.fingerprints.outputs.fingerprint-android-detox }}
+      fingerprint-android-maestro: ${{ steps.fingerprints.outputs.fingerprint-android-maestro }}
     steps:
       - name: e2e-dispatch/checkout-action
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -223,35 +228,19 @@ jobs:
             }
 
       # An optimization only: a failure here dispatches every build.
-      - name: e2e-dispatch/cache
-        id: cache
+      - name: e2e-dispatch/fingerprints
+        id: fingerprints
         continue-on-error: true
         if: >-
           steps.decide.outputs.start == 'true' && vars.E2E_TEST_BUILD_DISPATCH == 'true' &&
           steps.decide.outputs.fork != 'true'
-        uses: ./.github/actions/e2e-test-dispatch/cache
+        uses: ./.github/actions/e2e-test-dispatch/fingerprints
         with:
           sha: ${{ steps.decide.outputs.sha }}
           pr: ${{ steps.decide.outputs.pr }}
           ref: ${{ steps.decide.outputs.ref }}
           lanes: ${{ steps.decide.outputs.lanes }}
           fork: ${{ steps.decide.outputs.fork }}
-          bucket: ${{ env.BUILD_CACHE_BUCKET }}
-
-      - name: e2e-dispatch/start
-        if: steps.decide.outputs.start == 'true'
-        uses: ./.github/actions/e2e-test-dispatch/start
-        with:
-          ref: ${{ steps.decide.outputs.ref }}
-          sha: ${{ steps.decide.outputs.sha }}
-          pr: ${{ steps.decide.outputs.pr }}
-          lanes: ${{ steps.decide.outputs.lanes }}
-          account: ${{ steps.decide.outputs.account }}
-          channel: ${{ steps.decide.outputs.channel }}
-          server: ${{ steps.decide.outputs.server }}
-          server-image: ${{ steps.decide.outputs.server-image }}
-          build-dispatch: ${{ vars.E2E_TEST_BUILD_DISPATCH == 'true' && 'true' || 'false' }}
-          cache: ${{ steps.cache.outputs.cache || '{}' }}
 
       # Required contexts, and only when the variable is on and this run is a skip.
       # A hand run with the variable unset leaves e2e-test/* to Matterwick.
@@ -262,3 +251,94 @@ jobs:
           sha: ${{ steps.decide.outputs.sha }}
           pr: ${{ steps.decide.outputs.pr }}
           reason: ${{ steps.decide.outputs.reason }}
+
+  # The three lookups, one per build. Each runs only for a build the lanes need, whose fingerprint the gate computed, so
+  # a fork, a skipped run or a build with no fingerprint has none. They call the one workflow the cache role trusts, and
+  # hold no secret. A failed lookup is a miss: start reads each one's result and outcome.
+  lookup-ios-simulator-build:
+    name: Look up ios-simulator-build
+    needs: gate
+    if: needs.gate.outputs.fingerprint-ios != ''
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/e2e-test-stack-cache.yml
+    with:
+      mode: lookup
+      account: ${{ needs.gate.outputs.account }}
+      build: ios-simulator-build
+      fingerprint: ${{ needs.gate.outputs.fingerprint-ios }}
+      sha: ${{ needs.gate.outputs.sha }}
+      pr: ${{ needs.gate.outputs.pr }}
+
+  lookup-android-debug-build:
+    name: Look up android-debug-build
+    needs: gate
+    if: needs.gate.outputs.fingerprint-android-detox != ''
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/e2e-test-stack-cache.yml
+    with:
+      mode: lookup
+      account: ${{ needs.gate.outputs.account }}
+      build: android-debug-build
+      fingerprint: ${{ needs.gate.outputs.fingerprint-android-detox }}
+      sha: ${{ needs.gate.outputs.sha }}
+      pr: ${{ needs.gate.outputs.pr }}
+
+  lookup-android-release-build:
+    name: Look up android-release-build
+    needs: gate
+    if: needs.gate.outputs.fingerprint-android-maestro != ''
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/e2e-test-stack-cache.yml
+    with:
+      mode: lookup
+      account: ${{ needs.gate.outputs.account }}
+      build: android-release-build
+      fingerprint: ${{ needs.gate.outputs.fingerprint-android-maestro }}
+      sha: ${{ needs.gate.outputs.sha }}
+      pr: ${{ needs.gate.outputs.pr }}
+
+  # Whatever the lookups answered, including nothing, start runs: a build that was not found, or whose lookup failed,
+  # is built. It holds no AWS credentials and checks out only this workflow's actions.
+  start:
+    name: Start
+    needs: [gate, lookup-ios-simulator-build, lookup-android-debug-build, lookup-android-release-build]
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.start == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: e2e-dispatch/checkout-action
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: .github/actions/e2e-test-dispatch
+
+      - name: e2e-dispatch/setup-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+
+      - name: e2e-dispatch/start
+        uses: ./.github/actions/e2e-test-dispatch/start
+        with:
+          ref: ${{ needs.gate.outputs.ref }}
+          sha: ${{ needs.gate.outputs.sha }}
+          pr: ${{ needs.gate.outputs.pr }}
+          lanes: ${{ needs.gate.outputs.lanes }}
+          account: ${{ needs.gate.outputs.account }}
+          channel: ${{ needs.gate.outputs.channel }}
+          server: ${{ needs.gate.outputs.server }}
+          server-image: ${{ needs.gate.outputs.server-image }}
+          build-dispatch: ${{ vars.E2E_TEST_BUILD_DISPATCH == 'true' && 'true' || 'false' }}
+          needs: ${{ toJSON(needs) }}

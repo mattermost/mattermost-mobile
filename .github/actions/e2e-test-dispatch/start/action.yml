@@ -2,7 +2,7 @@
 name: E2E Tests dispatch start
 description: >-
   Start e2e-test-ci.yml on the ref decide chose, for the commit decide chose. With build-dispatch, start each build's
-  E2E Tests - App Build run instead, or for a build the cache step found, post its status and start its lanes. Node 26
+  E2E Tests - App Build run instead, or for a build the lookup jobs found in the shared cache, post its status and start its lanes. Node 26
   must be set up first.
 author: Mattermost
 inputs:
@@ -36,8 +36,10 @@ inputs:
     description: true to dispatch each build as its own run before its lanes
     required: false
     default: "false"
-  cache:
-    description: The cache step's JSON of cached builds, by target
+  needs:
+    description: >-
+      The needs context as JSON, toJSON(needs): the gate's fingerprints and each lookup job's result and outputs, from
+      which start decides which builds are cached. Empty or unreadable means none is.
     required: false
     default: "{}"
 runs:
@@ -57,6 +59,6 @@ runs:
         SERVER: ${{ inputs.server }}
         IMAGE: ${{ inputs.server-image }}
         BUILD_DISPATCH: ${{ inputs.build-dispatch }}
-        CACHE: ${{ inputs.cache }}
+        NEEDS: ${{ inputs.needs }}
         URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: bash "${{ github.action_path }}/../run.sh" start

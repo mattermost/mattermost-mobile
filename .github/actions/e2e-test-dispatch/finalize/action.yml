@@ -2,7 +2,7 @@
 name: E2E Tests build finalize
 description: >-
   After a build: write its e2e-build-manifest.json and, except for a restore, post the build's e2e-test/*-build status.
-  In a build run (mode dispatch) it then dispatches the lanes on success, or marks them not run. Reads only the run's
+  In a build run (mode dispatch) the status also says whether the build was saved to the shared cache, and it then dispatches the lanes on success, or marks them not run. Reads only the run's
   jobs and its own inputs, never the build's files. Node 26 must be set up first.
 author: Mattermost
 inputs:
@@ -62,6 +62,30 @@ inputs:
     description: The scope it was restored from, when known
     required: false
     default: ""
+  save-stage:
+    description: "dispatch: the result of the job that staged the build's files for the shared cache; empty when there was none"
+    required: false
+    default: ""
+  save-result:
+    description: "dispatch: the result of the job that saved them to the shared cache"
+    required: false
+    default: ""
+  save-outcome:
+    description: "dispatch: that job's outcome, success unless the save step could not run"
+    required: false
+    default: ""
+  saved:
+    description: "dispatch: true when the save wrote the object"
+    required: false
+    default: ""
+  save-reason:
+    description: "dispatch: why the save wrote nothing"
+    required: false
+    default: ""
+  save-scope:
+    description: "dispatch: the scope the save used"
+    required: false
+    default: ""
   manifest:
     description: Where to write e2e-build-manifest.json
     required: false
@@ -94,5 +118,11 @@ runs:
         FINGERPRINT: ${{ inputs.fingerprint }}
         CACHE_HIT: ${{ inputs.cache-hit }}
         CACHE_SCOPE: ${{ inputs.cache-scope }}
+        SAVE_STAGE: ${{ inputs.save-stage }}
+        SAVE_RESULT: ${{ inputs.save-result }}
+        SAVE_OUTCOME: ${{ inputs.save-outcome }}
+        SAVED: ${{ inputs.saved }}
+        SAVE_REASON: ${{ inputs.save-reason }}
+        SAVE_SCOPE: ${{ inputs.save-scope }}
         MANIFEST: ${{ inputs.manifest }}
       run: bash "${{ github.action_path }}/../run.sh" finalize

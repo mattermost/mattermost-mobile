@@ -7,8 +7,10 @@ import { BUILD_NAME_OF, memberPatterns } from "./manifest.ts";
 
 /**
  * Guards the new E2E pipeline's files against what #10394 removed and the shared-cache plan forbids: an artifact of a
- * whole android/app/build, an always() && hashFiles() guard on an upload or save, the build cache's AWS keys. It also
- * holds each build's upload to the files builds-manifest.json names.
+ * whole android/app/build, an always() && hashFiles() guard on an upload or save, any AWS key. It also holds each
+ * build's upload to the files builds-manifest.json names, and the build cache's trust model: only
+ * e2e-test-stack-cache.yml talks to the cache, jobs that call it hold id-token and no secret, and an archive is
+ * unpacked in a job with no id-token.
  */
 const ACTION = fileURLToPath(new URL("..", import.meta.url));
 const WORKFLOWS = join(ACTION, "..", "..", "workflows");
@@ -18,7 +20,9 @@ const NEW_WORKFLOWS = [
     "e2e-test-ci.yml",
     "e2e-test-build.yml",
     "e2e-test-app-build.yml",
+    "e2e-test-stack-cache.yml",
 ];
+const CACHE_WORKFLOW = "e2e-test-stack-cache.yml";
 
 interface Step {
     text: string;
@@ -91,6 +95,13 @@ export function forbiddenProblems(file: string, text: string): string[] {
     const problems: string[] = [];
     if (/MM_MOBILE_E2E_BUILD_CACHE_READ|MM_MOBILE_DETOX_AWS/.test(text))
         problems.push(`${file}: references the build cache's AWS secrets`);
+    if (
+        /configure-aws-credentials|aws-access-key-id|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|BUILD_CACHE_BUCKET/i.test(
+            text,
+        )
+    )
+        problems.push(`${file}: holds an AWS access key or the old build cache bucket`);
+    if (/^\s*pull_request_target:/m.test(text)) problems.push(`${file}: runs on pull_request_target`);
     if (/cache-path:\s*['"]?android\/app\/build\/?['"]?\s*$/m.test(text))
         problems.push(`${file}: passes cache-path: 'android/app/build'`);
     for (const step of stepsOf(text)) {
@@ -145,6 +156,52 @@ export function manifestProblems(file: string, text: string): string[] {
     return problems;
 }
 
+const CACHE_ACTION = /mattermost-test-automation-toolkit\/actions\/e2e-test-stack\/cache@[0-9a-f]{40}\b/;
+
+/** The jobs of a workflow: each key two spaces in under jobs:, with its block of text. */
+function jobsOf(text: string): { id: string; text: string }[] {
+    const lines = text.split("\n");
+    const start = lines.findIndex((line) => /^jobs:\s*$/.test(line));
+    if (start < 0) return [];
+    const jobs: { id: string; lines: string[] }[] = [];
+    for (const line of lines.slice(start + 1)) {
+        if (/^\S/.test(line)) break;
+        const id = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(line)?.[1];
+        if (id) jobs.push({ id, lines: [] });
+        jobs.at(-1)?.lines.push(line);
+    }
+    return jobs.map((job) => ({ id: job.id, text: job.lines.join("\n") }));
+}
+
+/**
+ * The cache role trusts only e2e-test-stack-cache.yml. Outside it, a job reaches the cache only by calling it, with
+ * id-token and contents: read and no secret; the cache action runs only for unpack, in a job with no id-token.
+ */
+export function cacheTrustProblems(file: string, text: string): string[] {
+    const problems: string[] = [];
+    const isCacheWorkflow = file === CACHE_WORKFLOW;
+    for (const job of jobsOf(text)) {
+        const label = `${file}: job "${job.id}"`;
+        if (/^\s*uses:\s*\.\/\.github\/workflows\/e2e-test-stack-cache\.yml\s*$/m.test(job.text)) {
+            if (!/^\s*id-token:\s*write\s*$/m.test(job.text))
+                problems.push(`${label} calls the cache without id-token: write`);
+            if (!/^\s*contents:\s*read\s*$/m.test(job.text))
+                problems.push(`${label} calls the cache without contents: read`);
+            if (/^\s*secrets:/m.test(job.text)) problems.push(`${label} passes secrets to the cache workflow`);
+            if (/^\s*(?:strategy|steps):/m.test(job.text))
+                problems.push(`${label} is not a plain call of the cache workflow`);
+        }
+        if (!isCacheWorkflow && CACHE_ACTION.test(job.text)) {
+            for (const step of stepsOf(job.text).filter((step) => CACHE_ACTION.test(step.uses))) {
+                if (!/^\s*mode:\s*unpack\s*$/m.test(step.text))
+                    problems.push(`${label} runs the cache action outside the cache workflow, other than to unpack`);
+            }
+            if (/^\s*id-token:/m.test(job.text)) problems.push(`${label} unpacks a build with id-token`);
+        }
+    }
+    return problems;
+}
+
 /** The files of the new pipeline, relative to the repository's .github. */
 function pipelineFiles(): string[] {
     const files = [
@@ -173,6 +230,50 @@ test("the new pipeline's files hold nothing the guard forbids", () => {
         files.flatMap((path) => forbiddenProblems(name(path), read(path))),
         [],
     );
+});
+
+test("only the cache workflow's own jobs reach the cache, and a build is unpacked with no id-token", () => {
+    const files = pipelineFiles().filter((path) => path.endsWith(".yml"));
+    const problems = files.flatMap((path) => cacheTrustProblems(name(path).replace(/^workflows\//, ""), read(path)));
+    assert.deepEqual(problems, []);
+    const calls = files.filter((path) => /uses:\s*\.\/\.github\/workflows\/e2e-test-stack-cache\.yml/.test(read(path)));
+    assert.deepEqual(calls.map((path) => name(path)).sort(), [
+        "workflows/e2e-test-app-build.yml",
+        "workflows/e2e-test-ci.yml",
+        "workflows/e2e-test-dispatch.yml",
+    ]);
+    const wrapper = read(join(WORKFLOWS, CACHE_WORKFLOW));
+    assert.match(wrapper, /caller-key: mobile\b/);
+    assert.match(wrapper, /role\/e2e-test-stack-ci-mobile\$/);
+    assert.match(wrapper, /\.github\/actions\/e2e-test-dispatch\/builds-manifest\.json/);
+    assert.equal(/secrets\./.test(wrapper), false);
+});
+
+test("the cache trust guard fails a stray use of the cache and a build unpacked with id-token", () => {
+    const action = "mattermost/mattermost-test-automation-toolkit/actions/e2e-test-stack/cache@" + "a".repeat(40);
+    const job = (permissions: string, body: string) => `jobs:\n  j:\n    permissions:\n${permissions}\n${body}\n`;
+    const call = "    uses: ./.github/workflows/e2e-test-stack-cache.yml\n    with:\n      mode: lookup";
+    assert.deepEqual(cacheTrustProblems("a.yml", job("      contents: read\n      id-token: write", call)), []);
+    assert.match(cacheTrustProblems("a.yml", job("      contents: read", call)).join("\n"), /without id-token/);
+    assert.match(cacheTrustProblems("a.yml", job("      id-token: write", call)).join("\n"), /without contents: read/);
+    assert.match(
+        cacheTrustProblems(
+            "a.yml",
+            job("      contents: read\n      id-token: write", `${call}\n    secrets: inherit`),
+        ).join("\n"),
+        /passes secrets/,
+    );
+    const step = (mode: string) => `    steps:\n      - uses: ${action} # x\n        with:\n          mode: ${mode}`;
+    assert.deepEqual(cacheTrustProblems("a.yml", job("      contents: read", step("unpack"))), []);
+    assert.match(
+        cacheTrustProblems("a.yml", job("      contents: read", step("save"))).join("\n"),
+        /other than to unpack/,
+    );
+    assert.match(
+        cacheTrustProblems("a.yml", job("      contents: read\n      id-token: write", step("unpack"))).join("\n"),
+        /unpacks a build with id-token/,
+    );
+    assert.deepEqual(cacheTrustProblems(CACHE_WORKFLOW, job("      id-token: write", step("save"))), []);
 });
 
 test("the new pipeline's build uploads and Detox verify step name exactly the manifest's files", () => {
@@ -234,6 +335,9 @@ test("the guard fails on each forbidden pattern", () => {
             /AWS secrets/,
         ],
         ["the write key", "      K: ${{ secrets.MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY }}\n", /AWS secrets/],
+        ["an AWS credentials step", "      - uses: aws-actions/configure-aws-credentials@x\n", /AWS access key/],
+        ["the old bucket variable", "      BUILD_CACHE_BUCKET: x\n", /AWS access key/],
+        ["pull_request_target", "on:\n  pull_request_target:\n", /pull_request_target/],
     ];
     for (const [what, text, want] of cases) assert.match(forbiddenProblems("fixture.yml", text).join("\n"), want, what);
 });

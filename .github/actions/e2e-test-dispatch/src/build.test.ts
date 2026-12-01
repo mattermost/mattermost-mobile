@@ -10,16 +10,17 @@ import {
     buildSource,
     buildStart,
     buildsFor,
-    cache,
-    cacheScope,
     cacheVersionOf,
     finalize,
     fingerprintOf,
+    fingerprints,
     lanes,
+    lookupsFrom,
     pathsFor,
     restoreFallback,
+    saveText,
 } from "./build.ts";
-import type { Git, Store } from "./build.ts";
+import type { Git } from "./build.ts";
 import { start } from "./dispatch.ts";
 import type { Gh } from "./github.ts";
 import { GitHubError } from "./github.ts";
@@ -113,66 +114,116 @@ test("buildsFor groups the lanes by the build they share, in build order", () =>
         { target: "ios", lanes: ["detox-ipad", "detox-ios"] },
         { target: "android-maestro", lanes: ["maestro-android"] },
     ]);
-    assert.equal(cacheScope("12", "main"), "pr-12");
-    assert.equal(cacheScope("", "release-2.40"), "branch-release-2.40");
 });
 
-const cacheEnv = (over: Env = {}): Env => ({
+const fingerprintEnv = (over: Env = {}): Env => ({
     REPO,
     SHA,
     PR: "4",
     REF: "main",
     LANES: "detox-ios,detox-android",
     FORK: "false",
-    BUCKET: "bucket",
     ...over,
 });
 
-test("cache finds each build's object under main, then the pull request's scope", async () => {
-    const seen: string[] = [];
+test("fingerprints computes each needed build's fingerprint for its lookup job, and none for the others", async () => {
     const git: Git = { lsTrees: async (_r, _s, sets) => sets.map((set) => `100644 blob 1\t${set.join(",")}\n`) };
     const iosFp = fingerprintOf("1", "100644 blob 1\tapp/,ios/\n");
-    const store: Store = {
-        exists: async (_b, key) => {
-            seen.push(key);
-            return key === `e2e-builds/pr-4/ios/${iosFp}.tar.gz`;
-        },
-    };
+    const androidFp = fingerprintOf("1", "100644 blob 1\tapp/,android/\n");
     const out = io();
-    await cache(cacheEnv(), client({ text: files }), out, git, store);
-    assert.deepEqual(JSON.parse(out.outputs.cache), { ios: { fingerprint: iosFp, scope: "pr-4" } });
-    assert.equal(seen.length, 4);
-    assert.match(seen[0], /^e2e-builds\/main\/ios\//);
+    await fingerprints(fingerprintEnv(), client({ text: files }), out, git);
+    assert.equal(out.outputs["fingerprint-ios"], iosFp);
+    assert.equal(out.outputs["fingerprint-android-detox"], androidFp);
+    assert.equal(out.outputs["fingerprint-android-maestro"], "");
+    assert.deepEqual(JSON.parse(out.outputs.fingerprints), { ios: iosFp, "android-detox": androidFp });
 });
 
-test("cache is a miss for a fork or when git fails", async () => {
-    const store: Store = { exists: async () => true };
+test("fingerprints gives none for a fork or when git fails, so every build runs", async () => {
     const broken: Git = {
         lsTrees: async () => {
             throw new Error("fetch failed");
         },
     };
-    for (const env of [cacheEnv({ FORK: "true" })]) {
-        const out = io();
-        await cache(env, client({}), out, broken, store);
-        assert.equal(out.outputs.cache, "{}");
-    }
+    const fork = io();
+    await fingerprints(fingerprintEnv({ FORK: "true" }), client({}), fork, broken);
+    assert.equal(fork.outputs.fingerprints, "{}");
+    assert.equal(fork.outputs["fingerprint-ios"], "");
+
     const out = io();
-    await cache(cacheEnv(), client({ text: files }), out, broken, store);
-    assert.equal(out.outputs.cache, "{}");
+    await fingerprints(fingerprintEnv(), client({ text: files }), out, broken);
+    assert.equal(out.outputs.fingerprints, "{}");
     assert.match(out.logs.join("\n"), /fetch failed/);
 });
 
-test("cache is off without a store: every build runs and git is not asked", async () => {
-    const git: Git = {
-        lsTrees: async () => {
-            throw new Error("must not be called");
-        },
+const FP = "c".repeat(64);
+const needs = (lookups: Record<string, unknown>, fingerprintsOut: Record<string, string> = { "fingerprint-ios": FP }) =>
+    JSON.stringify({ gate: { result: "success", outputs: fingerprintsOut }, ...lookups });
+const lookupOutputs = (over: Record<string, string> = {}) => ({
+    result: "success",
+    outputs: {
+        outcome: "success",
+        hit: "true",
+        scope: "pr-4",
+        key: `mobile/pr-4/ios-simulator-build/${FP}.tar.gz`,
+        ...over,
+    },
+});
+
+test("lookupsFrom is a hit only for a successful lookup of this build's own key", () => {
+    const state = (lookup: unknown) =>
+        lookupsFrom(needs({ "lookup-ios-simulator-build": lookup })).ios?.state ?? "unset";
+    assert.deepEqual(lookupsFrom(needs({ "lookup-ios-simulator-build": lookupOutputs() })).ios, {
+        state: "hit",
+        fingerprint: FP,
+        scope: "pr-4",
+    });
+    assert.equal(state(lookupOutputs({ hit: "false", key: "" })), "miss");
+    assert.equal(state({ ...lookupOutputs(), result: "failure" }), "failed");
+    assert.equal(state(lookupOutputs({ outcome: "failure", hit: "", key: "" })), "failed");
+    assert.equal(state(lookupOutputs({ key: `mobile/pr-4/ios-simulator-build/${"d".repeat(64)}.tar.gz` })), "failed");
+    assert.equal(state(lookupOutputs({ scope: "../x" })), "failed");
+    assert.equal(state({ result: "skipped", outputs: {} }), "none");
+    assert.equal(state(undefined), "none");
+});
+
+test("lookupsFrom has no lookup for a build without a fingerprint, or from a context it cannot read", () => {
+    const lookups = needs({ "lookup-ios-simulator-build": lookupOutputs() }, {});
+    assert.deepEqual(lookupsFrom(lookups).ios, { state: "none" });
+    assert.deepEqual(lookupsFrom("not json"), {});
+    assert.deepEqual(lookupsFrom("")["android-detox"] ?? { state: "none" }, { state: "none" });
+});
+
+test("saveText says whether a build was saved, already cached or why not, with a scope and a short fingerprint", () => {
+    const base: Env = {
+        REF: "main",
+        FORK: "false",
+        SAVE_STAGE: "success",
+        SAVE_RESULT: "success",
+        SAVE_OUTCOME: "success",
     };
-    const out = io();
-    await cache(cacheEnv(), client({}), out, git);
-    assert.equal(out.outputs.cache, "{}");
-    assert.match(out.logs.join("\n"), /build cache is off/);
+    const text = (over: Env = {}) => saveText({ ...base, ...over }, FP);
+    assert.equal(text({ SAVED: "true", SAVE_SCOPE: "pr-4" }), "saved to cache (pr-4, cccccccccccc)");
+    assert.equal(
+        text({ SAVED: "false", SAVE_REASON: "exists", SAVE_SCOPE: "main" }),
+        "already cached (main, cccccccccccc)",
+    );
+    assert.equal(
+        text({ SAVED: "false", SAVE_REASON: "no-scope" }),
+        "cache save skipped: no cache scope for this commit",
+    );
+    assert.equal(text({ SAVED: "false", SAVE_REASON: "boom\n<b>x" }), "cache save skipped: not saved, boombx");
+    assert.equal(text({ SAVE_OUTCOME: "failure" }), "cache save failed");
+    assert.equal(text({ SAVE_RESULT: "failure" }), "cache save failed");
+    assert.equal(
+        text({ SAVE_STAGE: "failure", SAVE_RESULT: "skipped" }),
+        "cache save skipped: the build's files could not be staged",
+    );
+    assert.equal(text({ FORK: "true", SAVE_STAGE: "skipped", SAVE_RESULT: "skipped" }), "cache save skipped: fork");
+    assert.equal(
+        text({ REF: "feature", SAVE_STAGE: "skipped", SAVE_RESULT: "skipped" }),
+        "cache save skipped: untrusted ref",
+    );
+    assert.equal(saveText({ REF: "main" }, FP), undefined);
 });
 
 const pull = (over: Record<string, unknown> = {}) => ({
@@ -214,7 +265,16 @@ test("start with build dispatch reports a cached build and starts its lanes, and
                     }
                   : { workflow_runs: [] },
     });
-    await start(startEnv({ CACHE: JSON.stringify({ ios: { fingerprint: fp, scope: "main" } }) }), gh, io());
+    const hit = {
+        result: "success",
+        outputs: {
+            outcome: "success",
+            hit: "true",
+            scope: "main",
+            key: `mobile/main/ios-simulator-build/${fp}.tar.gz`,
+        },
+    };
+    await start(startEnv({ NEEDS: needs({ "lookup-ios-simulator-build": hit }, { "fingerprint-ios": fp }) }), gh, io());
 
     assert.deepEqual(
         gh.posts.filter((p) => p.path.endsWith("/cancel")).map((p) => p.path),
@@ -357,14 +417,42 @@ test("start settles a dispatch that got no response without sending it again, an
     assert.ok(statusesOf(gh).includes("e2e-test/detox-ios-iphone-17-pro=error"));
 });
 
-test("start ignores a cache entry it cannot use", async () => {
+test("start builds, and says why in the status, when the lookup missed, failed or was not made", async () => {
+    const cases: [string, Record<string, unknown>, RegExp][] = [
+        [
+            "a miss",
+            { "lookup-ios-simulator-build": lookupOutputs({ hit: "false", key: "" }) },
+            /: queued, not in the build cache$/,
+        ],
+        [
+            "a failed lookup",
+            { "lookup-ios-simulator-build": { result: "failure", outputs: {} } },
+            /: queued, build cache lookup failed$/,
+        ],
+        ["no lookup", {}, /: queued$/],
+    ];
+    for (const [what, lookups, want] of cases) {
+        const gh = client({ json: (path) => (path.endsWith("/pulls/4") ? pull() : { workflow_runs: [] }) });
+        await start(startEnv({ LANES: "detox-ios", NEEDS: needs(lookups) }), gh, io());
+        assert.match(dispatchesOf(gh)[0].path, /e2e-test-app-build\.yml/, what);
+        const queued = gh.posts.find((p) => p.body.context === "e2e-test/ios-simulator-build");
+        assert.match(String(queued?.body.description), want, what);
+        assert.ok(String(queued?.body.description).length <= 140, what);
+    }
+});
+
+test("start's status says a cached build is being restored, with its scope and fingerprint", async () => {
     const gh = client({ json: (path) => (path.endsWith("/pulls/4") ? pull() : { workflow_runs: [] }) });
     await start(
-        startEnv({ LANES: "detox-ios", CACHE: JSON.stringify({ ios: { fingerprint: "x", scope: "main" } }) }),
+        startEnv({ LANES: "detox-ios", NEEDS: needs({ "lookup-ios-simulator-build": lookupOutputs() }) }),
         gh,
         io(),
     );
-    assert.match(dispatchesOf(gh)[0].path, /e2e-test-app-build\.yml/);
+    assert.equal(
+        gh.posts.find((p) => p.body.context === "e2e-test/ios-simulator-build")?.body.description,
+        "iOS simulator app for detox-ios, detox-ipad, maestro-ios: restoring from cache (pr-4, cccccccccccc)",
+    );
+    assert.match(dispatchesOf(gh)[0].path, /e2e-test-ci\.yml/);
 });
 
 const buildEnv = (over: Env = {}): Env => ({
@@ -483,6 +571,27 @@ test("finalize posts the build's status, writes its manifest and dispatches its 
     assert.equal(written.fork, false);
 });
 
+test("finalize's status says the build was saved to the cache, or why it was not", async () => {
+    const gh = client({ json: (path) => (path.includes("/jobs") ? jobs("success") : pull()) });
+    const saved = {
+        SAVE_STAGE: "success",
+        SAVE_RESULT: "success",
+        SAVE_OUTCOME: "success",
+        SAVED: "true",
+        SAVE_SCOPE: "pr-4",
+    };
+    await finalize(finalizeEnv(saved), gh, io());
+    assert.equal(
+        gh.posts[0].body.description,
+        "Android Detox debug APKs: built in 25m, saved to cache (pr-4, dddddddddddd)",
+    );
+    const skipped = client({ json: (path) => (path.includes("/jobs") ? jobs("success") : pull()) });
+    await finalize(finalizeEnv({ SAVE_STAGE: "skipped", SAVE_RESULT: "skipped", FORK: "true" }), skipped, io());
+    assert.equal(skipped.posts[0].body.description, "Android Detox debug APKs: built in 25m, cache save skipped: fork");
+    for (const description of [gh.posts[0].body.description, skipped.posts[0].body.description])
+        assert.ok(String(description).length <= 140);
+});
+
 test("finalize marks the lanes not run when the build failed, naming the failed step", async () => {
     const gh = client({ json: () => jobs("failure", "Detox build") });
     await finalize(finalizeEnv({ RESULT: "failure" }), gh, io());
@@ -523,6 +632,12 @@ test("finalize inline only posts the status, and a restore posts success only on
     await finalize(finalizeEnv({ MODE: "restore", CACHE_HIT: "true" }), restore, io());
     assert.deepEqual(statusesOf(restore), ["e2e-test/android-debug-build=success"]);
     assert.equal(restore.posts[0].body.description, "Android Detox debug APKs: restored from cache (dddddddddddd)");
+    const scoped = client({});
+    await finalize(finalizeEnv({ MODE: "restore", CACHE_HIT: "true", CACHE_SCOPE: "main" }), scoped, io());
+    assert.equal(
+        scoped.posts[0].body.description,
+        "Android Detox debug APKs: restored from cache (main, dddddddddddd)",
+    );
     assert.equal(dispatchesOf(restore).length, 0);
 
     const failed = client({});

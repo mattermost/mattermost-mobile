@@ -225,7 +225,6 @@ var RUN_ID = /^[1-9][0-9]{0,19}$/;
 var BUILD_WORKFLOW = "e2e-test-app-build.yml";
 var LANE_WORKFLOW = "e2e-test-ci.yml";
 var FINGERPRINT_DIR = ".github/actions/compute-e2e-build-fingerprint";
-var KEY_PREFIX = "e2e-builds/";
 function isTarget(name) {
   return TARGETS.includes(name);
 }
@@ -234,16 +233,6 @@ function buildsFor(lanes2) {
   return TARGETS.map((target) => ({ target, lanes: chosen.filter((lane) => LANE_TARGET[lane] === target) })).filter(
     (build) => build.lanes.length > 0
   );
-}
-function cacheScope(pr, ref) {
-  if (pr) return `pr-${pr.replace(/[^0-9]/g, "")}`;
-  return `branch-${ref.replace(/[^a-zA-Z0-9._-]/g, "-").slice(0, 60)}`;
-}
-function readScopes(scope) {
-  return scope === "main" ? ["main"] : ["main", scope];
-}
-function cacheKey(scope, target, fingerprint2) {
-  return `${KEY_PREFIX}${scope}/${target}/${fingerprint2}.tar.gz`;
 }
 function fingerprintOf(cacheVersion, tree) {
   return createHash("sha256").update(`cache-version=${cacheVersion}
@@ -305,52 +294,70 @@ async function fingerprintsFor(gh, git, repo, sha, targets) {
   });
   return out;
 }
-async function cache(env, gh, io, git = systemGit(), store) {
+var CACHE_SCOPE = /^(?:main|pr-[1-9][0-9]{0,6}|branch-[A-Za-z0-9._-]{1,60})$/;
+var lookupJob = (target) => `lookup-${BUILD_NAME_OF[target]}`;
+function lookupsFrom(needsJson) {
+  let needs;
+  try {
+    needs = JSON.parse(needsJson || "{}");
+  } catch {
+    return {};
+  }
+  const out = {};
+  for (const target of TARGETS) {
+    const fingerprint2 = needs.gate?.outputs?.[`fingerprint-${target}`] ?? "";
+    const job = needs[lookupJob(target)];
+    if (!FINGERPRINT.test(fingerprint2) || !job || job.result === "skipped") {
+      out[target] = { state: "none" };
+      continue;
+    }
+    const o = job.outputs ?? {};
+    if (job.result !== "success" || o.outcome !== "success") {
+      out[target] = { state: "failed", fingerprint: fingerprint2 };
+    } else if (o.hit !== "true") {
+      out[target] = { state: "miss", fingerprint: fingerprint2 };
+    } else {
+      const scope = o.scope ?? "";
+      const found = (o.key ?? "").endsWith(`/${BUILD_NAME_OF[target]}/${fingerprint2}.tar.gz`);
+      out[target] = CACHE_SCOPE.test(scope) && found ? { state: "hit", fingerprint: fingerprint2, scope } : { state: "failed", fingerprint: fingerprint2 };
+    }
+  }
+  return out;
+}
+async function fingerprints(env, gh, io, git = systemGit()) {
   const repo = envValue(env, "REPO");
   const sha = envValue(env, "SHA");
   const pr = envValue(env, "PR");
   const ref = envValue(env, "REF");
-  const bucket = envValue(env, "BUCKET");
-  const hits = {};
+  const found = {};
   const done = (why) => {
     io.log(why);
-    io.output("cache", JSON.stringify(hits));
+    io.output("fingerprints", JSON.stringify(found));
+    for (const target of TARGETS) io.output(`fingerprint-${target}`, found[target] ?? "");
   };
   if (envValue(env, "FORK") === "true") return done("a fork's build does not use the cache");
-  if (!store) return done("the build cache is off until it is wired to the shared OIDC cache; every build runs");
-  if (!SHA.test(sha) || !REPO_NAME.test(repo) || !bucket || pr && !PR_NUMBER.test(pr) || !pr && !TRUSTED.test(ref))
-    return done("the cache check has no usable commit, pull request or ref; every build runs");
+  if (!SHA.test(sha) || !REPO_NAME.test(repo) || pr && !PR_NUMBER.test(pr) || !pr && !TRUSTED.test(ref))
+    return done("no usable commit, pull request or ref for the fingerprints; every build runs");
   const targets = buildsFor(envValue(env, "LANES")).map((build) => build.target);
-  let fingerprints;
+  let computed;
   try {
-    fingerprints = await fingerprintsFor(gh, git, repo, sha, targets);
+    computed = await fingerprintsFor(gh, git, repo, sha, targets);
   } catch (e) {
     return done(`the fingerprints could not be computed, so every build runs: ${e.message}`);
   }
-  const lines2 = [];
+  const lines = [];
   for (const target of targets) {
-    const fingerprint2 = fingerprints[target];
-    if (!fingerprint2) {
-      lines2.push(`- ${target}: no fingerprint, builds`);
-      continue;
-    }
-    let found = "";
-    for (const scope of readScopes(cacheScope(pr, ref))) {
-      if (await store.exists(bucket, cacheKey(scope, target, fingerprint2))) {
-        found = scope;
-        break;
-      }
-    }
-    if (found) hits[target] = { fingerprint: fingerprint2, scope: found };
-    lines2.push(
-      `- ${target}: \`${fingerprint2.slice(0, 12)}\` ${found ? `cached in ${found}` : "not cached, builds"}`
+    const fingerprint2 = computed[target];
+    if (fingerprint2) found[target] = fingerprint2;
+    lines.push(
+      `- ${BUILD_NAME_OF[target]}: ${fingerprint2 ? `\`${fingerprint2.slice(0, 12)}\`` : "no fingerprint, builds"}`
     );
   }
-  io.summary(`### Build cache
+  io.summary(`### Build fingerprints
 
-${lines2.join("\n")}
+${lines.join("\n")}
 `);
-  done(`cache hits: ${Object.keys(hits).join(", ") || "none"}`);
+  done(`fingerprints: ${Object.keys(found).join(", ") || "none"}`);
 }
 async function fingerprint(env, gh, io, git = systemGit()) {
   const repo = envValue(env, "REPO");
@@ -358,9 +365,9 @@ async function fingerprint(env, gh, io, git = systemGit()) {
   const target = envValue(env, "TARGET");
   if (!SHA.test(sha) || !REPO_NAME.test(repo) || !isTarget(target))
     refuse(io, "fingerprint needs a commit, repository and target");
-  const fingerprints = await fingerprintsFor(gh, git, repo, sha, [target]);
-  io.output("fingerprint", fingerprints[target] ?? "");
-  io.log(`${target} at ${sha}: ${fingerprints[target] ?? "no fingerprint"}`);
+  const fingerprints2 = await fingerprintsFor(gh, git, repo, sha, [target]);
+  io.output("fingerprint", fingerprints2[target] ?? "");
+  io.log(`${target} at ${sha}: ${fingerprints2[target] ?? "no fingerprint"}`);
 }
 function laneInputs(c, lanes2) {
   const inputs = {
@@ -434,8 +441,7 @@ async function cancelStale(gh, c, io) {
 var messageOf = (e) => e instanceof Error ? e.message : String(e);
 async function startBuilds(env, gh, io, c, lanes2) {
   const url = envValue(env, "URL");
-  const raw = envValue(env, "CACHE") || "{}";
-  const hits = JSON.parse(raw);
+  const lookups = lookupsFrom(envValue(env, "NEEDS"));
   if (c.pr) {
     const moved = await pullMoved(gh, c) ?? await cancelStale(gh, c, io);
     if (moved) {
@@ -472,9 +478,10 @@ async function startBuilds(env, gh, io, c, lanes2) {
   };
   for (const build of buildsFor(lanes2)) {
     const subset = build.lanes.join(",");
-    const hit = hits[build.target];
+    const lookup = lookups[build.target] ?? { state: "none" };
     const context = BUILD_CONTEXT[build.target];
-    if (hit && FINGERPRINT.test(hit.fingerprint) && /^(?:main|pr-[0-9]+|branch-[A-Za-z0-9._-]+)$/.test(hit.scope)) {
+    if (lookup.state === "hit") {
+      const hit = lookup;
       await write(
         context,
         "pending",
@@ -487,7 +494,8 @@ async function startBuilds(env, gh, io, c, lanes2) {
         io.log(`${context}: cached; dispatched E2E Tests for ${subset}`);
       continue;
     }
-    await write(context, "pending", `${BUILD_NAME[build.target]}: queued`);
+    const why = { miss: ", not in the build cache", failed: ", build cache lookup failed", none: "" }[lookup.state];
+    await write(context, "pending", `${BUILD_NAME[build.target]}: queued${why}`);
     for (const lane of build.lanes)
       await write(laneContext(lane), "pending", laneDescription(lane, `waiting for ${context}`));
     if (await dispatchOrSettle(build.target, build.lanes, BUILD_WORKFLOW, {
@@ -562,10 +570,34 @@ async function buildStart(env, gh, io) {
 }
 var minutes = (seconds2) => seconds2 < 60 ? `${Math.max(seconds2, 0)}s` : `${Math.round(seconds2 / 60)}m`;
 var seconds = (from, to) => from && to ? Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1e3)) : void 0;
+var restoredHint = (scope, fp) => {
+  const hint = [CACHE_SCOPE.test(scope) ? scope : "", fp.slice(0, 12)].filter(Boolean).join(", ");
+  return hint ? ` (${hint})` : "";
+};
+var SAVE_REASONS = {
+  fork: "fork",
+  "no-scope": "no cache scope for this commit",
+  manifest: "files do not match the manifest"
+};
+function saveText(env, fingerprint2) {
+  const stage2 = envValue(env, "SAVE_STAGE");
+  const save = envValue(env, "SAVE_RESULT");
+  if (!stage2 && !save) return void 0;
+  if (envValue(env, "FORK") === "true") return "cache save skipped: fork";
+  if (!TRUSTED.test(envValue(env, "REF"))) return "cache save skipped: untrusted ref";
+  if (stage2 !== "success") return "cache save skipped: the build's files could not be staged";
+  if (save !== "success" || envValue(env, "SAVE_OUTCOME") !== "success") return "cache save failed";
+  const scope = envValue(env, "SAVE_SCOPE");
+  const hint = [CACHE_SCOPE.test(scope) ? scope : "", fingerprint2.slice(0, 12)].filter(Boolean).join(", ");
+  if (envValue(env, "SAVED") === "true") return `saved to cache (${hint})`;
+  const reason = envValue(env, "SAVE_REASON");
+  if (reason === "exists") return `already cached (${hint})`;
+  return `cache save skipped: ${SAVE_REASONS[reason] ?? `not saved, ${reason.replace(/[^A-Za-z0-9 ._-]/g, "").slice(0, 40) || "no reason"}`}`;
+}
 function buildDescription(target, result, info) {
   const took = info.duration == null ? "" : ` in ${minutes(info.duration)}`;
   const after = info.duration == null ? "" : ` after ${minutes(info.duration)}`;
-  const text = result === "success" ? info.cacheHit ? `restored from cache${took}` : `built${took} (cache miss)` : result === "failure" ? `failed${info.step ? ` at ${info.step}` : ""}${after}` : result === "cancelled" ? "cancelled" : "did not run";
+  const text = result === "success" ? info.cacheHit ? `restored from cache${took}` : `built${took}${info.save ? `, ${info.save}` : " (cache miss)"}` : result === "failure" ? `failed${info.step ? ` at ${info.step}` : ""}${after}` : result === "cancelled" ? "cancelled" : "did not run";
   return `${BUILD_NAME[target]}: ${text}`.slice(0, 140);
 }
 async function finalize(env, gh, io) {
@@ -652,7 +684,7 @@ async function finalize(env, gh, io) {
     `| Result | ${result}${step ? ` at ${step}` : ""} |`,
     `| Commit | \`${c.sha}\`${c.pr ? ` of PR #${c.pr}` : ""} |`,
     `| Fingerprint | ${fp ? `\`${fp}\`` : "none"} |`,
-    `| Cache | ${cacheHit ? `hit${envValue(env, "CACHE_SCOPE") ? ` (${envValue(env, "CACHE_SCOPE")})` : ""}` : "miss"} |`,
+    `| Cache | ${cacheHit ? `hit${envValue(env, "CACHE_SCOPE") ? ` (${envValue(env, "CACHE_SCOPE")})` : ""}` : "miss"}${mode === "dispatch" && result === "success" ? `, ${saveText(env, fp) ?? "not saved"}` : ""} |`,
     `| Build job | ${duration == null ? "n/a" : minutes(duration)}, queued ${queue == null ? "n/a" : minutes(queue)} |`
   ];
   io.summary(`${rows.join("\n")}
@@ -664,14 +696,22 @@ async function finalize(env, gh, io) {
       c,
       context,
       "success",
-      `${BUILD_NAME[target]}: restored from cache${fp ? ` (${fp.slice(0, 12)})` : ""}`,
+      `${BUILD_NAME[target]}: restored from cache${restoredHint(envValue(env, "CACHE_SCOPE"), fp)}`,
       runUrl
     );
     io.log(`${context}: success`);
     return;
   }
   const state = result === "success" ? "success" : result === "failure" ? "failure" : "error";
-  await postStatus(gh, c, context, state, buildDescription(target, result, { duration, cacheHit, step }), jobUrl);
+  const save = result === "success" && mode === "dispatch" ? saveText(env, fp) : void 0;
+  await postStatus(
+    gh,
+    c,
+    context,
+    state,
+    buildDescription(target, result, { duration, cacheHit, step, save }),
+    jobUrl
+  );
   io.log(`${context}: ${state}`);
   if (mode === "inline") return;
   const chosen = lanes2.split(",").filter(isLane);
@@ -725,10 +765,10 @@ async function buildSource(env, gh, io, wait = sleep, now = () => performance.no
     refuse(io, "lanes must be a JSON array");
   }
   const builds = buildsFor(lanes2.join(","));
-  io.output("cache-scope", cacheScope(pr, ref));
   const outputs = (source, target2, artifactRunId) => {
     io.output("build-source", source);
     io.output("build-target", target2);
+    io.output("build-name", target2 ? BUILD_NAME_OF[target2] : "");
     io.output("artifact-run-id", artifactRunId);
     for (const t of TARGETS)
       io.output(`build-${t}`, String(source === "inline" && builds.some((b) => b.target === t)));
@@ -750,9 +790,9 @@ async function buildSource(env, gh, io, wait = sleep, now = () => performance.no
   const deadline = now() + waitSeconds * 1e3;
   const late = () => refuse(io, `build run ${runId} did not complete within ${waitSeconds}s; dispatch the lanes again`);
   for (; ; ) {
-    let run4;
+    let run3;
     try {
-      run4 = await gh.json(`/repos/${repoPath(repo)}/actions/runs/${runId}`, {
+      run3 = await gh.json(`/repos/${repoPath(repo)}/actions/runs/${runId}`, {
         timeoutMs: Math.max(deadline - now(), 0) + READ_GRACE_MS
       });
     } catch (e) {
@@ -760,21 +800,21 @@ async function buildSource(env, gh, io, wait = sleep, now = () => performance.no
       if (!(e instanceof GitHubError)) throw e;
       refuse(io, `build run ${runId} could not be read: ${e.message}`);
     }
-    const title = run4.display_title ?? "";
+    const title = run3.display_title ?? "";
     const problems = [];
-    if (run4.path !== `.github/workflows/${BUILD_WORKFLOW}`) problems.push(`it is a run of ${run4.path}`);
-    if ((run4.repository?.full_name ?? "") !== repo) problems.push("it is not this repository's");
+    if (run3.path !== `.github/workflows/${BUILD_WORKFLOW}`) problems.push(`it is a run of ${run3.path}`);
+    if ((run3.repository?.full_name ?? "") !== repo) problems.push("it is not this repository's");
     if (!title.startsWith(prefix) || title.slice(prefix.length).toLowerCase() !== sha)
       problems.push(`it is "${title}", not "${prefix}${sha}"`);
-    if (run4.status === "completed" && run4.conclusion !== "success")
-      problems.push(`it is completed/${run4.conclusion}`);
+    if (run3.status === "completed" && run3.conclusion !== "success")
+      problems.push(`it is completed/${run3.conclusion}`);
     if (problems.length > 0) refuse(io, `build run ${runId} cannot serve these lanes: ${problems.join("; ")}`);
     const remaining = deadline - now();
     if (remaining < -READ_GRACE_MS) late();
-    if (run4.status === "completed") return outputs("run", target, runId);
+    if (run3.status === "completed") return outputs("run", target, runId);
     if (remaining <= 0) late();
     const pause = Math.min(pollSeconds * 1e3, remaining);
-    io.log(`build run ${runId} is ${run4.status}; waiting ${Math.ceil(pause / 1e3)}s for it to complete`);
+    io.log(`build run ${runId} is ${run3.status}; waiting ${Math.ceil(pause / 1e3)}s for it to complete`);
     await wait(pause);
   }
 }
@@ -1114,10 +1154,10 @@ async function decide(env, gh, io) {
     const body = await gh.json(
       `/repos/${repoPath(repo)}/actions/workflows/ci.yml/runs?head_sha=${sha}&per_page=1`
     );
-    const run4 = body.workflow_runs?.[0];
-    if (!run4) return finish(io, event, dryRun, "refuse", `commit ${sha} has no ci run`, true);
-    const status = run4.status == null ? "null" : String(run4.status);
-    const conclusion = run4.conclusion == null ? "" : String(run4.conclusion);
+    const run3 = body.workflow_runs?.[0];
+    if (!run3) return finish(io, event, dryRun, "refuse", `commit ${sha} has no ci run`, true);
+    const status = run3.status == null ? "null" : String(run3.status);
+    const conclusion = run3.conclusion == null ? "" : String(run3.conclusion);
     if (status !== "completed" || conclusion !== "success")
       return finish(io, event, dryRun, "refuse", `ci for ${sha} is ${status}/${conclusion}, not success`, true);
   }
@@ -1155,11 +1195,11 @@ async function decide(env, gh, io) {
   io.output("server-image", image);
   io.output("fork", String(fork));
   io.log(`${decision}: ${reason}`);
-  const lines2 = ["### E2E Tests Dispatch", "", `- Decision: \`${decision}\``, `- ${reason}`];
-  if (pr) lines2.push(`- Pull request: ${pr}`);
-  lines2.push(`- Ref: \`${ref}\``, `- Commit: \`${sha}\``);
-  if (dryRun) lines2.push("- Dry run: nothing dispatched");
-  io.summary(`${lines2.join("\n")}
+  const lines = ["### E2E Tests Dispatch", "", `- Decision: \`${decision}\``, `- ${reason}`];
+  if (pr) lines.push(`- Pull request: ${pr}`);
+  lines.push(`- Ref: \`${ref}\``, `- Commit: \`${sha}\``);
+  if (dryRun) lines.push("- Dry run: nothing dispatched");
+  io.summary(`${lines.join("\n")}
 `);
 }
 async function start(env, gh, io) {
@@ -1227,9 +1267,9 @@ function finish(io, event, dryRun, decision, reason, fail2) {
   io.output("decision", decision);
   io.output("reason", reason);
   io.log(`${decision}: ${reason}`);
-  const lines2 = ["### E2E Tests Dispatch", "", `- Decision: \`${decision}\``, `- ${reason}`];
-  if (dryRun) lines2.push("- Dry run: nothing dispatched");
-  io.summary(`${lines2.join("\n")}
+  const lines = ["### E2E Tests Dispatch", "", `- Decision: \`${decision}\``, `- ${reason}`];
+  if (dryRun) lines.push("- Dry run: nothing dispatched");
+  io.summary(`${lines.join("\n")}
 `);
   if (fail2 && event === "workflow_dispatch") {
     io.error(reason);
@@ -1332,102 +1372,71 @@ function cleanLanes(raw) {
   return { lanes: lanes2.join(",") };
 }
 
-// src/restore.ts
-import { execFile as execFile2 } from "child_process";
-import { mkdir as mkdir2, mkdtemp as mkdtemp2, readdir, rm as rm2 } from "fs/promises";
-import { tmpdir as tmpdir2 } from "os";
-import { isAbsolute, join as join2, relative, resolve } from "path";
-import { promisify as promisify2 } from "util";
-var SCOPE = /^(?:main|pr-[1-9][0-9]{0,6}|branch-[A-Za-z0-9._-]{1,60})$/;
-var run2 = promisify2(execFile2);
-var lines = (text) => text.split("\n").filter((line) => line !== "");
-function systemTar() {
-  const tar = (args) => run2("tar", args, { maxBuffer: 256 * 1024 * 1024 });
-  return {
-    async list(archive) {
-      const [names, verbose] = await Promise.all([
-        tar(["--quoting-style=escape", "-tzf", archive]),
-        tar(["--quoting-style=escape", "-tvzf", archive])
-      ]);
-      return { names: lines(names.stdout), types: lines(verbose.stdout).map((line) => line[0]) };
-    },
-    async extract(archive, dest) {
-      await tar(["-xzf", archive, "-C", dest, "--no-same-owner", "--no-same-permissions"]);
-    }
-  };
-}
-var cacheOff = () => Promise.reject(new Error("the build cache is off"));
-function archiveProblem(target, names, types) {
-  if (names.length !== types.length) return "its listing could not be read";
-  for (const [i, name] of names.entries()) {
-    if (types[i] !== "-") return `${name} is not a regular file`;
-    if (name.startsWith("/") || name.split("/").includes("..")) return `${name} leaves the build's paths`;
+// src/stage.ts
+import { copyFile, lstat, mkdir as mkdir2, readdir, rm as rm2 } from "fs/promises";
+import { basename, dirname as dirname2, isAbsolute, join as join2, relative, resolve } from "path";
+async function filesUnder(dir, rel = "") {
+  const out = [];
+  for (const entry of await readdir(join2(dir, rel))) {
+    const path = join2(rel, entry);
+    const info = await lstat(join2(dir, path));
+    if (info.isDirectory()) out.push(...await filesUnder(dir, path));
+    else if (info.isFile()) out.push(path);
+    else throw new Error(`${path} is not a regular file`);
   }
-  return membersProblem(target, names);
+  return out;
 }
 var within = (dir, path) => {
   const rel = relative(resolve(dir), resolve(path));
   return rel === "" || !rel.startsWith("..") && !isAbsolute(rel);
 };
-async function restore(env, io, tar = systemTar(), download = cacheOff) {
+async function stage(env, io) {
   const target = envValue(env, "TARGET");
-  const scope = envValue(env, "SCOPE");
-  const fingerprint2 = envValue(env, "FINGERPRINT");
-  const bucket = envValue(env, "BUCKET");
+  const src = envValue(env, "SRC");
   const dest = envValue(env, "DEST");
   const workspace = envValue(env, "GITHUB_WORKSPACE");
-  if (!isTarget(target) || !SCOPE.test(scope) || !FINGERPRINT.test(fingerprint2) || !bucket)
-    refuse(io, "restore needs a target, scope, fingerprint and bucket");
-  if (!isAbsolute(dest) || workspace && within(workspace, dest))
-    refuse(io, `restore unpacks only into an absolute path outside the workspace, not ${dest}`);
+  if (!isTarget(target)) refuse(io, `stage needs a target, not ${target}`);
+  if (!isAbsolute(src) || !isAbsolute(dest) || workspace && within(workspace, dest))
+    refuse(io, "stage reads an absolute SRC and writes only an absolute DEST outside the workspace");
   await mkdir2(dest, { recursive: true });
   if ((await readdir(dest)).length > 0) refuse(io, `${dest} is not empty`);
-  const work = await mkdtemp2(join2(tmpdir2(), "e2e-restore-"));
+  let files;
   try {
-    for (const from of readScopes(scope)) {
-      const key = cacheKey(from, target, fingerprint2);
-      const archive = join2(work, `${from}.tar.gz`);
-      try {
-        await download(bucket, key, archive);
-      } catch (e) {
-        io.log(`s3://${bucket}/${key}: could not be downloaded: ${firstLine(e)}`);
-        continue;
-      }
-      let problem;
-      try {
-        const { names, types } = await tar.list(archive);
-        problem = archiveProblem(target, names, types);
-      } catch (e) {
-        problem = `it could not be listed: ${firstLine(e)}`;
-      }
-      if (problem) {
-        io.error(`refusing s3://${bucket}/${key}: ${problem}`);
-        continue;
-      }
-      try {
-        await tar.extract(archive, dest);
-      } catch (e) {
-        io.error(`s3://${bucket}/${key} could not be unpacked: ${firstLine(e)}`);
-        await rm2(dest, { recursive: true, force: true });
-        await mkdir2(dest, { recursive: true });
-        continue;
-      }
-      io.output("restored-scope", from);
-      io.log(`restored the ${target} build ${fingerprint2.slice(0, 12)} from ${from} into ${dest}`);
-      return;
-    }
-  } finally {
-    await rm2(work, { recursive: true, force: true });
+    files = await filesUnder(src);
+  } catch (e) {
+    return refuse(io, `the build's artifact cannot be staged: ${e.message}`);
   }
-  refuse(io, `no usable ${target} build ${fingerprint2.slice(0, 12)} in ${readScopes(scope).join(", ")}`);
+  const members = memberPatterns(target).map((pattern) => ({
+    pattern,
+    name: patternRegExp(basename(pattern))
+  })).map((m) => ({ ...m, matches: files.filter((file) => m.name.test(basename(file))) }));
+  for (const file of files) {
+    if (!members.some((m) => m.name.test(basename(file)))) refuse(io, `${file} is not part of the ${target} build`);
+  }
+  for (const m of members) {
+    if (m.matches.length !== 1) refuse(io, `${m.pattern} matches ${m.matches.length} files, not one`);
+  }
+  const staged = members.map((m) => join2(dirname2(m.pattern), basename(m.matches[0])));
+  const problem = membersProblem(target, staged);
+  if (problem) refuse(io, problem);
+  try {
+    for (const [i, m] of members.entries()) {
+      await mkdir2(join2(dest, dirname2(staged[i])), { recursive: true });
+      await copyFile(join2(src, m.matches[0]), join2(dest, staged[i]));
+    }
+  } catch (e) {
+    await rm2(dest, { recursive: true, force: true });
+    return refuse(io, `the build's files could not be staged: ${e.message}`);
+  }
+  io.output("dest", dest);
+  io.log(`staged ${staged.length} file(s) of the ${target} build: ${staged.join(", ")}`);
 }
-var firstLine = (e) => String(e.stderr || (e instanceof Error ? e.message : e)).trim().split("\n")[0];
 
 // src/run.ts
 var ActionError = class extends Error {
 };
 ActionError.prototype.name = "ActionError";
-async function run3(name, env) {
+async function run2(name, env) {
   const io = runnerIo(env);
   const gh = github(envValue(env, "GH_TOKEN"));
   switch (name) {
@@ -1437,8 +1446,8 @@ async function run3(name, env) {
       return start(env, gh, io);
     case "statuses":
       return statuses(env, gh, io);
-    case "cache":
-      return cache(env, gh, io);
+    case "fingerprints":
+      return fingerprints(env, gh, io);
     case "fingerprint":
       return fingerprint(env, gh, io);
     case "build-start":
@@ -1453,11 +1462,11 @@ async function run3(name, env) {
       return buildSource(env, gh, io);
     case "restore-fallback":
       return restoreFallback(env, gh, io);
-    case "restore":
-      return restore(env, io);
+    case "stage":
+      return stage(env, io);
     default:
       throw new ActionError(
-        `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, cache, fingerprint, build-start, finalize, build-refused, lanes, build-source, restore-fallback, restore`
+        `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, fingerprints, fingerprint, build-start, finalize, build-refused, lanes, build-source, restore-fallback, stage`
       );
   }
 }
@@ -1472,4 +1481,4 @@ function fail(e) {
   console.error(`::error::${message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")}`);
   process.exitCode = 1;
 }
-run3(process.argv[2], process.env).catch(fail);
+run2(process.argv[2], process.env).catch(fail);

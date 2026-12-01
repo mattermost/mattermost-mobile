@@ -75,7 +75,6 @@ const RUN_ID = /^[1-9][0-9]{0,19}$/;
 const BUILD_WORKFLOW = "e2e-test-app-build.yml";
 const LANE_WORKFLOW = "e2e-test-ci.yml";
 const FINGERPRINT_DIR = ".github/actions/compute-e2e-build-fingerprint";
-const KEY_PREFIX = "e2e-builds/";
 
 export function isTarget(name: string): name is Target {
     return (TARGETS as readonly string[]).includes(name);
@@ -87,21 +86,6 @@ export function buildsFor(lanes: string): { target: Target; lanes: Lane[] }[] {
     return TARGETS.map((target) => ({ target, lanes: chosen.filter((lane) => LANE_TARGET[lane] === target) })).filter(
         (build) => build.lanes.length > 0,
     );
-}
-
-/** The cache scope e2e-test-build.yml writes: pr-<number>, else branch-<ref>. */
-export function cacheScope(pr: string, ref: string): string {
-    if (pr) return `pr-${pr.replace(/[^0-9]/g, "")}`;
-    return `branch-${ref.replace(/[^a-zA-Z0-9._-]/g, "-").slice(0, 60)}`;
-}
-
-/** The scopes s3-build-cache restores from, in its order: main, then the run's own. */
-export function readScopes(scope: string): string[] {
-    return scope === "main" ? ["main"] : ["main", scope];
-}
-
-export function cacheKey(scope: string, target: Target, fingerprint: string): string {
-    return `${KEY_PREFIX}${scope}/${target}/${fingerprint}.tar.gz`;
 }
 
 /**
@@ -138,11 +122,6 @@ export function pathsFor(pathsJson: string, target: Target): string[] {
 /** git, run on a blobless fetch of one commit: no checkout, so nothing from the commit is executed or read as code. */
 export interface Git {
     lsTrees(repo: string, sha: string, pathSets: string[][]): Promise<string[]>;
-}
-
-/** The cached builds the dispatcher may look for. None is wired until the shared OIDC cache: see cache(). */
-export interface Store {
-    exists(bucket: string, key: string): Promise<boolean>;
 }
 
 const run = promisify(execFile);
@@ -199,65 +178,100 @@ export async function fingerprintsFor(
     return out;
 }
 
-export interface CacheHit {
-    fingerprint: string;
-    scope: string;
+/**
+ * What the dispatcher's lookup of one build found. hit: the shared cache has it (scope is where). miss: it does not.
+ * failed: the lookup could not be made, which is a miss for the build and said so in its status. none: there was
+ * nothing to look up, as for a fork or a build with no fingerprint.
+ */
+export type Lookup =
+    | { state: "hit"; fingerprint: string; scope: string }
+    | { state: "miss" | "failed"; fingerprint: string }
+    | { state: "none" };
+
+/** The scope of a cached build, as the shared build cache names it. */
+export const CACHE_SCOPE = /^(?:main|pr-[1-9][0-9]{0,6}|branch-[A-Za-z0-9._-]{1,60})$/;
+
+/** The job of e2e-test-dispatch.yml that looks the target's build up in the shared cache. */
+export const lookupJob = (target: Target) => `lookup-${BUILD_NAME_OF[target]}`;
+
+interface NeedsJob {
+    result?: string;
+    outputs?: Record<string, string | undefined>;
 }
 
 /**
- * The dispatcher's cache check: each needed build's fingerprint, then whether its object is in the store under a scope
- * the build would restore from. A fork's build never reads the cache. Any failure is a miss: the build runs. Without
- * a store, which is every real run until the cache is wired to the shared OIDC cache, it is off: no lookup at all.
+ * Each needed build's lookup, from the dispatcher's `needs` context: the gate's fingerprints and each lookup job's
+ * result and outputs. Only a lookup that succeeded and returned a key of this build's fingerprint is a hit; one that
+ * failed in any way is "failed", never an error.
  */
-export async function cache(env: Env, gh: Gh, io: Io, git: Git = systemGit(), store?: Store): Promise<void> {
+export function lookupsFrom(needsJson: string): Partial<Record<Target, Lookup>> {
+    let needs: Record<string, NeedsJob | undefined>;
+    try {
+        needs = JSON.parse(needsJson || "{}") as Record<string, NeedsJob | undefined>;
+    } catch {
+        return {};
+    }
+    const out: Partial<Record<Target, Lookup>> = {};
+    for (const target of TARGETS) {
+        const fingerprint = needs.gate?.outputs?.[`fingerprint-${target}`] ?? "";
+        const job = needs[lookupJob(target)];
+        if (!FINGERPRINT.test(fingerprint) || !job || job.result === "skipped") {
+            out[target] = { state: "none" };
+            continue;
+        }
+        const o = job.outputs ?? {};
+        if (job.result !== "success" || o.outcome !== "success") {
+            out[target] = { state: "failed", fingerprint };
+        } else if (o.hit !== "true") {
+            out[target] = { state: "miss", fingerprint };
+        } else {
+            const scope = o.scope ?? "";
+            const found = (o.key ?? "").endsWith(`/${BUILD_NAME_OF[target]}/${fingerprint}.tar.gz`);
+            out[target] =
+                CACHE_SCOPE.test(scope) && found
+                    ? { state: "hit", fingerprint, scope }
+                    : { state: "failed", fingerprint };
+        }
+    }
+    return out;
+}
+
+/**
+ * The dispatcher's fingerprint step: each needed build's fingerprint, as e2e-test-build.yml computes it, for the jobs
+ * that look the builds up in the shared cache (which hold the only credentials, and are in e2e-test-dispatch.yml). A
+ * fork's build never reads the cache, so it gets none. Any failure gives none: every build runs.
+ */
+export async function fingerprints(env: Env, gh: Gh, io: Io, git: Git = systemGit()): Promise<void> {
     const repo = envValue(env, "REPO");
     const sha = envValue(env, "SHA");
     const pr = envValue(env, "PR");
     const ref = envValue(env, "REF");
-    const bucket = envValue(env, "BUCKET");
-    const hits: Partial<Record<Target, CacheHit>> = {};
+    const found: Partial<Record<Target, string>> = {};
     const done = (why: string) => {
         io.log(why);
-        io.output("cache", JSON.stringify(hits));
+        io.output("fingerprints", JSON.stringify(found));
+        for (const target of TARGETS) io.output(`fingerprint-${target}`, found[target] ?? "");
     };
     if (envValue(env, "FORK") === "true") return done("a fork's build does not use the cache");
-    if (!store) return done("the build cache is off until it is wired to the shared OIDC cache; every build runs");
-    if (
-        !SHA.test(sha) ||
-        !REPO_NAME.test(repo) ||
-        !bucket ||
-        (pr && !PR_NUMBER.test(pr)) ||
-        (!pr && !TRUSTED.test(ref))
-    )
-        return done("the cache check has no usable commit, pull request or ref; every build runs");
+    if (!SHA.test(sha) || !REPO_NAME.test(repo) || (pr && !PR_NUMBER.test(pr)) || (!pr && !TRUSTED.test(ref)))
+        return done("no usable commit, pull request or ref for the fingerprints; every build runs");
     const targets = buildsFor(envValue(env, "LANES")).map((build) => build.target);
-    let fingerprints: Partial<Record<Target, string>>;
+    let computed: Partial<Record<Target, string>>;
     try {
-        fingerprints = await fingerprintsFor(gh, git, repo, sha, targets);
+        computed = await fingerprintsFor(gh, git, repo, sha, targets);
     } catch (e) {
         return done(`the fingerprints could not be computed, so every build runs: ${(e as Error).message}`);
     }
     const lines: string[] = [];
     for (const target of targets) {
-        const fingerprint = fingerprints[target];
-        if (!fingerprint) {
-            lines.push(`- ${target}: no fingerprint, builds`);
-            continue;
-        }
-        let found = "";
-        for (const scope of readScopes(cacheScope(pr, ref))) {
-            if (await store.exists(bucket, cacheKey(scope, target, fingerprint))) {
-                found = scope;
-                break;
-            }
-        }
-        if (found) hits[target] = { fingerprint, scope: found };
+        const fingerprint = computed[target];
+        if (fingerprint) found[target] = fingerprint;
         lines.push(
-            `- ${target}: \`${fingerprint.slice(0, 12)}\` ${found ? `cached in ${found}` : "not cached, builds"}`,
+            `- ${BUILD_NAME_OF[target]}: ${fingerprint ? `\`${fingerprint.slice(0, 12)}\`` : "no fingerprint, builds"}`,
         );
     }
-    io.summary(`### Build cache\n\n${lines.join("\n")}\n`);
-    done(`cache hits: ${Object.keys(hits).join(", ") || "none"}`);
+    io.summary(`### Build fingerprints\n\n${lines.join("\n")}\n`);
+    done(`fingerprints: ${Object.keys(found).join(", ") || "none"}`);
 }
 
 /** The fingerprint of one target at a commit, for a lane run to check the build it was handed. */
@@ -372,13 +386,12 @@ export async function cancelStale(gh: Gh, c: Common, io: Io): Promise<string | u
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
- * The dispatcher's start when builds are dispatched on their own. A cached build is reported and its lanes start at
- * once with the fingerprint; any other build is dispatched, and its finalize job starts the lanes.
+ * The dispatcher's start when builds are dispatched on their own. A cached build, found by the lookup jobs, is reported and its lanes
+ * start at once with the fingerprint; any other build is dispatched, and its finalize job starts the lanes.
  */
 export async function startBuilds(env: Env, gh: Gh, io: Io, c: Common, lanes: string): Promise<void> {
     const url = envValue(env, "URL");
-    const raw = envValue(env, "CACHE") || "{}";
-    const hits = JSON.parse(raw) as Partial<Record<string, CacheHit>>;
+    const lookups = lookupsFrom(envValue(env, "NEEDS"));
     if (c.pr) {
         // decide checked the head, but the cache step ran since: a newer commit's runs must not be cancelled.
         const moved = (await pullMoved(gh, c)) ?? (await cancelStale(gh, c, io));
@@ -420,9 +433,10 @@ export async function startBuilds(env: Env, gh: Gh, io: Io, c: Common, lanes: st
     };
     for (const build of buildsFor(lanes)) {
         const subset = build.lanes.join(",");
-        const hit = hits[build.target];
+        const lookup = lookups[build.target] ?? { state: "none" };
         const context = BUILD_CONTEXT[build.target];
-        if (hit && FINGERPRINT.test(hit.fingerprint) && /^(?:main|pr-[0-9]+|branch-[A-Za-z0-9._-]+)$/.test(hit.scope)) {
+        if (lookup.state === "hit") {
+            const hit = lookup;
             // Pending until the lane run's restore-build has the artifact uploaded; its restore-status posts the result.
             await write(
                 context,
@@ -438,7 +452,9 @@ export async function startBuilds(env: Env, gh: Gh, io: Io, c: Common, lanes: st
                 io.log(`${context}: cached; dispatched E2E Tests for ${subset}`);
             continue;
         }
-        await write(context, "pending", `${BUILD_NAME[build.target]}: queued`);
+        // Said in the status, so a lookup that could not be made is never mistaken for a miss.
+        const why = { miss: ", not in the build cache", failed: ", build cache lookup failed", none: "" }[lookup.state];
+        await write(context, "pending", `${BUILD_NAME[build.target]}: queued${why}`);
         for (const lane of build.lanes)
             await write(laneContext(lane), "pending", laneDescription(lane, `waiting for ${context}`));
         if (
@@ -535,11 +551,45 @@ const minutes = (seconds: number) => (seconds < 60 ? `${Math.max(seconds, 0)}s` 
 const seconds = (from?: string | null, to?: string | null) =>
     from && to ? Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000)) : undefined;
 
+/** " (scope, fingerprint start)" of a cached build, whatever of it is known. */
+const restoredHint = (scope: string, fp: string) => {
+    const hint = [CACHE_SCOPE.test(scope) ? scope : "", fp.slice(0, 12)].filter(Boolean).join(", ");
+    return hint ? ` (${hint})` : "";
+};
+
+const SAVE_REASONS: Record<string, string> = {
+    fork: "fork",
+    "no-scope": "no cache scope for this commit",
+    manifest: "files do not match the manifest",
+};
+
+/**
+ * What became of the built files in the shared cache, for the build's status: saved, already cached or why not. It
+ * says where (scope and the fingerprint's start) and never anything else of the key. A save is attempted only for a
+ * successful build of a same-repository commit on a trusted ref, so the ref and fork are told apart first. undefined
+ * when the run made no such report (an inline build, or a restore).
+ */
+export function saveText(env: Env, fingerprint: string): string | undefined {
+    const stage = envValue(env, "SAVE_STAGE");
+    const save = envValue(env, "SAVE_RESULT");
+    if (!stage && !save) return undefined;
+    if (envValue(env, "FORK") === "true") return "cache save skipped: fork";
+    if (!TRUSTED.test(envValue(env, "REF"))) return "cache save skipped: untrusted ref";
+    if (stage !== "success") return "cache save skipped: the build's files could not be staged";
+    if (save !== "success" || envValue(env, "SAVE_OUTCOME") !== "success") return "cache save failed";
+    const scope = envValue(env, "SAVE_SCOPE");
+    const hint = [CACHE_SCOPE.test(scope) ? scope : "", fingerprint.slice(0, 12)].filter(Boolean).join(", ");
+    if (envValue(env, "SAVED") === "true") return `saved to cache (${hint})`;
+    const reason = envValue(env, "SAVE_REASON");
+    if (reason === "exists") return `already cached (${hint})`;
+    return `cache save skipped: ${SAVE_REASONS[reason] ?? `not saved, ${reason.replace(/[^A-Za-z0-9 ._-]/g, "").slice(0, 40) || "no reason"}`}`;
+}
+
 /** The build's own commit status description, at most 140 characters. */
 export function buildDescription(
     target: Target,
     result: string,
-    info: { duration?: number; cacheHit: boolean; step?: string },
+    info: { duration?: number; cacheHit: boolean; step?: string; save?: string },
 ): string {
     const took = info.duration == null ? "" : ` in ${minutes(info.duration)}`;
     const after = info.duration == null ? "" : ` after ${minutes(info.duration)}`;
@@ -547,7 +597,7 @@ export function buildDescription(
         result === "success"
             ? info.cacheHit
                 ? `restored from cache${took}`
-                : `built${took} (cache miss)`
+                : `built${took}${info.save ? `, ${info.save}` : " (cache miss)"}`
             : result === "failure"
               ? `failed${info.step ? ` at ${info.step}` : ""}${after}`
               : result === "cancelled"
@@ -648,7 +698,7 @@ export async function finalize(env: Env, gh: Gh, io: Io): Promise<void> {
         `| Result | ${result}${step ? ` at ${step}` : ""} |`,
         `| Commit | \`${c.sha}\`${c.pr ? ` of PR #${c.pr}` : ""} |`,
         `| Fingerprint | ${fp ? `\`${fp}\`` : "none"} |`,
-        `| Cache | ${cacheHit ? `hit${envValue(env, "CACHE_SCOPE") ? ` (${envValue(env, "CACHE_SCOPE")})` : ""}` : "miss"} |`,
+        `| Cache | ${cacheHit ? `hit${envValue(env, "CACHE_SCOPE") ? ` (${envValue(env, "CACHE_SCOPE")})` : ""}` : "miss"}${mode === "dispatch" && result === "success" ? `, ${saveText(env, fp) ?? "not saved"}` : ""} |`,
         `| Build job | ${duration == null ? "n/a" : minutes(duration)}, queued ${queue == null ? "n/a" : minutes(queue)} |`,
     ];
     io.summary(`${rows.join("\n")}\n`);
@@ -660,7 +710,7 @@ export async function finalize(env: Env, gh: Gh, io: Io): Promise<void> {
             c,
             context,
             "success",
-            `${BUILD_NAME[target]}: restored from cache${fp ? ` (${fp.slice(0, 12)})` : ""}`,
+            `${BUILD_NAME[target]}: restored from cache${restoredHint(envValue(env, "CACHE_SCOPE"), fp)}`,
             runUrl,
         );
         io.log(`${context}: success`);
@@ -668,7 +718,15 @@ export async function finalize(env: Env, gh: Gh, io: Io): Promise<void> {
     }
 
     const state = result === "success" ? "success" : result === "failure" ? "failure" : "error";
-    await postStatus(gh, c, context, state, buildDescription(target, result, { duration, cacheHit, step }), jobUrl);
+    const save = result === "success" && mode === "dispatch" ? saveText(env, fp) : undefined;
+    await postStatus(
+        gh,
+        c,
+        context,
+        state,
+        buildDescription(target, result, { duration, cacheHit, step, save }),
+        jobUrl,
+    );
     io.log(`${context}: ${state}`);
     if (mode === "inline") return;
 
@@ -745,10 +803,10 @@ export async function buildSource(
         refuse(io, "lanes must be a JSON array");
     }
     const builds = buildsFor(lanes.join(","));
-    io.output("cache-scope", cacheScope(pr, ref));
-    const outputs = (source: string, target: string, artifactRunId: string) => {
+    const outputs = (source: string, target: Target | "", artifactRunId: string) => {
         io.output("build-source", source);
         io.output("build-target", target);
+        io.output("build-name", target ? BUILD_NAME_OF[target] : "");
         io.output("artifact-run-id", artifactRunId);
         for (const t of TARGETS)
             io.output(`build-${t}`, String(source === "inline" && builds.some((b) => b.target === t)));
@@ -806,7 +864,7 @@ export async function buildSource(
 }
 
 /**
- * In a lane run whose cached build could not be restored (the S3 object expired, or the fingerprint did not match):
+ * In a lane run whose cached build could not be restored (the cached object expired or is gone, the lookup or download failed, or the fingerprint did not match):
  * starts E2E Tests - App Build for the build instead, whose finalize starts the lanes again with build_run_id, so a
  * cache-only route is never retried. The build and its lanes read pending until then. Nothing is started for a pull
  * request that has moved on, or when the dispatch is refused: the build gets an error, rebuilding is false, and

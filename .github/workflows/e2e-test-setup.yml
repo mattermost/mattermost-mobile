@@ -11,9 +11,10 @@ name: E2E Tests - Setup
 #   inline  e2e-test-ci.yml builds it, and this posts each build's pending status: e2e-test/ios-simulator-build,
 #           e2e-test/android-debug-build or e2e-test/android-release-build
 #   run     build_run_id: a successful E2E Tests - App Build run of this commit for the lanes' build
-#   cache   build_fingerprint: e2e-test-ci.yml's restore-build job checks it against the commit and restores the
-#           cached build the dispatcher found, which it cannot until the build cache is wired to the shared OIDC
-#           cache; restore-status posts the build's status, or starts the build when the restore fails
+#   cache   build_fingerprint: e2e-test-ci.yml looks the cached build the dispatcher found up again in the shared
+#           build cache, downloads it, and its restore-build job checks the fingerprint against the commit and
+#           unpacks it with no credentials; restore-status posts the build's status, or starts the build when the
+#           lookup, the download or the restore fails
 # run and cache need every chosen lane to share one build.
 
 on:
@@ -95,9 +96,9 @@ on:
       artifact-run-id:
         description: "The run the lanes download the app from"
         value: ${{ jobs.setup.outputs.artifact-run-id }}
-      cache-scope:
-        description: "The build cache scope the run owns: pr-<number>, else branch-<ref>"
-        value: ${{ jobs.setup.outputs.cache-scope }}
+      build-name:
+        description: "The one build's name, ios-simulator-build, android-debug-build or android-release-build, for run and cache"
+        value: ${{ jobs.setup.outputs.build-name }}
       contexts:
         description: "JSON object of every lane's commit status context, by lane"
         value: ${{ jobs.setup.outputs.contexts }}
@@ -126,7 +127,7 @@ jobs:
       build-source: ${{ steps.source.outputs.build-source }}
       build-target: ${{ steps.source.outputs.build-target }}
       artifact-run-id: ${{ steps.source.outputs.artifact-run-id }}
-      cache-scope: ${{ steps.source.outputs.cache-scope }}
+      build-name: ${{ steps.source.outputs.build-name }}
       account: ${{ steps.inputs.outputs.account }}
       channel: ${{ steps.inputs.outputs.channel }}
       server-image: ${{ steps.inputs.outputs.server-image }}

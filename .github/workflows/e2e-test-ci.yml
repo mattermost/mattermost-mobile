@@ -7,12 +7,16 @@
 #            build-statuses posts each one's status (e2e-test/ios-simulator-build,
 #            e2e-test/android-debug-build, e2e-test/android-release-build) and uploads its
 #            e2e-build-manifest
-#   restore-build  with build_fingerprint: checks it against the commit and turns a cached build into the lanes'
-#            artifact, checking each archive member against builds-manifest.json and unpacking outside the checkout.
-#            The build cache is off until it is wired to the shared OIDC cache, so nothing starts it for now.
-#            With build_run_id the lanes download that run's artifact instead.
-#   restore-status  posts the restored build's success, or when the restore failed dispatches E2E Tests - App
-#            Build for the build instead, which starts the lanes again. It never downloads the archive.
+#   restore-lookup, restore-download  with build_fingerprint: look the cached build up in the shared build cache and
+#            download it, each by calling e2e-test-stack-cache.yml, the one workflow that holds AWS credentials (the
+#            cache role trusts only it, on main and release-<major>.<minor>). Neither fails the run: a lookup that finds
+#            nothing or a download that fails ends in the fallback below.
+#   restore-build  checks the fingerprint against the commit, then unpacks the archive in a job with no credentials,
+#            with the cache action's unpack mode, which checks every member against builds-manifest.json and refuses
+#            a link, and uploads the lanes' artifact. With build_run_id the lanes download that run's artifact instead.
+#   restore-status  posts the restored build's success, or when the lookup, the download or the restore failed
+#            dispatches E2E Tests - App Build for the build instead, which starts the lanes again. It never sees the
+#            archive.
 #   lanes    each creates its own batch and sets up its own server state, with no provisioning job, and runs:
 #              detox-ios        e2e-ios-template-v2.yml      dt-ios-<type>
 #              detox-ipad       e2e-ios-template-v2.yml      dt-ipad-<type>
@@ -175,16 +179,52 @@ jobs:
       commit_sha: ${{ needs.setup.outputs.commit-sha }}
       fork: ${{ needs.setup.outputs.fork == 'true' }}
 
-  # A cached build the dispatcher found, which it cannot until the build cache is wired to the shared OIDC cache: this
-  # job recomputes the fingerprint from a blobless fetch, refuses one that does not match, restores the build and
-  # uploads it under the name the build would have, only the files builds-manifest.json lists. A pull request scope's
-  # object was written by a build of the commit under test, so it is data: restore checks every member against the
-  # manifest and unpacks it into runner.temp, outside the checkout, and after that only pinned upload actions run.
-  # The job's token is read-only; restore-status, which never sees the archive, posts the result.
-  restore-build:
-    name: Restore cached build
+  # A cached build the dispatcher found. The lookup is made again here, with this run's own scope, so the key, ETag and
+  # size are the object's now; a build that expired or is no longer in this run's scope is a miss, and the build is
+  # made instead (restore-status).
+  restore-lookup:
+    name: Look up cached build
     needs: setup
     if: needs.setup.outputs.build-source == 'cache'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/e2e-test-stack-cache.yml
+    with:
+      mode: lookup
+      account: ${{ needs.setup.outputs.account }}
+      build: ${{ needs.setup.outputs.build-name }}
+      fingerprint: ${{ inputs.build_fingerprint }}
+      sha: ${{ needs.setup.outputs.commit-sha }}
+      pr: ${{ inputs.pr_number }}
+
+  restore-download:
+    name: Download cached build
+    needs: [setup, restore-lookup]
+    if: needs.restore-lookup.outputs.outcome == 'success' && needs.restore-lookup.outputs.hit == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/e2e-test-stack-cache.yml
+    with:
+      mode: download
+      account: ${{ needs.setup.outputs.account }}
+      build: ${{ needs.setup.outputs.build-name }}
+      fingerprint: ${{ inputs.build_fingerprint }}
+      artifact: build-cache-archive-${{ github.run_id }}
+      key: ${{ needs.restore-lookup.outputs.key }}
+      etag: ${{ needs.restore-lookup.outputs.etag }}
+      size: ${{ needs.restore-lookup.outputs.size }}
+
+  # The archive is data, written by a build of the commit under test for a pull request scope. This job holds no id-token
+  # and no AWS credentials, so unpack cannot call AWS even by mistake: it recomputes the fingerprint from a blobless
+  # fetch and refuses one that does not match, unpacks the archive into runner.temp, outside the checkout (unpack
+  # checks every member against builds-manifest.json), and after that only pinned upload actions run. The job's token
+  # is read-only; restore-status, which never sees the archive, posts the result.
+  restore-build:
+    name: Restore cached build
+    needs: [setup, restore-download]
+    if: needs.restore-download.result == 'success' && needs.restore-download.outputs.outcome == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -221,13 +261,22 @@ jobs:
             exit 1
           fi
 
-      # The last step that runs code from the checkout; it unpacks nothing into it.
-      - name: e2e-tests/restore
-        uses: ./.github/actions/e2e-test-dispatch/restore
+      - name: e2e-tests/download-archive
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          target: ${{ needs.setup.outputs.build-target }}
-          scope: ${{ needs.setup.outputs.cache-scope }}
-          fingerprint: ${{ inputs.build_fingerprint }}
+          name: build-cache-archive-${{ github.run_id }}
+          path: ${{ runner.temp }}/cache-archive
+
+      # The last step that handles the archive: it unpacks nothing into the checkout, and no later step runs from it.
+      - name: e2e-tests/unpack
+        # The toolkit PR's commit, until it is merged: then pin the merge commit on main.
+        uses: mattermost/mattermost-test-automation-toolkit/actions/e2e-test-stack/cache@657a976efdbc2b238660c59dac27df49e8f85d8f # e2e-test-stack-cache-action
+        with:
+          mode: unpack
+          caller-key: mobile
+          build: ${{ needs.setup.outputs.build-name }}
+          manifest: ${{ github.workspace }}/.github/actions/e2e-test-dispatch/builds-manifest.json
+          archive-path: ${{ runner.temp }}/cache-archive/archive.tar.gz
           dest: ${{ runner.temp }}/e2e-build
 
       - name: Upload iOS Simulator Build
@@ -263,16 +312,18 @@ jobs:
           overwrite: true
           retention-days: 14
 
-  # restore-build's result, from a job that checks out only this workflow's actions and never downloads the archive:
-  # success and the build manifest once the artifact is uploaded. When the restore failed, it dispatches
-  # E2E Tests - App Build for the build instead (restore-fallback), whose finalize starts the lanes again, so a
-  # cache-only route is never retried. A cancelled restore posts nothing.
+  # The restore's result, from a job that checks out only this workflow's actions and never downloads the archive:
+  # success and the build manifest once the artifact is uploaded. When the lookup found nothing, or any of the lookup,
+  # download and restore failed, it dispatches E2E Tests - App Build for the build instead (restore-fallback), whose
+  # finalize starts the lanes again, so a cache-only route is never retried. A cancelled restore posts nothing.
   restore-status:
     name: Restore status
-    needs: [setup, restore-build]
+    needs: [setup, restore-lookup, restore-download, restore-build]
     if: >-
       always() && needs.setup.result == 'success' && needs.setup.outputs.build-source == 'cache' &&
-      (needs.restore-build.result == 'success' || needs.restore-build.result == 'failure')
+      needs.restore-lookup.result != 'cancelled' && needs.restore-download.result != 'cancelled' &&
+      needs.restore-build.result != 'cancelled'
+
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -307,6 +358,7 @@ jobs:
           fork: ${{ needs.setup.outputs.fork }}
           fingerprint: ${{ inputs.build_fingerprint }}
           cache-hit: "true"
+          cache-scope: ${{ needs.restore-lookup.outputs.scope }}
           manifest: ${{ github.workspace }}/e2e-build-manifest.json
 
       # A record of the build, not something the lanes read.
@@ -324,7 +376,7 @@ jobs:
 
       - name: e2e-tests/restore-fallback
         id: fallback
-        if: needs.restore-build.result == 'failure'
+        if: needs.restore-build.result != 'success'
         uses: ./.github/actions/e2e-test-dispatch/restore-fallback
         with:
           sha: ${{ needs.setup.outputs.commit-sha }}

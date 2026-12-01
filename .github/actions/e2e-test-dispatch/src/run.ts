@@ -2,7 +2,7 @@ import {
     buildRefused,
     buildSource,
     buildStart,
-    cache,
+    fingerprints,
     finalize,
     fingerprint,
     lanes,
@@ -10,7 +10,7 @@ import {
 } from "./build.ts";
 import { decide, start, statuses } from "./dispatch.ts";
 import { github } from "./github.ts";
-import { restore } from "./restore.ts";
+import { stage } from "./stage.ts";
 import type { Env } from "./io.ts";
 import { envValue, runnerIo } from "./io.ts";
 
@@ -29,8 +29,8 @@ export async function run(name: string | undefined, env: Env): Promise<void> {
             return start(env, gh, io);
         case "statuses":
             return statuses(env, gh, io);
-        case "cache":
-            return cache(env, gh, io);
+        case "fingerprints":
+            return fingerprints(env, gh, io);
         case "fingerprint":
             return fingerprint(env, gh, io);
         case "build-start":
@@ -45,11 +45,11 @@ export async function run(name: string | undefined, env: Env): Promise<void> {
             return buildSource(env, gh, io);
         case "restore-fallback":
             return restoreFallback(env, gh, io);
-        case "restore":
-            return restore(env, io);
+        case "stage":
+            return stage(env, io);
         default:
             throw new ActionError(
-                `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, cache, fingerprint, build-start, finalize, build-refused, lanes, build-source, restore-fallback, restore`,
+                `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, fingerprints, fingerprint, build-start, finalize, build-refused, lanes, build-source, restore-fallback, stage`,
             );
     }
 }

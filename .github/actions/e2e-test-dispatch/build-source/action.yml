@@ -42,9 +42,9 @@ outputs:
   artifact-run-id:
     description: The run the lanes download the app from
     value: ${{ steps.source.outputs.artifact-run-id }}
-  cache-scope:
-    description: "The build cache scope the run owns: pr-<number>, else branch-<ref>"
-    value: ${{ steps.source.outputs.cache-scope }}
+  build-name:
+    description: The build's name, ios-simulator-build, android-debug-build or android-release-build, for run and cache
+    value: ${{ steps.source.outputs.build-name }}
   build-ios:
     description: Whether this run builds the iOS simulator app
     value: ${{ steps.source.outputs.build-ios }}
