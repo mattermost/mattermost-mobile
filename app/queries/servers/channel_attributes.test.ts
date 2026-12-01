@@ -74,7 +74,7 @@ const makeField = (overrides?: Partial<PropertyField>): PropertyField => ({
 
 const seedFields = (fields: PropertyField[]) => operator.handlePropertyFields({fields, prepareRecordsOnly: false});
 
-const seedFlags = async ({requiredEnforced = true, classificationAvailable = true} = {}) => {
+const seedFlags = async ({requiredEnforced = true, classificationAvailable = true, version = '12.3.0'} = {}) => {
     await operator.handleSystem({
         systems: [{id: SYSTEM_IDENTIFIERS.LICENSE, value: {IsLicensed: 'true', SkuShortName: License.SKU_SHORT_NAME.EnterpriseAdvanced}}],
         prepareRecordsOnly: false,
@@ -85,6 +85,7 @@ const seedFlags = async ({requiredEnforced = true, classificationAvailable = tru
             {id: FEATURE_FLAG_CHANNEL_ATTRIBUTES, value: 'true'},
             {id: FEATURE_FLAG_CHANNEL_ATTRIBUTES_REQUIRED, value: String(requiredEnforced)},
             {id: FEATURE_FLAG_CLASSIFICATION_MARKINGS, value: String(classificationAvailable)},
+            {id: 'Version', value: version},
         ],
         configsToDelete: [],
         prepareRecordsOnly: false,
@@ -543,6 +544,17 @@ describe('observeRequiredAttributesToAskForChannel', () => {
 
     it('should resolve to nothing while required attributes are not enforced', async () => {
         await seedFlags({requiredEnforced: false});
+        await seedTeamAdmin();
+        await seedChannel({team_id: teamId});
+        await seedFields([makeField({id: 'f1', permission_values: 'admin', attrs: {required: true, options: OPTIONS}})]);
+
+        const result = await firstValueFrom(observeRequiredAttributesToAskForChannel(database, channelId));
+
+        expect(result).toEqual({fields: [], blocked: false, flagged: false});
+    });
+
+    it('should resolve to nothing on a server whose privacy and restore endpoints ignore the values', async () => {
+        await seedFlags({version: '12.2.0'});
         await seedTeamAdmin();
         await seedChannel({team_id: teamId});
         await seedFields([makeField({id: 'f1', permission_values: 'admin', attrs: {required: true, options: OPTIONS}})]);

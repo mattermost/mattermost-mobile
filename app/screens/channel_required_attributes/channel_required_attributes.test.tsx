@@ -162,8 +162,36 @@ describe('ChannelRequiredAttributes', () => {
         await waitFor(() => {
             expect(getByText(MISSING_REQUIRED_TEXT)).toBeTruthy();
         });
-        expect(refreshChannelAttributeData).toHaveBeenCalledWith(serverUrl, channelId);
+        expect(refreshChannelAttributeData).toHaveBeenCalledTimes(2);
+        expect(refreshChannelAttributeData).toHaveBeenLastCalledWith(serverUrl, channelId);
         expect(navigateBack).not.toHaveBeenCalled();
+    });
+
+    it('should show the refresh error instead when refreshing the attribute data fails after a missing required attribute', async () => {
+        jest.mocked(convertChannelToPrivate).mockResolvedValue({error: {server_error_id: MISSING_REQUIRED_ATTRIBUTES_ERROR_ID, status_code: 400}});
+        const {getByTestId} = renderWithEverything(
+            <ChannelRequiredAttributes {...getBaseProps()}/>,
+            {database, serverUrl},
+        );
+        jest.mocked(refreshChannelAttributeData).mockResolvedValueOnce({error: new Error('Network request failed')});
+
+        await pickOption(getByTestId);
+        await act(async () => {
+            fireEvent.press(getByTestId('channel_required_attributes.confirm.button'));
+        });
+
+        await waitFor(() => {
+            expect(getByTestId('channel_required_attributes.error_text')).toHaveTextContent('Network request failed');
+        });
+    });
+
+    it('should refresh the attribute fields and values on mount', () => {
+        renderWithEverything(
+            <ChannelRequiredAttributes {...getBaseProps()}/>,
+            {database, serverUrl},
+        );
+
+        expect(refreshChannelAttributeData).toHaveBeenCalledWith(serverUrl, channelId);
     });
 
     it('should show any other error, keep the picks and enable the button again', async () => {
@@ -181,7 +209,7 @@ describe('ChannelRequiredAttributes', () => {
         await waitFor(() => {
             expect(getByTestId('channel_required_attributes.error_text')).toHaveTextContent('Network request failed');
         });
-        expect(refreshChannelAttributeData).not.toHaveBeenCalled();
+        expect(refreshChannelAttributeData).toHaveBeenCalledTimes(1);
         expect(getByTestId('channel_attribute_form.sensitivity.chip')).toBeTruthy();
         expect(getByTestId('channel_required_attributes.confirm.button')).not.toBeDisabled();
     });
