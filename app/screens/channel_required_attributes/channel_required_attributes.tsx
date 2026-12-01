@@ -1,7 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import React, {useCallback, useState} from 'react';
+import React, {useCallback, useRef, useState} from 'react';
 import {defineMessage, defineMessages, useIntl} from 'react-intl';
 import {Alert, ScrollView, Text} from 'react-native';
 import {type Edge, SafeAreaView} from 'react-native-safe-area-context';
@@ -121,9 +121,16 @@ const ChannelRequiredAttributes = ({action, channel, channelId, requiredToAsk}: 
     const displayName = channel?.displayName ?? '';
     const canSubmit = allSet && !requiredToAsk.blocked && !submitting;
 
+    // After leaving the form, a late success must not pop the screens below it.
+    const isMountedRef = useRef(true);
+
     // Best effort: the stored fields and values may be older than the server's.
     useDidMount(() => {
+        isMountedRef.current = true;
         refreshChannelAttributeData(serverUrl, channelId);
+        return () => {
+            isMountedRef.current = false;
+        };
     });
 
     useAndroidHardwareBackHandler(Screens.CHANNEL_REQUIRED_ATTRIBUTES, navigateBack);
@@ -149,8 +156,14 @@ const ChannelRequiredAttributes = ({action, channel, channelId, requiredToAsk}: 
         }
 
         if (isConvert) {
-            await navigateBack();
+            if (isMountedRef.current) {
+                await navigateBack();
+            }
             Alert.alert('', formatMessage(convertPrivateSuccessMessage, {displayName}));
+            return;
+        }
+
+        if (!isMountedRef.current) {
             return;
         }
 

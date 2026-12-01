@@ -147,6 +147,52 @@ describe('ChannelRequiredAttributes', () => {
         expect(Alert.alert).not.toHaveBeenCalled();
     });
 
+    it('should not go back when the screen was left before the unarchive finished', async () => {
+        let resolveUnarchive: (value: {}) => void = () => undefined;
+        jest.mocked(unarchiveChannel).mockReturnValue(new Promise((resolve) => {
+            resolveUnarchive = resolve;
+        }));
+        const {getByTestId, unmount} = renderWithEverything(
+            <ChannelRequiredAttributes {...getBaseProps({action: ChannelRequiredAttributesAction.UNARCHIVE})}/>,
+            {database, serverUrl},
+        );
+
+        await pickOption(getByTestId);
+        await act(async () => {
+            fireEvent.press(getByTestId('channel_required_attributes.confirm.button'));
+        });
+        unmount();
+        await act(async () => {
+            resolveUnarchive({});
+        });
+
+        expect(unarchiveChannel).toHaveBeenCalledTimes(1);
+        expect(navigateBack).not.toHaveBeenCalled();
+    });
+
+    it('should still show the success alert without going back when the screen was left before the conversion finished', async () => {
+        let resolveConvert: (value: {}) => void = () => undefined;
+        jest.mocked(convertChannelToPrivate).mockReturnValue(new Promise((resolve) => {
+            resolveConvert = resolve;
+        }));
+        const {getByTestId, unmount} = renderWithEverything(
+            <ChannelRequiredAttributes {...getBaseProps()}/>,
+            {database, serverUrl},
+        );
+
+        await pickOption(getByTestId);
+        await act(async () => {
+            fireEvent.press(getByTestId('channel_required_attributes.confirm.button'));
+        });
+        unmount();
+        await act(async () => {
+            resolveConvert({});
+        });
+
+        expect(Alert.alert).toHaveBeenCalledWith('', 'Test Channel is now a private channel.');
+        expect(navigateBack).not.toHaveBeenCalled();
+    });
+
     it('should show a legible message and refresh the attribute data when the server reports a missing required attribute', async () => {
         jest.mocked(convertChannelToPrivate).mockResolvedValue({error: {server_error_id: MISSING_REQUIRED_ATTRIBUTES_ERROR_ID, status_code: 400}});
         const {getByTestId, getByText} = renderWithEverything(
