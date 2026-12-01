@@ -39,13 +39,14 @@ export class WebSocketClient extends EventEmitter {
     private lastDisconnect = 0;
     private reconnectRetryTime = wsMinReconnectRetryTimeMs;
     private closed = false;
-    private eventPrefix = `custom_${Calls.PluginId}`;
+    private readonly eventPrefix: string;
 
-    constructor(serverUrl: string, wsPath: string, authToken?: string) {
+    constructor(serverUrl: string, wsPath: string, authToken?: string, pluginId: string = Calls.PluginId) {
         super();
         this.serverUrl = serverUrl;
         this.wsPath = wsPath;
         this.authToken = authToken || '';
+        this.eventPrefix = `custom_${pluginId}`;
     }
 
     private async init(isReconnect: boolean) {

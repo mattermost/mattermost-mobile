@@ -11,7 +11,9 @@ import * as scheduledPost from '@actions/websocket/scheduled_post';
 import {checkIsAgentsPluginEnabled} from '@agents/actions/remote/agents_status';
 import {handleAgentConversationUpdated, handleAgentPostUpdate} from '@agents/actions/websocket';
 import {handleAgentsEvents} from '@agents/actions/websocket/events';
+import {handleCallsPluginsChanged} from '@calls/actions/calls';
 import * as calls from '@calls/connection/websocket_event_handlers';
+import {normalizeCallsWebSocketEvent} from '@calls/utils';
 import {WebsocketEvents} from '@constants';
 import {handlePlaybookEvents} from '@playbooks/actions/websocket/events';
 
@@ -42,7 +44,7 @@ import {
 } from './users';
 
 export async function handleWebSocketEvent(serverUrl: string, msg: WebSocketMessage) {
-    switch (msg.event) {
+    switch (normalizeCallsWebSocketEvent(msg.event)) {
         case WebsocketEvents.POSTED:
         case WebsocketEvents.EPHEMERAL_MESSAGE:
             posts.handleNewPostEvent(serverUrl, msg);
@@ -288,6 +290,7 @@ export async function handleWebSocketEvent(serverUrl: string, msg: WebSocketMess
         case WebsocketEvents.PLUGIN_ENABLED:
         case WebsocketEvents.PLUGIN_DISABLED:
             checkIsAgentsPluginEnabled(serverUrl);
+            handleCallsPluginsChanged(serverUrl);
             break;
 
         // bookmarks
