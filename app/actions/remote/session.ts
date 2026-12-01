@@ -507,6 +507,22 @@ export const magicLinkLogin = async (serverUrl: string, token: string): Promise<
     }
 };
 
+export const getMobileQrLoginPreview = async (serverUrl: string, token: string): Promise<{preview: MobileQrLoginPreview; serverUrl: string} | {error: unknown}> => {
+    const resolved = await resolveServerUrl(serverUrl);
+    if ('error' in resolved) {
+        return {error: resolved.error};
+    }
+
+    try {
+        const client = await NetworkManager.createClient(resolved.url, undefined);
+        const preview = await client.getMobileQrLoginPreview(token);
+        return {preview, serverUrl: resolved.url};
+    } catch (error) {
+        logDebug('error on getMobileQrLoginPreview', getFullErrorMessage(error));
+        return {error};
+    }
+};
+
 export const mobileQrLogin = async (serverUrl: string, token: string): Promise<LoginActionResponse> => {
     const resolved = await resolveServerUrl(serverUrl);
     if ('error' in resolved) {

@@ -8,7 +8,7 @@ import urlParse from 'url-parse';
 
 import {joinIfNeededAndSwitchToChannel, makeDirectChannel} from '@actions/remote/channel';
 import {showPermalink} from '@actions/remote/permalink';
-import {magicLinkLogin, mobileQrLogin} from '@actions/remote/session';
+import {getMobileQrLoginPreview, magicLinkLogin, mobileQrLogin} from '@actions/remote/session';
 import {fetchUsersByUsernames} from '@actions/remote/user';
 import {DeepLink, Launch, Screens} from '@constants';
 import DeepLinkType from '@constants/deep_linking';
@@ -81,6 +81,26 @@ const mobileQrMessages = defineMessages({
         id: 'mobile_qr_login.ok',
         defaultMessage: 'OK',
     },
+    confirmTitle: {
+        id: 'mobile_qr_login.confirm.title',
+        defaultMessage: 'Sign in as @{username}?',
+    },
+    confirmDescription: {
+        id: 'mobile_qr_login.confirm.description',
+        defaultMessage: 'You\'re about to sign in to {siteName} ({host}) as {displayName} (@{username}). Only continue if you scanned this code from your own computer.',
+    },
+    confirmDescriptionNoDisplayName: {
+        id: 'mobile_qr_login.confirm.description_no_display_name',
+        defaultMessage: 'You\'re about to sign in to {siteName} ({host}) as @{username}. Only continue if you scanned this code from your own computer.',
+    },
+    confirmCancel: {
+        id: 'mobile_qr_login.confirm.cancel',
+        defaultMessage: 'Cancel',
+    },
+    confirmSignIn: {
+        id: 'mobile_qr_login.confirm.sign_in',
+        defaultMessage: 'Sign in',
+    },
 });
 
 const alertMobileQrLoginError = (intl: IntlShape, error: unknown) => {
@@ -101,6 +121,29 @@ const alertMobileQrLoginError = (intl: IntlShape, error: unknown) => {
         intl.formatMessage(description),
         [{text: intl.formatMessage(mobileQrMessages.ok)}],
     );
+};
+
+const confirmMobileQrLogin = (intl: IntlShape, preview: MobileQrLoginPreview, host: string) => {
+    return new Promise<boolean>((resolve) => {
+        const values = {
+            username: preview.username,
+            displayName: preview.display_name,
+            siteName: preview.site_name,
+            host,
+        };
+        const description = preview.display_name ? mobileQrMessages.confirmDescription : mobileQrMessages.confirmDescriptionNoDisplayName;
+        const cancel = () => resolve(false);
+
+        Alert.alert(
+            intl.formatMessage(mobileQrMessages.confirmTitle, values),
+            intl.formatMessage(description, values),
+            [
+                {text: intl.formatMessage(mobileQrMessages.confirmCancel), style: 'cancel', onPress: cancel},
+                {text: intl.formatMessage(mobileQrMessages.confirmSignIn), onPress: () => resolve(true)},
+            ],
+            {cancelable: true, onDismiss: cancel},
+        );
+    });
 };
 
 type DeepLinkResult = {
@@ -130,10 +173,23 @@ const handleMobileQrLogin = async (serverUrl: string, token: string, intlShape?:
         return {result: {error: false}, redeemAttempted: false};
     }
 
+    const intl = intlShape || getIntlShape(DEFAULT_LOCALE);
+    const previewResponse = await getMobileQrLoginPreview(serverUrl, token);
+    if ('error' in previewResponse) {
+        logError('Failed to preview mobile QR login', getFullErrorMessage(previewResponse.error));
+        alertMobileQrLoginError(intl, previewResponse.error);
+        return {result: {error: true, alertShown: true}, redeemAttempted: false};
+    }
+
+    const confirmed = await confirmMobileQrLogin(intl, previewResponse.preview, urlParse(previewResponse.serverUrl).hostname);
+    if (!confirmed) {
+        return {result: {error: true, alertShown: true}, redeemAttempted: false};
+    }
+
     const result = await mobileQrLogin(serverUrl, token);
     if (result.failed) {
         logError('Failed to do mobile QR login', getFullErrorMessage(result.error));
-        alertMobileQrLoginError(intlShape || getIntlShape(DEFAULT_LOCALE), result.error);
+        alertMobileQrLoginError(intl, result.error);
         return {result: {error: true, alertShown: true}, redeemAttempted: true};
     }
     if (result.error) {

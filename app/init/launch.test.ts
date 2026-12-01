@@ -113,7 +113,7 @@ describe('determineInitialExpoRoute with a mobile QR login deep link', () => {
         expect(appEntry).not.toHaveBeenCalled();
     });
 
-    it('should show the server screen without an invalid link error when the code was rejected', async () => {
+    it('should show the server screen without an invalid link error when the code was rejected or the user cancelled', async () => {
         jest.mocked(handleDeepLink).mockResolvedValue({error: true, alertShown: true});
         jest.mocked(getActiveServerUrl).mockResolvedValue(undefined);
         jest.mocked(getServerCredentials).mockResolvedValue(null);

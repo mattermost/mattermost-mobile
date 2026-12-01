@@ -237,6 +237,22 @@ describe('ClientUsers', () => {
         }, false);
     });
 
+    test('getMobileQrLoginPreview', async () => {
+        const token = 'a'.repeat(64);
+        const expectedUrl = `${client.getUsersRoute()}/login/mobile_qr/preview`;
+        const preview = {username: 'alice', display_name: 'Alice Smith', site_name: 'Mattermost'};
+        jest.mocked(client.doFetch).mockResolvedValueOnce(preview);
+
+        const result = await client.getMobileQrLoginPreview(token);
+
+        expect(client.doFetch).toHaveBeenCalledWith(expectedUrl, {
+            method: 'post',
+            body: {token},
+            headers: {'Cache-Control': 'no-store'},
+        }, false);
+        expect(result).toEqual(preview);
+    });
+
     test('logout', async () => {
         const expectedUrl = `${client.getUsersRoute()}/logout`;
         const expectedOptions = {method: 'post'};
