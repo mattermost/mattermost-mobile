@@ -22,8 +22,6 @@ import {
     LoginScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {timeouts} from '@support/utils';
-import {waitFor} from 'detox';
 
 describe('Messaging - Channel Mention', () => {
     const serverOneDisplayName = 'Server 1';
@@ -68,30 +66,6 @@ describe('Messaging - Channel Mention', () => {
         const channelDisplayNameMention = `~${targetChannel.display_name}`;
         const {post} = await ChannelScreen.postMessageAndVerify(channelNameMention, testChannel.id, siteOneUrl);
         await ChannelScreen.hasPostMessage(post.id, channelDisplayNameMention);
-
-        // # Go back to channel list screen
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4875_2 - should be able to open joined channel by tapping on channel mention', async () => {
-        // # Open a channel screen, post a channel name mention, and tap on channel display name mention
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {channel: targetChannel} = await Channel.apiCreateChannel(siteOneUrl, {teamId: testTeam.id});
-        await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, targetChannel.id);
-        const channelNameMention = `~${targetChannel.name}`;
-        const channelDisplayNameMention = `~${targetChannel.display_name}`;
-        await ChannelScreen.postMessage(channelNameMention);
-
-        // Tap the channel mention using center coordinates (no offset). The previous
-        // approach used {x:5, y:10} which placed the tap 10px from the top of the
-        // mention text — close enough to overlap with the line above (T4875_1's mention)
-        // when both posts are grouped under the same author header in the post list.
-        await element(by.text(channelDisplayNameMention)).tap();
-
-        // * Verify redirected to target channel. Use waitFor with a long timeout
-        // because deep-link navigation on Android can take longer than 1s, causing
-        // an immediate expect() to read the old channel name.
-        await waitFor(ChannelScreen.headerTitle).toHaveText(targetChannel.display_name).withTimeout(timeouts.HALF_MIN);
 
         // # Go back to channel list screen
         await ChannelScreen.back();

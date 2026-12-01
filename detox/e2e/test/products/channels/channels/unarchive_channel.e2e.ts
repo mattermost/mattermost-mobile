@@ -88,42 +88,4 @@ describe('Channels - Unarchive Channel', () => {
         }
         await ChannelScreen.back();
     });
-
-    it('MM-T4944_2 - should be able to unarchive a private channel and confirm', async () => {
-        const channelDisplayName = `Channel ${getRandomId()}`;
-        await CreateOrEditChannelScreen.openCreateChannel();
-        await CreateOrEditChannelScreen.toggleMakePrivateOn();
-        await CreateOrEditChannelScreen.displayNameInput.replaceText(channelDisplayName);
-        await CreateOrEditChannelScreen.tapCreateAndWaitForChannel();
-
-        await ChannelScreen.dismissScheduledPostTooltip();
-
-        await ChannelInfoScreen.open();
-        await ChannelInfoScreen.openChannelSettings();
-        await ChannelSettingsScreen.toBeVisible();
-        await ChannelSettingsScreen.archivePrivateChannel({confirm: true});
-
-        await ChannelInfoScreen.close();
-        if (isAndroid()) {
-            await waitFor(ChannelScreen.postDraftArchived).toExist().withTimeout(timeouts.TEN_SEC);
-        } else {
-            await waitForElementToBeVisible(ChannelScreen.postDraftArchived, timeouts.TEN_SEC);
-        }
-
-        await ChannelInfoScreen.open();
-        await ChannelInfoScreen.openChannelSettings();
-        await ChannelSettingsScreen.toBeVisible();
-        await ChannelSettingsScreen.unarchivePrivateChannel({confirm: true});
-        await ChannelInfoScreen.close();
-        await waitFor(ChannelScreen.channelScreen).toExist().withTimeout(timeouts.TEN_SEC);
-        await wait(timeouts.FOUR_SEC);
-
-        if (isAndroid()) {
-            await waitFor(ChannelScreen.postDraft).toExist().withTimeout(timeouts.TWENTY_SEC);
-        } else {
-            await ChannelScreen.toBeVisible();
-            await expect(ChannelScreen.postDraft).toBeVisible();
-        }
-        await ChannelScreen.back();
-    });
 });

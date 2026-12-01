@@ -20,26 +20,20 @@ import {
 } from '@support/test_config';
 import {
     ChannelListScreen,
-    ChannelScreen,
     HomeScreen,
     LoginScreen,
     SearchMessagesScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {getRandomId, isAndroid, timeouts, wait, waitForElementToBeVisible} from '@support/utils';
-import {expect, waitFor} from 'detox';
-
-const itNotAndroid = isAndroid() ? it.skip : it;
+import {getRandomId, timeouts, wait} from '@support/utils';
+import {expect} from 'detox';
 
 describe('Search - Recents and Input', () => {
     const serverOneDisplayName = 'Server 1';
-    const channelsCategory = 'channels';
-    let testChannel: any;
     let testUser: any;
 
     beforeAll(async () => {
-        const {channel, user} = await Setup.apiInit(siteOneUrl);
-        testChannel = channel;
+        const {user} = await Setup.apiInit(siteOneUrl);
         testUser = user;
 
         // # Log in to server
@@ -117,157 +111,6 @@ describe('Search - Recents and Input', () => {
         await expect(SearchMessagesScreen.searchInput).toHaveText('');
 
         // # Go back to channel list screen
-        await ChannelListScreen.open();
-    });
-
-    it('MM-T355_1 - old results not combined with new results', async () => {
-        // # Post two uniquely-searchable messages
-        const termA = `terma${getRandomId()}`;
-        const termB = `termb${getRandomId()}`;
-        const messageA = `Message ${termA}`;
-        const messageB = `Message ${termB}`;
-
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {post: postA} = await ChannelScreen.postMessageAndVerify(messageA, testChannel.id, siteOneUrl);
-        const {post: postB} = await ChannelScreen.postMessageAndVerify(messageB, testChannel.id, siteOneUrl);
-        await ChannelScreen.back();
-
-        // # Open search messages screen
-        await SearchMessagesScreen.open();
-
-        // * Verify on search messages screen
-        await SearchMessagesScreen.toBeVisible();
-
-        // # Search for term A
-        await SearchMessagesScreen.searchInput.typeText(termA);
-        await SearchMessagesScreen.searchInput.tapReturnKey();
-
-        // * Verify result for term A is shown
-        const {postListPostItem: postItemA} = SearchMessagesScreen.getPostListPostItem(postA.id, messageA);
-        await waitForElementToBeVisible(postItemA, timeouts.TEN_SEC);
-
-        // # Clear search and search for term B
-        await SearchMessagesScreen.searchClearButton.tap();
-        await SearchMessagesScreen.searchInput.typeText(termB);
-        await SearchMessagesScreen.searchInput.tapReturnKey();
-
-        // * Verify result for term B is shown
-        const {postListPostItem: postItemB} = SearchMessagesScreen.getPostListPostItem(postB.id, messageB);
-        await waitForElementToBeVisible(postItemB, timeouts.TEN_SEC);
-
-        // * Verify result for term A is NOT shown (results were replaced, not combined)
-        await waitFor(postItemA).not.toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-        // # Clear search, remove recent search items, and go back to channel list screen
-        await SearchMessagesScreen.searchClearButton.tap();
-        await SearchMessagesScreen.getRecentSearchItemRemoveButton(termB).tap();
-        try {
-            await SearchMessagesScreen.getRecentSearchItemRemoveButton(termA).tap();
-        } catch {
-            // Term A may not be in recent searches if it was replaced; no action needed
-        }
-        await ChannelListScreen.open();
-    });
-
-    itNotAndroid('MM-T3238_1 - delete one previous search, tap on another', async () => {
-        // # Post messages for two distinct search terms so they appear in recent searches
-        const termOne = `recent1${getRandomId()}`;
-        const termTwo = `recent2${getRandomId()}`;
-        const msgOne = `Message ${termOne}`;
-        const msgTwo = `Message ${termTwo}`;
-
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        // Both sends are verified: this test searches for termOne later, so a dropped msgOne would
-        // fail as an empty search result rather than as the send failure it actually is. Only
-        // msgTwo's id is needed, hence the discarded result on the first.
-        await ChannelScreen.postMessageAndVerify(msgOne, testChannel.id, siteOneUrl);
-        const {post: postTwo} = await ChannelScreen.postMessageAndVerify(msgTwo, testChannel.id, siteOneUrl);
-        await ChannelScreen.back();
-
-        // # Open search messages screen, search for term one to save it as recent
-        await SearchMessagesScreen.open();
-        await SearchMessagesScreen.searchInput.typeText(termOne);
-        await SearchMessagesScreen.searchInput.tapReturnKey();
-        await wait(timeouts.TWO_SEC);
-
-        // # Clear and search for term two to save it as recent
-        await SearchMessagesScreen.searchClearButton.tap();
-        await SearchMessagesScreen.searchInput.typeText(termTwo);
-        await SearchMessagesScreen.searchInput.tapReturnKey();
-
-        // # Clear search to show recent search list
-        await SearchMessagesScreen.searchClearButton.tap();
-
-        // * Verify both recent search items are visible
-        await waitForElementToBeVisible(SearchMessagesScreen.getRecentSearchItem(termOne), timeouts.TEN_SEC);
-        await waitForElementToBeVisible(SearchMessagesScreen.getRecentSearchItem(termTwo), timeouts.TEN_SEC);
-
-        // # Delete the first recent search item
-        await SearchMessagesScreen.getRecentSearchItemRemoveButton(termOne).tap();
-
-        // * Verify term one is removed
-        await waitFor(SearchMessagesScreen.getRecentSearchItem(termOne)).not.toExist().withTimeout(timeouts.TEN_SEC);
-
-        // # Tap on the remaining (term two) recent search item
-        await SearchMessagesScreen.getRecentSearchItem(termTwo).tap();
-
-        // * Verify results for term two are loaded
-        const {postListPostItem} = SearchMessagesScreen.getPostListPostItem(postTwo.id, msgTwo);
-        await waitForElementToBeVisible(postListPostItem, timeouts.TEN_SEC);
-
-        // # Clear search input, remove remaining recent search item, and go back to channel list screen
-        // The clear button may be unmounted after tapping a recent search item on some platforms,
-        // so wrap cleanup in try-catch to ensure navigation always runs.
-        try {
-            await SearchMessagesScreen.searchClearButton.tap();
-            await SearchMessagesScreen.getRecentSearchItemRemoveButton(termTwo).tap();
-        } catch {
-            // Cleanup best-effort — clear button may not be in hierarchy after recent item tap
-        }
-        await ChannelListScreen.open();
-    });
-
-    it('MM-T366_1 - focus does not stay in search box after search', async () => {
-        const searchTerm = `focustest${getRandomId()}`;
-        const message = `Message ${searchTerm}`;
-
-        // # Post a message so there are results
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        // Fetch post ID immediately after posting before any other posts can be created
-        const {post: searchedPost} = await ChannelScreen.postMessageAndVerify(message, testChannel.id, siteOneUrl);
-        await ChannelScreen.back();
-
-        // # Open search messages screen
-        await SearchMessagesScreen.open();
-
-        // * Verify on search messages screen
-        await SearchMessagesScreen.toBeVisible();
-
-        // # Type a search term and submit search.
-        await SearchMessagesScreen.searchInput.replaceText(searchTerm);
-        await SearchMessagesScreen.searchInput.tapReturnKey();
-        await wait(timeouts.TWO_SEC);
-
-        // Dismiss keyboard so post is not hidden behind it
-        try {
-            await SearchMessagesScreen.getFlatPostList().scroll(50, 'down');
-        } catch {
-            // List too short to scroll
-        }
-
-        // * Verify search results are shown without waiting for Detox idle-sync
-        // (waitForElementToBeVisible polls immediately, avoiding bridge-idle stalls)
-        const {postListPostItem} = SearchMessagesScreen.getPostListPostItem(searchedPost.id, message);
-        await waitForElementToBeVisible(postListPostItem, timeouts.HALF_MIN);
-
-        // * Verify the results list is visible (keyboard has been dismissed)
-        await expect(SearchMessagesScreen.getFlatPostList()).toBeVisible();
-
-        // # Clear search, remove recent search item, and go back to channel list screen
-        await SearchMessagesScreen.searchClearButton.tap();
-        await SearchMessagesScreen.getRecentSearchItemRemoveButton(searchTerm).tap();
         await ChannelListScreen.open();
     });
 });

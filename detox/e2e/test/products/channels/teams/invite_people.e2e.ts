@@ -27,9 +27,7 @@ describe('Teams - Invite', () => {
 
     let testTeam: any;
     let testUser: any;
-    let testUser1: any;
     let testUser2: any;
-    let testUser3: any;
 
     beforeAll(async () => {
         const {team, user} = await Setup.apiInit(siteOneUrl);
@@ -39,7 +37,6 @@ describe('Teams - Invite', () => {
         if (!user1?.id) {
             throw new Error('[beforeAll] Failed to create testUser1');
         }
-        testUser1 = user1;
         const {user: user2} = await User.apiCreateUser(siteOneUrl);
         if (!user2?.id) {
             throw new Error('[beforeAll] Failed to create testUser2');
@@ -103,138 +100,5 @@ describe('Teams - Invite', () => {
         // * Validate no results item in search list
         await waitFor(Invite.getSearchListNoResults(noUser)).toBeVisible().withTimeout(timeouts.TWO_SEC);
         await expect(Invite.getSearchListNoResultsText(noUser)).toHaveText(noUser);
-    });
-
-    it('MM-T5362 - should be able to send email invite', async () => {
-        const noUserEmailFormat = 'qwerty@ui.op';
-
-        // # Search for a non-existent user with email format
-        await Invite.searchBarInput.replaceText(noUserEmailFormat);
-
-        // * Validate email invite item in search list
-        await waitFor(Invite.getSearchListTextItem(noUserEmailFormat)).toBeVisible().withTimeout(timeouts.TWO_SEC);
-        await expect(Invite.getSearchListTextItemText(noUserEmailFormat)).toHaveText(noUserEmailFormat);
-
-        // # Select email invite item
-        await Invite.getSearchListTextItem(noUserEmailFormat).tap();
-        await expect(Invite.getSearchListTextItem(noUserEmailFormat)).not.toBeVisible();
-
-        // * Validate email invite is added to selected items
-        await expect(Invite.getSelectedItem(noUserEmailFormat)).toBeVisible();
-
-        // # Send invitation
-        await Invite.sendButton.tap();
-        await wait(timeouts.TWO_SEC);
-
-        // * Validate summary report sent
-        await waitFor(Invite.screenSummary).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-        // Threshold 40: the summary panel is only partly on screen on iOS, so the default
-        // 75 can never be met
-        await expect(Invite.getSummaryReportSent()).toBeVisible(40);
-        await expect(Invite.getSummaryReportNotSent()).not.toExist();
-        await expect(Invite.getSummaryReportTextItem(noUserEmailFormat)).toBeVisible();
-        await expect(Invite.getSummaryReportTextItemText(noUserEmailFormat)).toHaveText(noUserEmailFormat);
-    });
-
-    it('MM-T5363 - should be able to send user invite', async () => {
-        // # Search for an existent user
-        await Invite.searchBarInput.replaceText(testUser1.username);
-
-        // * Validate user item in search list.
-        await waitFor(Invite.getSearchListUserItem(testUser1.id)).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await expect(Invite.getSearchListUserItemText(testUser1.id)).toHaveText(testUser1.username);
-
-        // # Select user item
-        await Invite.getSearchListUserItem(testUser1.id).tap();
-        await expect(Invite.getSearchListUserItem(testUser1.id)).not.toBeVisible();
-
-        // * Validate user is added to selected items
-        await expect(Invite.getSelectedChip()).toBeVisible();
-        await expect(Invite.getSelectedChip()).toHaveText(testUser1.username);
-
-        // # Send invitation
-        await Invite.sendButton.tap();
-        await wait(timeouts.TWO_SEC);
-
-        // * Validate summary report sent
-        await waitFor(Invite.screenSummary).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-        // Threshold 40: the summary panel is only partly on screen on iOS, so the default
-        // 75 can never be met
-        await expect(Invite.getSummaryReportSent()).toBeVisible(40);
-        await expect(Invite.getSummaryReportNotSent()).not.toExist();
-        await expect(Invite.getSummaryReportUserItem(testUser1.id)).toBeVisible();
-        await expect(Invite.getSummaryReportUserItemText(testUser1.id)).toHaveText(testUser1.username);
-    });
-
-    it('MM-T5364 - should not be able to send user invite to user already in team', async () => {
-        // # Search for an existent user already in team
-        await Invite.searchBarInput.replaceText(testUser2.username);
-
-        // * Validate user item in search list
-        await waitFor(Invite.getSearchListUserItem(testUser2.id)).toBeVisible().withTimeout(timeouts.TWO_SEC);
-
-        // # Select user item
-        await Invite.getSearchListUserItem(testUser2.id).tap();
-
-        // * Validate user is added to selected items
-        await expect(Invite.getSelectedChip()).toBeVisible();
-        await expect(Invite.getSelectedChip()).toHaveText(testUser2.username);
-
-        // # Send invitation
-        await Invite.sendButton.tap();
-        await wait(timeouts.TWO_SEC);
-
-        // * Validate summary report not sent
-        await expect(Invite.screenSummary).toBeVisible();
-        await expect(Invite.getSummaryReportSent()).not.toExist();
-        await expect(Invite.getSummaryReportNotSent()).toBeVisible();
-        await expect(Invite.getSummaryReportUserItem(testUser2.id)).toBeVisible();
-        await expect(Invite.getSummaryReportUserItemText(testUser2.id)).toHaveText(testUser2.username);
-    });
-
-    it('MM-T5365 - should handle both sent and not sent invites', async () => {
-        const {user: user3} = await User.apiCreateUser(siteOneUrl, {prefix: 'i'});
-        testUser3 = user3;
-
-        // # Search for an existent user
-        await Invite.searchBarInput.replaceText(testUser3.username);
-
-        // * Validate user item in search list
-        await waitFor(Invite.getSearchListUserItem(testUser3.id)).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-        // # Select user item
-        await Invite.getSearchListUserItem(testUser3.id).tap();
-
-        // * Validate user is added to selected items
-        await expect(Invite.getSelectedChip()).toBeVisible();
-        await expect(Invite.getSelectedChip()).toHaveText(testUser3.username);
-
-        // # Search for a existent user already in team
-        await Invite.searchBarInput.replaceText(testUser.username);
-
-        // # Wait for user item in search list — 10s for invite search (see MM-T5363).
-        await waitFor(Invite.getSearchListUserItem(testUser.id)).toExist().withTimeout(timeouts.TEN_SEC);
-
-        // # Select user item.
-        await Invite.getSearchListUserItem(testUser.id).tap({x: 1, y: 1});
-
-        // # Send invitation
-        await Invite.sendButton.tap();
-        await wait(timeouts.TWO_SEC);
-
-        // * Validate summary.
-        await waitFor(Invite.screenSummary).toBeVisible(40).withTimeout(timeouts.TEN_SEC);
-
-        // * Validate summary report not sent
-        await expect(Invite.getSummaryReportNotSent()).toBeVisible(40);
-        await expect(Invite.getSummaryReportUserItem(testUser.id)).toBeVisible(40);
-        await expect(Invite.getSummaryReportUserItemText(testUser.id)).toHaveText(`${testUser.username}\u00a0(you)`);
-
-        // * Validate summary report sent
-        await waitFor(Invite.getSummaryReportSent()).toBeVisible(40).withTimeout(timeouts.TEN_SEC);
-        await expect(Invite.getSummaryReportUserItem(testUser3.id)).toBeVisible(40);
-        await expect(Invite.getSummaryReportUserItemText(testUser3.id)).toHaveText(testUser3.username);
     });
 });

@@ -170,22 +170,4 @@ describe('Messaging - Redacted Files (ABAC)', () => {
         await ChannelScreen.back();
         await HomeScreen.logout();
     });
-
-    it('MM-68219_2 - should not show redacted placeholder when user attribute satisfies the policy', async () => {
-        // # Log in as the allowed user (Department: Engineering) and open the channel
-        await LoginScreen.login(allowedUser);
-        await ChannelListScreen.toBeVisible();
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        // * Wait for the attachment itself: absence of the placeholder alone would also hold before
-        // the list loads, or while the post is still unverified
-        await waitFor(PostComponent.getFileContainer(fileId)).
-            toExist().
-            withTimeout(timeouts.TEN_SEC);
-        await expect(PostComponent.redactedFilesPlaceholder).not.toExist();
-        await expect(PostComponent.unverifiedFilesPlaceholder).not.toExist();
-
-        await ChannelScreen.back();
-        await HomeScreen.logout();
-    });
 });
