@@ -254,7 +254,7 @@ jobs:
                   core.setFailed(`fork pull request #${pr.number} head is ${pr.head?.sha}, not ${sha}`);
                   return;
                 }
-                // The Maestro lanes run the existing template, which gives the commit under test statuses: write.
+                // The Maestro lanes load local actions and scripts from the commit under test, with the batch's admin.
                 const maestro = JSON.parse(process.env.LANES).filter((l) => l.startsWith('maestro-'));
                 if (maestro.length > 0) {
                   core.setFailed(`fork pull request #${pr.number}: ${maestro.join(', ')} do not run a fork pull request`);

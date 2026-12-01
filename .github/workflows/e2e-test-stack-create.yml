@@ -65,6 +65,8 @@ on:
         # No MM_FEATUREFLAGS_*: the specs set the feature flags they need through the config API, which can't change a pinned one.
         # The SplitKey is a dummy: the server accepts feature-flag writes only when one is set, and its failed sync only logs.
         # It is a number because the stack refuses any other value in a setting whose name contains KEY.
+        # No MM_SUPPORTSETTINGS_REPORTAPROBLEMTYPE: the Report a Problem flows set it through the config API and restore
+        # the server's own default, "default", which a pinned value would silently ignore.
         default: |-
           {
             "MM_EMAILSETTINGS_FEEDBACKEMAIL": "test@example.com",
@@ -96,7 +98,6 @@ on:
             "MM_SERVICESETTINGS_SESSIONLENGTHWEBINHOURS": "4320",
             "MM_SERVICESETTINGS_SPLITKEY": "1234567890",
             "MM_SUPPORTSETTINGS_HELPLINK": "https://docs.mattermost.com/",
-            "MM_SUPPORTSETTINGS_REPORTAPROBLEMTYPE": "default",
             "MM_TEAMSETTINGS_EXPERIMENTALENABLEAUTOMATICREPLIES": "true",
             "MM_TEAMSETTINGS_MAXUSERSPERTEAM": "999999"
           }
