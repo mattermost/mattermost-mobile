@@ -28,6 +28,7 @@ const LiveKitCallsVersion = {
 };
 
 const PluginId = 'com.mattermost.calls';
+const PluginIdV2 = 'com.mattermost.calls_v2';
 
 const REACTION_TIMEOUT = 10000;
 const REACTION_LIMIT = 20;
@@ -68,6 +69,7 @@ export default {
     HostControlsCallsVersion,
     LiveKitCallsVersion,
     PluginId,
+    PluginIdV2,
     REACTION_TIMEOUT,
     REACTION_LIMIT,
     REACTION_MIN_INTERVAL_MS,

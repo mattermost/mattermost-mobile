@@ -178,8 +178,9 @@ export const loadConfigAndCalls = async (serverUrl: string, userId: string, grou
 
 export const checkIsCallsPluginEnabled = async (serverUrl: string) => {
     let data: ClientPluginManifest[] = [];
+    let client;
     try {
-        const client = NetworkManager.getClient(serverUrl);
+        client = NetworkManager.getClient(serverUrl);
         data = await client.getPluginsManifests();
     } catch (error) {
         logDebug('error on checkIsCallsPluginEnabled', getFullErrorMessage(error));
@@ -187,7 +188,9 @@ export const checkIsCallsPluginEnabled = async (serverUrl: string) => {
         return {error};
     }
 
-    const enabled = data.findIndex((m) => m.id === Calls.PluginId) !== -1;
+    const pluginId = [Calls.PluginIdV2, Calls.PluginId].find((id) => data.some((m) => m.id === id));
+    const enabled = Boolean(pluginId);
+    client.callsPluginId = pluginId ?? Calls.PluginId;
     const curEnabled = getCallsConfig(serverUrl).pluginEnabled;
     if (enabled !== curEnabled) {
         setPluginEnabled(serverUrl, enabled);
