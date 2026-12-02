@@ -828,6 +828,19 @@ test("finalize still reports the build when the jobs cannot be read", async () =
     assert.match(String(gh.posts[1].body.description), /was cancelled/);
 });
 
+test("finalize still dispatches the lanes when the jobs read gets no response at all", async () => {
+    const gh = client({
+        json: (path) => {
+            if (path.includes("/jobs")) throw new TypeError("fetch failed");
+            return pull();
+        },
+    });
+    await finalize(finalizeEnv(), gh, io());
+    assert.deepEqual(statusesOf(gh), ["e2e-test/android-debug-build=success"]);
+    const [dispatch] = dispatchesOf(gh);
+    assert.match(dispatch.path, /e2e-test-ci\.yml\/dispatches$/);
+});
+
 test("buildDescription stays within a commit status description", () => {
     assert.equal(
         buildDescription("ios", "success", { duration: 24, cacheHit: true }),

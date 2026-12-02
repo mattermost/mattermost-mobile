@@ -687,8 +687,9 @@ export async function finalize(env: Env, gh: Gh, io: Io): Promise<void> {
             job = named(BUILD_JOB[target]);
             failed = [job, named(FINGERPRINT_JOB)].find((j) => j?.conclusion === "failure");
         } catch (e) {
-            if (!(e instanceof GitHubError)) throw e;
-            io.log(`could not read the run's jobs: ${e.message}`);
+            // A diagnostic read only: missing metadata (no duration, no failed step) must not block the lane
+            // handoff, so any failure here, GitHubError or not, is treated as a miss, falling back to the run URL.
+            io.log(`could not read the run's jobs: ${messageOf(e)}`);
         }
     }
     const duration = seconds(job?.started_at, job?.completed_at);
