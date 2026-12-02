@@ -1,5 +1,5 @@
 import { copyFile, lstat, mkdir, readdir, rm } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isTarget, refuse } from "./build.ts";
 import { envValue } from "./io.ts";
 import type { Env, Io } from "./io.ts";
@@ -20,7 +20,8 @@ async function filesUnder(dir: string, rel = ""): Promise<string[]> {
 
 const within = (dir: string, path: string) => {
     const rel = relative(resolve(dir), resolve(path));
-    return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+    // A segment-exact check: a child literally named "..staged" must not be mistaken for a parent traversal.
+    return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 };
 
 /**

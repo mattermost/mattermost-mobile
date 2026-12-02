@@ -109,7 +109,12 @@ test("stage refuses an artifact with a missing, repeated or extra file, and one 
 
 test("stage writes only to an empty absolute directory outside the workspace", async () => {
     const { src, dest } = await fixture(["app-release.apk"]);
-    await assert.rejects(stage(env("android-maestro", src, dest, { GITHUB_WORKSPACE: dirname(dest) }), io()), Halt);
+    const workspace = dirname(dest);
+    await assert.rejects(stage(env("android-maestro", src, dest, { GITHUB_WORKSPACE: workspace }), io()), Halt);
+    // A child literally named "..staged" is still inside the workspace: relative() returns just that one segment,
+    // with no separator, which must not be mistaken for an escape via "..".
+    const dotted = join(workspace, "..staged");
+    await assert.rejects(stage(env("android-maestro", src, dotted, { GITHUB_WORKSPACE: workspace }), io()), Halt);
     await assert.rejects(stage(env("android-maestro", src, "relative"), io()), Halt);
     await assert.rejects(stage(env("android", src, dest), io()), Halt);
     await mkdir(dest, { recursive: true });
