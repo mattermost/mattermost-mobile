@@ -1026,6 +1026,16 @@ test("build-source refuses a build run that failed, another commit's, or one sti
     }
 });
 
+test("build-source accepts a run whose path carries a ref suffix", async () => {
+    const out = io();
+    await buildSource(
+        sourceEnv(),
+        client({ json: () => buildRun({ path: ".github/workflows/e2e-test-app-build.yml@refs/heads/main" }) }),
+        out,
+    );
+    assert.equal(out.outputs["build-source"], "run");
+});
+
 test("build-source refuses another workflow's run or another repository's at once, without waiting", async () => {
     const cases: [Record<string, unknown>, RegExp][] = [
         [{ path: ".github/workflows/e2e-test-ci.yml" }, /it is a run of \.github\/workflows\/e2e-test-ci\.yml/],

@@ -896,7 +896,9 @@ export async function buildSource(
         }
         const title = run.display_title ?? "";
         const problems: string[] = [];
-        if (run.path !== `.github/workflows/${BUILD_WORKFLOW}`) problems.push(`it is a run of ${run.path}`);
+        // The API may suffix path with "@<ref>" (e.g. a run from a workflow_dispatch of a non-default ref).
+        const workflowPath = (run.path ?? "").split("@")[0];
+        if (workflowPath !== `.github/workflows/${BUILD_WORKFLOW}`) problems.push(`it is a run of ${run.path}`);
         if ((run.repository?.full_name ?? "") !== repo) problems.push("it is not this repository's");
         if (!title.startsWith(prefix) || title.slice(prefix.length).toLowerCase() !== sha)
             problems.push(`it is "${title}", not "${prefix}${sha}"`);
