@@ -963,9 +963,26 @@ export async function restoreFallback(env: Env, gh: Gh, io: Io): Promise<void> {
         io.log(`not rebuilding: pull request ${c.pr} ${why}`);
         return;
     }
-    await postStatus(gh, c, context, "pending", `${name}: the cached build could not be restored; rebuilding`, url);
+    // Progress writes only: a failed one must not keep the replacement build from being dispatched below.
+    await tryPostStatus(
+        gh,
+        c,
+        context,
+        "pending",
+        `${name}: the cached build could not be restored; rebuilding`,
+        url,
+        io,
+    );
     for (const lane of lanes.split(",").filter(isLane))
-        await postStatus(gh, c, laneContext(lane), "pending", laneDescription(lane, `waiting for ${context}`), url);
+        await tryPostStatus(
+            gh,
+            c,
+            laneContext(lane),
+            "pending",
+            laneDescription(lane, `waiting for ${context}`),
+            url,
+            io,
+        );
     try {
         await gh.post(`/repos/${repoPath(c.repo)}/actions/workflows/${BUILD_WORKFLOW}/dispatches`, {
             ref: c.ref,

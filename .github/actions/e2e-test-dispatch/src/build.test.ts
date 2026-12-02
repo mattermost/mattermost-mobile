@@ -794,6 +794,30 @@ test("restore-fallback starts the app build when the cached build could not be r
     assert.equal(out.outputs.rebuilding, "true");
 });
 
+test("restore-fallback still dispatches the replacement build when a progress status fails", async () => {
+    let statusCalls = 0;
+    const gh = client({
+        json: () => pull(),
+        post: (path) => {
+            if (!path.includes("/statuses/")) return;
+            statusCalls++;
+            // 1st call: the build's own "rebuilding" pending write. It must not keep the lane writes or the
+            // replacement dispatch from being attempted below.
+            if (statusCalls === 1) throw new GitHubError(503, "unavailable");
+        },
+    });
+    const out = io();
+    await restoreFallback(fallbackEnv(), gh, out);
+    assert.deepEqual(statusesOf(gh), [
+        "e2e-test/detox-ios-iphone-17-pro=pending",
+        "e2e-test/detox-ios-ipad-pro-13-inch-m5=pending",
+    ]);
+    const [build] = dispatchesOf(gh);
+    assert.match(build.path, /e2e-test-app-build\.yml\/dispatches$/);
+    assert.equal(out.outputs.rebuilding, "true");
+    assert.match(out.errors.join("\n"), /e2e-test\/ios-simulator-build: could not post pending: unavailable/);
+});
+
 test("restore-fallback starts nothing for a pull request that moved on, or when the dispatch is refused", async () => {
     const moved = client({ json: () => pull({ head: { sha: OLD, repo: { full_name: REPO } } }) });
     const movedOut = io();
