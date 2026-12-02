@@ -310,6 +310,26 @@ test("start with build dispatch reports a cached build and starts its lanes, and
     assert.equal(dispatchesOf(gh).length, 2);
 });
 
+test("start cancels a stale run even when its run-name kept an uppercase commit SHA", async () => {
+    const gh = client({
+        json: (path) =>
+            path.endsWith("/pulls/4")
+                ? pull()
+                : path.includes("e2e-test-app-build.yml/runs") && path.includes("queued")
+                  ? {
+                        workflow_runs: [
+                            { id: 5, display_title: `E2E Tests - App Build · ios · PR #4 · ${OLD.toUpperCase()}` },
+                        ],
+                    }
+                  : { workflow_runs: [] },
+    });
+    await start(startEnv(), gh, io());
+    assert.deepEqual(
+        gh.posts.filter((p) => p.path.endsWith("/cancel")).map((p) => p.path),
+        [`/repos/mattermost/mattermost-mobile/actions/runs/5/cancel`],
+    );
+});
+
 test("start cancels and dispatches nothing once the pull request has moved past the commit", async () => {
     const gh = client({
         json: (path) =>

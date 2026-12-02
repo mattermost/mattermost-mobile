@@ -339,8 +339,11 @@ async function pullMoved(gh: Gh, c: Common): Promise<string | undefined> {
     return undefined;
 }
 
-/** The run-name both workflows set, which the dispatcher reads to find a pull request's older runs. */
-const RUN_TITLE = /· PR #([1-9][0-9]{0,6}) · ([0-9a-f]{40})(?: ·|$)/;
+/**
+ * The run-name both workflows set, which the dispatcher reads to find a pull request's older runs. A hand-dispatched
+ * run keeps commit_sha as typed, so the SHA is matched case-insensitively and lowercased before comparing it with c.sha.
+ */
+const RUN_TITLE = /· PR #([1-9][0-9]{0,6}) · ([0-9a-f]{40})(?: ·|$)/i;
 
 /**
  * Cancels the pull request's queued or running build and lane runs for any other commit. The pull request is read again
@@ -364,7 +367,7 @@ export async function cancelStale(gh: Gh, c: Common, io: Io): Promise<string | u
             }
             for (const r of runs) {
                 const match = (r.display_title ?? "").match(RUN_TITLE);
-                if (!match || match[1] !== pr || match[2] === sha || r.id == null) continue;
+                if (!match || match[1] !== pr || match[2].toLowerCase() === sha || r.id == null) continue;
                 const moved = await pullMoved(gh, c);
                 if (moved) {
                     io.log(`stopped cancelling: pull request ${pr} ${moved}`);
