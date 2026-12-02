@@ -1,6 +1,7 @@
 /** One GitHub REST call. Paths are absolute API paths, or a full URL when a page link says so. */
 export interface Gh {
-    json(path: string): Promise<unknown>;
+    /** timeoutMs aborts the request, rejecting with a non-GitHubError, once that long has passed. */
+    json(path: string, options?: { timeoutMs?: number }): Promise<unknown>;
     text(path: string): Promise<string>;
     pages(path: string): Promise<unknown[]>;
     post(path: string, body: unknown): Promise<void>;
@@ -28,6 +29,12 @@ export function nextLink(header: string | null): string | undefined {
     return undefined;
 }
 
+/** Whole, non-negative milliseconds for AbortSignal.timeout, which rejects a fractional or out-of-range delay. */
+function timeoutMs(ms: number): number {
+    if (!Number.isFinite(ms)) throw new RangeError(`invalid timeoutMs ${ms}`);
+    return Math.max(0, Math.round(ms));
+}
+
 /** A REST client for api.github.com. A non-success response throws GitHubError. */
 export function github(token: string, fetchImpl: typeof fetch = fetch): Gh {
     const send = async (path: string, init: RequestInit, accept: string): Promise<Response> => {
@@ -50,8 +57,10 @@ export function github(token: string, fetchImpl: typeof fetch = fetch): Gh {
     };
 
     return {
-        async json(path) {
-            return send(path, { method: "GET" }, "application/vnd.github+json").then(
+        async json(path, options) {
+            const signal =
+                options?.timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs(options.timeoutMs));
+            return send(path, { method: "GET", signal }, "application/vnd.github+json").then(
                 (res) => res.json() as Promise<unknown>,
             );
         },
