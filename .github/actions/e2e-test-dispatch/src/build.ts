@@ -618,7 +618,8 @@ export function buildDescription(
 /**
  * After a build: posts the build's e2e-test/*-build status and writes its manifest. In a build run (mode dispatch) it
  * then starts the lanes on success, or marks them not run. Inline, in a lane run, the lanes follow on their own. A
- * restore only writes the manifest: the dispatcher already posted the status.
+ * successful restore posts success too; only a failed restore leaves the status to restore-fallback, which knows
+ * whether a build was started instead.
  */
 export async function finalize(env: Env, gh: Gh, io: Io): Promise<void> {
     const mode = envValue(env, "MODE");
