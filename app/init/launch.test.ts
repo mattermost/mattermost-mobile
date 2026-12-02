@@ -1,15 +1,18 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import {Linking} from 'react-native';
+import {Notifications} from 'react-native-notifications';
+
 import {Launch} from '@constants';
 import DatabaseManager from '@database/manager';
 import {getServerCredentials} from '@init/credentials';
 import {getLastViewedTeamIdAndServer} from '@queries/app/global';
-import {getServer} from '@queries/app/servers';
+import {getActiveServer, getServer} from '@queries/app/servers';
 import {getThemeForCurrentTeam} from '@queries/servers/preference';
 import {queryMyTeams} from '@queries/servers/team';
 
-import {determineRouteFromLaunchProps} from './launch';
+import {determineInitialExpoRoute, determineRouteFromLaunchProps} from './launch';
 
 import type ServersModel from '@typings/database/models/app/servers';
 import type {LaunchProps} from '@typings/launch';
@@ -69,5 +72,18 @@ describe('determineRouteFromLaunchProps', () => {
         const result = await determineRouteFromLaunchProps(props);
 
         expect(result).toEqual({route: '/(authenticated)/(home)', params: props});
+    });
+});
+
+describe('determineInitialExpoRoute', () => {
+    it('should launch normally when the initial URL is an SSO callback', async () => {
+        jest.mocked(getActiveServer).mockResolvedValue(undefined);
+        Notifications.getInitialNotification = jest.fn().mockResolvedValue(undefined);
+        jest.spyOn(Linking, 'getInitialURL').mockResolvedValue('mmauthbeta://callback?MMAUTHTOKEN=token');
+        jest.mocked(getServerCredentials).mockResolvedValue(null);
+
+        const result = await determineInitialExpoRoute();
+
+        expect(result.params).toEqual(expect.objectContaining({launchType: Launch.Normal, coldStart: true}));
     });
 });

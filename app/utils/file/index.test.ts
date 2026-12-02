@@ -1,7 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {Directory, File} from 'expo-file-system';
+import {Directory, File, Paths} from 'expo-file-system';
 import Permissions from 'react-native-permissions';
 
 import {getIntlShape} from '@utils/general';
@@ -27,6 +27,7 @@ import {
     getUploadErrorMessage,
     hasWriteStoragePermission,
     isDocument,
+    isCacheFilePath,
     isGif,
     isImage,
     isVideo,
@@ -338,6 +339,24 @@ describe('Image utils', () => {
         it('should get all files in caches directory', () => {
             const result = getAllFilesInCachesDirectory('http://server.com');
             expect(result.files).toEqual(expect.any(Array));
+        });
+    });
+
+    describe('isCacheFilePath', () => {
+        it('should accept a path returned by getLocalFilePathFromFile', () => {
+            expect(isCacheFilePath(getLocalFilePathFromFile('http://server.com', {id: 'someid'} as unknown as FileInfo))).toBe(true);
+        });
+
+        it('should reject a path outside the cache directory', () => {
+            expect(isCacheFilePath('/storage/emulated/0/DCIM/Mattermost/a.png')).toBe(false);
+        });
+
+        it('should reject traversal out of the cache directory', () => {
+            expect(isCacheFilePath(`${Paths.cache.uri}../x`)).toBe(false);
+        });
+
+        it('should reject encoded traversal out of the cache directory', () => {
+            expect(isCacheFilePath(`${Paths.cache.uri}%2e%2e/x`)).toBe(false);
         });
     });
 
