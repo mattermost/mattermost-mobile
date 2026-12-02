@@ -275,11 +275,13 @@ export function attributeTierGate(field: ChannelAttributeField): AttributeTierGa
  * Mirrors the server's CanSetChannelAttributeOnPendingChannel. The creator is
  * saved as channel admin, which satisfies `admin`, `member` and `creator`, and
  * `everyone` needs nothing, so only `sysadmin` needs more; an unknown tier fails closed.
+ * Servers without that rule refuse `creator` and `everyone` values on create.
  */
-export function canSetChannelAttributeOnCreate(field: ChannelAttributeField, canManageSystem: boolean): boolean {
+export function canSetChannelAttributeOnCreate(field: ChannelAttributeField, canManageSystem: boolean, pendingChannelRulesSupported: boolean): boolean {
     switch (field.permissionValues) {
         case 'everyone':
         case 'creator':
+            return pendingChannelRulesSupported;
         case 'member':
         case 'admin':
             return true;
@@ -424,6 +426,7 @@ export function requiredAttributesToAskSignature(result: RequiredAttributesToAsk
 export type ChannelAttributeCreateFlags = {
     requiredEnforced: boolean;
     classificationAvailable: boolean;
+    pendingChannelRulesSupported: boolean;
 };
 
 function isClassificationField(field: ChannelAttributeField): boolean {
@@ -435,8 +438,8 @@ function isFieldAvailableOnCreate(field: ChannelAttributeField, classificationAv
     return classificationAvailable || !isClassificationField(field);
 }
 
-function isOfferableOnCreate(field: ChannelAttributeField, canManageSystem: boolean): boolean {
-    return hasAttributeEditor(field) && canSetChannelAttributeOnCreate(field, canManageSystem);
+function isOfferableOnCreate(field: ChannelAttributeField, canManageSystem: boolean, pendingChannelRulesSupported: boolean): boolean {
+    return hasAttributeEditor(field) && canSetChannelAttributeOnCreate(field, canManageSystem, pendingChannelRulesSupported);
 }
 
 // A plain copy, never the WatermelonDB model with its attrs changed in place.
@@ -457,9 +460,9 @@ function asOptionalField(field: ChannelAttributeField): ChannelAttributeField {
 export function getCreatableChannelAttributeFields(
     fields: ChannelAttributeField[],
     canManageSystem: boolean,
-    {requiredEnforced, classificationAvailable}: ChannelAttributeCreateFlags,
+    {requiredEnforced, classificationAvailable, pendingChannelRulesSupported}: ChannelAttributeCreateFlags,
 ): ChannelAttributeField[] {
-    const available = fields.filter((field) => isFieldAvailableOnCreate(field, classificationAvailable) && isOfferableOnCreate(field, canManageSystem));
+    const available = fields.filter((field) => isFieldAvailableOnCreate(field, classificationAvailable) && isOfferableOnCreate(field, canManageSystem, pendingChannelRulesSupported));
 
     if (!requiredEnforced) {
         return available.filter(isClassificationField).map(asOptionalField);
@@ -474,14 +477,15 @@ export function getCreatableChannelAttributeFields(
  * Which required values a group message conversion must collect first. The server
  * checks the GM as a pending channel with the converter as its admin, and unlike
  * create it skips source-managed fields and types it has no editor for. Nobody is
- * notified about a pending channel, so `flagged` is always false.
+ * notified about a pending channel, so `flagged` is always false. Servers without
+ * the pending-channel rules ignore conversion values, so nothing is asked there.
  */
 export function getRequiredAttributesToAskForPendingChannel(
     fields: ChannelAttributeField[],
     canManageSystem: boolean,
-    {requiredEnforced, classificationAvailable}: ChannelAttributeCreateFlags,
+    {requiredEnforced, classificationAvailable, pendingChannelRulesSupported}: ChannelAttributeCreateFlags,
 ): RequiredAttributesToAsk {
-    if (!requiredEnforced) {
+    if (!requiredEnforced || !pendingChannelRulesSupported) {
         return EMPTY_TO_ASK;
     }
 
@@ -493,7 +497,7 @@ export function getRequiredAttributesToAskForPendingChannel(
             isFieldAvailableOnCreate(field, classificationAvailable) &&
             SERVER_EDITOR_FIELD_TYPES.has(field.type) &&
             !isChannelAttributeSourceManaged(field) &&
-            canSetChannelAttributeOnCreate(field, canManageSystem);
+            canSetChannelAttributeOnCreate(field, canManageSystem, pendingChannelRulesSupported);
         if (!settable) {
             continue;
         }
@@ -519,7 +523,7 @@ export function getRequiredAttributesToAskForPendingChannel(
 export function hasCreationBlockingChannelAttribute(
     fields: ChannelAttributeField[],
     canManageSystem: boolean,
-    {requiredEnforced, classificationAvailable}: ChannelAttributeCreateFlags,
+    {requiredEnforced, classificationAvailable, pendingChannelRulesSupported}: ChannelAttributeCreateFlags,
 ): boolean {
     if (!requiredEnforced) {
         return false;
@@ -528,7 +532,7 @@ export function hasCreationBlockingChannelAttribute(
     return fields.some((field) => isPropertyFieldRequired(field) &&
         isFieldAvailableOnCreate(field, classificationAvailable) &&
         !hasAttributeEditor(field) &&
-        canSetChannelAttributeOnCreate(field, canManageSystem));
+        canSetChannelAttributeOnCreate(field, canManageSystem, pendingChannelRulesSupported));
 }
 
 export function channelAttributePermissionsEqual(a: ChannelAttributePermissions, b: ChannelAttributePermissions): boolean {

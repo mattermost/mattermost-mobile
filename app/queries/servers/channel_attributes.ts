@@ -5,6 +5,7 @@ import {combineLatest, of as of$, type Observable} from 'rxjs';
 import {distinctUntilChanged, map, switchMap} from 'rxjs/operators';
 
 import {General, Permissions} from '@constants';
+import {PENDING_CHANNEL_ATTRIBUTES_VERSION} from '@constants/versions';
 import {isDMorGM} from '@utils/channel';
 import {
     EMPTY_TO_ASK,
@@ -20,6 +21,7 @@ import {
     type ChannelAttributePermissions,
     type RequiredAttributesToAsk,
 } from '@utils/channel_attributes';
+import {isMinimumServerVersion} from '@utils/helpers';
 
 import {observeChannel} from './channel';
 import {
@@ -30,6 +32,7 @@ import {
     observePropertyValuesByTargetId,
 } from './properties';
 import {observeCanManageSystem, observePermissionForChannel, observePermissionForChannelRBACOnly} from './role';
+import {observeConfigValue} from './system';
 import {observeCurrentUser} from './user';
 
 import type {Database} from '@nozbe/watermelondb';
@@ -78,8 +81,13 @@ const observeCreateInputs = (database: Database): Observable<[ChannelAttributeFi
     const flags = combineLatest([
         observeChannelAttributesRequiredEnabled(database),
         observeClassificationMarkingsEnabled(database),
+        observeConfigValue(database, 'Version'),
     ]).pipe(
-        map(([requiredEnforced, classificationAvailable]) => ({requiredEnforced, classificationAvailable})),
+        map(([requiredEnforced, classificationAvailable, version]) => ({
+            requiredEnforced,
+            classificationAvailable,
+            pendingChannelRulesSupported: isMinimumServerVersion(version, ...PENDING_CHANNEL_ATTRIBUTES_VERSION),
+        })),
     );
 
     return combineLatest([
