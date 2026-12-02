@@ -104,6 +104,10 @@ function nextLink(header) {
   }
   return void 0;
 }
+function timeoutMs(ms) {
+  if (!Number.isFinite(ms)) throw new RangeError(`invalid timeoutMs ${ms}`);
+  return Math.max(0, Math.round(ms));
+}
 function github(token, fetchImpl = fetch) {
   const send = async (path, init, accept) => {
     const url = path.startsWith("https://") ? path : `${API}${path}`;
@@ -125,7 +129,7 @@ function github(token, fetchImpl = fetch) {
   };
   return {
     async json(path, options) {
-      const signal = options?.timeoutMs === void 0 ? void 0 : AbortSignal.timeout(options.timeoutMs);
+      const signal = options?.timeoutMs === void 0 ? void 0 : AbortSignal.timeout(timeoutMs(options.timeoutMs));
       return send(path, { method: "GET", signal }, "application/vnd.github+json").then(
         (res) => res.json()
       );
@@ -402,7 +406,7 @@ async function pullMoved(gh, c) {
   if (pull.head?.sha !== c.sha) return `moved to ${pull.head?.sha?.slice(0, 7)}`;
   return void 0;
 }
-var RUN_TITLE = /· PR #([1-9][0-9]{0,6}) · ([0-9a-f]{40})(?: ·|$)/;
+var RUN_TITLE = /· PR #([1-9][0-9]{0,6}) · ([0-9a-f]{40})(?: ·|$)/i;
 async function cancelStale(gh, c, io) {
   const { repo, pr, sha } = c;
   for (const workflow of [BUILD_WORKFLOW, LANE_WORKFLOW]) {
@@ -420,7 +424,7 @@ async function cancelStale(gh, c, io) {
       }
       for (const r of runs) {
         const match = (r.display_title ?? "").match(RUN_TITLE);
-        if (!match || match[1] !== pr || match[2] === sha || r.id == null) continue;
+        if (!match || match[1] !== pr || match[2].toLowerCase() === sha || r.id == null) continue;
         const moved = await pullMoved(gh, c);
         if (moved) {
           io.log(`stopped cancelling: pull request ${pr} ${moved}`);
@@ -705,15 +709,19 @@ async function finalize(env, gh, io) {
   }
   const state = result === "success" ? "success" : result === "failure" ? "failure" : "error";
   const save = result === "success" && mode === "dispatch" ? saveText(env, fp) : void 0;
-  await postStatus(
-    gh,
-    c,
-    context,
-    state,
-    buildDescription(target, result, { duration, cacheHit, step, save }),
-    jobUrl
-  );
-  io.log(`${context}: ${state}`);
+  try {
+    await postStatus(
+      gh,
+      c,
+      context,
+      state,
+      buildDescription(target, result, { duration, cacheHit, step, save }),
+      jobUrl
+    );
+    io.log(`${context}: ${state}`);
+  } catch (e) {
+    io.error(`${context}: could not post ${state}: ${messageOf(e)}`);
+  }
   if (mode === "inline") return;
   const chosen = lanes2.split(",").filter(isLane);
   if (firstBadLane(lanes2) !== void 0 || buildsFor(lanes2).some((build) => build.target !== target))
@@ -742,10 +750,16 @@ async function finalize(env, gh, io) {
   if (c.channel !== "v1" && c.channel !== "edge") refuse(io, `refusing channel ${c.channel}`);
   if (c.server !== "master" && c.server !== "latest" && c.server !== "esr") refuse(io, `refusing server ${c.server}`);
   if (c.image && !SERVER_IMAGE.test(c.image)) refuse(io, "refusing server image");
-  await gh.post(`/repos/${repoPath(c.repo)}/actions/workflows/${LANE_WORKFLOW}/dispatches`, {
-    ref: c.ref,
-    inputs: { ...laneInputs(c, lanes2), build_run_id: runId }
-  });
+  try {
+    await gh.post(`/repos/${repoPath(c.repo)}/actions/workflows/${LANE_WORKFLOW}/dispatches`, {
+      ref: c.ref,
+      inputs: { ...laneInputs(c, lanes2), build_run_id: runId }
+    });
+  } catch (e) {
+    const why = e instanceof GitHubError ? "could not be dispatched" : "dispatch got no response and was not retried";
+    await notRun(`not run: ${LANE_WORKFLOW} ${why}`, jobUrl);
+    refuse(io, `${LANE_WORKFLOW} ${why} for ${lanes2} with build run ${runId}: ${messageOf(e)}`);
+  }
   io.log(`dispatched E2E Tests for ${lanes2} with build run ${runId}`);
 }
 var sleep = (ms) => new Promise((resolve2) => setTimeout(resolve2, ms));
@@ -868,14 +882,14 @@ async function restoreFallback(env, gh, io) {
       inputs: { ...laneInputs(c, lanes2), target }
     });
   } catch (e) {
-    if (!(e instanceof GitHubError)) throw e;
-    io.error(`could not dispatch ${BUILD_WORKFLOW}: ${e.message}`);
+    const why2 = e instanceof GitHubError ? "could not be dispatched" : "dispatch got no response and was not retried";
+    io.error(`could not dispatch ${BUILD_WORKFLOW}: ${why2}: ${messageOf(e)}`);
     await postStatus(
       gh,
       c,
       context,
       "error",
-      `${name}: the cached build could not be restored, and ${BUILD_WORKFLOW} could not be dispatched`,
+      `${name}: the cached build could not be restored, and ${BUILD_WORKFLOW} ${why2}`,
       url
     );
     return;
