@@ -943,14 +943,17 @@ export async function restoreFallback(env: Env, gh: Gh, io: Io): Promise<void> {
             inputs: { ...laneInputs(c, lanes), target },
         });
     } catch (e) {
-        if (!(e instanceof GitHubError)) throw e;
-        io.error(`could not dispatch ${BUILD_WORKFLOW}: ${e.message}`);
+        // Never retried, win or lose: a non-GitHubError dispatch may already have been accepted. Either way nothing
+        // will settle this build's pending status, so it is reported here.
+        const why =
+            e instanceof GitHubError ? "could not be dispatched" : "dispatch got no response and was not retried";
+        io.error(`could not dispatch ${BUILD_WORKFLOW}: ${why}: ${messageOf(e)}`);
         await postStatus(
             gh,
             c,
             context,
             "error",
-            `${name}: the cached build could not be restored, and ${BUILD_WORKFLOW} could not be dispatched`,
+            `${name}: the cached build could not be restored, and ${BUILD_WORKFLOW} ${why}`,
             url,
         );
         return;

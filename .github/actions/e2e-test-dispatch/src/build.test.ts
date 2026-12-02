@@ -776,7 +776,26 @@ test("restore-fallback starts nothing for a pull request that moved on, or when 
     const refusedOut = io();
     await restoreFallback(fallbackEnv(), refused, refusedOut);
     assert.equal(statusesOf(refused).at(-1), "e2e-test/ios-simulator-build=error");
+    assert.match(
+        String(refused.posts.at(-1)?.body.description),
+        /the cached build could not be restored, and e2e-test-app-build\.yml could not be di/,
+    );
     assert.equal(refusedOut.outputs.rebuilding, "false");
+
+    const noResponse = client({
+        json: () => pull(),
+        post: (path) => {
+            if (path.endsWith("/dispatches")) throw new TypeError("fetch failed");
+        },
+    });
+    const noResponseOut = io();
+    await restoreFallback(fallbackEnv(), noResponse, noResponseOut);
+    assert.equal(statusesOf(noResponse).at(-1), "e2e-test/ios-simulator-build=error");
+    assert.match(
+        String(noResponse.posts.at(-1)?.body.description),
+        /the cached build could not be restored, and e2e-test-app-build\.yml dispatch got no/,
+    );
+    assert.equal(noResponseOut.outputs.rebuilding, "false");
 });
 
 test("finalize still reports the build when the jobs cannot be read", async () => {
