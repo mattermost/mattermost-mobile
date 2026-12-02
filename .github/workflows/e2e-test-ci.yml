@@ -287,7 +287,7 @@ jobs:
           path: ${{ runner.temp }}/e2e-build/Mattermost-simulator-*.app.zip
           if-no-files-found: error
           overwrite: true
-          retention-days: 14
+          retention-days: 30
 
       - name: Upload Android Build
         if: env.TARGET == 'android-detox'
@@ -300,7 +300,7 @@ jobs:
             ${{ runner.temp }}/e2e-build/android/app/build/**/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           if-no-files-found: error
           overwrite: true
-          retention-days: 14
+          retention-days: 30
 
       - name: Upload Maestro Android Build
         if: env.TARGET == 'android-maestro'
@@ -310,7 +310,7 @@ jobs:
           path: ${{ runner.temp }}/e2e-build/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           overwrite: true
-          retention-days: 14
+          retention-days: 30
 
   # The restore's result, from a job that checks out only this workflow's actions and never downloads the archive:
   # success and the build manifest once the artifact is uploaded. When the lookup found nothing, or any of the lookup,

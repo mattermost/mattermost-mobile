@@ -8,7 +8,7 @@ name: E2E Tests - Build
 #   android-maestro  android-maestro-build-files-<run id>  the Android Maestro APK (maestro-android)
 # Each artifact holds only the files builds-manifest.json lists for the build, which guard.test.ts of
 # .github/actions/e2e-test-dispatch checks.
-# Android signs with android/app/debug.keystore. The artifacts are kept 14 days, past the lanes' re-runs.
+# Android signs with android/app/debug.keystore. The artifacts are kept 30 days, GitHub's own re-run window.
 # Outputs the fingerprint, for the caller's e2e-test/*-build status and e2e-build-manifest.json; this workflow posts no status. Callers: e2e-test-app-build.yml, one build per run, and
 # e2e-test-ci.yml's inline builds.
 
@@ -153,7 +153,7 @@ jobs:
           if-no-files-found: error
           # A "Re-run all jobs" builds again under the same run id.
           overwrite: true
-          retention-days: 14
+          retention-days: 30
 
   build-android-apk:
     if: inputs.target == 'android-detox'
@@ -248,7 +248,7 @@ jobs:
           if-no-files-found: error
           # A "Re-run all jobs" builds again under the same run id.
           overwrite: true
-          retention-days: 14
+          retention-days: 30
 
   build-android-apk-maestro:
     if: inputs.target == 'android-maestro'
@@ -311,4 +311,4 @@ jobs:
           if-no-files-found: error
           # A "Re-run all jobs" builds again under the same run id.
           overwrite: true
-          retention-days: 14
+          retention-days: 30
