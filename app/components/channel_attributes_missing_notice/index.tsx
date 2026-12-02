@@ -39,4 +39,4 @@ const enhanced = withObservables(['channelId'], ({channelId, database}: OwnProps
     fields: observeFixableMissingChannelAttributes(database, channelId),
 }));
 
-export default withDatabase(enhanced(MissingNoticeGate));
+export default withDatabase(enhanced(React.memo(MissingNoticeGate)));

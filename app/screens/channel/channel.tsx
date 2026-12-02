@@ -76,6 +76,7 @@ const Channel = ({
     const switchingChannels = useChannelSwitch();
     const defaultHeight = useDefaultHeaderHeight();
     const [containerHeight, setContainerHeight] = useState(0);
+    const [floatingCallHeight, setFloatingCallHeight] = useState(0);
     const serverUrl = useServerUrl();
     const shouldRender = !switchingTeam && !switchingChannels && shouldRenderPosts && Boolean(channelId);
     const currentScreen = useCurrentScreen();
@@ -132,10 +133,15 @@ const Channel = ({
         setContainerHeight(e.nativeEvent.layout.height);
     }, []);
 
+    const onFloatingCallLayout = useCallback((e: LayoutChangeEvent) => {
+        setFloatingCallHeight(e.nativeEvent.layout.height);
+    }, []);
+
     const showFloatingCallContainer = showJoinCallBanner || isInACall || showIncomingCalls;
 
     // Same top as the floating call container: under the header and whichever bars sit below it.
     const floatingTop = defaultHeight + (includeBookmarkBar ? BOOKMARKS_BAR_HEIGHT : 0) + (includeChannelBanner ? CHANNEL_BANNER_HEIGHT : 0) + FLOATING_TOP_MARGIN;
+    const noticeTop = showFloatingCallContainer ? floatingTop + floatingCallHeight + FLOATING_TOP_MARGIN : floatingTop;
 
     return (
         <SafeAreaView
@@ -165,7 +171,7 @@ const Channel = ({
             <ChannelAttributesMissingNotice
                 channelId={channelId}
                 groupCallsAllowed={groupCallsAllowed}
-                top={floatingTop}
+                top={noticeTop}
             />
             }
             {showFloatingCallContainer && shouldRender &&
@@ -176,6 +182,7 @@ const Channel = ({
                 isInACall={isInACall}
                 includeBookmarkBar={includeBookmarkBar}
                 includeChannelBanner={includeChannelBanner}
+                onLayout={onFloatingCallLayout}
             />
             }
         </SafeAreaView>
