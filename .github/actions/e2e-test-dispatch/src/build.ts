@@ -728,15 +728,20 @@ export async function finalize(env: Env, gh: Gh, io: Io): Promise<void> {
 
     const state = result === "success" ? "success" : result === "failure" ? "failure" : "error";
     const save = result === "success" && mode === "dispatch" ? saveText(env, fp) : undefined;
-    await postStatus(
-        gh,
-        c,
-        context,
-        state,
-        buildDescription(target, result, { duration, cacheHit, step, save }),
-        jobUrl,
-    );
-    io.log(`${context}: ${state}`);
+    try {
+        await postStatus(
+            gh,
+            c,
+            context,
+            state,
+            buildDescription(target, result, { duration, cacheHit, step, save }),
+            jobUrl,
+        );
+        io.log(`${context}: ${state}`);
+    } catch (e) {
+        // A reporting failure must not block the lane handoff: buildSource only needs this run to have succeeded.
+        io.error(`${context}: could not post ${state}: ${messageOf(e)}`);
+    }
     if (mode === "inline") return;
 
     const chosen = lanes.split(",").filter(isLane);
@@ -766,10 +771,19 @@ export async function finalize(env: Env, gh: Gh, io: Io): Promise<void> {
     if (c.channel !== "v1" && c.channel !== "edge") refuse(io, `refusing channel ${c.channel}`);
     if (c.server !== "master" && c.server !== "latest" && c.server !== "esr") refuse(io, `refusing server ${c.server}`);
     if (c.image && !SERVER_IMAGE.test(c.image)) refuse(io, "refusing server image");
-    await gh.post(`/repos/${repoPath(c.repo)}/actions/workflows/${LANE_WORKFLOW}/dispatches`, {
-        ref: c.ref,
-        inputs: { ...laneInputs(c, lanes), build_run_id: runId },
-    });
+    try {
+        await gh.post(`/repos/${repoPath(c.repo)}/actions/workflows/${LANE_WORKFLOW}/dispatches`, {
+            ref: c.ref,
+            inputs: { ...laneInputs(c, lanes), build_run_id: runId },
+        });
+    } catch (e) {
+        // The build stays success: only the handoff failed. Never retried, win or lose: a non-GitHubError dispatch may
+        // already have been accepted.
+        const why =
+            e instanceof GitHubError ? "could not be dispatched" : "dispatch got no response and was not retried";
+        await notRun(`not run: ${LANE_WORKFLOW} ${why}`, jobUrl);
+        refuse(io, `${LANE_WORKFLOW} ${why} for ${lanes} with build run ${runId}: ${messageOf(e)}`);
+    }
     io.log(`dispatched E2E Tests for ${lanes} with build run ${runId}`);
 }
 

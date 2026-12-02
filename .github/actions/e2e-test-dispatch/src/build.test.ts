@@ -599,6 +599,56 @@ test("finalize posts the build's status, writes its manifest and dispatches its 
     assert.equal(written.fork, false);
 });
 
+test("finalize still dispatches the lanes when posting the build's own status fails", async () => {
+    const gh = client({
+        json: (path) => (path.includes("/jobs") ? jobs("success") : pull()),
+        post: (path) => {
+            if (path.includes("/statuses/")) throw new GitHubError(503, "unavailable");
+        },
+    });
+    const out = io();
+    await finalize(finalizeEnv(), gh, out);
+    assert.deepEqual(statusesOf(gh), []);
+    const [dispatch] = dispatchesOf(gh);
+    assert.match(dispatch.path, /e2e-test-ci\.yml\/dispatches$/);
+    assert.equal((dispatch.body.inputs as Record<string, string>).build_run_id, "123");
+    assert.match(out.errors.join("\n"), /e2e-test\/android-debug-build: could not post success: unavailable/);
+});
+
+test("finalize settles the lanes and fails when GitHub refuses the post-build lane dispatch", async () => {
+    const gh = client({
+        json: (path) => (path.includes("/jobs") ? jobs("success") : pull()),
+        post: (path) => {
+            if (path.endsWith("/dispatches")) throw new GitHubError(422, "refused");
+        },
+    });
+    const out = io();
+    await assert.rejects(finalize(finalizeEnv(), gh, out), Halt);
+    assert.deepEqual(statusesOf(gh), [
+        "e2e-test/android-debug-build=success",
+        "e2e-test/detox-android-pixel-8-api-35=error",
+    ]);
+    assert.equal(
+        gh.posts.at(-1)?.body.description,
+        "Mobile E2E on e2e-test-stack (detox-android): not run: e2e-test-ci.yml could not be dispatched",
+    );
+});
+
+test("finalize settles the lanes and fails when the post-build lane dispatch gets no response", async () => {
+    const gh = client({
+        json: (path) => (path.includes("/jobs") ? jobs("success") : pull()),
+        post: (path) => {
+            if (path.endsWith("/dispatches")) throw new TypeError("fetch failed");
+        },
+    });
+    const out = io();
+    await assert.rejects(finalize(finalizeEnv(), gh, out), Halt);
+    assert.equal(
+        gh.posts.at(-1)?.body.description,
+        "Mobile E2E on e2e-test-stack (detox-android): not run: e2e-test-ci.yml dispatch got no response and was not retried",
+    );
+});
+
 test("finalize's status says the build was saved to the cache, or why it was not", async () => {
     const gh = client({ json: (path) => (path.includes("/jobs") ? jobs("success") : pull()) });
     const saved = {
