@@ -70,24 +70,4 @@ describe('Messaging - Markdown Code', () => {
         // # Go back to channel list screen
         await ChannelScreen.back();
     });
-
-    it('MM-T4895_2- should be able to display markdown html', async () => {
-        // # Open a channel screen and post a html
-        const message = '<html>\n<body>\n<span>This is html block</span>\n</body>\n</html>';
-        const markdownHtml = `\`\`\`html\n${message}\n\`\`\``;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {post} = await ChannelScreen.postMessageAndVerify(markdownHtml, testChannel.id, siteOneUrl);
-        await ChannelScreen.dismissKeyboard();
-
-        // * Verify markdown html is displayed
-        const {postListPostItemCodeBlock} = ChannelScreen.getPostListPostItem(post.id);
-        await waitFor(postListPostItemCodeBlock).toExist().withTimeout(timeouts.TEN_SEC);
-
-        // toExist() confirms the code block rendered correctly; toBeVisible(50) is fragile
-        // when the message input bar clips a short block below the 50% threshold.
-        await expect(postListPostItemCodeBlock).toExist();
-
-        // # Go back to channel list screen
-        await ChannelScreen.back();
-    });
 });

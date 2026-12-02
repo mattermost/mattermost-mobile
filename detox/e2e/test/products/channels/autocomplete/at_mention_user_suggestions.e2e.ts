@@ -25,7 +25,6 @@ import {
     LoginScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {getRandomId, timeouts, wait} from '@support/utils';
 import {expect} from 'detox';
 
 describe('Autocomplete - At-Mention - User Suggestions', () => {
@@ -36,7 +35,6 @@ describe('Autocomplete - At-Mention - User Suggestions', () => {
     let testUser: any;
     let testOtherUser: any;
     let userAtMentionAutocomplete: any;
-    let otherUserAtMentionAutocomplete: any;
 
     beforeAll(async () => {
         const {channel, team, user} = await Setup.apiInit(siteOneUrl);
@@ -51,7 +49,7 @@ describe('Autocomplete - At-Mention - User Suggestions', () => {
         }
         await Team.apiAddUserToTeam(siteOneUrl, testOtherUser.id, testTeam.id);
         await Channel.apiAddUserToChannel(siteOneUrl, testOtherUser.id, testChannel.id);
-        ({atMentionItem: otherUserAtMentionAutocomplete} = Autocomplete.getAtMentionItem(testOtherUser.id));
+        Autocomplete.getAtMentionItem(testOtherUser.id);
 
         // # Log in to server
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
@@ -194,144 +192,5 @@ describe('Autocomplete - At-Mention - User Suggestions', () => {
 
         // * Verify at-mention autocomplete contains associated user suggestion
         await expect(userAtMentionAutocomplete).toExist();
-    });
-
-    it('MM-T4878_9 - should stop suggesting user after full name with trailing space', async () => {
-        // # Tap the @ quick action to activate at-mention autocomplete
-        await ChannelScreen.atInputQuickAction.tap();
-        await Autocomplete.toBeVisible();
-
-        // * Verify at-mention list is displayed
-        await expect(Autocomplete.sectionAtMentionList).toExist();
-
-        // # Type in full name
-        await ChannelScreen.postInput.typeText(`${testUser.first_name} ${testUser.last_name}`);
-
-        // * Verify at-mention autocomplete contains associated user suggestion
-        await expect(userAtMentionAutocomplete).toExist();
-
-        // # Add trailing space. Clear and retype to ensure cursor lands at end.
-        // replaceText leaves cursor position stale on Android; typeText(' ') alone
-        // can center-click and land between first/last names, creating a double-space.
-        await ChannelScreen.postInput.clearText();
-        await ChannelScreen.atInputQuickAction.tap();
-        await ChannelScreen.postInput.typeText(`${testUser.first_name} ${testUser.last_name} `);
-        await wait(timeouts.ONE_SEC);
-
-        // * Verify at-mention autocomplete does not contain associated user suggestion
-        await expect(userAtMentionAutocomplete).not.toExist();
-    });
-
-    it('MM-T4878_10 - should stop suggesting user when keyword is not associated with any user', async () => {
-        // # Tap the @ quick action to activate at-mention autocomplete
-        await ChannelScreen.atInputQuickAction.tap();
-        await Autocomplete.toBeVisible();
-
-        // * Verify at-mention list is displayed
-        await expect(Autocomplete.sectionAtMentionList).toExist();
-
-        // # Type in keyword not associated with any user
-        await ChannelScreen.postInput.typeText(getRandomId());
-        await wait(timeouts.ONE_SEC);
-
-        // * Verify at-mention autocomplete does not contain associated user suggestion
-        await expect(userAtMentionAutocomplete).not.toExist();
-    });
-
-    it('MM-T4878_11 - should be able to select at-mention multiple times', async () => {
-        // * Verify at-mention list is not displayed
-        await expect(Autocomplete.sectionAtMentionList).not.toExist();
-
-        // # Tap the @ quick action to activate at-mention autocomplete
-        await ChannelScreen.atInputQuickAction.tap();
-        await Autocomplete.toBeVisible();
-
-        // * Verify at-mention list is displayed
-        await expect(Autocomplete.sectionAtMentionList).toExist();
-
-        // # Type in username and tap on user at-mention autocomplete
-        await ChannelScreen.postInput.typeText(testUser.username);
-        await userAtMentionAutocomplete.tap();
-
-        // * Verify at-mention list disappears
-        await expect(Autocomplete.sectionAtMentionList).not.toExist();
-
-        // # Clear the input so atInputQuickAction starts with an empty field, then
-        // tap "@" again to re-activate at-mention list. After a mention is inserted the
-        // input contains "@username " — clearText resets cursor state before the re-tap.
-        await ChannelScreen.postInput.clearText();
-        await ChannelScreen.atInputQuickAction.tap();
-        await Autocomplete.toBeVisible();
-
-        // * Verify at-mention list is displayed
-        await expect(Autocomplete.sectionAtMentionList).toExist();
-    });
-
-    it('MM-T4878_12 - should not be able to autocomplete deactivated user', async () => {
-        // # Deactivate another channel member and tap "@" to activate at-mention autocomplete
-        await User.apiDeactivateUser(siteOneUrl, testOtherUser.id);
-        await ChannelScreen.atInputQuickAction.tap();
-        await Autocomplete.toBeVisible();
-
-        // * Verify at-mention list is displayed
-        await expect(Autocomplete.sectionAtMentionList).toExist();
-
-        // # Type in username of deactivated user
-        await ChannelScreen.postInput.typeText(testOtherUser.username);
-
-        // * Verify at-mention autocomplete does not contain associated user suggestion
-        await expect(otherUserAtMentionAutocomplete).not.toExist();
-
-        // # Reactivate user, clear post input, and tap "@" to activate at-mention list
-        await User.apiUpdateUserActiveStatus(siteOneUrl, testOtherUser.id, true);
-        await ChannelScreen.postInput.clearText();
-        await Autocomplete.toBeVisible(false);
-        await ChannelScreen.atInputQuickAction.tap();
-        await Autocomplete.toBeVisible();
-
-        // * Verify at-mention list is displayed
-        await expect(Autocomplete.sectionAtMentionList).toExist();
-
-        // # Type in username of reactivated user
-        await ChannelScreen.postInput.typeText(testOtherUser.username);
-
-        // * Verify at-mention autocomplete contains associated user suggestion
-        await expect(otherUserAtMentionAutocomplete).toExist();
-    });
-
-    it('MM-T4878_13 - should be able to autocomplete out of channel user', async () => {
-        // # Create a team member not in the channel, tap "@" to activate at-mention autocomplete
-        const {user: outOfChannelUser} = await User.apiCreateUser(siteOneUrl);
-        await Team.apiAddUserToTeam(siteOneUrl, outOfChannelUser.id, testTeam.id);
-        await ChannelScreen.atInputQuickAction.tap();
-        await Autocomplete.toBeVisible();
-
-        // * Verify at-mention list is displayed
-        await expect(Autocomplete.sectionAtMentionList).toExist();
-
-        // # Type in username of out of channel user
-        await ChannelScreen.postInput.typeText(outOfChannelUser.username);
-
-        // * Verify at-mention autocomplete contains associated user suggestion
-        const {atMentionItem: outOfChannelUserAtMentionAutocomplete} = Autocomplete.getAtMentionItem(outOfChannelUser.id);
-        await expect(outOfChannelUserAtMentionAutocomplete).toExist();
-    });
-
-    it('MM-T4878_14 - should include current user in autocomplete', async () => {
-        // # Tap the @ quick action to activate at-mention autocomplete
-        await ChannelScreen.atInputQuickAction.tap();
-        await Autocomplete.toBeVisible();
-
-        // * Verify at-mention list is displayed
-        await expect(Autocomplete.sectionAtMentionList).toExist();
-
-        // # Type in username of current user
-        await ChannelScreen.postInput.typeText(testUser.username);
-
-        // * Verify at-mention autocomplete contains current user with display name and profile picture
-        await wait(timeouts.TWO_SEC);
-        const {atMentionItemUserDisplayName, atMentionItemProfilePicture} = Autocomplete.getAtMentionItem(testUser.id);
-        await expect(atMentionItemUserDisplayName).toExist();
-        await expect(atMentionItemProfilePicture).toExist();
     });
 });

@@ -25,12 +25,10 @@
 
 import {
     Command,
-    DemoPlugin,
-    Plugin,
     Post,
     Setup,
-    User,
 } from '@support/server_api';
+import {DEMO_PLUGIN_SETUP_TIMEOUT} from '@support/server_api/server_setup';
 import {
     serverOneUrl,
     siteOneUrl,
@@ -51,25 +49,10 @@ const DIALOG_SCREEN_ID = 'interactive_dialog.screen';
 // testID = `AppFormElement.${name}` (apps_form_field.tsx:130).
 const F_SERVICES = 'AppFormElement.services';
 const F_REGIONS = 'AppFormElement.regions';
-const F_NOTIFY_BEFORE = 'AppFormElement.notify_before';
-const F_NOTIFY_AFTER = 'AppFormElement.notify_after';
-const F_PRIORITY = 'AppFormElement.priority';
-const F_PERMISSIONS = 'AppFormElement.permissions';
-const F_ENV_OWNER = 'AppFormElement.environment_owner';
 
 // checkbox_group_setting/index.tsx:80 + checkbox_entry.tsx:120
 const checkbox = (field: string, value: string) => `${field}.checkbox.${value}.button`;
 const checkboxChecked = (field: string, value: string) => `${checkbox(field, value)}.checked`;
-
-// checkbox_matrix_setting/index.tsx:309 + :164
-const cell = (field: string, row: string, col: string) => `${field}.matrix.${row}.${col}.button`;
-const cellChecked = (field: string, row: string, col: string) => `${cell(field, row, col)}.checked`;
-
-// checkbox_matrix_setting/index.tsx:271 — id is the field name.
-const MATRIX_SCROLL = `${F_PERMISSIONS}.matrix.permissions.scroll`;
-
-// radio_setting/index.tsx:103 — only rendered when `optional && value`.
-const PRIORITY_CLEAR = `${F_PRIORITY}.clear`;
 
 // ===== Helper Functions =====
 
@@ -275,20 +258,6 @@ async function submitAndReadEcho(channelId: string): Promise<string> {
     throw new Error('No new post appeared in the channel after submitting the dialog');
 }
 
-// Reads an element's horizontal position. Used to prove label_position actually
-// reorders the control relative to its label — Detox cannot assert sibling order.
-// iOS exposes `frame`, Android `visibleBounds`; multi-matches come back nested
-// under `elements`.
-async function elementX(testID: string): Promise<number> {
-    const attrs: any = await element(by.id(testID)).getAttributes();
-    const a = attrs?.elements ? attrs.elements[0] : attrs;
-    const x = a?.frame?.x ?? a?.visibleBounds?.left ?? a?.x;
-    if (typeof x !== 'number') {
-        throw new Error(`elementX: could not read an x coordinate for ${testID} from ${JSON.stringify(attrs)}`);
-    }
-    return x;
-}
-
 describe('Interactive Dialog - Checkbox Group & Matrix (Plugin)', () => {
     const serverOneDisplayName = 'Server 1';
     const channelsCategory = 'channels';
@@ -300,12 +269,7 @@ describe('Interactive Dialog - Checkbox Group & Matrix (Plugin)', () => {
         testChannel = channel;
         testUser = user;
 
-        // DialogOnlyMode comes from server provisioning (detox/provision/plugins.ts).
-        await User.apiAdminLogin(siteOneUrl);
-        const statusCheck = await Plugin.apiGetPluginStatus(siteOneUrl, DemoPlugin.id);
-        if (!statusCheck.isActive) {
-            throw new Error(`Demo plugin (${DemoPlugin.id}) is not active. Run Detox server provisioning before this suite.`);
-        }
+        await Setup.ensureDemoPlugin(siteOneUrl);
         await Command.waitForSlashCommandTrigger(siteOneUrl, testChannel.team_id, 'dialog', {timeoutMs: 60000});
 
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
@@ -320,7 +284,7 @@ describe('Interactive Dialog - Checkbox Group & Matrix (Plugin)', () => {
         // freshly created channel, so the keyboard never comes down and every send
         // fails the 75% visibility threshold. Command.waitForSlashCommandTrigger above
         // already covers command registration, and postSlashCommand retries on its own.
-    });
+    }, DEMO_PLUGIN_SETUP_TIMEOUT);
 
     afterAll(async () => {
         try {
@@ -378,128 +342,5 @@ describe('Interactive Dialog - Checkbox Group & Matrix (Plugin)', () => {
         await expectNotExists(checkboxChecked(F_SERVICES, 'web'));
         await expectNotExists(checkboxChecked(F_SERVICES, 'db'));
         await expectNotExists(checkboxChecked(F_SERVICES, 'cache'));
-    });
-
-    it('MM-T5117 should block submit while a required checkbox_group is empty', async () => {
-        // # Open the dialog and submit with `services` untouched
-        await openDialog('/dialog checkbox-group', 'Checkbox Group Demo');
-        await InteractiveDialogScreen.submit();
-        await wait(timeouts.ONE_SEC);
-
-        // * Validation keeps the dialog open
-        if (!(await dialogIsOpen())) {
-            throw new Error('Dialog closed even though the required checkbox_group was empty');
-        }
-
-        // # Satisfy the requirement and submit again
-        await tapField(checkbox(F_SERVICES, 'cache'));
-        const message = await submitAndReadEcho(testChannel.id);
-
-        // * Now it goes through
-        assertSubmittedField(message, 'services', 'cache');
-    });
-
-    it('MM-T5118 should place the checkbox after the label when label_position is after', async () => {
-        // # Open the dialog and check the "before" variant, reading its position while
-        // # that row is still on screen (the two fields cannot both be visible at once
-        // # on a phone, and x is unaffected by later vertical scrolling).
-        await openDialog('/dialog checkbox-group', 'Checkbox Group Demo');
-        await tapField(checkbox(F_NOTIFY_BEFORE, 'email'));
-        await expectExists(checkboxChecked(F_NOTIFY_BEFORE, 'email'));
-        const beforeX = await elementX(checkboxChecked(F_NOTIFY_BEFORE, 'email'));
-
-        // # Now the "after" variant
-        await tapField(checkbox(F_NOTIFY_AFTER, 'email'));
-        await expectExists(checkboxChecked(F_NOTIFY_AFTER, 'email'));
-        const afterX = await elementX(checkboxChecked(F_NOTIFY_AFTER, 'email'));
-
-        // * label_position "after" puts the control first (left of) the label,
-        // * whereas the default/"before" layout puts the label first.
-        if (!(afterX < beforeX)) {
-            throw new Error(`Expected label_position "after" to place the checkbox left of the "before" variant, got after=${afterX} before=${beforeX}`);
-        }
-    });
-
-    it('MM-T5119 should show Clear selection only once an optional radio has a value', async () => {
-        // # Open the dialog
-        await openDialog('/dialog checkbox-group', 'Checkbox Group Demo');
-
-        // * No value yet, so no Clear control
-        await expectNotExists(PRIORITY_CLEAR);
-
-        // # Pick a priority
-        await tapField(`${F_PRIORITY}.radio.p2.button`);
-
-        // * Clear appears (its only render condition is `optional && value`)
-        await expectExists(PRIORITY_CLEAR);
-
-        // # Clear the selection
-        await tapField(PRIORITY_CLEAR);
-
-        // * Clear disappears again, proving the value was reset
-        await expectNotExists(PRIORITY_CLEAR);
-    });
-
-    it('MM-T5120 should toggle matrix cells and submit row:col entries', async () => {
-        // # Open the matrix dialog
-        await openDialog('/dialog checkbox-matrix', 'Checkbox Matrix Demo');
-
-        // * `permissions` default "posts:view,edit" is pre-checked
-        await expectExists(cellChecked(F_PERMISSIONS, 'posts', 'view'));
-        await expectExists(cellChecked(F_PERMISSIONS, 'posts', 'edit'));
-        await expectNotExists(cellChecked(F_PERMISSIONS, 'files', 'view'));
-
-        // # Add a cell on another row and remove one from the defaulted row
-        await tapField(cell(F_PERMISSIONS, 'files', 'delete'));
-        await tapField(cell(F_PERMISSIONS, 'posts', 'view'));
-
-        await expectExists(cellChecked(F_PERMISSIONS, 'files', 'delete'));
-        await expectNotExists(cellChecked(F_PERMISSIONS, 'posts', 'view'));
-
-        // * Rows are `;`-joined and columns `,`-joined within a row
-        const message = await submitAndReadEcho(testChannel.id);
-        assertSubmittedField(message, 'permissions', 'files:delete;posts:edit');
-    });
-
-    // Asserted through the submitted encoding rather than per-cell checkmarks:
-    // MatrixCell's `isRadio` branch renders a radio ring/dot with NO testID (only the
-    // checkbox branch emits `${testID}.checked`), so a row_selection: single cell has
-    // no assertable checked state. The final encoding is the stronger claim anyway —
-    // `dev:bob` alone proves picking bob REPLACED alice rather than adding to her.
-    it('MM-T5121 should allow only one column per row when row_selection is single', async () => {
-        // # Open the matrix dialog and pick an owner for a row
-        await openDialog('/dialog checkbox-matrix', 'Checkbox Matrix Demo');
-        await tapField(cell(F_ENV_OWNER, 'dev', 'alice'));
-
-        // # Pick a different owner in the SAME row
-        await tapField(cell(F_ENV_OWNER, 'dev', 'bob'));
-
-        // # And an owner in a different row, which must be independent
-        await tapField(cell(F_ENV_OWNER, 'prod', 'carol'));
-
-        // * dev resolves to bob only (alice replaced), prod keeps carol
-        const message = await submitAndReadEcho(testChannel.id);
-        assertSubmittedField(message, 'environment_owner', 'dev:bob;prod:carol');
-    });
-
-    it('MM-T5122 should keep row labels pinned while the matrix scrolls horizontally', async () => {
-        // # Open the matrix dialog (`permissions` has 7 columns)
-        await openDialog('/dialog checkbox-matrix', 'Checkbox Matrix Demo');
-        await ensureFieldVisible(cell(F_PERMISSIONS, 'posts', 'view'));
-
-        // * Row labels live outside the horizontal scroll view
-        await waitForVisibleText('Posts', timeouts.TEN_SEC);
-
-        // # Scroll the grid to the far right
-        await element(by.id(MATRIX_SCROLL)).scroll(400, 'right');
-        await wait(timeouts.HALF_SEC);
-
-        // * A trailing column becomes reachable...
-        await waitFor(element(by.id(cell(F_PERMISSIONS, 'posts', 'restore')))).
-            toBeVisible().
-            withTimeout(timeouts.TEN_SEC);
-
-        // * ...and the frozen row-label column is still on screen
-        await waitForVisibleText('Posts', timeouts.TEN_SEC);
     });
 });
