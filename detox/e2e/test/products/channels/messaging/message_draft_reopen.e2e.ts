@@ -1,0 +1,90 @@
+// Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
+// See LICENSE.txt for license information.
+
+// *******************************************************************
+// - [#] indicates a test step (e.g. # Go to a screen)
+// - [*] indicates an assertion (e.g. * Check the title)
+// - Use element testID when selecting an element. Create one if none.
+// *******************************************************************
+
+import {
+    Setup,
+    System,
+} from '@support/server_api';
+import {
+    serverOneUrl,
+    siteOneUrl,
+} from '@support/test_config';
+import {
+    ChannelScreen,
+    ChannelListScreen,
+    HomeScreen,
+    LoginScreen,
+    ServerScreen,
+} from '@support/ui/screen';
+import {getRandomId, isIos, timeouts, wait} from '@support/utils';
+import {expect} from 'detox';
+
+describe('Messaging - Message Draft', () => {
+    const serverOneDisplayName = 'Server 1';
+    const channelsCategory = 'channels';
+    let testChannel: any;
+
+    beforeAll(async () => {
+        const {channel, user} = await Setup.apiInit(siteOneUrl);
+        testChannel = channel;
+
+        // The server computes this; it rose from 16383 to 262144 on server main.
+        await System.apiGetMaxPostSize(siteOneUrl);
+
+        // # Log in to server
+        await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
+        await LoginScreen.login(user);
+    });
+
+    beforeEach(async () => {
+        // * Verify on channel list screen
+        await ChannelListScreen.toBeVisible();
+    });
+
+    afterAll(async () => {
+        // # Log out
+        await HomeScreen.logout();
+    });
+
+    it('MM-T4781_2 - should save message draft when app is closed then re-opened', async () => {
+        // # Open a channel screen and create a message draft
+        const message = `Message ${getRandomId()}`;
+        await ChannelScreen.open(channelsCategory, testChannel.name);
+        await ChannelScreen.postInput.tap();
+        await ChannelScreen.postInput.clearText();
+        await ChannelScreen.postInput.replaceText(message);
+
+        // * Verify message draft exists in post draft
+        if (isIos()) {
+            await expect(ChannelScreen.postInput).toHaveValue(message);
+        } else {
+            await expect(ChannelScreen.postInput).toHaveText(message);
+        }
+
+        // # Go back to channel list, then fully close and re-open the app.
+        await ChannelScreen.back();
+        await device.launchApp({newInstance: true});
+        await wait(timeouts.ONE_SEC);
+
+        // # Re-open the channel after relaunch
+        await ChannelListScreen.toBeVisible();
+        await ChannelScreen.open(channelsCategory, testChannel.name);
+
+        // * Verify message draft still exists in post draft
+        if (isIos()) {
+            await expect(ChannelScreen.postInput).toHaveValue(message);
+        } else {
+            await expect(ChannelScreen.postInput).toHaveText(message);
+        }
+
+        // # Clear post draft and go back to channel list screen
+        await ChannelScreen.postInput.clearText();
+        await ChannelScreen.back();
+    });
+});

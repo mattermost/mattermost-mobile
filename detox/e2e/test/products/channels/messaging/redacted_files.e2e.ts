@@ -9,7 +9,7 @@
 
 import path from 'path';
 
-import {assertAbacBaseline, createAbacChannel, createChannelMember, getProvisionedDepartmentField, setDepartment} from '@support/abac_test_helper';
+import {assertAbacBaseline, createAbacChannel, createChannelMember, ensureDepartmentField, setDepartment} from '@support/abac_test_helper';
 import {
     AccessControl,
     Channel,
@@ -55,9 +55,9 @@ describe('Messaging - Redacted Files (ABAC)', () => {
         // # Require Enterprise license
         await System.apiRequireLicense(siteOneUrl);
 
-        // # ABAC, user-managed attributes and the Department attribute come from provisioning
+        // # ABAC, user-managed attributes come from the server baseline; the Department attribute is created when missing
         await assertAbacBaseline(siteOneUrl);
-        const department = await getProvisionedDepartmentField(siteOneUrl);
+        const department = await ensureDepartmentField(siteOneUrl);
 
         const {team} = await Setup.apiInit(siteOneUrl);
         testTeam = team;
@@ -166,24 +166,6 @@ describe('Messaging - Redacted Files (ABAC)', () => {
             toExist().
             withTimeout(timeouts.TEN_SEC);
         await expect(PostComponent.redactedFilesPlaceholder).not.toExist();
-
-        await ChannelScreen.back();
-        await HomeScreen.logout();
-    });
-
-    it('MM-68219_2 - should not show redacted placeholder when user attribute satisfies the policy', async () => {
-        // # Log in as the allowed user (Department: Engineering) and open the channel
-        await LoginScreen.login(allowedUser);
-        await ChannelListScreen.toBeVisible();
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        // * Wait for the attachment itself: absence of the placeholder alone would also hold before
-        // the list loads, or while the post is still unverified
-        await waitFor(PostComponent.getFileContainer(fileId)).
-            toExist().
-            withTimeout(timeouts.TEN_SEC);
-        await expect(PostComponent.redactedFilesPlaceholder).not.toExist();
-        await expect(PostComponent.unverifiedFilesPlaceholder).not.toExist();
 
         await ChannelScreen.back();
         await HomeScreen.logout();

@@ -7,10 +7,11 @@ import {existsSync, readFileSync, writeFileSync} from 'fs';
 import {tmpdir} from 'os';
 import path from 'path';
 
+import {apiAdminLoginClearingLockout} from '@support/admin_lockout';
 import {System, User} from '@support/server_api';
 import {drainPoolGuardViolations} from '@support/server_api/pool_guard';
 import {applyServerBaseline} from '@support/server_baseline';
-import {serverRole} from '@support/server_role';
+import {canMutateServer} from '@support/server_role';
 import {siteOneUrl} from '@support/test_config';
 import {disableSynchronization, enableSynchronization} from '@support/utils';
 
@@ -176,7 +177,7 @@ async function loginAdmin(): Promise<void> {
 
     const MAX_ATTEMPTS = 3;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-        const {error: loginError} = await User.apiAdminLogin(siteOneUrl);
+        const {error: loginError} = await apiAdminLoginClearingLockout(siteOneUrl);
         if (loginError) {
             if (attempt === MAX_ATTEMPTS) {
                 throw new Error(`Admin login failed after ${MAX_ATTEMPTS} attempts: ${JSON.stringify(loginError)}`);
@@ -413,8 +414,9 @@ beforeAll(async () => {
 
     await loginAdmin();
 
-    // The mutation shard runs specs that change server-wide state; start each one from the baseline.
-    if (serverRole === 'mutation') {
+    // In CI a SITE_1 that may run server-wide changes starts each spec from the baseline, so a revert a
+    // previous spec missed does not leak into the next one.
+    if (process.env.CI === 'true' && canMutateServer) {
         await applyServerBaseline(siteOneUrl);
     }
 }, 360_000);
@@ -423,6 +425,6 @@ beforeAll(async () => {
 afterAll(() => {
     const violations = drainPoolGuardViolations();
     if (violations.length) {
-        throw new Error(`Server-wide writes from a pool shard (move the spec to detox/e2e/server_mutation_specs.json):\n${violations.join('\n')}`);
+        throw new Error(`Server-wide writes to a shared server (on a Matterwick pool shard, move the spec to detox/e2e/server_mutation_specs.json):\n${violations.join('\n')}`);
     }
 });

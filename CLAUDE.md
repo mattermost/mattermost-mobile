@@ -172,8 +172,9 @@ E2E results are uploaded to Test System IO (TSIO) and surfaced as GitHub commit 
 | PR E2E | `e2e-test/detox-ios`, `e2e-test/detox-android`, `e2e-test/detox-ipad`, `e2e-test/maestro-ios`, `e2e-test/maestro-android` | `mobile-pr-<job>` (e.g. `mobile-pr-detox-ios`) |
 | Main E2E (`run_type=MAIN` or Matterwick `MASTER`) | same per-job contexts | `mobile-main-<job>` |
 | Compatibility matrix | per shard `e2e-test/<tsio-shard-name>` + umbrella `e2e-test/compatibility-matrix-testing` | `mobile-release-<tsio-shard-name>` |
+| E2E Tests on e2e-test-stack (`e2e-test-ci.yml`) | `e2e-test-stack/<lane>`, not required | one dispatched run per lane, named after it: `detox-ios`, `detox-ipad`, `detox-android`, `maestro-ios`, `maestro-android` |
 
-E2E Tests (`e2e-test-ci.yml`) posts `e2e-test-stack/<lane>` (for example `e2e-test-stack/detox-ios`) from its setup and results jobs. Those contexts are not required checks.
+E2E Tests (`e2e-test-ci.yml`) posts `e2e-test-stack/<lane>` (for example `e2e-test-stack/detox-ios`) from its setup and results jobs, linking the lane's Test System IO report. Each lane's run has `parallelism` workers with a server each; Detox leases spec files and Maestro leases flow files (`detox/maestro/scripts/tsio_maestro.sh`). Those contexts are not required checks.
 
 ### Testing Patterns
 
