@@ -103,9 +103,6 @@ async function openChannelSettings() {
 
     beforeAll(async () => {
         requireMutationServer('channel_attributes_private_unarchive');
-
-        // An interrupted run may have left a required field behind.
-        await Properties.apiCleanupChannelAttributeFields(siteOneUrl, [FIELD_NAME]);
         await assertServerBaseline(siteOneUrl, ['FeatureFlags.ChannelAttributes']);
         await setChannelAttributesRequired(siteOneUrl, true);
 
@@ -144,9 +141,7 @@ async function openChannelSettings() {
 
         // * Precondition: the server enforces required attributes on restore.
         const probe = await Channel.apiRestoreChannel(siteOneUrl, probeChannel.id);
-        if (probe.status !== 400 || probe.error?.id !== MISSING_REQUIRED_ERROR_ID) {
-            throw new Error('server lacks #40252');
-        }
+        expectRefused(probe, 'restoring an archived channel without required values (needs server PR #40252)');
 
         await reloadApp();
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);

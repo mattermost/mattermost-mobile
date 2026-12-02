@@ -94,9 +94,12 @@ const SITE_URL = process.env.SITE_1_URL || _platformSiteOneUrl || 'http://localh
 const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'sysadmin';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Sys@dmin-sample1';
 
-// Plugins in this set are never disabled by this setup; provisioning owns them (provision/constants.ts).
-// The demo plugin is installed on every full-suite server (pool A and mutation B), in DialogOnlyMode.
-const PROVISIONED_PLUGINS = new Set(['mattermost-ai', 'com.mattermost.calls', 'com.mattermost.demo-plugin']);
+// Keep in sync with isSpecOwnedServerSetup in support/server_role.ts.
+const SPEC_OWNED_SERVER_SETUP = process.env.CI !== 'true' || process.env.E2E_PIPELINE === 'v2';
+
+// Where specs own server setup, only prepackaged plugins stay enabled and a spec that needs another enables it
+// (Setup.ensureDemoPlugin). On the legacy CI pipeline provisioning owns these too (provision/constants.ts).
+const PROVISIONED_PLUGINS = new Set(SPEC_OWNED_SERVER_SETUP ? [] : ['mattermost-ai', 'com.mattermost.calls', 'com.mattermost.demo-plugin']);
 
 // Prepackaged plugins to keep enabled (shared with provisioning).
 const PREPACKAGED_PLUGINS = new Set(require('../shared/prepackaged-plugins.json'));
@@ -237,8 +240,23 @@ async function serverSetup() {
     );
     process.stdout.write('[globalSetup] ✅ Server health check passed\n');
 
+    const login = await retryAxios(
+        () => axios.post(`${SITE_URL}/api/v4/users/login`, {
+            login_id: ADMIN_USERNAME,
+            password: ADMIN_PASSWORD,
+        }),
+        {retries: WARMUP_RETRIES, delayMs: WARMUP_DELAY_MS, label: 'admin login'},
+    );
+    const token = login.headers.token;
+    if (!token) {
+        throw new Error('Admin login did not return a token');
+    }
+    const headers = {Authorization: `Bearer ${token}`};
+    process.stdout.write('[globalSetup] ✅ Admin login successful\n');
+
+    // Logged in: newer servers (master after 12.1) leave every FeatureFlag* key out of the anonymous client config.
     const clientConfig = await retryAxios(
-        () => axios.get(`${SITE_URL}/api/v4/config/client?format=old`),
+        () => axios.get(`${SITE_URL}/api/v4/config/client?format=old`, {headers}),
         {retries: WARMUP_RETRIES, delayMs: WARMUP_DELAY_MS, label: 'client config'},
     );
     const cfg = clientConfig.data || {};
@@ -269,20 +287,6 @@ async function serverSetup() {
         process.stdout.write(`[globalSetup] FeatureFlagChannelAttributes is absent on ${cfg.Version} — the Channel Attributes suite will be skipped\n`);
     }
 
-    const login = await retryAxios(
-        () => axios.post(`${SITE_URL}/api/v4/users/login`, {
-            login_id: ADMIN_USERNAME,
-            password: ADMIN_PASSWORD,
-        }),
-        {retries: WARMUP_RETRIES, delayMs: WARMUP_DELAY_MS, label: 'admin login'},
-    );
-    const token = login.headers.token;
-    if (!token) {
-        throw new Error('Admin login did not return a token');
-    }
-    const headers = {Authorization: `Bearer ${token}`};
-    process.stdout.write('[globalSetup] ✅ Admin login successful\n');
-
     const policyActions = await detectPolicyActions(headers);
     if (policyActions === undefined) {
         process.stderr.write('[globalSetup] ⚠️ Could not detect supported permission policy actions — no suite will be skipped for them\n');
@@ -299,7 +303,7 @@ async function serverSetup() {
         process.stderr.write(`[globalSetup] ⚠️ post-login ping failed (${err.message}) — continuing\n`);
     }
 
-    // Server config comes from provisioning (detox/shared/server-baseline.ts); shards only probe it.
+    // Server config is the spec's: test/setup.ts applies the baseline per spec file; this only probes it.
 
     // Shared Channels needs the license feature and a running remote-cluster service; probing here
     // lets the suite report as skipped rather than passed on a server that cannot run it.

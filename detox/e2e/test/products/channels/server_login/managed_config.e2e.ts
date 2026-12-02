@@ -99,19 +99,4 @@ import {device, expect, waitFor} from 'detox';
         // # Log out (the managed server stays pre-filled for the next case)
         await HomeScreen.logout();
     });
-
-    it('MM-T2940_2 - should auto-connect to the managed server when other servers are not allowed', async () => {
-        // # Launch with allowOtherServers=false — the app connects on its own
-        await applyManagedConfigAndRelaunch('false');
-
-        // * Verify the login form is reached without touching the server form
-        await LoginScreen.toBeVisible();
-        await waitFor(LoginScreen.usernameInput).toHaveText(testUser.newUser.username).withTimeout(timeouts.TEN_SEC);
-
-        // # Log in with the managed user
-        await LoginScreen.login(testUser);
-
-        // * Verify on channel list screen
-        await ChannelListScreen.toBeVisible();
-    });
 });

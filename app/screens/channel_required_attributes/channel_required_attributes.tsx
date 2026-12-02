@@ -1,13 +1,13 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import React, {useCallback, useState} from 'react';
+import React, {useCallback, useRef, useState} from 'react';
 import {defineMessage, defineMessages, useIntl} from 'react-intl';
 import {Alert, ScrollView, Text} from 'react-native';
 import {type Edge, SafeAreaView} from 'react-native-safe-area-context';
 
 import {convertChannelToPrivate, unarchiveChannel} from '@actions/remote/channel';
-import {fetchChannelAttributeValues, refreshChannelAttributeData} from '@actions/remote/classification';
+import {refreshChannelAttributeData} from '@actions/remote/classification';
 import Button from '@components/button';
 import ChannelAttributeForm from '@components/channel_attribute_form';
 import FormattedText from '@components/formatted_text';
@@ -72,7 +72,7 @@ export const channelRequiredAttributesTitles = defineMessages({
 const descriptions = defineMessages({
     convert_private: {
         id: 'channel_required_attributes.description.convert_private',
-        defaultMessage: 'Set the required attributes to convert {displayName} to a private channel. History and membership are preserved. Membership in a private channel is by invitation only. This can\'t be undone.',
+        defaultMessage: 'Set the required attributes to convert {displayName} to a private channel. History and membership are preserved. Publicly shared files remain accessible to anyone with the link. Membership in a private channel is by invitation only. This can\'t be undone.',
     },
     unarchive: {
         id: 'channel_required_attributes.description.unarchive',
@@ -121,9 +121,16 @@ const ChannelRequiredAttributes = ({action, channel, channelId, requiredToAsk}: 
     const displayName = channel?.displayName ?? '';
     const canSubmit = allSet && !requiredToAsk.blocked && !submitting;
 
-    // Best effort: the stored values may be older than the server's.
+    // After leaving the form, a late success must not pop the screens below it.
+    const isMountedRef = useRef(true);
+
+    // Best effort: the stored fields and values may be older than the server's.
     useDidMount(() => {
-        fetchChannelAttributeValues(serverUrl, channelId, true);
+        isMountedRef.current = true;
+        refreshChannelAttributeData(serverUrl, channelId);
+        return () => {
+            isMountedRef.current = false;
+        };
     });
 
     useAndroidHardwareBackHandler(Screens.CHANNEL_REQUIRED_ATTRIBUTES, navigateBack);
@@ -139,8 +146,8 @@ const ChannelRequiredAttributes = ({action, channel, channelId, requiredToAsk}: 
         const result = isConvert ? await convertChannelToPrivate(serverUrl, channelId, propertyValues) : await unarchiveChannel(serverUrl, channelId, propertyValues);
         if (result.error) {
             if (getServerError(result.error) === MISSING_REQUIRED_ATTRIBUTES_ERROR_ID) {
-                setError(formatMessage(requiredChannelAttributeMessages.missingRequired));
-                refreshChannelAttributeData(serverUrl, channelId);
+                const refreshed = await refreshChannelAttributeData(serverUrl, channelId);
+                setError(refreshed.error ? getFullErrorMessage(refreshed.error, intl) : formatMessage(requiredChannelAttributeMessages.missingRequired));
             } else {
                 setError(getFullErrorMessage(result.error, intl));
             }
@@ -149,8 +156,14 @@ const ChannelRequiredAttributes = ({action, channel, channelId, requiredToAsk}: 
         }
 
         if (isConvert) {
-            await navigateBack();
+            if (isMountedRef.current) {
+                await navigateBack();
+            }
             Alert.alert('', formatMessage(convertPrivateSuccessMessage, {displayName}));
+            return;
+        }
+
+        if (!isMountedRef.current) {
             return;
         }
 

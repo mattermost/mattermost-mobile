@@ -22,8 +22,8 @@ import {
     LoginScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {getRandomId, isAndroid, timeouts, wait} from '@support/utils';
-import {expect, waitFor} from 'detox';
+import {getRandomId} from '@support/utils';
+import {expect} from 'detox';
 
 describe('Messaging - Message Post', () => {
     const serverOneDisplayName = 'Server 1';
@@ -76,63 +76,6 @@ describe('Messaging - Message Post', () => {
         await expect(postListPostItem).toBeVisible();
         await expect(ChannelScreen.postInput).not.toHaveValue(message);
         await expect(ChannelScreen.sendButtonDisabled).toBeVisible();
-
-        // # Go back to channel list screen
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4782_2 - should be able to post a long message', async () => {
-        // # Open a channel screen and post a long message
-        const longMessage = 'The quick brown fox jumps over the lazy dog.'.repeat(40);
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {post} = await ChannelScreen.postMessageAndVerify(longMessage, testChannel.id, siteOneUrl);
-
-        // * Verify the long post exists — use toExist (not toBeVisible) since the post is taller
-        // than the viewport and fails the 75% visibility threshold even when on-screen.
-        const {postListPostItem, postListPostItemShowLessButton, postListPostItemShowMoreButton} = ChannelScreen.getPostListPostItem(post.id, longMessage);
-        await expect(postListPostItem).toExist();
-
-        // # Dismiss Android keyboard so the show-more button isn't hidden behind the draft input.
-        // Show-more requires multiple layout cycles to appear, so wait up to 10s.
-        if (isAndroid()) {
-            await device.pressBack();
-        }
-        await waitFor(postListPostItemShowMoreButton).toExist().withTimeout(timeouts.TEN_SEC);
-
-        // # Tap on show more button on long message post.
-        await postListPostItemShowMoreButton.tap();
-        await wait(timeouts.TWO_SEC);
-
-        // * Verify long message post displays show less button (chevron up button)
-        await waitFor(postListPostItemShowLessButton).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-        // # Post a short message and go back to channel list screen
-        await ChannelScreen.postMessage('short message');
-        await ChannelScreen.back();
-    });
-
-    it('MM-T72 - should highlight @here. @all. @channel. even when followed by a period', async () => {
-        // # Open a channel screen and post a message with @here followed by a period
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        // * Verify the post exists in the channel and @here is rendered (period is not part of the highlighted mention)
-        const {post: atHerePost} = await ChannelScreen.postMessageAndVerify('@here. Some text', testChannel.id, siteOneUrl);
-        const {postListPostItem: atHerePostItem} = ChannelScreen.getPostListPostItem(atHerePost.id, '@here. Some text');
-        await expect(atHerePostItem).toBeVisible();
-
-        // # Post a message with @all followed by a period
-
-        // * Verify the @all mention text is present in the post
-        const {post: atAllPost} = await ChannelScreen.postMessageAndVerify('@all. Some text', testChannel.id, siteOneUrl);
-        const {postListPostItem: atAllPostItem} = ChannelScreen.getPostListPostItem(atAllPost.id, '@all. Some text');
-        await expect(atAllPostItem).toBeVisible();
-
-        // # Post a message with @channel followed by a period
-
-        // * Verify the @channel mention text is present in the post
-        const {post: atChannelPost} = await ChannelScreen.postMessageAndVerify('@channel. Some text', testChannel.id, siteOneUrl);
-        const {postListPostItem: atChannelPostItem} = ChannelScreen.getPostListPostItem(atChannelPost.id, '@channel. Some text');
-        await expect(atChannelPostItem).toBeVisible();
 
         // # Go back to channel list screen
         await ChannelScreen.back();

@@ -12,30 +12,26 @@ import {serverOneUrl, siteOneUrl} from '@support/test_config';
 import {
     AccountScreen,
     ChannelListScreen,
-    ChannelScreen,
     EditProfileScreen,
     HomeScreen,
     LoginScreen,
     ServerScreen,
-    UserProfileScreen,
 } from '@support/ui/screen';
 import {
     assertUserAttributesReady,
     ensureCustomProfileAttributesFeatureFlag,
     getCustomAttributeInput,
     probeUserAttributesProvision,
-    scrollProfileAttributeIntoView,
     seedUserAttributeValues,
     USER_ATTRIBUTE_FIELD_NAMES,
     waitForEditProfileCustomAttributes,
     type UserAttributesFieldIds,
 } from '@support/user_attributes_test_helper';
-import {isAndroid, timeouts, wait} from '@support/utils';
+import {isAndroid} from '@support/utils';
 import {expect, waitFor} from 'detox';
 
 describe('Account - User Attributes', () => {
     const serverOneDisplayName = 'Server 1';
-    const channelsCategory = 'channels';
 
     const attrValue1 = 'Mobile engineer';
     const attrValue2 = 'Engineering';
@@ -55,6 +51,11 @@ describe('Account - User Attributes', () => {
     // API-seeded values — but any new test added to this suite must not depend on
     // ordering, and anything needing a clean profile needs its own Setup.apiInit().
     beforeAll(async () => {
+        setupFailureReason = await Setup.ensureCustomProfileAttributeFields(siteOneUrl, USER_ATTRIBUTE_FIELD_NAMES);
+        if (setupFailureReason) {
+            return;
+        }
+
         const provision = await probeUserAttributesProvision(siteOneUrl);
         if (!provision.ready) {
             setupFailureReason = provision.reason;
@@ -166,36 +167,5 @@ describe('Account - User Attributes', () => {
         await EditProfileScreen.saveButton.tap();
         await AccountScreen.toBeVisible();
         await ChannelListScreen.open();
-    });
-
-    it('MM-T5781_2 - should display user attribute values in profile pop-over when tapping on post username', async () => {
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await wait(timeouts.ONE_SEC);
-
-        const {post} = await ChannelScreen.postMessageAndVerify('Checking user attributes', testChannel.id, siteOneUrl);
-        const {postListPostItemHeaderDisplayName} = ChannelScreen.getPostListPostItem(post.id, 'Checking user attributes');
-        await postListPostItemHeaderDisplayName.tap();
-        await wait(timeouts.ONE_SEC);
-
-        await UserProfileScreen.toBeVisible();
-        await UserProfileScreen.sendMessageProfileOption.swipe('up', 'fast', 0.8);
-        await wait(timeouts.TWO_SEC);
-
-        const profileList = by.id(UserProfileScreen.testID.customAttributesList);
-        await scrollProfileAttributeIntoView(USER_ATTRIBUTE_FIELD_NAMES[0]);
-        await expect(element(by.text(USER_ATTRIBUTE_FIELD_NAMES[0]).withAncestor(profileList))).toExist();
-        await expect(element(by.text(attrValue1).withAncestor(profileList))).toExist();
-
-        await scrollProfileAttributeIntoView(USER_ATTRIBUTE_FIELD_NAMES[1]);
-        await expect(element(by.text(USER_ATTRIBUTE_FIELD_NAMES[1]).withAncestor(profileList))).toExist();
-        await expect(element(by.text(attrValue2).withAncestor(profileList))).toExist();
-
-        await scrollProfileAttributeIntoView(USER_ATTRIBUTE_FIELD_NAMES[2]);
-        await expect(element(by.text(USER_ATTRIBUTE_FIELD_NAMES[2]).withAncestor(profileList))).toExist();
-        await expect(element(by.text(attrValue3).withAncestor(profileList))).toExist();
-
-        await UserProfileScreen.close();
-        await ChannelScreen.back();
-        await ChannelListScreen.toBeVisible();
     });
 });

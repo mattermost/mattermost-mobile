@@ -678,27 +678,32 @@ describe('attributeTierGate', () => {
 
 describe('canSetChannelAttributeOnCreate', () => {
     it('should permit member and admin tiers regardless of canManageSystem', () => {
-        expect(canSetChannelAttributeOnCreate(field({id: 'f', name: 'f', permissionValues: 'member'}), false)).toBe(true);
-        expect(canSetChannelAttributeOnCreate(field({id: 'f', name: 'f', permissionValues: 'admin'}), false)).toBe(true);
+        expect(canSetChannelAttributeOnCreate(field({id: 'f', name: 'f', permissionValues: 'member'}), false, false)).toBe(true);
+        expect(canSetChannelAttributeOnCreate(field({id: 'f', name: 'f', permissionValues: 'admin'}), false, false)).toBe(true);
     });
 
     it('should let any creator set a creator-level field', () => {
-        expect(canSetChannelAttributeOnCreate(field({id: 'f', name: 'f', permissionValues: 'creator'}), false)).toBe(true);
+        expect(canSetChannelAttributeOnCreate(field({id: 'f', name: 'f', permissionValues: 'creator'}), false, true)).toBe(true);
     });
 
     it('should let any creator set an everyone-level field', () => {
-        expect(canSetChannelAttributeOnCreate(field({id: 'f', name: 'f', permissionValues: 'everyone'}), false)).toBe(true);
+        expect(canSetChannelAttributeOnCreate(field({id: 'f', name: 'f', permissionValues: 'everyone'}), false, true)).toBe(true);
+    });
+
+    it('should refuse creator and everyone tiers on servers without the pending-channel rules', () => {
+        expect(canSetChannelAttributeOnCreate(field({id: 'f', name: 'f', permissionValues: 'creator'}), true, false)).toBe(false);
+        expect(canSetChannelAttributeOnCreate(field({id: 'f', name: 'f', permissionValues: 'everyone'}), true, false)).toBe(false);
     });
 
     it('should gate the sysadmin tier on canManageSystem', () => {
-        expect(canSetChannelAttributeOnCreate(field({id: 'f', name: 'f', permissionValues: 'sysadmin'}), false)).toBe(false);
-        expect(canSetChannelAttributeOnCreate(field({id: 'f', name: 'f', permissionValues: 'sysadmin'}), true)).toBe(true);
+        expect(canSetChannelAttributeOnCreate(field({id: 'f', name: 'f', permissionValues: 'sysadmin'}), false, true)).toBe(false);
+        expect(canSetChannelAttributeOnCreate(field({id: 'f', name: 'f', permissionValues: 'sysadmin'}), true, true)).toBe(true);
     });
 
     it('should fail closed on an absent, empty or unrecognised tier, matching the server', () => {
-        expect(canSetChannelAttributeOnCreate(field({id: 'f', name: 'f'}), true)).toBe(false);
-        expect(canSetChannelAttributeOnCreate(field({id: 'f', name: 'f', permissionValues: 'none'}), true)).toBe(false);
-        expect(canSetChannelAttributeOnCreate(field({id: 'f', name: 'f', permissionValues: 'future_tier'}), true)).toBe(false);
+        expect(canSetChannelAttributeOnCreate(field({id: 'f', name: 'f'}), true, true)).toBe(false);
+        expect(canSetChannelAttributeOnCreate(field({id: 'f', name: 'f', permissionValues: 'none'}), true, true)).toBe(false);
+        expect(canSetChannelAttributeOnCreate(field({id: 'f', name: 'f', permissionValues: 'future_tier'}), true, true)).toBe(false);
     });
 });
 
@@ -879,7 +884,7 @@ describe('getFixableMissingAttributes', () => {
 });
 
 describe('getRequiredAttributesToAskForPendingChannel', () => {
-    const ENFORCED = {requiredEnforced: true, classificationAvailable: true};
+    const ENFORCED = {requiredEnforced: true, classificationAvailable: true, pendingChannelRulesSupported: true};
     const OPTIONS = [{id: 'opt-a', name: 'A'}, {id: 'opt-b', name: 'B'}];
     const EMPTY = {fields: [], blocked: false, flagged: false};
 
@@ -892,7 +897,13 @@ describe('getRequiredAttributesToAskForPendingChannel', () => {
     });
 
     it('should ask for nothing when required attributes are not enforced', () => {
-        const result = getRequiredAttributesToAskForPendingChannel([requiredSelect('admin')], true, {requiredEnforced: false, classificationAvailable: true});
+        const result = getRequiredAttributesToAskForPendingChannel([requiredSelect('admin')], true, {...ENFORCED, requiredEnforced: false});
+
+        expect(result).toEqual(EMPTY);
+    });
+
+    it('should ask for nothing on a server that ignores conversion values', () => {
+        const result = getRequiredAttributesToAskForPendingChannel([requiredSelect('admin')], true, {...ENFORCED, pendingChannelRulesSupported: false});
 
         expect(result).toEqual(EMPTY);
     });
@@ -967,7 +978,7 @@ describe('getRequiredAttributesToAskForPendingChannel', () => {
     it('should not ask for a required classification while classification is unavailable', () => {
         const classification = field({id: 'cf-1', name: 'classification', permissionValues: 'admin', attrs: {required: true, options: CLASSIFICATION_OPTIONS}});
 
-        expect(getRequiredAttributesToAskForPendingChannel([classification], false, {requiredEnforced: true, classificationAvailable: false})).toEqual(EMPTY);
+        expect(getRequiredAttributesToAskForPendingChannel([classification], false, {...ENFORCED, classificationAvailable: false})).toEqual(EMPTY);
     });
 
     it('should order the asked fields like compareChannelAttributeFields', () => {
@@ -982,8 +993,9 @@ describe('getRequiredAttributesToAskForPendingChannel', () => {
 });
 
 describe('channel attribute fields on create', () => {
-    const ENFORCED = {requiredEnforced: true, classificationAvailable: true};
-    const NOT_ENFORCED = {requiredEnforced: false, classificationAvailable: true};
+    const ENFORCED = {requiredEnforced: true, classificationAvailable: true, pendingChannelRulesSupported: true};
+    const NOT_ENFORCED = {...ENFORCED, requiredEnforced: false};
+    const ENFORCED_ON_OLDER_SERVER = {...ENFORCED, pendingChannelRulesSupported: false};
 
     const requiredClassification = field({id: 'cf-1', name: 'classification', permissionValues: 'member', attrs: {required: true, options: CLASSIFICATION_OPTIONS}});
     const requiredSelect = field({id: 'f-select', name: 'sensitivity', type: 'select', permissionValues: 'member', attrs: {required: true}});
@@ -1009,13 +1021,13 @@ describe('channel attribute fields on create', () => {
         });
 
         it('should offer nothing when required attributes are not enforced and classification is unavailable', () => {
-            const fields = getCreatableChannelAttributeFields([requiredClassification, requiredSelect], false, {requiredEnforced: false, classificationAvailable: false});
+            const fields = getCreatableChannelAttributeFields([requiredClassification, requiredSelect], false, {...NOT_ENFORCED, classificationAvailable: false});
 
             expect(fields).toHaveLength(0);
         });
 
         it('should not offer a required classification while classification is unavailable', () => {
-            const fields = getCreatableChannelAttributeFields([requiredClassification, requiredSelect], false, {requiredEnforced: true, classificationAvailable: false});
+            const fields = getCreatableChannelAttributeFields([requiredClassification, requiredSelect], false, {...ENFORCED, classificationAvailable: false});
 
             expect(fields.map((f) => f.id)).toEqual(['f-select']);
         });
@@ -1027,6 +1039,12 @@ describe('channel attribute fields on create', () => {
 
             expect(fields).toHaveLength(1);
             expect(fields[0].id).toBe('f-creator');
+        });
+
+        it('should not offer a required creator-level select on a server that refuses it on create', () => {
+            const creatorSelect = field({id: 'f-creator', name: 'owner_team', type: 'select', permissionValues: 'creator', attrs: {required: true}});
+
+            expect(getCreatableChannelAttributeFields([creatorSelect], false, ENFORCED_ON_OLDER_SERVER)).toHaveLength(0);
         });
 
         it('should offer a creator-level classification as optional when required attributes are not enforced', () => {
@@ -1058,6 +1076,12 @@ describe('channel attribute fields on create', () => {
             expect(hasCreationBlockingChannelAttribute([creatorDate], false, ENFORCED)).toBe(true);
         });
 
+        it('should not block on a required creator-level field on a server that skips it on create', () => {
+            const creatorDate = field({...requiredDate, permissionValues: 'creator'});
+
+            expect(hasCreationBlockingChannelAttribute([creatorDate], false, ENFORCED_ON_OLDER_SERVER)).toBe(false);
+        });
+
         it('should not block on a required field with no editor when required attributes are not enforced', () => {
             expect(hasCreationBlockingChannelAttribute([requiredDate], false, NOT_ENFORCED)).toBe(false);
         });
@@ -1065,7 +1089,7 @@ describe('channel attribute fields on create', () => {
         it('should ignore a required classification with no editor while classification is unavailable', () => {
             const dateClassification = field({...requiredClassification, type: 'date'});
 
-            expect(hasCreationBlockingChannelAttribute([dateClassification], false, {requiredEnforced: true, classificationAvailable: false})).toBe(false);
+            expect(hasCreationBlockingChannelAttribute([dateClassification], false, {...ENFORCED, classificationAvailable: false})).toBe(false);
         });
     });
 });

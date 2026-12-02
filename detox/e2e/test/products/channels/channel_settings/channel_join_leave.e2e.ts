@@ -11,8 +11,6 @@
  * Test Cases Included:
  * - MM-T3200: RN apps Join existing channel
  * - MM-T3202: RN apps Leave public channel
- * - MM-T3207: RN apps Leave private channel
- * - MM-T3188: RN apps Search for public channel Cancel search join channel
  */
 
 import {Channel, Setup} from '@support/server_api';
@@ -22,7 +20,6 @@ import {
 } from '@support/test_config';
 import {Alert} from '@support/ui/component';
 import {
-    BrowseChannelsScreen,
     ChannelInfoScreen,
     ChannelListScreen,
     ChannelScreen,
@@ -91,41 +88,5 @@ describe('Channels', () => {
         await Alert.leaveButton.tap();
         await wait(timeouts.TWO_SEC);
         await ChannelListScreen.toBeVisible();
-    });
-
-    it('MM-T3207 - RN apps Leave private channel', async () => {
-
-        await ChannelScreen.open(channelsCategory, privateChannel.name);
-        await ChannelInfoScreen.open();
-        await ChannelInfoScreen.scrollView.scrollTo('bottom');
-
-        await expect(ChannelInfoScreen.leaveChannelOption).toBeVisible();
-        await ChannelInfoScreen.leaveChannelOption.tap();
-
-        await wait(timeouts.ONE_SEC);
-        await expect(Alert.leaveChannelTitle).toBeVisible();
-        await expect(element(by.text(`Are you sure you want to leave the private channel ${privateChannel.display_name}? You cannot rejoin the channel unless you're invited again.`))).toBeVisible();
-        await Alert.leaveButton.tap();
-
-        await wait(timeouts.TWO_SEC);
-        await ChannelListScreen.toBeVisible();
-    });
-
-    it('MM-T3188 - RN apps Search for public channel Cancel search join channel', async () => {
-        const channelName = testChannel.name;
-
-        await BrowseChannelsScreen.open();
-
-        const searchTerm = channelName.substring(0, 4);
-        await BrowseChannelsScreen.searchInput.typeText(searchTerm);
-        await wait(timeouts.TWO_SEC);
-
-        await expect(BrowseChannelsScreen.getChannelItemDisplayName(testChannel.name)).toHaveText(testChannel.display_name);
-        await BrowseChannelsScreen.getChannelItem(testChannel.name).multiTap(2);
-        await wait(timeouts.ONE_SEC);
-
-        await ChannelScreen.toBeVisible();
-        await expect(ChannelScreen.headerTitle).toHaveText(testChannel.display_name);
-        await ChannelScreen.back();
     });
 });

@@ -271,7 +271,7 @@ export const apiRestoreChannel = async (baseUrl: string, channelId: string): Pro
  * @param {string} teamId - The team the new channel belongs to
  * @param {string} displayName - The new channel's display name
  * @param {string} name - The new channel's name
- * @param {Array} propertyValues - optional required channel attribute values, sent only when non-empty
+ * @param {Array} [propertyValues] - optional required channel attribute values, sent only when non-empty
  * @return {Object} returns {channel} on success or {error, status} on error
  */
 export const apiConvertGroupMessageToChannel = async (

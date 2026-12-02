@@ -127,6 +127,17 @@ describe('ConvertPrivate', () => {
         expect(refreshChannelAttributeData).toHaveBeenCalledWith(serverUrl, channelId);
     });
 
+    it('should show the failure alert when refreshing the attribute data fails after a missing required attribute', async () => {
+        jest.mocked(convertChannelToPrivate).mockResolvedValue({error: {server_error_id: MISSING_REQUIRED_ATTRIBUTES_ERROR_ID, status_code: 400}});
+        jest.mocked(refreshChannelAttributeData).mockResolvedValueOnce({error: new Error('Network request failed')});
+        const {getByTestId} = renderWithEverything(<ConvertPrivate {...getBaseProps()}/>, {database, serverUrl});
+
+        fireEvent.press(getByTestId('channel_settings.convert_private.option'));
+        await pressYes();
+
+        expect(Alert.alert).toHaveBeenLastCalledWith('', 'We were unable to convert Test Channel to a private channel.', undefined);
+    });
+
     it('should render nothing when the channel cannot be converted', () => {
         const {queryByTestId} = renderWithEverything(<ConvertPrivate {...getBaseProps({canConvert: false})}/>, {database, serverUrl});
 
