@@ -572,6 +572,17 @@ describe('observeRequiredAttributesToAskForChannel', () => {
 
         expect(result).toEqual({fields: [], blocked: false, flagged: false});
     });
+
+    it('should resolve to nothing on a server whose privacy and restore endpoints ignore the values', async () => {
+        await seedFlags({version: '12.2.0'});
+        await seedTeamAdmin();
+        await seedChannel({team_id: teamId});
+        await seedFields([makeField({id: 'f1', permission_values: 'admin', attrs: {required: true, options: OPTIONS}})]);
+
+        const result = await firstValueFrom(observeRequiredAttributesToAskForChannel(database, channelId));
+
+        expect(result).toEqual({fields: [], blocked: false, flagged: false});
+    });
 });
 
 describe('observeRequiredAttributesToAskForGroupMessageConversion', () => {

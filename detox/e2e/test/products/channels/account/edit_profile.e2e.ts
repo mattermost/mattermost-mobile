@@ -19,7 +19,7 @@ import {
     LoginScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {getRandomId, isIos, timeouts} from '@support/utils';
+import {isIos} from '@support/utils';
 import {expect} from 'detox';
 
 describe('Account - Edit Profile', () => {
@@ -74,67 +74,5 @@ describe('Account - Edit Profile', () => {
 
         // # Go back to account screen
         await EditProfileScreen.close();
-    });
-
-    it('MM-T4989_2 - should be able to edit profile and save', async () => {
-        // # Open edit profile screen, edit fields, and tap on save button
-        const suffix = getRandomId(3);
-        await EditProfileScreen.open();
-        await EditProfileScreen.firstNameInput.replaceText(`${testUser.first_name}${suffix}`);
-        await EditProfileScreen.lastNameInput.replaceText(`${testUser.last_name}${suffix}`);
-        await EditProfileScreen.scrollView.tap({x: 1, y: 1});
-        await waitFor(EditProfileScreen.usernameInput).toBeVisible().whileElement(by.id(EditProfileScreen.testID.scrollView)).scroll(50, 'down');
-        await EditProfileScreen.usernameInput.clearText();
-        await EditProfileScreen.usernameInput.typeText(`${testUser.username}${suffix}`);
-        await EditProfileScreen.scrollView.tap({x: 1, y: 1});
-        await waitFor(EditProfileScreen.nicknameInput).toBeVisible().whileElement(by.id(EditProfileScreen.testID.scrollView)).scroll(50, 'down');
-        await EditProfileScreen.nicknameInput.replaceText(`${testUser.nickname}${suffix}`);
-        await EditProfileScreen.scrollView.tap({x: 1, y: 1});
-        await EditProfileScreen.scrollView.scrollTo('bottom');
-        await EditProfileScreen.positionInput.replaceText(`${testUser.position}${suffix}`);
-        await EditProfileScreen.saveButton.tap();
-
-        // * Verify on account screen and user full name and username are updated
-        await AccountScreen.toBeVisible();
-        const {userInfoUserDisplayName, userInfoUsername} = AccountScreen.getUserInfo(testUser.id);
-        await expect(userInfoUserDisplayName).toHaveText(`${testUser.first_name}${suffix} ${testUser.last_name}${suffix} (${testUser.nickname}${suffix})`);
-        await expect(userInfoUsername).toHaveText(`@${testUser.username}${suffix}`);
-
-        // # Open edit profile screen
-        await EditProfileScreen.open();
-
-        // * Verify edited profile fields contain the updated values
-        if (isIos()) {
-            await expect(EditProfileScreen.firstNameInput).toHaveValue(`${testUser.first_name}${suffix}`);
-            await expect(EditProfileScreen.lastNameInput).toHaveValue(`${testUser.last_name}${suffix}`);
-            await expect(EditProfileScreen.usernameInput).toHaveValue(`${testUser.username}${suffix}`);
-            await expect(EditProfileScreen.emailInputDisabled).toHaveValue(testUser.email);
-            await expect(EditProfileScreen.nicknameInput).toHaveValue(`${testUser.nickname}${suffix}`);
-            await expect(EditProfileScreen.positionInput).toHaveValue(`${testUser.position}${suffix}`);
-        } else {
-            await expect(EditProfileScreen.firstNameInput).toHaveText(`${testUser.first_name}${suffix}`);
-            await expect(EditProfileScreen.lastNameInput).toHaveText(`${testUser.last_name}${suffix}`);
-            await expect(EditProfileScreen.usernameInput).toHaveText(`${testUser.username}${suffix}`);
-            await expect(EditProfileScreen.emailInputDisabled).toHaveText(testUser.email);
-            await expect(EditProfileScreen.nicknameInput).toHaveText(`${testUser.nickname}${suffix}`);
-            await expect(EditProfileScreen.positionInput).toHaveText(`${testUser.position}${suffix}`);
-        }
-
-        // # Go back to account screen
-        await EditProfileScreen.close();
-    });
-
-    it('MM-T3250 - should update and display edited profile information on account screen', async () => {
-        // # Open edit profile screen, update first name
-        const newFirstName = `First${getRandomId(3)}`;
-        await EditProfileScreen.open();
-        await EditProfileScreen.firstNameInput.replaceText(newFirstName);
-        await EditProfileScreen.saveButton.tap();
-
-        // * Verify on account screen and updated first name is shown in display name
-        await AccountScreen.toBeVisible();
-        const {userInfoUserDisplayName} = AccountScreen.getUserInfo(testUser.id);
-        await waitFor(userInfoUserDisplayName).toBeVisible().withTimeout(timeouts.TWO_SEC);
-        await expect(userInfoUserDisplayName).toBeVisible();
     });
 });

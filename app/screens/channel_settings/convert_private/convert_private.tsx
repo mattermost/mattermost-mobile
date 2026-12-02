@@ -64,8 +64,12 @@ const convertToPrivate = preventDoubleTap(async (serverUrl: string, channelId: s
     const {formatMessage} = intl;
     if (result.error && getServerError(result.error) === MISSING_REQUIRED_ATTRIBUTES_ERROR_ID) {
         // The local attribute data was stale; refetch so the next try asks for the right values.
-        Alert.alert('', formatMessage(requiredChannelAttributeMessages.missingRequired));
-        refreshChannelAttributeData(serverUrl, channelId);
+        const refreshed = await refreshChannelAttributeData(serverUrl, channelId);
+        if (refreshed.error) {
+            alertErrorWithFallback(intl, refreshed.error, messages.convertFailed, {displayName});
+        } else {
+            Alert.alert('', formatMessage(requiredChannelAttributeMessages.missingRequired));
+        }
     } else if (result.error) {
         alertErrorWithFallback(
             intl,

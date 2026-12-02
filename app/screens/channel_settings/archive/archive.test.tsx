@@ -153,6 +153,17 @@ describe('Archive', () => {
         expect(refreshChannelAttributeData).toHaveBeenCalledWith(serverUrl, channelId);
     });
 
+    it('should show the failure alert when refreshing the attribute data fails after a missing required attribute', async () => {
+        jest.mocked(unarchiveChannel).mockResolvedValue({error: {server_error_id: MISSING_REQUIRED_ATTRIBUTES_ERROR_ID, status_code: 400}});
+        jest.mocked(refreshChannelAttributeData).mockResolvedValueOnce({error: new Error('Network request failed')});
+        const {getByTestId} = renderWithEverything(<Archive {...getBaseProps()}/>, {database, serverUrl});
+
+        fireEvent.press(getByTestId('channel_settings.unarchive_channel.option'));
+        await pressYes();
+
+        expect(Alert.alert).toHaveBeenLastCalledWith('', 'An error occurred trying to unarchive the channel Test Channel', undefined);
+    });
+
     it('should archive with the usual alert whatever the required attributes say', async () => {
         jest.mocked(archiveChannel).mockResolvedValue({});
         const {getByTestId} = renderWithEverything(

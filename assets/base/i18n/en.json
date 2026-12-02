@@ -365,7 +365,7 @@
   "channel_notification_preferences.unmute_content": "Unmute channel",
   "channel_required_attributes.button.convert_private": "Set and convert",
   "channel_required_attributes.button.unarchive": "Set and unarchive",
-  "channel_required_attributes.description.convert_private": "Set the required attributes to convert {displayName} to a private channel. History and membership are preserved. Membership in a private channel is by invitation only. This can't be undone.",
+  "channel_required_attributes.description.convert_private": "Set the required attributes to convert {displayName} to a private channel. History and membership are preserved. Publicly shared files remain accessible to anyone with the link. Membership in a private channel is by invitation only. This can't be undone.",
   "channel_required_attributes.description.unarchive": "Set the required attributes to unarchive {displayName}.",
   "channel_required_attributes.title.convert_private": "Convert to private channel",
   "channel_required_attributes.title.unarchive": "Unarchive channel",

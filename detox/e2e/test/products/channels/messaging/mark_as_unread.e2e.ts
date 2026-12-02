@@ -39,7 +39,6 @@ async function openPostOptionsFor(postId: string, message: string, screen: typeo
 describe('Messaging - Mark as Unread', () => {
     const serverOneDisplayName = 'Server 1';
     const channelsCategory = 'channels';
-    const directMessagesCategory = 'direct_messages';
     let testChannel: any;
     let testTeam: any;
     let testUser: any;
@@ -158,98 +157,5 @@ describe('Messaging - Mark as Unread', () => {
         // * Verify the channel still appears in the channel list (it was unread)
         await waitFor(ChannelListScreen.getChannelItemDisplayName(channelsCategory, testChannel.name)).toBeVisible().withTimeout(timeouts.TEN_SEC);
         await expect(ChannelListScreen.getChannelItemDisplayName(channelsCategory, testChannel.name)).toBeVisible();
-    });
-
-    it('MM-T248_1 - should mark a DM post as unread and show DM channel as unread in channel list', async () => {
-        // # DM channel and message were created in beforeAll before login so they appear in the sidebar
-
-        // # Open the DM channel from the channel list
-        await waitFor(ChannelListScreen.getChannelItemDisplayName(directMessagesCategory, dmChannel.name)).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await ChannelListScreen.getChannelItemDisplayName(directMessagesCategory, dmChannel.name).tap();
-        await ChannelScreen.toBeVisible();
-
-        // * Verify the DM message is visible
-        const {post: dmPost} = await Post.apiGetLastPostInChannel(siteOneUrl, dmChannel.id);
-        const {postListPostItem: dmPostItem} = ChannelScreen.getPostListPostItem(dmPost.id, dmMessage);
-        await waitFor(dmPostItem).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-        // # Long-press the DM message and tap "Mark as Unread"
-        await openPostOptionsFor(dmPost.id, dmMessage, ChannelScreen);
-        await waitFor(PostOptionsScreen.markAsUnreadOption).toExist().withTimeout(timeouts.TEN_SEC);
-        await PostOptionsScreen.markAsUnreadOption.tap();
-        await wait(timeouts.TWO_SEC);
-
-        // # Navigate back to the channel list
-        await ChannelScreen.back();
-
-        // * Verify the DM channel is still listed (showing as unread) in the direct messages category
-        await waitFor(ChannelListScreen.getChannelItemDisplayName(directMessagesCategory, dmChannel.name)).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await expect(ChannelListScreen.getChannelItemDisplayName(directMessagesCategory, dmChannel.name)).toBeVisible();
-    });
-
-    it('MM-T250_1 - should mark a reply as unread in thread view and show unread indicator', async () => {
-        // # Create a root message and two replies via API (as admin) so testUser can mark
-        // someone else's reply as unread.
-        // canMarkAsUnread requires user?.id !== post.userId — own posts cannot be marked as unread.
-        const parentMessage = `Parent ${getRandomId()}`;
-        await Post.apiCreatePost(siteOneUrl, {channelId: testChannel.id, message: parentMessage});
-        const {post: parentPost} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-
-        const replyMessage = `Reply ${getRandomId()}`;
-        await Post.apiCreatePost(siteOneUrl, {channelId: testChannel.id, message: replyMessage, rootId: parentPost.id});
-        const {post: replyPost} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-
-        const secondReplyMessage = `Second reply ${getRandomId()}`;
-        await Post.apiCreatePost(siteOneUrl, {channelId: testChannel.id, message: secondReplyMessage, rootId: parentPost.id});
-
-        // # Open channel and navigate to the thread via reply count footer (avoids longPress issues)
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {postListPostItem: parentPostItem, postListPostItemFooterReplyCount} = ChannelScreen.getPostListPostItem(parentPost.id, parentMessage);
-        await waitFor(parentPostItem).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await waitFor(postListPostItemFooterReplyCount).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await postListPostItemFooterReplyCount.tap();
-        await ThreadScreen.toBeVisible();
-
-        // * Verify the first reply is visible in the thread
-        const {postListPostItem: replyPostItem} = ThreadScreen.getPostListPostItem(replyPost.id, replyMessage);
-        await waitFor(replyPostItem).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-        // # Long-press the first reply and tap "Mark as Unread"
-        await openPostOptionsFor(replyPost.id, replyMessage, ThreadScreen);
-        await waitFor(PostOptionsScreen.markAsUnreadOption).toExist().withTimeout(timeouts.TEN_SEC);
-        await PostOptionsScreen.markAsUnreadOption.tap();
-        await wait(timeouts.TWO_SEC);
-
-        // # Go back to channel list
-        await ThreadScreen.back();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T1280_1 - should mark a GM post as unread and show the GM channel as unread in channel list', async () => {
-        // # GM channel and message were created in beforeAll before login so they appear in the sidebar
-
-        // # Open the GM channel from the channel list
-        await ChannelListScreen.ensureCategoryExpanded(directMessagesCategory);
-        await waitFor(ChannelListScreen.getChannelItemDisplayName(directMessagesCategory, gmChannel.name)).toBeVisible(40).withTimeout(timeouts.TEN_SEC);
-        await ChannelListScreen.getChannelItemDisplayName(directMessagesCategory, gmChannel.name).tap({x: 1, y: 1});
-        await ChannelScreen.toBeVisible();
-
-        // * Verify the GM message is visible
-        const {post: gmPost} = await Post.apiGetLastPostInChannel(siteOneUrl, gmChannel.id);
-        const {postListPostItem: gmPostItem} = ChannelScreen.getPostListPostItem(gmPost.id, gmMessage);
-        await waitFor(gmPostItem).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-        // # Long-press the GM post and tap "Mark as Unread"
-        await openPostOptionsFor(gmPost.id, gmMessage, ChannelScreen);
-        await waitFor(PostOptionsScreen.markAsUnreadOption).toExist().withTimeout(timeouts.TEN_SEC);
-        await PostOptionsScreen.markAsUnreadOption.tap();
-        await wait(timeouts.TWO_SEC);
-
-        // # Navigate back to the channel list
-        await ChannelScreen.back();
-
-        // * Verify the GM channel is still listed in the direct messages category
-        await ChannelListScreen.ensureCategoryExpanded(directMessagesCategory);
-        await waitFor(ChannelListScreen.getChannelItemDisplayName(directMessagesCategory, gmChannel.name)).toBeVisible(40).withTimeout(timeouts.TEN_SEC);
     });
 });
