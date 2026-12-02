@@ -1030,16 +1030,25 @@ export async function buildRefused(env: Env, gh: Gh, io: Io): Promise<void> {
     }
     const url = envValue(env, "URL");
     const context = BUILD_CONTEXT[target];
-    await postStatus(gh, c, context, "error", `${BUILD_NAME[target]}: did not start, its inputs were refused`, url);
+    await tryPostStatus(
+        gh,
+        c,
+        context,
+        "error",
+        `${BUILD_NAME[target]}: did not start, its inputs were refused`,
+        url,
+        io,
+    );
     const lanes = envValue(env, "LANES").replace(/\s/g, "").split(",").filter(isLane);
     for (const lane of lanes.filter((lane) => LANE_TARGET[lane] === target))
-        await postStatus(
+        await tryPostStatus(
             gh,
             c,
             laneContext(lane),
             "error",
             laneDescription(lane, `not run: ${context} did not start`),
             url,
+            io,
         );
     io.log(`${context}: error; ${lanes.length} lane(s) not run`);
 }

@@ -968,6 +968,24 @@ test("build-refused marks the build and only its own lanes, and posts nothing wi
     assert.equal(none.posts.length, 0);
 });
 
+test("build-refused attempts each lane's status even when the build's own status write fails", async () => {
+    const gh = client({
+        post: (path) => {
+            if (path.includes("/statuses/")) throw new GitHubError(503, "unavailable");
+        },
+    });
+    const out = io();
+    await buildRefused(
+        { REPO, SHA, TARGET: "ios", LANES: "detox-ipad,detox-ios", URL: "https://example.test/run" },
+        gh,
+        out,
+    );
+    assert.deepEqual(statusesOf(gh), []);
+    assert.match(out.errors.join("\n"), /e2e-test\/ios-simulator-build: could not post error: unavailable/);
+    assert.match(out.errors.join("\n"), /e2e-test\/detox-ios-ipad-pro-13-inch-m5: could not post error: unavailable/);
+    assert.match(out.errors.join("\n"), /e2e-test\/detox-ios-iphone-17-pro: could not post error: unavailable/);
+});
+
 const sourceEnv = (over: Env = {}): Env => ({
     REPO,
     RUN_ID: "500",
