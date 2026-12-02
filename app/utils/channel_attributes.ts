@@ -1,6 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import {General} from '@constants';
 import {
     DISPLAY_BANNER_BOTTOM,
     DISPLAY_BANNER_TOP,
@@ -74,6 +75,8 @@ export type ChannelAttributeBannerState = {
 const NO_BANNER: ChannelAttributeBannerState = {hasBanner: false, banner: undefined};
 
 const EMPTY_RESOLVED: ResolvedChannelAttribute[] = [];
+
+const EMPTY_FIELDS: ChannelAttributeField[] = [];
 
 const EMPTY_OPTIONS: PropertyFieldOption[] = [];
 
@@ -423,6 +426,31 @@ export function requiredAttributesToAskSignature(result: RequiredAttributesToAsk
     ].join(SIGNATURE_SEPARATOR);
 }
 
+const NO_FIXABLE_FIELDS: ChannelAttributeField[] = [];
+
+/**
+ * The missing required values a channel admin can fix from this device, as the
+ * webapp's missing-values indicators show them: only to system admins and holders
+ * of manage_channel_roles, only on active public or private channels. A field must
+ * also pass Channel Info's own edit check, which "Add values" and the header
+ * placeholders open; otherwise they would lead to a screen with nothing to edit.
+ */
+export function getFixableMissingAttributes(
+    toAsk: RequiredAttributesToAsk,
+    channel: {deleteAt: number; type: string} | undefined,
+    isAttributeAdmin: boolean,
+    permissions: ChannelAttributePermissions,
+): ChannelAttributeField[] {
+    if (!isAttributeAdmin || !channel || channel.deleteAt !== 0) {
+        return NO_FIXABLE_FIELDS;
+    }
+    if (channel.type !== General.OPEN_CHANNEL && channel.type !== General.PRIVATE_CHANNEL) {
+        return NO_FIXABLE_FIELDS;
+    }
+    const fixable = toAsk.fields.filter((field) => canEditAttributeField(field, permissions));
+    return fixable.length ? fixable : NO_FIXABLE_FIELDS;
+}
+
 export type ChannelAttributeCreateFlags = {
     requiredEnforced: boolean;
     classificationAvailable: boolean;
@@ -701,6 +729,18 @@ export function selectAttributesForAction(
 }
 
 /**
+ * The fields designated for a display surface, whatever their value. The header's
+ * "Set {label}" placeholders use it so a missing field shows only where its value would.
+ */
+export function selectFieldsForAction(
+    fields: ChannelAttributeField[],
+    action: PropertyFieldAction,
+): ChannelAttributeField[] {
+    const selected = fields.filter((field) => hasAction(field, action));
+    return selected.length === 0 ? EMPTY_FIELDS : selected;
+}
+
+/**
  * Ignores display configuration, since Channel Info is the editing surface. Required
  * unset rows are checked per field: a custom role may edit a member-tier field
  * without manage_channel_roles.
@@ -864,6 +904,9 @@ function creatableFieldSignature(field: ChannelAttributeField): string {
         field.attrs?.display_name ?? '',
         typeof field.attrs?.sort_order === 'number' ? String(field.attrs.sort_order) : '',
         optionsSignature(field),
+
+        // The header picks its placeholders by display action, so a change must re-emit.
+        Array.isArray(field.attrs?.actions) ? field.attrs.actions.join(',') : '',
     ].join(SIGNATURE_SEPARATOR);
 }
 

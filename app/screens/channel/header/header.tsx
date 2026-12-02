@@ -26,7 +26,7 @@ import {useDefaultHeaderHeight} from '@hooks/header';
 import {usePreventDoubleTap} from '@hooks/utils';
 import {fetchPlaybookRunsForChannel} from '@playbooks/actions/remote/runs';
 import {goToCreateQuickChecklist, goToPlaybookRun, goToPlaybookRuns} from '@playbooks/screens/navigation';
-import {bottomSheet, navigateBack, navigateToScreen} from '@screens/navigation';
+import {bottomSheet, navigateBack, navigateToScreen, openChannelInfoForAttribute} from '@screens/navigation';
 import EphemeralStore from '@store/ephemeral_store';
 import {isDMChannel, isTypeDMorGM} from '@utils/channel';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
@@ -37,7 +37,7 @@ import QuickActions, {MARGIN, SEPARATOR_HEIGHT} from './quick_actions';
 
 import type {DialablePhone} from '@calls/types/calls';
 import type {NavigationButtonProps} from '@components/navigation_button';
-import type {ResolvedChannelAttribute} from '@utils/channel_attributes';
+import type {ChannelAttributeField, ResolvedChannelAttribute} from '@utils/channel_attributes';
 
 type ChannelProps = {
     canAddBookmarks: boolean;
@@ -67,6 +67,7 @@ type ChannelProps = {
     activeRunId?: string;
     isChannelAutotranslated: boolean;
     channelAttributes: ResolvedChannelAttribute[];
+    missingAttributeFields: ChannelAttributeField[];
 
     // searchTerm: string;
 };
@@ -127,6 +128,7 @@ const ChannelHeader = ({
     activeRunId,
     isChannelAutotranslated,
     channelAttributes,
+    missingAttributeFields,
 }: ChannelProps) => {
     const intl = useIntl();
     const isTablet = useIsTablet();
@@ -181,6 +183,12 @@ const ChannelHeader = ({
 
         navigateToScreen(Screens.CHANNEL_INFO, {channelId, title, groupCallsAllowed});
     }), [channelId, channelType, groupCallsAllowed, intl]));
+
+    // Placeholders only appear on public and private channels, so the title is always "Channel info".
+    const onSetValuePress = usePreventDoubleTap(useCallback((fieldId: string) => {
+        const title = intl.formatMessage({id: 'screens.channel_info', defaultMessage: 'Channel info'});
+        openChannelInfoForAttribute(channelId, title, groupCallsAllowed, fieldId);
+    }, [channelId, groupCallsAllowed, intl]));
 
     const onChannelQuickAction = useCallback(() => {
         // When calls is enabled, we need space to move the "Copy Link" from a button to an option
@@ -305,17 +313,24 @@ const ChannelHeader = ({
 
     // Chips take the subtitle line, which is what the design shows and the only
     // line available: the header is a fixed height and cannot grow a third row.
-    // So they are passed only when the channel actually has designated values —
-    // otherwise the member count would be displaced by an empty row.
+    // So they are passed only when the channel actually has designated values or
+    // missing ones the viewer can fix — otherwise the member count would be
+    // displaced by an empty row.
     //
     // Suppressed on DMs and GMs, where assigning attributes is later work.
     const subtitleComponent = useMemo(() => {
-        if (isDMorGM || channelAttributes.length === 0) {
+        if (isDMorGM || (channelAttributes.length === 0 && missingAttributeFields.length === 0)) {
             return undefined;
         }
 
-        return <ChannelAttributeLabels attributes={channelAttributes}/>;
-    }, [isDMorGM, channelAttributes]);
+        return (
+            <ChannelAttributeLabels
+                attributes={channelAttributes}
+                missingFields={missingAttributeFields}
+                onSetValuePress={onSetValuePress}
+            />
+        );
+    }, [isDMorGM, channelAttributes, missingAttributeFields, onSetValuePress]);
 
     const titleCompanion = useMemo(() => {
         if (isChannelAutotranslated) {

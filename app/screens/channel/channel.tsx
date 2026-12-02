@@ -8,7 +8,9 @@ import {type Edge, SafeAreaView, useSafeAreaInsets} from 'react-native-safe-area
 import {storeLastViewedChannelIdAndServer, removeLastViewedChannelIdAndServer} from '@actions/app/global';
 import {fetchPostsForChannel} from '@actions/remote/post';
 import FloatingCallContainer from '@calls/components/floating_call_container';
+import ChannelAttributesMissingNotice from '@components/channel_attributes_missing_notice';
 import {Events, Screens} from '@constants';
+import {BOOKMARKS_BAR_HEIGHT, CHANNEL_BANNER_HEIGHT} from '@constants/view';
 import {useServerUrl} from '@context/server';
 import useAndroidHardwareBackHandler from '@hooks/android_back_handler';
 import {useChannelSwitch} from '@hooks/channel_switch';
@@ -48,6 +50,8 @@ const styles = StyleSheet.create({
     },
 });
 
+const FLOATING_TOP_MARGIN = 8;
+
 const Channel = ({
     channelId,
     showJoinCallBanner,
@@ -72,6 +76,7 @@ const Channel = ({
     const switchingChannels = useChannelSwitch();
     const defaultHeight = useDefaultHeaderHeight();
     const [containerHeight, setContainerHeight] = useState(0);
+    const [floatingCallHeight, setFloatingCallHeight] = useState(0);
     const serverUrl = useServerUrl();
     const shouldRender = !switchingTeam && !switchingChannels && shouldRenderPosts && Boolean(channelId);
     const currentScreen = useCurrentScreen();
@@ -128,7 +133,15 @@ const Channel = ({
         setContainerHeight(e.nativeEvent.layout.height);
     }, []);
 
+    const onFloatingCallLayout = useCallback((e: LayoutChangeEvent) => {
+        setFloatingCallHeight(e.nativeEvent.layout.height);
+    }, []);
+
     const showFloatingCallContainer = showJoinCallBanner || isInACall || showIncomingCalls;
+
+    // Same top as the floating call container: under the header and whichever bars sit below it.
+    const floatingTop = defaultHeight + (includeBookmarkBar ? BOOKMARKS_BAR_HEIGHT : 0) + (includeChannelBanner ? CHANNEL_BANNER_HEIGHT : 0) + FLOATING_TOP_MARGIN;
+    const noticeTop = showFloatingCallContainer ? floatingTop + floatingCallHeight + FLOATING_TOP_MARGIN : floatingTop;
 
     return (
         <SafeAreaView
@@ -154,6 +167,13 @@ const Channel = ({
                     enabled={isVisible}
                 />
             )}
+            {shouldRender &&
+            <ChannelAttributesMissingNotice
+                channelId={channelId}
+                groupCallsAllowed={groupCallsAllowed}
+                top={noticeTop}
+            />
+            }
             {showFloatingCallContainer && shouldRender &&
             <FloatingCallContainer
                 channelId={channelId}
@@ -162,6 +182,7 @@ const Channel = ({
                 isInACall={isInACall}
                 includeBookmarkBar={includeBookmarkBar}
                 includeChannelBanner={includeChannelBanner}
+                onLayout={onFloatingCallLayout}
             />
             }
         </SafeAreaView>

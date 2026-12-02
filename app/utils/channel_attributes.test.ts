@@ -14,6 +14,7 @@ import {
     getAttributeEditability,
     getCreatableChannelAttributeFields,
     getEmptyPropertyValue,
+    getFixableMissingAttributes,
     getPropertyFieldChangePolicy,
     getPropertyFieldLabel,
     getRequiredAttributesToAskForChannel,
@@ -30,6 +31,7 @@ import {
     resolveChannelAttributes,
     selectAttributesForAction,
     selectChannelInfoAttributes,
+    selectFieldsForAction,
     stripUnresolvedTokens,
     type ChannelAttributeChipItem,
     type ChannelAttributeField,
@@ -226,6 +228,18 @@ describe('selectAttributesForAction', () => {
 
         const resolved = resolveChannelAttributes([designatedSet, designatedUnset, undesignated], values);
         expect(selectAttributesForAction(resolved, 'display_label_header').map((a) => a.field.id)).toEqual(['1']);
+    });
+});
+
+describe('selectFieldsForAction', () => {
+    it('should keep only fields designated for the surface, set or not', () => {
+        const header = field({id: '1', name: 'a', attrs: {required: true, actions: ['display_label_header']}});
+        const infoOnly = field({id: '2', name: 'b', attrs: {required: true, actions: ['display_label_info']}});
+        const unconfigured = field({id: '3', name: 'c', attrs: {required: true}});
+
+        const selected = selectFieldsForAction([header, infoOnly, unconfigured], 'display_label_header');
+        expect(selected).toHaveLength(1);
+        expect(selected[0].id).toBe('1');
     });
 });
 
@@ -831,6 +845,41 @@ describe('getRequiredAttributesToAskForChannel', () => {
         const result = getRequiredAttributesToAskForChannel([zeta, alpha, first], [], CHANNEL_ADMIN, true);
 
         expect(result.fields.map((f) => f.id)).toEqual(['f-first', 'f-alpha', 'f-zeta']);
+    });
+});
+
+describe('getFixableMissingAttributes', () => {
+    const missing = field({id: 'f-select', name: 'sensitivity', type: 'select', permissionValues: 'admin', attrs: {required: true}});
+    const toAsk = {fields: [missing], blocked: false, flagged: false};
+    const activeOpen = {deleteAt: 0, type: 'O'};
+    const channelAdmin = {canManageChannelProperties: true, canManageChannelRoles: true, canManageSystem: false};
+
+    it('should return the fields for an admin on an active public channel', () => {
+        expect(getFixableMissingAttributes(toAsk, activeOpen, true, channelAdmin)).toEqual([missing]);
+    });
+
+    it('should return nothing for someone who is not an attribute admin', () => {
+        expect(getFixableMissingAttributes(toAsk, activeOpen, false, channelAdmin)).toHaveLength(0);
+    });
+
+    it('should return nothing on an archived channel', () => {
+        expect(getFixableMissingAttributes(toAsk, {deleteAt: 1234, type: 'P'}, true, channelAdmin)).toHaveLength(0);
+    });
+
+    it('should return nothing on a DM or GM', () => {
+        expect(getFixableMissingAttributes(toAsk, {deleteAt: 0, type: 'D'}, true, channelAdmin)).toHaveLength(0);
+        expect(getFixableMissingAttributes(toAsk, {deleteAt: 0, type: 'G'}, true, channelAdmin)).toHaveLength(0);
+    });
+
+    it('should return nothing when no field is missing', () => {
+        expect(getFixableMissingAttributes({fields: [], blocked: false, flagged: true}, activeOpen, true, channelAdmin)).toHaveLength(0);
+    });
+
+    it('should leave out a field Channel Info will not let them edit', () => {
+        const creatorLevel = field({id: 'f-creator', name: 'owner', type: 'select', permissionValues: 'creator', attrs: {required: true}});
+        const result = getFixableMissingAttributes({fields: [missing, creatorLevel], blocked: false, flagged: false}, activeOpen, true, channelAdmin);
+
+        expect(result).toEqual([missing]);
     });
 });
 

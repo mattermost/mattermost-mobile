@@ -2,7 +2,7 @@
 // See LICENSE.txt for license information.
 
 import React from 'react';
-import {View, StyleSheet} from 'react-native';
+import {View, StyleSheet, type LayoutChangeEvent} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import CurrentCallBar from '@calls/components/current_call_bar';
@@ -30,6 +30,7 @@ type Props = {
     channelsScreen?: boolean;
     includeBookmarkBar?: boolean;
     includeChannelBanner?: boolean;
+    onLayout?: (e: LayoutChangeEvent) => void;
 }
 
 const FloatingCallContainer = ({
@@ -41,6 +42,7 @@ const FloatingCallContainer = ({
     channelsScreen,
     includeBookmarkBar,
     includeChannelBanner,
+    onLayout,
 }: Props) => {
     const serverUrl = useServerUrl();
     const insets = useSafeAreaInsets();
@@ -56,7 +58,10 @@ const FloatingCallContainer = ({
     };
 
     return (
-        <View style={[style.wrapper, channelsScreen ? wrapperBottom : wrapperTop]}>
+        <View
+            style={[style.wrapper, channelsScreen ? wrapperBottom : wrapperTop]}
+            onLayout={onLayout}
+        >
             {showJoinCallBanner && channelId &&
                 <JoinCallBanner
                     serverUrl={serverUrl}
