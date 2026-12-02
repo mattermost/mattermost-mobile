@@ -393,6 +393,13 @@ async function postStatus(gh, c, context, state, description, url) {
     target_url: url
   });
 }
+async function tryPostStatus(gh, c, context, state, description, url, io) {
+  try {
+    await postStatus(gh, c, context, state, description, url);
+  } catch (e) {
+    io.error(`${context}: could not post ${state}: ${messageOf(e)}`);
+  }
+}
 var laneDescription = (lane, text) => `Mobile E2E on e2e-test-stack (${lane}): ${text}`;
 async function pullMoved(gh, c) {
   let pull;
@@ -567,7 +574,15 @@ async function buildStart(env, gh, io) {
       refuse(io, `commit ${sha} is not on ${ref}; set pr_number for a pull request's commit`);
   }
   const c = { repo, ref, sha, pr, account: "", channel: "", server: "", image: "" };
-  await postStatus(gh, c, BUILD_CONTEXT[target], "pending", `${BUILD_NAME[target]}: building`, envValue(env, "URL"));
+  await tryPostStatus(
+    gh,
+    c,
+    BUILD_CONTEXT[target],
+    "pending",
+    `${BUILD_NAME[target]}: building`,
+    envValue(env, "URL"),
+    io
+  );
   io.output("fork", String(fork));
   io.output("commit-sha", sha);
   io.log(`${BUILD_CONTEXT[target]}: pending; fork ${fork}`);
@@ -644,8 +659,7 @@ async function finalize(env, gh, io) {
       job = named(BUILD_JOB[target]);
       failed = [job, named(FINGERPRINT_JOB)].find((j) => j?.conclusion === "failure");
     } catch (e) {
-      if (!(e instanceof GitHubError)) throw e;
-      io.log(`could not read the run's jobs: ${e.message}`);
+      io.log(`could not read the run's jobs: ${messageOf(e)}`);
     }
   }
   const duration = seconds(job?.started_at, job?.completed_at);
@@ -728,7 +742,7 @@ async function finalize(env, gh, io) {
     refuse(io, `lanes ${lanes2} are not all served by the ${target} build`);
   const notRun = async (text, url) => {
     for (const lane of chosen)
-      await postStatus(gh, c, laneContext(lane), "error", laneDescription(lane, text), url);
+      await tryPostStatus(gh, c, laneContext(lane), "error", laneDescription(lane, text), url, io);
   };
   if (result !== "success") {
     await notRun(
@@ -817,7 +831,8 @@ async function buildSource(env, gh, io, wait = sleep, now = () => performance.no
     }
     const title = run3.display_title ?? "";
     const problems = [];
-    if (run3.path !== `.github/workflows/${BUILD_WORKFLOW}`) problems.push(`it is a run of ${run3.path}`);
+    const workflowPath = (run3.path ?? "").split("@")[0];
+    if (workflowPath !== `.github/workflows/${BUILD_WORKFLOW}`) problems.push(`it is a run of ${run3.path}`);
     if ((run3.repository?.full_name ?? "") !== repo) problems.push("it is not this repository's");
     if (!title.startsWith(prefix) || title.slice(prefix.length).toLowerCase() !== sha)
       problems.push(`it is "${title}", not "${prefix}${sha}"`);
@@ -873,9 +888,25 @@ async function restoreFallback(env, gh, io) {
     io.log(`not rebuilding: pull request ${c.pr} ${why}`);
     return;
   }
-  await postStatus(gh, c, context, "pending", `${name}: the cached build could not be restored; rebuilding`, url);
+  await tryPostStatus(
+    gh,
+    c,
+    context,
+    "pending",
+    `${name}: the cached build could not be restored; rebuilding`,
+    url,
+    io
+  );
   for (const lane of lanes2.split(",").filter(isLane))
-    await postStatus(gh, c, laneContext(lane), "pending", laneDescription(lane, `waiting for ${context}`), url);
+    await tryPostStatus(
+      gh,
+      c,
+      laneContext(lane),
+      "pending",
+      laneDescription(lane, `waiting for ${context}`),
+      url,
+      io
+    );
   try {
     await gh.post(`/repos/${repoPath(c.repo)}/actions/workflows/${BUILD_WORKFLOW}/dispatches`, {
       ref: c.ref,
@@ -915,16 +946,25 @@ async function buildRefused(env, gh, io) {
   }
   const url = envValue(env, "URL");
   const context = BUILD_CONTEXT[target];
-  await postStatus(gh, c, context, "error", `${BUILD_NAME[target]}: did not start, its inputs were refused`, url);
+  await tryPostStatus(
+    gh,
+    c,
+    context,
+    "error",
+    `${BUILD_NAME[target]}: did not start, its inputs were refused`,
+    url,
+    io
+  );
   const lanes2 = envValue(env, "LANES").replace(/\s/g, "").split(",").filter(isLane);
   for (const lane of lanes2.filter((lane2) => LANE_TARGET[lane2] === target))
-    await postStatus(
+    await tryPostStatus(
       gh,
       c,
       laneContext(lane),
       "error",
       laneDescription(lane, `not run: ${context} did not start`),
-      url
+      url,
+      io
     );
   io.log(`${context}: error; ${lanes2.length} lane(s) not run`);
 }
@@ -1389,7 +1429,7 @@ function cleanLanes(raw) {
 
 // src/stage.ts
 import { copyFile, lstat, mkdir as mkdir2, readdir, rm as rm2 } from "fs/promises";
-import { basename, dirname as dirname2, isAbsolute, join as join2, relative, resolve } from "path";
+import { basename, dirname as dirname2, isAbsolute, join as join2, relative, resolve, sep } from "path";
 async function filesUnder(dir, rel = "") {
   const out = [];
   for (const entry of await readdir(join2(dir, rel))) {
@@ -1403,7 +1443,7 @@ async function filesUnder(dir, rel = "") {
 }
 var within = (dir, path) => {
   const rel = relative(resolve(dir), resolve(path));
-  return rel === "" || !rel.startsWith("..") && !isAbsolute(rel);
+  return rel === "" || rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 };
 async function stage(env, io) {
   const target = envValue(env, "TARGET");
