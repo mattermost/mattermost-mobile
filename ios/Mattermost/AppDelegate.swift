@@ -27,10 +27,14 @@ private let notificationSessionAction = "session"
 private let notificationTestAction = "test"
 
 @main
-class AppDelegate: ExpoAppDelegate, OrientationLockable {
+class AppDelegate: ExpoAppDelegate, OrientationLockable, ExpoReactNativeFactoryProvider {
     @objc var orientationLock: UIInterfaceOrientationMask = .allButUpsideDown
 
     var window: UIWindow?
+
+    var reactNativeFactoryModuleName: String {
+        return "Mattermost"
+    }
 
     var reactNativeDelegate: ExpoReactNativeFactoryDelegate?
     var reactNativeFactory: RCTReactNativeFactory?
@@ -117,15 +121,6 @@ class AppDelegate: ExpoAppDelegate, OrientationLockable {
 
         reactNativeDelegate = delegate
         reactNativeFactory = factory
-
-        #if os(iOS) || os(tvOS)
-        window = UIWindow(frame: UIScreen.main.bounds)
-        factory.startReactNative(
-            withModuleName: "Mattermost",
-            in: window,
-            launchOptions: launchOptions
-        )
-        #endif
 
         let result = super.application(application, didFinishLaunchingWithOptions: launchOptions)
 

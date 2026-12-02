@@ -56,10 +56,10 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
         alignItems: 'flex-end',
         justifyContent: 'flex-end',
         padding: 8,
-        ...StyleSheet.absoluteFillObject,
+        ...StyleSheet.absoluteFill,
     },
     imagePreview: {
-        ...StyleSheet.absoluteFillObject,
+        ...StyleSheet.absoluteFill,
     },
     singleSmallImageWrapper: {
         height: SMALL_IMAGE_MAX_HEIGHT,

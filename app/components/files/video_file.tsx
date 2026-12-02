@@ -35,7 +35,7 @@ type Props = {
 
 const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     imagePreview: {
-        ...StyleSheet.absoluteFillObject,
+        ...StyleSheet.absoluteFill,
     },
     fileImageWrapper: {
         borderRadius: 5,
@@ -54,7 +54,7 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     playContainer: {
         alignItems: 'center',
         justifyContent: 'center',
-        ...StyleSheet.absoluteFillObject,
+        ...StyleSheet.absoluteFill,
     },
     play: {
         backgroundColor: changeOpacity('#000', 0.16),

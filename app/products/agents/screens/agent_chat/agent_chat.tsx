@@ -2,7 +2,7 @@
 // See LICENSE.txt for license information.
 
 import {PortalHost} from '@gorhom/portal';
-import {useIsFocused} from '@react-navigation/native';
+import {useIsFocused} from 'expo-router';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useIntl} from 'react-intl';
 import {type LayoutChangeEvent, StyleSheet} from 'react-native';

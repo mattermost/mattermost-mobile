@@ -48,7 +48,7 @@ const getStyles = makeStyleSheetFromTheme((theme: Theme) => ({
         alignItems: 'flex-end',
         justifyContent: 'flex-end',
         padding: 2,
-        ...StyleSheet.absoluteFillObject,
+        ...StyleSheet.absoluteFill,
     },
     radius: {
         borderRadius: 4,

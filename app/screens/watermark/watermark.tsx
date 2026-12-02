@@ -25,7 +25,7 @@ const ESTIMATED_CHAR_WIDTH_PX = 9; // ~9px per char for Body/75 typography at 11
 
 const styles = {
     container: {
-        ...StyleSheet.absoluteFillObject,
+        ...StyleSheet.absoluteFill,
         overflow: 'hidden' as const,
     },
     diagonalLayer: {

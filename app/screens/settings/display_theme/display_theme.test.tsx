@@ -206,7 +206,7 @@ describe('DisplayTheme', () => {
         );
 
         // simulate Android back button press
-        androidBackButtonHandler.mock.calls[0][1]();
+        androidBackButtonHandler.mock.calls[0][1]({type: 'hardwareBackPress', timeStamp: 0});
 
         expect(navigateBack).toHaveBeenCalledTimes(1);
     });

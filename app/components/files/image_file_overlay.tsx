@@ -14,7 +14,7 @@ type ImageFileOverlayProps = {
 
 const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     moreImagesWrapper: {
-        ...StyleSheet.absoluteFillObject,
+        ...StyleSheet.absoluteFill,
         justifyContent: 'center',
         alignItems: 'center',
         backgroundColor: 'rgba(0, 0, 0, 0.6)',

@@ -24,7 +24,7 @@ type Props = {
 const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     backgroundGraphic: {
         backgroundColor: theme.centerChannelColor,
-        ...StyleSheet.absoluteFillObject,
+        ...StyleSheet.absoluteFill,
     },
 }));
 

@@ -1,7 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {useIsFocused, useRoute} from '@react-navigation/native';
+import {useIsFocused, useRoute} from 'expo-router';
 import React, {useCallback, useState, useEffect, useMemo} from 'react';
 import {useIntl} from 'react-intl';
 import {ActivityIndicator, type ListRenderItemInfo, StyleSheet, View} from 'react-native';

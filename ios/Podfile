@@ -23,9 +23,19 @@ def ccache_enabled?(podfile_properties)
 end
 
 ENV['EX_DEV_CLIENT_NETWORK_INSPECTOR'] ||= podfile_properties['EX_DEV_CLIENT_NETWORK_INSPECTOR']
-ENV['RCT_USE_RN_DEP'] ||= '1' if podfile_properties['buildReactNativeFromSource'] != 'true'
-ENV['RCT_USE_PREBUILT_RNCORE'] ||= '1' if podfile_properties['buildReactNativeFromSource'] != 'true'
-ENV['EXPO_USE_PRECOMPILED_MODULES'] ||= '1' if podfile_properties['buildExpoModulesFromSource'] != 'true'
+if podfile_properties['buildReactNativeFromSource'] == 'true'
+  ENV['RCT_USE_RN_DEP'] = '0'
+  ENV['RCT_USE_PREBUILT_RNCORE'] = '0'
+else
+  ENV['RCT_USE_RN_DEP'] ||= '1'
+  ENV['RCT_USE_PREBUILT_RNCORE'] ||= '1'
+end
+
+if podfile_properties['buildExpoModulesFromSource'] == 'true'
+  ENV['EXPO_USE_PRECOMPILED_MODULES'] = '0'
+else
+  ENV['EXPO_USE_PRECOMPILED_MODULES'] ||= '1'
+end
 ENV['RCT_HERMES_V1_ENABLED'] ||= '1' if podfile_properties['useHermesV1'] == 'true'
 
 app_deployment_target = podfile_properties['deploymentTarget'] || '18.0'

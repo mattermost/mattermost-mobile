@@ -2,7 +2,7 @@
 // See LICENSE.txt for license information.
 
 import {PortalHost} from '@gorhom/portal';
-import {Stack, Redirect} from 'expo-router';
+import {Stack, Redirect, type NativeStackNavigationOptions} from 'expo-router';
 import {useId, useMemo} from 'react';
 import {View} from 'react-native';
 
@@ -12,8 +12,6 @@ import {withServerDatabase} from '@database/components';
 import {useHasCredentials} from '@hooks/use_has_credentials';
 import {makeStyleSheetFromTheme} from '@utils/theme';
 import {typography} from '@utils/typography';
-
-import type {NativeStackNavigationOptions} from '@react-navigation/native-stack';
 
 const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     safeAreaView: {

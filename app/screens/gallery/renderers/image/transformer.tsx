@@ -24,7 +24,7 @@ const styles = StyleSheet.create({
         width: '100%',
     },
     wrapper: {
-        ...StyleSheet.absoluteFillObject,
+        ...StyleSheet.absoluteFill,
         justifyContent: 'center',
         alignItems: 'center',
     },

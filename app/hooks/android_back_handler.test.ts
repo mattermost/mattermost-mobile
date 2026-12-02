@@ -27,7 +27,7 @@ describe('useAndroidHardwareBackHandler', () => {
         renderHook(() => useAndroidHardwareBackHandler(componentId, callback));
 
         const hardwareBackPressHandler = addEventListenerSpy.mock.calls[0][1];
-        hardwareBackPressHandler();
+        hardwareBackPressHandler({type: 'hardwareBackPress', timeStamp: 0});
 
         expect(callback).toHaveBeenCalled();
     });
@@ -41,7 +41,7 @@ describe('useAndroidHardwareBackHandler', () => {
         renderHook(() => useAndroidHardwareBackHandler(componentId, callback));
 
         const hardwareBackPressHandler = addEventListenerSpy.mock.calls[0][1];
-        hardwareBackPressHandler();
+        hardwareBackPressHandler({type: 'hardwareBackPress', timeStamp: 0});
 
         expect(callback).not.toHaveBeenCalled();
     });

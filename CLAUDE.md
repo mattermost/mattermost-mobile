@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-React Native 0.83.9 with **New Architecture enabled** (RCT_NEW_ARCH_ENABLED=1).
+Expo SDK 57 with React Native 0.86.3 and **New Architecture enabled** (RCT_NEW_ARCH_ENABLED=1).
 
 ## Important Development Notes
 - Always run the checks before committing code
