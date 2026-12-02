@@ -442,7 +442,7 @@ type ChannelAttributeFieldOptions = {
     changePolicy?: 'any' | 'raise_only' | 'lower_only' | 'never';
 
     // Defaults to 'admin', as the System Console writes. 'none' makes the field read-only.
-    permissionValues?: 'none' | 'sysadmin' | 'admin' | 'member';
+    permissionValues?: 'none' | 'sysadmin' | 'admin' | 'creator' | 'member' | 'everyone';
 };
 
 function defaultBackfillValue(fieldType: string, options: PropertyFieldOption[]): unknown {

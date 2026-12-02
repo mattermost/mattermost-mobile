@@ -19,6 +19,7 @@ class ChannelSettingsScreen {
         archiveChannelOption: 'channel_settings.archive_channel.option',
         unarchiveChannelOption: 'channel_settings.unarchive_channel.option',
         shareWithConnectedWorkspacesOption: 'channel_settings.share_with_connected_workspaces.option',
+        convertGmToChannelOption: 'channel_settings.convert_gm_to_channel.option',
     };
 
     channelSettingsScreen = element(by.id(this.testID.channelSettingsScreen));
@@ -30,6 +31,7 @@ class ChannelSettingsScreen {
     archiveChannelOption = element(by.id(this.testID.archiveChannelOption));
     unarchiveChannelOption = element(by.id(this.testID.unarchiveChannelOption));
     shareWithConnectedWorkspacesOption = element(by.id(this.testID.shareWithConnectedWorkspacesOption));
+    convertGmToChannelOption = element(by.id(this.testID.convertGmToChannelOption));
 
     toBeVisible = async () => {
         await waitFor(this.channelSettingsScreen).toExist().withTimeout(timeouts.TEN_SEC);
@@ -156,6 +158,11 @@ class ChannelSettingsScreen {
         await expect(yesButton).toBeVisible();
         await yesButton.tap();
         await waitFor(alertUnarchiveChannelTitle).not.toExist().withTimeout(timeouts.TEN_SEC);
+    };
+
+    tapConvertGmToChannelOption = async () => {
+        await waitFor(this.convertGmToChannelOption).toBeVisible().whileElement(by.id(this.testID.scrollView)).scroll(50, 'down');
+        await this.convertGmToChannelOption.tap({x: 1, y: 1});
     };
 
     tapUnarchiveOption = async () => {

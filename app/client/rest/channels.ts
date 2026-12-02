@@ -56,7 +56,7 @@ export interface ClientChannelsMix {
     updateChannelMemberSchemeRoles: (channelId: string, userId: string, isSchemeUser: boolean, isSchemeAdmin: boolean) => Promise<any>;
     getMemberInChannel: (channelId: string, userId: string) => Promise<ChannelMembership>;
     getGroupMessageMembersCommonTeams: (channelId: string) => Promise<Team[]>;
-    convertGroupMessageToPrivateChannel: (channelId: string, teamId: string, displayName: string, name: string) => Promise<Channel>;
+    convertGroupMessageToPrivateChannel: (channelId: string, teamId: string, displayName: string, name: string, propertyValues?: PropertyValuePatchItem[]) => Promise<Channel>;
     getAllChannelsFromAllTeams: (lastDeleteAt: number, includeDeleted: boolean, groupLabel?: RequestGroupLabel) => Promise<Channel[]>;
     getAllMyChannelMembersFromAllTeams: (page: number, perPage: number, groupLabel?: RequestGroupLabel) => Promise<ChannelMembership[]>;
     getManagedCategories: (teamId: string, groupLabel?: RequestGroupLabel) => Promise<Record<string, string>>;
@@ -455,12 +455,15 @@ const ClientChannels = <TBase extends Constructor<ClientBase>>(superclass: TBase
         );
     };
 
-    convertGroupMessageToPrivateChannel = (channelId: string, teamId: string, displayName: string, name: string) => {
+    // property_values is sent only when non-empty: with the required-attributes
+    // flag off the server refuses the key, and older servers ignore it.
+    convertGroupMessageToPrivateChannel = (channelId: string, teamId: string, displayName: string, name: string, propertyValues?: PropertyValuePatchItem[]) => {
         const body = {
             channel_id: channelId,
             team_id: teamId,
             display_name: displayName,
             name,
+            ...(propertyValues?.length && {property_values: propertyValues}),
         };
 
         return this.doFetch(
