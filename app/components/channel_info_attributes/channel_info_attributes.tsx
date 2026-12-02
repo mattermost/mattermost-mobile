@@ -33,6 +33,10 @@ import {typography} from '@utils/typography';
 
 import AttributeRow from './attribute_row';
 
+function isAttributeEditable(attribute: ResolvedChannelAttribute, permissions: ChannelAttributePermissions): boolean {
+    return getAttributeEditability(attribute.field, attribute.rawValue, canEditAttributeField(attribute.field, permissions)).editable;
+}
+
 /**
  * Policy locks are always explained. Other locks only when some row is editable: by default
  * every row is denied to ordinary members, who would otherwise see a notice under each one.
@@ -218,11 +222,7 @@ const ChannelInfoAttributes = ({channelId, attributes, permissions, focusFieldId
 
             // Re-read at request time: a websocket may have changed the field, value or permissions.
             const current = byFieldIdRef.current.get(fieldId);
-            if (!current || !getAttributeEditability(
-                current.field,
-                current.rawValue,
-                canEditAttributeField(current.field, permissionsRef.current),
-            ).editable) {
+            if (!current || !isAttributeEditable(current, permissionsRef.current)) {
                 logDebug('handleSubmit', 'skipped stale submit; attribute is no longer editable', channelId, fieldId);
                 return {error: 'attribute is no longer editable'};
             }
@@ -292,7 +292,15 @@ const ChannelInfoAttributes = ({channelId, attributes, permissions, focusFieldId
             return;
         }
 
-        focusTimer.current = setTimeout(() => handleRowPressRef.current(focusFieldId), FOCUS_EDITOR_DELAY);
+        focusTimer.current = setTimeout(() => {
+            // Re-read at fire time: a websocket may have locked the field during the delay.
+            const current = byFieldIdRef.current.get(focusFieldId);
+            if (!current || !isAttributeEditable(current, permissionsRef.current)) {
+                logDebug('ChannelInfoAttributes', 'focused attribute is no longer editable', focusFieldId);
+                return;
+            }
+            handleRowPressRef.current(focusFieldId);
+        }, FOCUS_EDITOR_DELAY);
     }, [focusFieldId, rows]);
 
     // Returning null here rather than having the parent gate on it: the list is
