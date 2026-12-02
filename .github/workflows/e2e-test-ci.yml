@@ -319,8 +319,9 @@ jobs:
   restore-status:
     name: Restore status
     needs: [setup, restore-lookup, restore-download, restore-build]
+    # !cancelled(): always() would otherwise keep this job, and its fallback dispatch, eligible during cancellation.
     if: >-
-      always() && needs.setup.result == 'success' && needs.setup.outputs.build-source == 'cache' &&
+      always() && !cancelled() && needs.setup.result == 'success' && needs.setup.outputs.build-source == 'cache' &&
       needs.restore-lookup.result != 'cancelled' && needs.restore-download.result != 'cancelled' &&
       needs.restore-build.result != 'cancelled'
 
@@ -376,7 +377,7 @@ jobs:
 
       - name: e2e-tests/restore-fallback
         id: fallback
-        if: needs.restore-build.result != 'success'
+        if: needs.restore-build.result != 'success' && !cancelled()
         uses: ./.github/actions/e2e-test-dispatch/restore-fallback
         with:
           sha: ${{ needs.setup.outputs.commit-sha }}
