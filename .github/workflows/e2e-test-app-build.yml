@@ -7,7 +7,9 @@
 #   build       e2e-test-build.yml: the fingerprint and the build
 #   stage-cache a built same-repo commit's files, laid out as builds-manifest.json's members (the manifest the cache
 #               shares), uploaded as an artifact for the save. No credentials, and the run's own ref must be main or a
-#               release branch: the cache role trusts no other, so no other ref saves. A fork never does.
+#               release branch: the cache role trusts no other, so no other ref saves. A fork never does. Optional,
+#               like the cache itself: continue-on-error keeps its failure from failing this run, whose conclusion
+#               build-source reads to decide whether the lanes may use its artifact.
 #   save-cache  e2e-test-stack-cache.yml, the only workflow with AWS access, saves them under the fingerprint. S3
 #               refuses to overwrite a key, so a build already cached stays as it was. It never fails the run: a save
 #               that could not be done leaves the build as it was.
@@ -147,6 +149,9 @@ jobs:
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # The cache only ever saves time: a failure here (e.g. upload-cache-files) must not fail this run's own
+    # conclusion, which build-source reads to decide whether the lanes may use this run's artifact.
+    continue-on-error: true
     permissions:
       contents: read
     steps:
