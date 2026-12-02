@@ -776,7 +776,7 @@ export async function finalize(env: Env, gh: Gh, io: Io): Promise<void> {
         refuse(io, `lanes ${lanes} are not all served by the ${target} build`);
     const notRun = async (text: string, url: string) => {
         for (const lane of chosen)
-            await postStatus(gh, c, laneContext(lane), "error", laneDescription(lane, text), url);
+            await tryPostStatus(gh, c, laneContext(lane), "error", laneDescription(lane, text), url, io);
     };
     if (result !== "success") {
         await notRun(

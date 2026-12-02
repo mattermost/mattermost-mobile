@@ -685,6 +685,26 @@ test("finalize's status says the build was saved to the cache, or why it was not
         assert.ok(String(description).length <= 140);
 });
 
+test("finalize attempts every lane's not-run status, even when an earlier one fails", async () => {
+    let statusCalls = 0;
+    const gh = client({
+        json: () => ({ jobs: [] }),
+        post: (path) => {
+            if (!path.includes("/statuses/")) return;
+            statusCalls++;
+            // 1st call: the build's own failure status. 2nd: detox-ios (fails). 3rd: detox-ipad must still be attempted.
+            if (statusCalls === 2) throw new GitHubError(503, "unavailable");
+        },
+    });
+    const out = io();
+    await finalize(finalizeEnv({ TARGET: "ios", LANES: "detox-ios,detox-ipad", RESULT: "failure" }), gh, out);
+    assert.deepEqual(statusesOf(gh), [
+        "e2e-test/ios-simulator-build=failure",
+        "e2e-test/detox-ios-ipad-pro-13-inch-m5=error",
+    ]);
+    assert.match(out.errors.join("\n"), /e2e-test\/detox-ios-iphone-17-pro: could not post error: unavailable/);
+});
+
 test("finalize marks the lanes not run when the build failed, naming the failed step", async () => {
     const gh = client({ json: () => jobs("failure", "Detox build") });
     await finalize(finalizeEnv({ RESULT: "failure" }), gh, io());
