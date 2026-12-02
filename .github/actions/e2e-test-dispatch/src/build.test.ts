@@ -503,6 +503,21 @@ test("build-start posts the pending build status for a pull request's commit", a
     assert.equal(out.outputs.fork, "false");
 });
 
+test("build-start still outputs commit-sha and fork when posting the pending status fails", async () => {
+    const gh = client({
+        json: () => pull(),
+        pages: () => [{ sha: SHA }],
+        post: (path) => {
+            if (path.includes("/statuses/")) throw new GitHubError(503, "unavailable");
+        },
+    });
+    const out = io();
+    await buildStart(buildEnv(), gh, out);
+    assert.equal(out.outputs["commit-sha"], SHA);
+    assert.equal(out.outputs.fork, "false");
+    assert.match(out.errors.join("\n"), /e2e-test\/ios-simulator-build: could not post pending: unavailable/);
+});
+
 test("build-start refuses lanes of another build, a commit outside the pull request and Maestro on a fork", async () => {
     const cases: [Env, Gh, RegExp][] = [
         [buildEnv({ LANES: "detox-android" }), client({}), /not all served by the ios build/],

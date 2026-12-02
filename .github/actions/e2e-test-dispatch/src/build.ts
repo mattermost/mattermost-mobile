@@ -320,6 +320,23 @@ async function postStatus(gh: Gh, c: Common, context: string, state: string, des
     });
 }
 
+/** postStatus, logging a failure instead of throwing, so one failed write never blocks an independent one. */
+async function tryPostStatus(
+    gh: Gh,
+    c: Common,
+    context: string,
+    state: string,
+    description: string,
+    url: string,
+    io: Io,
+): Promise<void> {
+    try {
+        await postStatus(gh, c, context, state, description, url);
+    } catch (e) {
+        io.error(`${context}: could not post ${state}: ${messageOf(e)}`);
+    }
+}
+
 const laneDescription = (lane: string, text: string) => `Mobile E2E on e2e-test-stack (${lane}): ${text}`;
 
 /**
@@ -534,7 +551,15 @@ export async function buildStart(env: Env, gh: Gh, io: Io): Promise<void> {
             refuse(io, `commit ${sha} is not on ${ref}; set pr_number for a pull request's commit`);
     }
     const c = { repo, ref, sha, pr, account: "", channel: "", server: "", image: "" };
-    await postStatus(gh, c, BUILD_CONTEXT[target], "pending", `${BUILD_NAME[target]}: building`, envValue(env, "URL"));
+    await tryPostStatus(
+        gh,
+        c,
+        BUILD_CONTEXT[target],
+        "pending",
+        `${BUILD_NAME[target]}: building`,
+        envValue(env, "URL"),
+        io,
+    );
     io.output("fork", String(fork));
     io.output("commit-sha", sha);
     io.log(`${BUILD_CONTEXT[target]}: pending; fork ${fork}`);
