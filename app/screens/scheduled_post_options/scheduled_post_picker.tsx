@@ -10,7 +10,7 @@ import FormattedText from '@components/formatted_text';
 import {Screens} from '@constants';
 import {useTheme} from '@context/theme';
 import {usePreventDoubleTap} from '@hooks/utils';
-import BottomSheet from '@screens/bottom_sheet';
+import BottomSheet, {HANDLE_HEIGHT} from '@screens/bottom_sheet';
 import {dismissBottomSheet} from '@screens/navigation';
 import PickerOption from '@screens/post_priority_picker/components/picker_option';
 import ScheduledPostCoreOptions from '@screens/scheduled_post_options/core_options';
@@ -31,7 +31,6 @@ const OPTIONS_SEPARATOR_HEIGHT = 1;
 const TITLE_HEIGHT = 54;
 const ITEM_HEIGHT = 48;
 const ERROR_HEIGHT = 16;
-const SHEET_HANDLE_HEIGHT = 24;
 const MAX_FIXED_OPTIONS = 2;
 const IOS_DATE_TIME_PICKER_HEIGHT = 6 * ITEM_HEIGHT;
 const TOGGLE_OPTION_MARGIN_TOP = 16;
@@ -91,11 +90,11 @@ export function ScheduledPostOptions({currentUserTimezone, hasFiles, isRecurring
 
     const snapPoints = useMemo(() => {
         const optionsHeight = OPTIONS_PADDING + (MAX_FIXED_OPTIONS * ITEM_HEIGHT) + OPTIONS_SEPARATOR_HEIGHT + ITEM_HEIGHT;
-        const pickerHeight = Platform.select({ios: IOS_DATE_TIME_PICKER_HEIGHT, default: ITEM_HEIGHT}) ?? 0;
+        const pickerHeight = Platform.select({ios: IOS_DATE_TIME_PICKER_HEIGHT, default: ITEM_HEIGHT});
         const dateTimePickerHeight = customTimeSelected ? pickerHeight : 0;
         const errorHeight = isError ? ERROR_HEIGHT : 0;
         const repeatWeeklyHeight = offerRepeatWeekly ? OPTIONS_SEPARATOR_HEIGHT + TOGGLE_OPTION_MARGIN_TOP + ITEM_HEIGHT : 0;
-        const componentHeight = SHEET_HANDLE_HEIGHT + TITLE_HEIGHT + optionsHeight + dateTimePickerHeight + repeatWeeklyHeight + errorHeight + FOOTER_HEIGHT + bottom;
+        const componentHeight = HANDLE_HEIGHT + TITLE_HEIGHT + optionsHeight + dateTimePickerHeight + repeatWeeklyHeight + errorHeight + FOOTER_HEIGHT + bottom;
         return [1, componentHeight];
     }, [bottom, customTimeSelected, isError, offerRepeatWeekly]);
 
