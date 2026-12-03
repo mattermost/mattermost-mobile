@@ -91,11 +91,6 @@ jest.mock('@agents/screens/navigation', () => ({
     goToAgentThreadsList: jest.fn(),
 }));
 
-// --- Navigation state mocks ---
-jest.mock('@react-navigation/native', () => ({
-    useIsFocused: jest.fn(() => true),
-}));
-
 // scrollTo from react-native-reanimated logs a warning when called in Jest because
 // it requires a native driver that isn't available in the test environment.
 jest.mock('react-native-reanimated', () => ({

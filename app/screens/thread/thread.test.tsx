@@ -11,10 +11,6 @@ import Thread from './thread';
 
 import type PostModel from '@typings/database/models/servers/post';
 
-jest.mock('@react-navigation/native', () => ({
-    useIsFocused: () => true,
-}));
-
 jest.mock('./thread_content', () => ({
     __esModule: true,
     default: () => null,

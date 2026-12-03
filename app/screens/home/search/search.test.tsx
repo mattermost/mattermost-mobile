@@ -2,6 +2,7 @@
 // See LICENSE.txt for license information.
 
 import {act, fireEvent, waitFor} from '@testing-library/react-native';
+import {useIsFocused, useNavigation} from 'expo-router';
 import React from 'react';
 
 import {addSearchToTeamSearchHistory} from '@actions/local/team';
@@ -18,16 +19,6 @@ import type {Database} from '@nozbe/watermelondb';
 
 // Some subcomponents require react-native-camera-roll, which is not available in the test environment
 jest.mock('@react-native-camera-roll/camera-roll', () => ({}));
-
-jest.mock('@react-navigation/native', () => ({
-    useNavigation: () => ({
-        getState: () => ({
-            index: 0,
-            routes: [{params: {searchTerm: ''}}],
-        }),
-    }),
-    useIsFocused: () => true,
-}));
 
 jest.mock('@actions/local/post', () => ({
     getPosts: jest.fn().mockResolvedValue([]),
@@ -73,6 +64,13 @@ describe('SearchScreen', () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        jest.mocked(useIsFocused).mockReturnValue(true);
+        jest.mocked(useNavigation).mockReturnValue({
+            getState: () => ({
+                index: 0,
+                routes: [{params: {searchTerm: ''}}],
+            }),
+        } as any);
     });
 
     afterEach(() => {
@@ -276,7 +274,7 @@ describe('SearchScreen', () => {
             }),
         };
 
-        jest.spyOn(require('@react-navigation/native'), 'useNavigation').mockReturnValue(mockNavigation);
+        jest.mocked(useNavigation).mockReturnValue(mockNavigation as any);
 
         const {getByTestId} = renderWithEverything(
             <SearchScreen {...baseProps}/>,
@@ -305,13 +303,13 @@ describe('SearchScreen', () => {
         let currentIsFocused = false;
         let currentSearchTerm = '#old';
 
-        jest.spyOn(require('@react-navigation/native'), 'useIsFocused').mockImplementation(() => currentIsFocused);
-        jest.spyOn(require('@react-navigation/native'), 'useNavigation').mockImplementation(() => ({
+        jest.mocked(useIsFocused).mockImplementation(() => currentIsFocused);
+        jest.mocked(useNavigation).mockImplementation(() => ({
             getState: () => ({
                 index: 0,
                 routes: [{params: {searchTerm: currentSearchTerm}}],
             }),
-        }));
+        } as any));
 
         const {rerender} = renderWithEverything(<SearchScreen {...baseProps}/>, {database});
 
@@ -357,7 +355,7 @@ describe('SearchScreen', () => {
             }),
         };
 
-        jest.spyOn(require('@react-navigation/native'), 'useNavigation').mockReturnValue(mockNavigation);
+        jest.mocked(useNavigation).mockReturnValue(mockNavigation as any);
 
         const {getByTestId} = renderWithEverything(
             <SearchScreen {...baseProps}/>,

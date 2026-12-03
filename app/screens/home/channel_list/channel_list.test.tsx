@@ -12,11 +12,6 @@ import ChannelListScreen from './channel_list';
 import type {Database} from '@nozbe/watermelondb';
 
 jest.mock('@managers/performance_metrics_manager');
-jest.mock('@react-navigation/native', () => ({
-    useIsFocused: () => true,
-    useNavigation: () => ({isFocused: () => true}),
-    useRoute: () => ({}),
-}));
 
 jest.mock('@react-native-camera-roll/camera-roll', () => ({
     CameraRoll: {

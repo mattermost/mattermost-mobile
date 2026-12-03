@@ -1,7 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {useIsFocused} from '@react-navigation/native';
+import {useIsFocused, useRoute} from 'expo-router';
 import React from 'react';
 
 import {fetchSavedPosts} from '@actions/remote/post';
@@ -14,11 +14,6 @@ import SavedMessages from './index';
 
 import type ServerDataOperator from '@database/operator/server_data_operator';
 import type {Database} from '@nozbe/watermelondb';
-
-jest.mock('@react-navigation/native', () => ({
-    useIsFocused: jest.fn(() => false),
-    useRoute: jest.fn(() => ({params: {direction: 'right'}})),
-}));
 
 jest.mock('@actions/remote/post', () => ({
     fetchSavedPosts: jest.fn(() => Promise.resolve()),
@@ -95,6 +90,7 @@ describe('SavedMessages', () => {
         database = server.database;
         operator = server.operator;
         jest.mocked(useIsFocused).mockReturnValue(true);
+        jest.mocked(useRoute).mockReturnValue({params: {direction: 'right'}} as any);
     });
 
     afterEach(async () => {
