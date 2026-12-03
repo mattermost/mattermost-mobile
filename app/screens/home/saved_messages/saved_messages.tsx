@@ -2,7 +2,7 @@
 // See LICENSE.txt for license information.
 
 import {Q, type Database} from '@nozbe/watermelondb';
-import {useIsFocused, useRoute} from '@react-navigation/native';
+import {useIsFocused, useRoute} from 'expo-router';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {useIntl} from 'react-intl';
 import {type ListRenderItemInfo, StyleSheet, View} from 'react-native';

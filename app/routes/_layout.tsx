@@ -4,7 +4,7 @@
 import {PortalHost, PortalProvider} from '@gorhom/portal';
 import {Provider as EMMProvider} from '@mattermost/react-native-emm';
 import RNUtils from '@mattermost/rnutils';
-import {Stack, useNavigationContainerRef} from 'expo-router';
+import {Stack, useNavigationContainerRef, type NativeStackNavigationOptions} from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {IntlProvider} from 'react-intl';
@@ -27,7 +27,6 @@ import WatermarkContainer from '@screens/watermark';
 import EphemeralStore from '@store/ephemeral_store';
 import {NavigationStore, useCurrentScreen} from '@store/navigation_store';
 
-import type {NativeStackNavigationOptions} from '@react-navigation/native-stack';
 import type {AvailableScreens} from '@typings/screens/navigation';
 
 const loginFlowScreens = new Set<AvailableScreens>([

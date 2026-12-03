@@ -16,7 +16,7 @@ import Mentions from './mentions';
 import SavedMessages from './saved_messages';
 import Search from './search';
 
-import type {BottomTabBarProps} from '@react-navigation/bottom-tabs';
+import type {BottomTabBarProps} from 'expo-router/js-tabs';
 
 const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     container: {

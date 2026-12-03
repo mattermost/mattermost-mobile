@@ -552,9 +552,9 @@ class DatabaseManagerSingleton {
         }
 
         try {
-            new File(databaseFile).move(new File(newDatabaseFile));
-            new File(databaseShm).move(new File(newDatabaseShm));
-            new File(databaseWal).move(new File(newDatabaseWal));
+            await new File(databaseFile).move(new File(newDatabaseFile));
+            await new File(databaseShm).move(new File(newDatabaseShm));
+            await new File(databaseWal).move(new File(newDatabaseWal));
         } catch (error) {
             // Do nothing
         }

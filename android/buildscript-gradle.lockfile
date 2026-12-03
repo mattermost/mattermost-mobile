@@ -72,6 +72,7 @@ com.sun.xml.fastinfoset:FastInfoset:1.2.16=classpath
 commons-codec:commons-codec:1.11=classpath
 commons-io:commons-io:2.16.1=classpath
 commons-logging:commons-logging:1.2=classpath
+io.github.lukmccall.pika:pika-gradle:0.3.2=classpath
 io.grpc:grpc-api:1.69.1=classpath
 io.grpc:grpc-context:1.69.1=classpath
 io.grpc:grpc-core:1.69.1=classpath

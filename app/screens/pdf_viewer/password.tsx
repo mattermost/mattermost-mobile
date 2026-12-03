@@ -28,7 +28,7 @@ const hitSlop: Insets = {top: 10, bottom: 10, left: 10, right: 10};
 
 const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     keyboardAwareScrollView: {
-        ...StyleSheet.absoluteFillObject,
+        ...StyleSheet.absoluteFill,
         backgroundColor: theme.centerChannelBg,
         zIndex: 1,
     },

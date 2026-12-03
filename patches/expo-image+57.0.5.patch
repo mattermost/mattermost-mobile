@@ -1,5 +1,5 @@
 diff --git a/node_modules/expo-image/android/build.gradle b/node_modules/expo-image/android/build.gradle
-index 2668d8d..fc387fe 100644
+index 38384b8..f7182e1 100644
 --- a/node_modules/expo-image/android/build.gradle
 +++ b/node_modules/expo-image/android/build.gradle
 @@ -1,17 +1,9 @@
@@ -18,9 +18,9 @@ index 2668d8d..fc387fe 100644
 -apply plugin: 'com.google.devtools.ksp'
 -
  group = 'expo.modules.image'
- version = '55.0.10'
+ version = '57.0.5'
  
-@@ -42,6 +34,6 @@ dependencies {
+@@ -42,7 +34,7 @@ dependencies {
    implementation 'com.facebook.react:react-android'
  
    api "com.github.bumptech.glide:glide:${GLIDE_VERSION}"
@@ -28,29 +28,41 @@ index 2668d8d..fc387fe 100644
 +  kapt "com.github.bumptech.glide:compiler:${GLIDE_VERSION}"
    api 'com.caverock:androidsvg-aar:1.4'
  
+   implementation "com.github.penfeizhou.android.animation:glide-plugin:3.0.5"
 diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageAppGlideModule.kt b/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageAppGlideModule.kt
+index 86a0d4d..908d647 100644
 --- a/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageAppGlideModule.kt
 +++ b/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageAppGlideModule.kt
-@@ -2,9 +2,16 @@ package expo.modules.image
--
-+
+@@ -2,10 +2,16 @@ package expo.modules.image
+ 
  import android.content.Context
  import android.util.Log
 +import com.bumptech.glide.Glide
  import com.bumptech.glide.GlideBuilder
 +import com.bumptech.glide.Registry
  import com.bumptech.glide.annotation.GlideModule
+-import com.bumptech.glide.load.engine.cache.InternalCacheDiskCacheFactory
 +import com.bumptech.glide.load.resource.gif.ByteBufferGifDecoder
 +import com.bumptech.glide.load.resource.gif.GifDrawable
 +import com.bumptech.glide.load.resource.gif.StreamGifDecoder
  import com.bumptech.glide.module.AppGlideModule
 +import java.io.InputStream
 +import java.nio.ByteBuffer
--
-+
+ 
  /**
   * We need to include an [AppGlideModule] for [GlideModule] annotations
-@@ -22,5 +29,32 @@ class ExpoImageAppGlideModule : AppGlideModule() {
+@@ -16,10 +22,6 @@ class ExpoImageAppGlideModule : AppGlideModule() {
+   override fun applyOptions(context: Context, builder: GlideBuilder) {
+     super.applyOptions(context, builder)
+ 
+-    builder.setDiskCache(
+-      ExpoImageDiskCache.Factory(InternalCacheDiskCacheFactory(context))
+-    )
+-
+     builder.setLogLevel(
+       if (BuildConfig.ALLOW_GLIDE_LOGS) {
+         Log.VERBOSE
+@@ -27,5 +29,31 @@ class ExpoImageAppGlideModule : AppGlideModule() {
          Log.ERROR
        }
      )
@@ -61,7 +73,7 @@ diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/Ex
 +    val diskCache = PerServerDiskCache(context.cacheDir, maxSizeBytes)
 +    builder.setDiskCache { diskCache }
 +
-+    // Store reference to access clearPath method
++    // Store reference to access clearPath method from ExpoImageModule
 +    diskCacheInstance = diskCache
 +  }
 +
@@ -79,15 +91,107 @@ diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/Ex
 +  }
 +
 +  companion object {
-+    // Store reference to access clearPath method from ExpoImageModule
 +    internal var diskCacheInstance: PerServerDiskCache? = null
    }
  }
 diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageModule.kt b/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageModule.kt
-index 2579cb3..18a742a 100644
+index 2adb8be..8a0029c 100644
 --- a/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageModule.kt
 +++ b/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageModule.kt
-@@ -184,13 +175,17 @@ class ExpoImageModule : Module() {
+@@ -16,6 +16,7 @@ import com.bumptech.glide.load.model.GlideUrl
+ import com.bumptech.glide.load.model.Headers
+ import com.bumptech.glide.load.model.LazyHeaders
+ import com.bumptech.glide.request.RequestListener
++import com.bumptech.glide.request.RequestOptions
+ import com.bumptech.glide.request.target.Target
+ import com.bumptech.glide.signature.EmptySignature
+ import com.github.penfeizhou.animation.apng.APNGDrawable
+@@ -128,6 +129,84 @@ class ExpoImageModule : Module() {
+       }
+     }
+ 
++    AsyncFunction("prefetchWithSources") { sources: List<SourceMap>, cachePolicy: CachePolicy, promise: Promise ->
++      val context = appContext.reactContext
++      if (context == null) {
++        promise.resolve(false)
++        return@AsyncFunction
++      }
++
++      if (sources.isEmpty()) {
++        promise.resolve(true)
++        return@AsyncFunction
++      }
++
++      var imagesLoaded = 0
++      var failed = false
++
++      sources.forEach { source ->
++        val model = try {
++          source.createGlideModelProvider(context)?.getGlideModel()
++        } catch (_: Exception) {
++          null
++        } ?: source.uri
++
++        if (model == null) {
++          if (!failed) {
++            failed = true
++            promise.resolve(false)
++          }
++          return@forEach
++        }
++
++        val options = try {
++          source.createGlideOptions(context)
++        } catch (_: Exception) {
++          RequestOptions()
++        }.customize(`when` = cachePolicy == CachePolicy.MEMORY) {
++          diskCacheStrategy(DiskCacheStrategy.NONE)
++        }
++
++        Glide
++          .with(context)
++          .load(model)
++          .apply(options)
++          // Keep parity with `prefetch` so the prefetched entry matches the final image load.
++          .encodeQuality(100)
++          .downsample(NoopDownsampleStrategy)
++          .listener(object : RequestListener<Drawable> {
++            override fun onLoadFailed(
++              e: GlideException?,
++              model: Any?,
++              target: Target<Drawable>,
++              isFirstResource: Boolean
++            ): Boolean {
++              if (!failed) {
++                failed = true
++                promise.resolve(false)
++              }
++              return true
++            }
++
++            override fun onResourceReady(
++              resource: Drawable,
++              model: Any,
++              target: Target<Drawable>,
++              dataSource: DataSource,
++              isFirstResource: Boolean
++            ): Boolean {
++              imagesLoaded++
++
++              if (imagesLoaded == sources.size && !failed) {
++                promise.resolve(true)
++              }
++              return true
++            }
++          })
++          .submit()
++      }
++    }
++
+     AsyncFunction("writeToCacheAsync") Coroutine { source: Either<URL, Image>, cacheKey: String ->
+       val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+ 
+@@ -259,13 +338,17 @@ class ExpoImageModule : Module() {
        return@AsyncFunction true
      }.runOnQueue(Queues.MAIN)
  
@@ -110,9 +214,79 @@ index 2579cb3..18a742a 100644
      }
  
      AsyncFunction("getCachePathAsync") { cacheKey: String ->
+diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageViewWrapper.kt b/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageViewWrapper.kt
+index 7abe582..84468ca 100644
+--- a/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageViewWrapper.kt
++++ b/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageViewWrapper.kt
+@@ -69,6 +69,7 @@ class ExpoImageViewWrapper(context: Context, appContext: AppContext) : ExpoView(
+ 
+   private var firstTarget = ImageViewWrapperTarget(WeakReference(this))
+   private var secondTarget = ImageViewWrapperTarget(WeakReference(this))
++  private var foregroundTarget: ImageViewWrapperTarget? = null
+ 
+   internal val onLoadStart by EventDispatcher<Unit>()
+   internal val onProgress by EventDispatcher<ImageProgressEvent>()
+@@ -391,6 +392,7 @@ class ExpoImageViewWrapper(context: Context, appContext: AppContext) : ExpoView(
+       it.applyTransformationMatrix()
+     }
+     target.isUsed = true
++    foregroundTarget = target
+ 
+     if (resource is Animatable) {
+       resource.start()
+@@ -456,6 +458,19 @@ class ExpoImageViewWrapper(context: Context, appContext: AppContext) : ExpoView(
+     requestManager.clear(secondTarget)
+   }
+ 
++  fun onTargetCleared(target: ImageViewWrapperTarget) {
++    if (foregroundTarget === target) {
++      foregroundTarget = null
++    }
++
++    if (firstView.currentTarget === target) {
++      firstView.recycleView()
++    }
++    if (secondView.currentTarget === target) {
++      secondView.recycleView()
++    }
++  }
++
+   private fun cleanIfNeeded(
+     newBestSource: Source?,
+     newBestSourceModel: GlideModelProvider?,
+@@ -557,10 +572,10 @@ class ExpoImageViewWrapper(context: Context, appContext: AppContext) : ExpoView(
+       }
+ 
+       onLoadStart.invoke(Unit)
+-      val newTarget = if (secondTarget.isUsed) {
+-        firstTarget
+-      } else {
+-        secondTarget
++      val newTarget = when (foregroundTarget) {
++        firstTarget -> secondTarget
++        secondTarget -> firstTarget
++        else -> if (secondTarget.isUsed) firstTarget else secondTarget
+       }
+       newTarget.hasSource = sourceToLoad != null
+ 
+diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/ImageViewWrapperTarget.kt b/node_modules/expo-image/android/src/main/java/expo/modules/image/ImageViewWrapperTarget.kt
+index 9622062..2b1edd0 100644
+--- a/node_modules/expo-image/android/src/main/java/expo/modules/image/ImageViewWrapperTarget.kt
++++ b/node_modules/expo-image/android/src/main/java/expo/modules/image/ImageViewWrapperTarget.kt
+@@ -128,7 +128,9 @@ class ImageViewWrapperTarget(
+     endLoadingNewImageTraceBlock()
+   }
+ 
+-  override fun onLoadCleared(placeholder: Drawable?) = Unit
++  override fun onLoadCleared(placeholder: Drawable?) {
++    imageViewHolder.get()?.onTargetCleared(this)
++  }
+ 
+   override fun getSize(cb: SizeReadyCallback) {
+     // If we can't resolve the image, we just return unknown size.
 diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/PerServerDiskCache.kt b/node_modules/expo-image/android/src/main/java/expo/modules/image/PerServerDiskCache.kt
 new file mode 100644
-index 0000000..7ccf912
+index 0000000..210b364
 --- /dev/null
 +++ b/node_modules/expo-image/android/src/main/java/expo/modules/image/PerServerDiskCache.kt
 @@ -0,0 +1,96 @@
@@ -163,7 +337,7 @@ index 0000000..7ccf912
 +            cacheInstances.getOrPut(cachePath) {
 +                val dir = File(File(rootDir, cachePath), "Images")
 +                dir.mkdirs()
-+                DiskLruCacheWrapper.create(dir, maxSizeBytes)
++                ExpoImageDiskCache(DiskLruCacheWrapper.create(dir, maxSizeBytes))
 +            }
 +        }
 +    }
@@ -263,38 +437,19 @@ index 0000000..3bb655b
 +
 +    fun getCachePath(): String = cachePath
 +}
-diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/okhttp/ExpoImageOkHttpClientGlideModule.kt b/node_modules/expo-image/android/src/main/java/expo/modules/image/okhttp/ExpoImageOkHttpClientGlideModule.kt
-index 74c6a3d..8d57a78 100644
---- a/node_modules/expo-image/android/src/main/java/expo/modules/image/okhttp/ExpoImageOkHttpClientGlideModule.kt
-+++ b/node_modules/expo-image/android/src/main/java/expo/modules/image/okhttp/ExpoImageOkHttpClientGlideModule.kt
-@@ -95,10 +95,19 @@ private object SharedCookieJar : CookieJar {
- 
- @GlideModule
- class ExpoImageOkHttpClientGlideModule : LibraryGlideModule() {
-+  companion object {
-+    @JvmField
-+    var okHttpClient: OkHttpClient? = null
-+  }
-+
-   override fun registerComponents(context: Context, glide: Glide, registry: Registry) {
--    val client = OkHttpClient.Builder()
--      .cookieJar(SharedCookieJar)
--      .build()
-+    val client = if (okHttpClient != null) {
-+      okHttpClient!!
-+    } else {
-+      OkHttpClient.Builder()
-+        .cookieJar(SharedCookieJar)
-+        .build()
-+    }
-     // We don't use the `GlideUrl` directly but we want to replace the default okhttp loader anyway
-     // to make sure that the app will use only one client.
-     registry.replace(GlideUrl::class.java, InputStream::class.java, OkHttpUrlLoader.Factory(client))
 diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/records/SourceMap.kt b/node_modules/expo-image/android/src/main/java/expo/modules/image/records/SourceMap.kt
-index 72ad8fa..60ceaac 100644
+index 0071b4f..b4de8e3 100644
 --- a/node_modules/expo-image/android/src/main/java/expo/modules/image/records/SourceMap.kt
 +++ b/node_modules/expo-image/android/src/main/java/expo/modules/image/records/SourceMap.kt
-@@ -64,7 +64,8 @@ data class SourceMap(
+@@ -17,6 +17,7 @@ import expo.modules.image.ThumbhashModelProvider
+ import expo.modules.image.UriModelProvider
+ import expo.modules.image.UrlModelProvider
+ import expo.modules.image.ResourceIdHelper
++import expo.modules.image.ServerImageKey
+ import expo.modules.image.customize
+ import expo.modules.image.okhttp.GlideUrlWithCustomCacheKey
+ import expo.modules.kotlin.records.Field
+@@ -66,7 +67,8 @@ data class SourceMap(
    @Field override val height: Int = 0,
    @Field override val scale: Double = 1.0,
    @Field val headers: Map<String, String>? = null,
@@ -304,7 +459,7 @@ index 72ad8fa..60ceaac 100644
  ) : Source, Record {
    private var parsedUri: Uri? = null
  
-@@ -142,18 +143,41 @@ data class SourceMap(
+@@ -144,18 +146,41 @@ data class SourceMap(
  
    override fun createGlideOptions(context: Context): RequestOptions {
      parseUri(context)
@@ -312,7 +467,7 @@ index 72ad8fa..60ceaac 100644
 -      // Override the size for local assets (apart from SVGs). This ensures that
 -      // resizeMode "center" displays the image in the correct size.
 -      override((width * scale).toInt(), (height * scale).toInt())
--    }.customize(`when` = isResourceUri()) {
+-    }.customize(`when` = isResourceUri() || isLocalResourceUri()) {
 +
 +    var options = RequestOptions()
 +      .customize(`when` = width != 0 && height != 0) {
@@ -327,16 +482,16 @@ index 72ad8fa..60ceaac 100644
 +
 +    if (hasServerPath) {
 +      val appVersionSig =
-+        if (isResourceUri()) ApplicationVersionSignature.obtain(context) else null
++        if (isResourceUri() || isLocalResourceUri()) ApplicationVersionSignature.obtain(context) else null
 +
-+      val serverKey = expo.modules.image.ServerImageKey(
++      val serverKey = ServerImageKey(
 +        cachePath = cachePath!!,
 +        imageKey = imageKey,
 +        appVersionSignature = appVersionSig
 +      )
 +
 +      options = options.signature(serverKey)
-+    } else if (isResourceUri()) {
++    } else if (isResourceUri() || isLocalResourceUri()) {
        // Every local resource (drawable) in Android has its own unique numeric id, which are
        // generated at build time. Although these ids are unique, they are not guaranteed unique
        // across builds. The underlying glide implementation caches these resources. To make
@@ -353,7 +508,7 @@ index 72ad8fa..60ceaac 100644
  
    private fun getCustomHeaders(): Headers {
 diff --git a/node_modules/expo-image/build/Image.d.ts b/node_modules/expo-image/build/Image.d.ts
-index eef536a..c3ce0eb 100644
+index 6a6493f..923d603 100644
 --- a/node_modules/expo-image/build/Image.d.ts
 +++ b/node_modules/expo-image/build/Image.d.ts
 @@ -35,6 +35,16 @@ export declare class Image extends React.PureComponent<ImageProps> {
@@ -383,10 +538,10 @@ index eef536a..c3ce0eb 100644
       * Asynchronously checks if an image exists in the disk cache and resolves to
       * the path of the cached image if it does.
 diff --git a/node_modules/expo-image/build/Image.types.d.ts b/node_modules/expo-image/build/Image.types.d.ts
-index 094988f..7fe8e90 100644
+index 28a57e3..1697a9b 100644
 --- a/node_modules/expo-image/build/Image.types.d.ts
 +++ b/node_modules/expo-image/build/Image.types.d.ts
-@@ -60,6 +60,13 @@ export type ImageSource = {
+@@ -62,6 +62,13 @@ export type ImageSource = {
       * @platform ios
       */
      isAnimated?: boolean;
@@ -401,7 +556,7 @@ index 094988f..7fe8e90 100644
  /**
   * @hidden
 diff --git a/node_modules/expo-image/ios/ExpoImage.podspec b/node_modules/expo-image/ios/ExpoImage.podspec
-index 4f2f3cf..a1ab583 100644
+index ea72ce8..017fd2a 100644
 --- a/node_modules/expo-image/ios/ExpoImage.podspec
 +++ b/node_modules/expo-image/ios/ExpoImage.podspec
 @@ -1,15 +1,6 @@
@@ -432,15 +587,14 @@ index 4f2f3cf..a1ab583 100644
    # Swift/Objective-C compatibility
    s.pod_target_xcconfig = {
 diff --git a/node_modules/expo-image/ios/ImageLoader.swift b/node_modules/expo-image/ios/ImageLoader.swift
-index aadc60f..7248ffa 100644
+index de6e2c3..797602e 100644
 --- a/node_modules/expo-image/ios/ImageLoader.swift
 +++ b/node_modules/expo-image/ios/ImageLoader.swift
-@@ -14,7 +14,10 @@ internal final class ImageLoader {
+@@ -14,7 +14,9 @@ internal final class ImageLoader {
    func load(_ source: ImageSource, options: ImageLoadOptions) async throws -> UIImage {
      // This loader uses only the disk cache. We may want to give more control on this, but the memory cache
      // doesn't make much sense for shared refs as they're kept in memory as long as their JS objects.
 -    var context = createSDWebImageContext(forSource: source, cachePolicy: .disk)
-+
 +    // Get custom cache if cachePath is specified
 +    let customCache = CachePathManager.shared.getCacheForPath(source.cachePath)
 +    var context = createSDWebImageContext(forSource: source, cachePolicy: .disk, customCache: customCache)
@@ -448,7 +602,7 @@ index aadc60f..7248ffa 100644
      if let maxSize = options.getMaxSize() {
        // Note that setting the thumbnail size rasterizes vector images into a bitmap.
 diff --git a/node_modules/expo-image/ios/ImageModule.swift b/node_modules/expo-image/ios/ImageModule.swift
-index 6aa92cc..38dc2e4 100644
+index 033da40..4710bf0 100644
 --- a/node_modules/expo-image/ios/ImageModule.swift
 +++ b/node_modules/expo-image/ios/ImageModule.swift
 @@ -2,7 +2,6 @@
@@ -459,33 +613,42 @@ index 6aa92cc..38dc2e4 100644
  internal import SDWebImageSVGCoder
  
  public final class ImageModule: Module {
-@@ -200,6 +199,36 @@ public final class ImageModule: Module {
+@@ -209,6 +208,45 @@ public final class ImageModule: Module {
        }
      }
  
 +    AsyncFunction("prefetchWithSources") { (sources: [ImageSource], cachePolicy: ImageCachePolicy, promise: Promise) in
++      if sources.isEmpty {
++        promise.resolve(true)
++        return
++      }
++
 +      var imagesLoaded = 0
 +      var failed = false
++      let lock = NSLock()
 +
 +      sources.forEach { source in
-+        var context = createSDWebImageContext(forSource: source, cachePolicy: cachePolicy)
-+
-+        // Override cache if cachePath is provided
-+        let customCache = CachePathManager.shared.getCacheForPath(source.cachePath)
-+        context[.imageCache] = customCache
-+        context[.originalImageCache] = customCache
-+
 +        guard let url = source.uri else {
++          if !failed {
++            failed = true
++            promise.resolve(false)
++          }
 +          return
 +        }
 +
++        // Override cache if cachePath is provided
++        let customCache = CachePathManager.shared.getCacheForPath(source.cachePath)
++        var context = createSDWebImageContext(forSource: source, cachePolicy: cachePolicy, customCache: customCache)
++
 +        SDWebImagePrefetcher.shared.prefetchURLs([url], context: context, progress: nil, completed: { _, skipped in
++          lock.lock()
++          defer { lock.unlock() }
 +          if skipped > 0 && !failed {
 +            failed = true
 +            promise.resolve(false)
 +          } else {
 +            imagesLoaded = imagesLoaded + 1
-+            if imagesLoaded == sources.count {
++            if imagesLoaded == sources.count && !failed {
 +              promise.resolve(true)
 +            }
 +          }
@@ -496,7 +659,7 @@ index 6aa92cc..38dc2e4 100644
      AsyncFunction("generateBlurhashAsync") { (source: Either<Image, URL>, numberOfComponents: CGSize, promise: Promise) in
        let parsedNumberOfComponents = (width: Int(numberOfComponents.width), height: Int(numberOfComponents.height))
        generatePlaceholder(source: source) { (image: UIImage) in
-@@ -223,9 +252,22 @@ public final class ImageModule: Module {
+@@ -232,9 +270,22 @@ public final class ImageModule: Module {
        return true
      }
  
@@ -522,7 +685,7 @@ index 6aa92cc..38dc2e4 100644
        }
      }
  
-@@ -282,7 +324,6 @@ public final class ImageModule: Module {
+@@ -352,7 +403,6 @@ public final class ImageModule: Module {
    static func registerCoders() {
      SDImageCodersManager.shared.addCoder(WebPCoder.shared)
      SDImageCodersManager.shared.addCoder(PSDCoder.shared)
@@ -544,76 +707,8 @@ index 4d23e20..5e6d392 100644
    var pixelCount: Double {
      return width * height * scale * scale
    }
-diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageViewWrapper.kt b/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageViewWrapper.kt
---- a/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageViewWrapper.kt
-+++ b/node_modules/expo-image/android/src/main/java/expo/modules/image/ExpoImageViewWrapper.kt
-@@ -69,6 +69,7 @@ class ExpoImageViewWrapper(context: Context, appContext: AppContext) : ExpoView(
-
-   private var firstTarget = ImageViewWrapperTarget(WeakReference(this))
-   private var secondTarget = ImageViewWrapperTarget(WeakReference(this))
-+  private var foregroundTarget: ImageViewWrapperTarget? = null
-
-   internal val onLoadStart by EventDispatcher<Unit>()
-   internal val onProgress by EventDispatcher<ImageProgressEvent>()
-@@ -385,6 +386,7 @@ class ExpoImageViewWrapper(context: Context, appContext: AppContext) : ExpoView(
-       it.applyTransformationMatrix()
-     }
-     target.isUsed = true
-+    foregroundTarget = target
-
-     if (resource is Animatable) {
-       resource.start()
-@@ -450,6 +452,19 @@ class ExpoImageViewWrapper(context: Context, appContext: AppContext) : ExpoView(
-     requestManager.clear(secondTarget)
-   }
- 
-+  fun onTargetCleared(target: ImageViewWrapperTarget) {
-+    if (foregroundTarget === target) {
-+      foregroundTarget = null
-+    }
-+
-+    if (firstView.currentTarget === target) {
-+      firstView.recycleView()
-+    }
-+    if (secondView.currentTarget === target) {
-+      secondView.recycleView()
-+    }
-+  }
-+
-   private fun cleanIfNeeded(
-     newBestSource: Source?,
-     newBestSourceModel: GlideModelProvider?,
-@@ -551,10 +566,10 @@ class ExpoImageViewWrapper(context: Context, appContext: AppContext) : ExpoView(
-       }
-
-       onLoadStart.invoke(Unit)
--      val newTarget = if (secondTarget.isUsed) {
--        firstTarget
--      } else {
--        secondTarget
-+      val newTarget = when (foregroundTarget) {
-+        firstTarget -> secondTarget
-+        secondTarget -> firstTarget
-+        else -> if (secondTarget.isUsed) firstTarget else secondTarget
-       }
-       newTarget.hasSource = sourceToLoad != null
-
-diff --git a/node_modules/expo-image/android/src/main/java/expo/modules/image/ImageViewWrapperTarget.kt b/node_modules/expo-image/android/src/main/java/expo/modules/image/ImageViewWrapperTarget.kt
---- a/node_modules/expo-image/android/src/main/java/expo/modules/image/ImageViewWrapperTarget.kt
-+++ b/node_modules/expo-image/android/src/main/java/expo/modules/image/ImageViewWrapperTarget.kt
-@@ -128,7 +128,9 @@ class ImageViewWrapperTarget(
-     endLoadingNewImageTraceBlock()
-   }
- 
--  override fun onLoadCleared(placeholder: Drawable?) = Unit
-+  override fun onLoadCleared(placeholder: Drawable?) {
-+    imageViewHolder.get()?.onTargetCleared(this)
-+  }
- 
-   override fun getSize(cb: SizeReadyCallback) {
-     // If we can't resolve the image, we just return unknown size.
 diff --git a/node_modules/expo-image/ios/ImageView.swift b/node_modules/expo-image/ios/ImageView.swift
-index 034b662..efec047 100644
+index 45c13d3..efd61e8 100644
 --- a/node_modules/expo-image/ios/ImageView.swift
 +++ b/node_modules/expo-image/ios/ImageView.swift
 @@ -9,6 +9,79 @@ import VisionKit
@@ -696,7 +791,7 @@ index 034b662..efec047 100644
  // swiftlint:disable:next type_body_length
  public final class ImageView: ExpoView {
    nonisolated static let contextSourceKey = SDWebImageContextOption(rawValue: "source")
-@@ -771,10 +844,13 @@ public final class ImageView: ExpoView {
+@@ -787,10 +860,13 @@ public final class ImageView: ExpoView {
     Creates a base SDWebImageContext for this view. It should include options that are shared by both placeholders and final images.
     */
    private func createBaseImageContext(source: ImageSource, cachePolicy: ImageCachePolicy? = nil) -> SDWebImageContext {
@@ -712,10 +807,10 @@ index 034b662..efec047 100644
  
      // Decode to HDR if the `preferHighDynamicRange` prop is on (in this case `preferredImageDynamicRange` is set to high).
 diff --git a/node_modules/expo-image/ios/Utils/ImageUtils.swift b/node_modules/expo-image/ios/Utils/ImageUtils.swift
-index 6ddef04..774b9ae 100644
+index fa472f5..c659fee 100644
 --- a/node_modules/expo-image/ios/Utils/ImageUtils.swift
 +++ b/node_modules/expo-image/ios/Utils/ImageUtils.swift
-@@ -158,7 +158,7 @@ func createCacheKeyFilter(_ cacheKey: String?) -> SDWebImageCacheKeyFilter? {
+@@ -185,7 +185,7 @@ func createCacheKeyFilter(_ cacheKey: String?) -> SDWebImageCacheKeyFilter? {
  /**
   Creates a default image context based on the source and the cache policy.
   */
@@ -724,7 +819,7 @@ index 6ddef04..774b9ae 100644
    var context = SDWebImageContext()
  
    // Modify URL request to add headers.
-@@ -198,6 +198,12 @@ func createSDWebImageContext(forSource source: ImageSource, cachePolicy: ImageCa
+@@ -225,6 +225,12 @@ func createSDWebImageContext(forSource source: ImageSource, cachePolicy: ImageCa
    // Some loaders (e.g. blurhash) may need access to the source.
    context[ImageView.contextSourceKey] = source
  
@@ -738,7 +833,7 @@ index 6ddef04..774b9ae 100644
  }
  
 diff --git a/node_modules/expo-image/src/Image.tsx b/node_modules/expo-image/src/Image.tsx
-index 15e034d..c991437 100644
+index 41b3c9e..54e5fc1 100644
 --- a/node_modules/expo-image/src/Image.tsx
 +++ b/node_modules/expo-image/src/Image.tsx
 @@ -96,8 +96,18 @@ export class Image extends React.PureComponent<ImageProps> {
@@ -761,7 +856,7 @@ index 15e034d..c991437 100644
      options?: ImagePrefetchOptions['cachePolicy'] | ImagePrefetchOptions
    ): Promise<boolean> {
      let cachePolicy: ImagePrefetchOptions['cachePolicy'] = 'memory-disk';
-@@ -112,7 +122,18 @@ export class Image extends React.PureComponent<ImageProps> {
+@@ -112,7 +122,31 @@ export class Image extends React.PureComponent<ImageProps> {
          break;
      }
  
@@ -771,17 +866,30 @@ index 15e034d..c991437 100644
 +
 +    // Check if we have ImageSource objects or plain strings
 +    const firstItem = sources[0];
-+    if (typeof firstItem === 'string') {
++
++    if (typeof firstItem === 'string' || firstItem === undefined) {
 +      // plain URL strings
 +      return ImageModule.prefetch(sources as string[], cachePolicy, headers);
-+    } else {
-+      // ImageSource objects with cacheKey and cachePath per image
-+      return ImageModule.prefetchWithSources(sources as ImageSource[], cachePolicy);
 +    }
++
++    // ImageSource objects with cacheKey and cachePath per image
++    const prefetchWithSources = (ImageModule as typeof ImageModule & {
++      prefetchWithSources?: (sources: ImageSource[], cachePolicy: ImagePrefetchOptions['cachePolicy']) => Promise<boolean>;
++    }).prefetchWithSources;
++
++    if (typeof prefetchWithSources === 'function') {
++      return prefetchWithSources.call(ImageModule, sources as ImageSource[], cachePolicy);
++    }
++
++    const urls = (sources as ImageSource[]).
++      map((source) => source.uri).
++      filter((uri): uri is string => typeof uri === 'string');
++
++    return ImageModule.prefetch(urls, cachePolicy, headers);
    }
  
    /**
-@@ -135,8 +156,8 @@ export class Image extends React.PureComponent<ImageProps> {
+@@ -135,8 +169,8 @@ export class Image extends React.PureComponent<ImageProps> {
     * It may resolve to `false` on Android when the activity is no longer available.
     * Resolves to `false` on Web.
     */
@@ -793,10 +901,10 @@ index 15e034d..c991437 100644
  
    /**
 diff --git a/node_modules/expo-image/src/Image.types.ts b/node_modules/expo-image/src/Image.types.ts
-index 58c0b8f..5e1bd21 100644
+index 80a1e9d..c496643 100644
 --- a/node_modules/expo-image/src/Image.types.ts
 +++ b/node_modules/expo-image/src/Image.types.ts
-@@ -73,6 +73,13 @@ export type ImageSource = {
+@@ -75,6 +75,13 @@ export type ImageSource = {
     * @platform ios
     */
    isAnimated?: boolean;

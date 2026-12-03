@@ -1,7 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {Stack, Redirect} from 'expo-router';
+import {Stack, Redirect, type NativeStackNavigationOptions} from 'expo-router';
 import {useMemo} from 'react';
 import {Platform, StyleSheet} from 'react-native';
 import {SafeAreaView, type Edge} from 'react-native-safe-area-context';
@@ -10,8 +10,6 @@ import tinycolor from 'tinycolor2';
 import {Screens} from '@constants';
 import {useThemeByAppearanceWithDefault} from '@context/theme';
 import {useHasCredentials} from '@hooks/use_has_credentials';
-
-import type {NativeStackNavigationOptions} from '@react-navigation/native-stack';
 
 const edges: Edge[] = ['left', 'right'];
 

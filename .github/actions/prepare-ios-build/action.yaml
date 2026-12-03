@@ -20,8 +20,8 @@ runs:
     - name: ci/select-xcode-26
       shell: bash
       run: |
-        # Intune (and this action's Xcode switch) require Xcode 26.1+.
-        MIN_VERSION=26.1
+        # Expo SDK 57 requires Xcode 26.4+; Intune also requires 26.1+.
+        MIN_VERSION=26.4
         version_ge() {
           # True when $1 >= $2 (version-sort).
           [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" = "$2" ]

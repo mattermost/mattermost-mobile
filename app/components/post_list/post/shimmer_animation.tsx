@@ -24,7 +24,7 @@ const shimmerStyles = StyleSheet.create({
         overflow: 'hidden',
     },
     shimmerBackground: {
-        ...StyleSheet.absoluteFillObject,
+        ...StyleSheet.absoluteFill,
     },
     shimmerWrapper: {
         position: 'absolute',

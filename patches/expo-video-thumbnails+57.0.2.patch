@@ -1,8 +1,8 @@
 diff --git a/node_modules/expo-video-thumbnails/android/src/main/java/expo/modules/videothumbnails/VideoThumbnailOptions.kt b/node_modules/expo-video-thumbnails/android/src/main/java/expo/modules/videothumbnails/VideoThumbnailOptions.kt
-index 4c9b7c1..f98bee8 100644
+index a189932..f2bb947 100644
 --- a/node_modules/expo-video-thumbnails/android/src/main/java/expo/modules/videothumbnails/VideoThumbnailOptions.kt
 +++ b/node_modules/expo-video-thumbnails/android/src/main/java/expo/modules/videothumbnails/VideoThumbnailOptions.kt
-@@ -11,7 +11,10 @@ data class VideoThumbnailOptions(
+@@ -13,7 +13,10 @@ data class VideoThumbnailOptions(
    val time: Int = 0,
  
    @Field
@@ -13,7 +13,7 @@ index 4c9b7c1..f98bee8 100644
 +  val cachePath: String? = null
  ) : Record
  
- data class VideoThumbnailResult(
+ @OptimizedRecord
 diff --git a/node_modules/expo-video-thumbnails/android/src/main/java/expo/modules/videothumbnails/VideoThumbnailsModule.kt b/node_modules/expo-video-thumbnails/android/src/main/java/expo/modules/videothumbnails/VideoThumbnailsModule.kt
 index 2c2d794..8204f98 100644
 --- a/node_modules/expo-video-thumbnails/android/src/main/java/expo/modules/videothumbnails/VideoThumbnailsModule.kt
