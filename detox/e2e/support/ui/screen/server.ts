@@ -100,8 +100,9 @@ class ServerScreen {
 
     /**
      * Android: poll for the login form to be reachable, dismissing the
-     * "Notifications could not be received from this server" AlertDialog as
-     * soon as it appears. The dialog is a separate Window root that blocks
+     * "Notifications cannot/could not be received from this server" AlertDialog
+     * as soon as it appears. Which one shows depends on the server's push proxy
+     * response (not available or unknown). The dialog is a separate Window root that blocks
      * Espresso from finding views in the underlying activity, so we must
      * dismiss it before `usernameInput` becomes findable.
      */
@@ -109,20 +110,28 @@ class ServerScreen {
         const deadline = Date.now() + timeout;
         const POLL = 1000;
         const okayButton = element(by.text('Okay'));
+        const alertTitles = [Alert.notificationsCannotBeReceivedTitle, Alert.notificationsCouldNotBeReceivedTitle];
         /* eslint-disable no-await-in-loop -- sequential probes by design */
         while (Date.now() < deadline) {
             // First: dismiss the alert if it's up (alert window steals Espresso
             // focus, so this matcher resolves against the alert window directly).
-            try {
-                await waitFor(Alert.notificationsCannotBeReceivedTitle).toExist().withTimeout(POLL);
+            let alertShown = false;
+            for (const title of alertTitles) {
+                try {
+                    await waitFor(title).toExist().withTimeout(POLL);
+                    alertShown = true;
+                    break;
+                } catch {
+                    // Not this alert — try the next one.
+                }
+            }
+            if (alertShown) {
                 try {
                     await okayButton.tap();
                 } catch {
                     // OKAY may have animated out between detection and tap — re-loop.
                 }
                 continue;
-            } catch {
-                // No alert — proceed to check the login form.
             }
 
             // Alert is not up. Try to find usernameInput now.
