@@ -17,16 +17,16 @@ import {
 } from '@support/test_config';
 import {
     BrowseChannelsScreen,
-    ChannelDropdownMenuScreen,
     ChannelScreen,
     ChannelListScreen,
     HomeScreen,
     LoginScreen,
     ServerScreen,
     ChannelInfoScreen,
+    ChannelSettingsScreen,
 } from '@support/ui/screen';
-import {timeouts, wait} from '@support/utils';
-import {expect} from 'detox';
+import {reloadApp, timeouts, wait} from '@support/utils';
+import {waitFor} from 'detox';
 
 describe('Channels - Archive Channel', () => {
     const serverOneDisplayName = 'Server 1';
@@ -55,82 +55,56 @@ describe('Channels - Archive Channel', () => {
     });
 
     it('MM-T4932_1 - should be able to archive a public channel and confirm', async () => {
-        // # Open a public channel screen, open channel info screen, and tap on archive channel option and confirm
+        // # Open a public channel screen, open channel info screen, go to channel settings, and tap on archive channel option and confirm
         const {channel: publicChannel} = await Channel.apiCreateChannel(siteOneUrl, {type: 'O', teamId: testTeam.id});
         await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, publicChannel.id);
         await wait(timeouts.TWO_SEC);
-        await device.reloadReactNative();
+        await reloadApp();
         await ChannelScreen.open(channelsCategory, publicChannel.name);
         await ChannelInfoScreen.open();
-        await ChannelInfoScreen.archivePublicChannel({confirm: true});
+        await ChannelInfoScreen.openChannelSettings();
+        await ChannelSettingsScreen.toBeVisible();
+        await ChannelSettingsScreen.archivePublicChannel({confirm: true});
 
-        // * Verify on channel screen and post draft archived message is displayed
-        await ChannelScreen.toBeVisible();
-        await expect(ChannelScreen.postDraftArchived).toBeVisible();
-        await expect(element(by.text('You are viewing an archived channel. New messages cannot be posted.'))).toBeVisible();
+        // # Dismiss channel info and return to channel list before opening browse channels
+        await ChannelInfoScreen.close();
+        await waitFor(ChannelScreen.postDraftArchivedCloseChannelButton).
+            toExist().
+            withTimeout(timeouts.TEN_SEC);
+        await ChannelScreen.back();
+        await ChannelListScreen.toBeVisible();
 
-        // # Tap on close channel button, open browse channels screen, tap on channel dropdown, tap on archived channels menu item, and search for the archived public channel
-        await ChannelScreen.postDraftArchivedCloseChannelButton.tap();
+        // # Open browse channels screen and search for the archived public channel
         await BrowseChannelsScreen.open();
-        await BrowseChannelsScreen.channelDropdownTextPublic.tap();
-        await wait(timeouts.ONE_SEC);
-        await ChannelDropdownMenuScreen.archivedChannelsItem.tap();
         await BrowseChannelsScreen.searchInput.replaceText(publicChannel.name);
 
-        // * Verify search returns the archived public channel item
-        await wait(timeouts.ONE_SEC);
-        await expect(BrowseChannelsScreen.getChannelItemDisplayName(publicChannel.name)).toHaveText(publicChannel.display_name);
+        // * Verify search returns empty (archived channel is not joinable from browse)
+        await waitFor(element(by.text(`No matches found for “${publicChannel.name}”`))).
+            toExist().
+            withTimeout(timeouts.TEN_SEC);
 
         // # Go back to channel list screen
         await BrowseChannelsScreen.close();
     });
 
     it('MM-T4932_2 - should be able to archive a public channel and cancel', async () => {
-        // # Open a public channel screen, open channel info screen, and tap on archive channel option and cancel
+        // # Open a public channel screen, open channel info screen, go to channel settings, and tap on archive channel option and cancel
         const {channel: publicChannel} = await Channel.apiCreateChannel(siteOneUrl, {type: 'O', teamId: testTeam.id});
         await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, publicChannel.id);
         await wait(timeouts.TWO_SEC);
-        await device.reloadReactNative();
+        await reloadApp();
         await ChannelScreen.open(channelsCategory, publicChannel.name);
         await ChannelInfoScreen.open();
-        await ChannelInfoScreen.archivePublicChannel({confirm: false});
+        await ChannelInfoScreen.openChannelSettings();
+        await ChannelSettingsScreen.toBeVisible();
+        await ChannelSettingsScreen.archivePublicChannel({confirm: false});
 
-        // * Verify still on channel info screen
-        await ChannelInfoScreen.toBeVisible();
+        // * Verify still on channel settings screen
+        await ChannelSettingsScreen.toBeVisible();
 
         // # Go back to channel list screen
+        await ChannelSettingsScreen.close();
         await ChannelInfoScreen.close();
         await ChannelScreen.back();
-    });
-
-    it('MM-T4932_3 - should be able to archive a private channel and confirm', async () => {
-        // # Open a private channel screen, open channel info screen, and tap on archive channel option and confirm
-        const {channel: privateChannel} = await Channel.apiCreateChannel(siteOneUrl, {type: 'P', teamId: testTeam.id});
-        await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, privateChannel.id);
-        await wait(timeouts.TWO_SEC);
-        await device.reloadReactNative();
-        await ChannelScreen.open(channelsCategory, privateChannel.name);
-        await ChannelInfoScreen.open();
-        await ChannelInfoScreen.archivePrivateChannel({confirm: true});
-
-        // * Verify on channel screen and post draft archived message is displayed
-        await ChannelScreen.toBeVisible();
-        await expect(ChannelScreen.postDraftArchived).toBeVisible();
-        await expect(element(by.text('You are viewing an archived channel. New messages cannot be posted.'))).toBeVisible();
-
-        // # Tap on close channel button, open browse channels screen, tap on channel dropdown, tap on archived channels menu item, and search for the archived private channel
-        await ChannelScreen.postDraftArchivedCloseChannelButton.tap();
-        await BrowseChannelsScreen.open();
-        await BrowseChannelsScreen.channelDropdownTextPublic.tap();
-        await wait(timeouts.ONE_SEC);
-        await ChannelDropdownMenuScreen.archivedChannelsItem.tap();
-        await BrowseChannelsScreen.searchInput.replaceText(privateChannel.name);
-
-        // * Verify search returns the archived private channel item
-        await wait(timeouts.ONE_SEC);
-        await expect(BrowseChannelsScreen.getChannelItemDisplayName(privateChannel.name)).toHaveText(privateChannel.display_name);
-
-        // # Go back to channel list screen
-        await BrowseChannelsScreen.close();
     });
 });

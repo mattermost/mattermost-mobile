@@ -1,35 +1,33 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import React, {useCallback, useMemo, useState} from 'react';
+import React, {useCallback, useState} from 'react';
 import {Platform} from 'react-native';
 
 import {updateMe} from '@actions/remote/user';
 import SettingContainer from '@components/settings/container';
 import SettingSeparator from '@components/settings/separator';
+import {Screens} from '@constants';
 import {useServerUrl} from '@context/server';
 import useAndroidHardwareBackHandler from '@hooks/android_back_handler';
 import useBackNavigation from '@hooks/navigate_back';
-import {popTopScreen} from '@screens/navigation';
-import {getNotificationProps} from '@utils/user';
+import useNotificationProps from '@hooks/notification_props';
+import {navigateBack} from '@screens/navigation';
 
 import MobileSendPush from './push_send';
 import MobilePushStatus from './push_status';
 import MobilePushThread from './push_thread';
 
 import type UserModel from '@typings/database/models/servers/user';
-import type {AvailableScreens} from '@typings/screens/navigation';
 
 type NotificationMobileProps = {
-    componentId: AvailableScreens;
     currentUser?: UserModel;
     isCRTEnabled: boolean;
     sendPushNotifications: boolean;
 };
-const NotificationPush = ({componentId, currentUser, isCRTEnabled, sendPushNotifications}: NotificationMobileProps) => {
+const NotificationPush = ({currentUser, isCRTEnabled, sendPushNotifications}: NotificationMobileProps) => {
     const serverUrl = useServerUrl();
-
-    const notifyProps = useMemo(() => getNotificationProps(currentUser), [currentUser?.notifyProps]);
+    const notifyProps = useNotificationProps(currentUser);
 
     const [pushSend, setPushSend] = useState<UserNotifyPropsPush>(notifyProps.push);
     const [pushStatus, setPushStatus] = useState<UserNotifyPropsPushStatus>(notifyProps.push_status);
@@ -38,8 +36,6 @@ const NotificationPush = ({componentId, currentUser, isCRTEnabled, sendPushNotif
     const onMobilePushThreadChanged = useCallback(() => {
         setPushThreadPref(pushThread === 'all' ? 'mention' : 'all');
     }, [pushThread]);
-
-    const close = () => popTopScreen(componentId);
 
     const canSaveSettings = useCallback(() => {
         const p = pushSend !== notifyProps.push;
@@ -59,12 +55,11 @@ const NotificationPush = ({componentId, currentUser, isCRTEnabled, sendPushNotif
             };
             updateMe(serverUrl, {notify_props});
         }
-        close();
-    }, [canSaveSettings, close, notifyProps, pushSend, pushStatus, pushThread, serverUrl]);
+    }, [canSaveSettings, notifyProps, pushSend, pushStatus, pushThread, serverUrl]);
 
     useBackNavigation(saveNotificationSettings);
 
-    useAndroidHardwareBackHandler(componentId, saveNotificationSettings);
+    useAndroidHardwareBackHandler(Screens.SETTINGS_NOTIFICATION_PUSH, navigateBack);
 
     return (
         <SettingContainer testID='push_notification_settings'>

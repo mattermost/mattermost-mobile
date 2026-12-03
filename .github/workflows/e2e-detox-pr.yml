@@ -1,217 +1,1623 @@
-# Can be used to run Detox E2E tests on pull requests for the Mattermost mobile app with low bandwidth
-# by using 'E2E iOS tests for PR (LBW 1)' instead.
-name: Detox E2E Tests PR
+# Matterwick E2E entry point (workflow_dispatch only).
+#
+# Matterwick dispatches this file via:
+#   POST /repos/{owner}/{repo}/actions/workflows/e2e-detox-pr.yml/dispatches
+# and watches workflow_run "completed" events where workflow name is "E2E".
+#
+# Despite the `-pr` filename this is the entry point for *every* Matterwick E2E
+# dispatch, not just PRs: run_type selects the flavour (PR, MAIN/MASTER for
+# main-branch pushes, RELEASE). Renaming the file would break the dispatch URL
+# above, so it needs a coordinated Matterwick change.
+#
+# Newer dispatches cancel older in-flight runs on the same branch via the workflow
+# `concurrency` group below, so the latest SHA starts immediately instead of
+# queueing behind a long run. MAIN/MASTER dispatches are keyed per commit instead,
+# so consecutive merges to main never cancel each other.
+#
+# Phase 1 — builds & setup (parallel):
+#   build-ios-simulator, build-android-apk-maestro, build-android-apk (Detox debug APK),
+#   provision-servers, validate-maestro-flow-headers
+# Phase 2 — tests (parallel, after phase 1):
+#   run-detox-ios / run-detox-android → e2e-detox.yml
+#   run-maestro-ios / run-maestro-android → e2e-maestro-pr.yml (downloads phase-1 artifacts via artifact_run_id)
+name: E2E
 
 on:
-  pull_request:
-    branches:
-      - main
-      - feature_schedule_posts
-    types:
-      - labeled
+  workflow_dispatch:
+    inputs:
+      MOBILE_VERSION:
+        description: "The mobile app commit SHA to test"
+        required: true
+        type: string
+      PLATFORM:
+        description: "Mobile platform to test: ios, android, or both"
+        required: false
+        default: "both"
+        type: choice
+        options:
+          - ios
+          - android
+          - both
+      ANDROID_SITE_1_URL:
+        description: "URL of Android test server A (provisioned by Matterwick)"
+        required: true
+        type: string
+      ANDROID_SITE_2_URL:
+        description: "URL of Android test server B (provisioned by Matterwick)"
+        required: true
+        type: string
+      IOS_SITE_1_URL:
+        description: "URL of iOS test server A (provisioned by Matterwick)"
+        required: true
+        type: string
+      IOS_SITE_2_URL:
+        description: "URL of iOS test server B (provisioned by Matterwick)"
+        required: true
+        type: string
+      SITE_3_URL:
+        description: "URL of the shared fifth Mattermost test server"
+        required: true
+        type: string
+      pr_number:
+        description: "PR number to remove E2E label from after tests complete"
+        required: false
+        type: string
+      run_type:
+        description: "Run type for test reporting (PR/RELEASE/MAIN). MASTER is accepted as an alias for MAIN (Matterwick main-push)."
+        required: false
+        default: "PR"
+        type: string
+      version_name:
+        description: "Branch or version ref under test (e.g. feature-branch, main, release-2.40). Used as TSIO branch — not pr-{number}."
+        required: false
+        type: string
 
+# Default least-privilege token; jobs that upload artifacts, post statuses, or
+# manage PR labels declare the extra scopes they need.
+permissions:
+  contents: read
+  # test-system-io-report-upload (in the nested detox templates) authenticates
+  # via the workflow's OIDC token and resolves gh_job_id via the GitHub API.
+  # Reusable workflows cannot escalate beyond the caller, so the root caller
+  # must grant these.
+  id-token: write
+  actions: read
+
+# One E2E run per branch for PRs, but per-COMMIT for main/release dispatches:
+# Matterwick dispatches MAIN/MASTER runs with ref=main (matterwick
+# server/push_events.go:319), so keying on github.ref alone would make a later
+# merge cancel an earlier commit's still-running E2E — and a cancelled run never
+# writes its build-cache entry, which is the scope PRs read from.
+#
+# For a PR the group stays per-branch (github.ref is the PR head branch, unique
+# per PR), so a newer Matterwick dispatch still supersedes the one already in
+# flight — cancelled by GitHub as the new run is created, which is earlier and
+# simpler than cancelling from a step inside the new run.
 concurrency:
-  group: "${{ github.workflow }}-${{ github.event.pull_request.number }}-${{ github.event.label.name }}"
+  group: e2e-${{ (inputs.run_type == 'MAIN' || inputs.run_type == 'MASTER') && inputs.MOBILE_VERSION || github.ref }}
   cancel-in-progress: true
 
-jobs:
-  update-initial-status-ios:
-    if: contains(github.event.label.name, 'E2E iOS tests for PR')
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: mattermost/actions/delivery/update-commit-status@main
-        if: contains(github.event.label.name, 'E2E iOS tests for PR')
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        with:
-          repository_full_name: ${{ github.repository }}
-          commit_sha: ${{ github.event.pull_request.head.sha }}
-          context: e2e/detox-ios-tests
-          description: Detox iOS tests for mattermost mobile app have started ...
-          status: pending
+env:
+  # Changing this switches the iOS build path. Bump CACHE_VERSION in
+  # .github/actions/compute-e2e-build-fingerprint/action.yml or cached
+  # binaries built under the previous INTUNE setting will be served.
+  INTUNE_ENABLED: 'false'
+  DETOX_AWS_S3_BUCKET: "mattermost-detox-report"
 
-  update-initial-status-android:
-    runs-on: ubuntu-22.04
-    if: contains(github.event.label.name, 'E2E Android tests for PR')
+jobs:
+  # Compute content fingerprints for S3 build caching.
+  compute-build-fingerprints:
+    name: Compute build fingerprints
+    runs-on: ubuntu-24.04
+    needs: resolve-e2e-policy
+    if: needs.resolve-e2e-policy.outputs.trusted == 'true'
+    outputs:
+      ios: ${{ steps.ios.outputs.fingerprint }}
+      android-detox: ${{ steps.android-detox.outputs.fingerprint }}
+      android-maestro: ${{ steps.android-maestro.outputs.fingerprint }}
+      cache-scope: ${{ steps.scope.outputs.scope }}
     steps:
-      - uses: mattermost/actions/delivery/update-commit-status@main
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ inputs.MOBILE_VERSION }}
+          persist-credentials: false
+
+      # Cache trust scope. Only main-push runs write the `main` scope that every
+      # other run reads; a PR writes (and additionally reads) only `pr-<n>`, so
+      # one PR's build can never be served to main or to another PR.
+      - name: Resolve cache trust scope
+        id: scope
+        env:
+          RUN_TYPE: ${{ inputs.run_type || 'PR' }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -eu
+          # Matterwick still sends MASTER for main-branch pushes; treat as MAIN.
+          if [ "$RUN_TYPE" = "MAIN" ] || [ "$RUN_TYPE" = "MASTER" ]; then
+            scope=main
+          elif [ -n "$PR_NUMBER" ]; then
+            # Digits only — a crafted pr_number must not be able to escape the prefix.
+            pr=$(printf '%s' "$PR_NUMBER" | tr -cd '0-9')
+            if [ -z "$pr" ]; then
+              echo "::error::pr_number '$PR_NUMBER' contains no digits — cannot build a safe cache scope."
+              exit 1
+            fi
+            scope="pr-${pr}"
+          else
+            raw="${VERSION_NAME:-$REF_NAME}"
+            slug=$(printf '%s' "$raw" | tr -c 'a-zA-Z0-9._-' '-' | cut -c1-60)
+            scope="branch-${slug}"
+          fi
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "Cache trust scope: $scope"
+
+      - name: Compute iOS fingerprint
+        id: ios
+        uses: ./.github/actions/compute-e2e-build-fingerprint
+        with:
+          platform: ios
+
+      - name: Compute Android Detox fingerprint
+        id: android-detox
+        uses: ./.github/actions/compute-e2e-build-fingerprint
+        with:
+          platform: android-detox
+
+      - name: Compute Android Maestro fingerprint
+        id: android-maestro
+        uses: ./.github/actions/compute-e2e-build-fingerprint
+        with:
+          platform: android-maestro
+
+  resolve-e2e-policy:
+    name: Resolve E2E policy (Override label)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    outputs:
+      e2e_override: ${{ steps.policy.outputs.e2e_override }}
+      skip_reason: ${{ steps.policy.outputs.skip_reason }}
+      trusted: ${{ steps.policy.outputs.trusted }}
+      pr_number: ${{ steps.policy.outputs.pr_number }}
+    steps:
+      # Per-branch cancellation used to happen here via cancel-e2e-runs (removed —
+      # see the workflow-level `concurrency:` group above, which supersedes it via
+      # native GitHub Actions cancellation). That step also guarded main-branch runs
+      # against cancelling each other; the concurrency group keys MAIN/MASTER by
+      # MOBILE_VERSION for the same reason, since Matterwick dispatches those with
+      # ref=main.
+      - name: Check PR labels for E2E/Override
+        id: policy
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ inputs.pr_number }}
+          MOBILE_VERSION: ${{ inputs.MOBILE_VERSION }}
+          RUN_TYPE: ${{ inputs.run_type || 'PR' }}
+        with:
+          script: |
+            const runType = (process.env.RUN_TYPE || 'PR').toUpperCase();
+            // Matterwick still sends MASTER for main-branch pushes; treat as MAIN.
+            const isBaseRun = runType === 'MAIN' || runType === 'MASTER' || runType === 'RELEASE';
+            const repoFullName = `${context.repo.owner}/${context.repo.repo}`;
+
+            const prInput = parseInt(process.env.PR_NUMBER, 10);
+            let prNumber = Number.isFinite(prInput) ? prInput : null;
+
+            if (!prNumber && process.env.MOBILE_VERSION) {
+              try {
+                const {data: prs} = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  commit_sha: process.env.MOBILE_VERSION,
+                });
+                const openPr = prs.find((pr) => pr.state === 'open');
+                if (openPr) {
+                  prNumber = openPr.number;
+                  core.info(`Resolved PR #${prNumber} from commit ${process.env.MOBILE_VERSION}`);
+                }
+              } catch (err) {
+                core.warning(`Could not resolve PR from commit: ${err.message}`);
+              }
+            }
+
+            if (!prNumber) {
+              core.info('No PR number available — assuming E2E/Override is not set.');
+              core.setOutput('e2e_override', 'false');
+              core.setOutput('skip_reason', '');
+              core.setOutput('trusted', isBaseRun ? 'true' : 'false');
+              core.setOutput('pr_number', '');
+              return;
+            }
+            core.setOutput('pr_number', String(prNumber));
+
+            const {data: pr} = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: prNumber,
+            });
+
+            const headRepo = pr.head && pr.head.repo && pr.head.repo.full_name;
+            const trusted = (isBaseRun || headRepo === repoFullName) ? 'true' : 'false';
+            core.info(`PR #${prNumber} head repo match=${headRepo === repoFullName} trusted=${trusted}`);
+            core.setOutput('trusted', trusted);
+
+            if (pr.base.ref !== 'main') {
+              core.info(`PR #${prNumber} targets ${pr.base.ref}, not main — skipping E2E.`);
+              core.setOutput('e2e_override', 'true');
+              core.setOutput('skip_reason', 'non-main-base');
+              return;
+            }
+
+            const {data: labels} = await github.rest.issues.listLabelsOnIssue({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: prNumber,
+            });
+            const override = labels.some((label) => label.name === 'E2E/Override');
+            core.info(`PR #${prNumber} E2E/Override=${override}`);
+            core.setOutput('e2e_override', override ? 'true' : 'false');
+            core.setOutput('skip_reason', override ? 'override-label' : '');
+
+  # Every other job is skipped when the policy says "no E2E", and a skipped job
+  # posts nothing — the required e2e-test/* contexts would stay absent and block
+  # the merge forever. Post success here so the override actually lets it merge.
+  # Also covers the dispatch race where the label lands after Matterwick dispatched.
+  # Idempotent with the label manager, which posts the same statuses on `labeled`.
+  post-e2e-override-status:
+    name: Publish success on required E2E contexts (override)
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: e2e-status-write-${{ inputs.MOBILE_VERSION }}
+      cancel-in-progress: false
+      queue: max
+    needs: resolve-e2e-policy
+    if: >-
+      needs.resolve-e2e-policy.outputs.e2e_override == 'true'
+      && (inputs.run_type == 'PR' || inputs.run_type == 'MAIN' || inputs.run_type == 'MASTER')
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/e2e-override-status
+        with:
+          commit_sha: ${{ inputs.MOBILE_VERSION }}
+          description: >-
+            ${{ needs.resolve-e2e-policy.outputs.skip_reason == 'non-main-base'
+              && 'E2E skipped — PR does not target main'
+              || 'e2e tests overridden' }}
+          target_url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+  calculate-tsio-identity:
+    name: Calculate TSIO per-job identities
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    needs: resolve-e2e-policy
+    if: needs.resolve-e2e-policy.outputs.e2e_override != 'true' && needs.resolve-e2e-policy.outputs.trusted == 'true'
+    outputs:
+      job-configs: ${{ steps.id.outputs.job-configs }}
+      job-keys: ${{ steps.id.outputs.job-keys }}
+      job-keys-json: ${{ steps.id.outputs.job-keys-json }}
+    steps:
+      - name: Sparse checkout TSIO job-config helper
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ inputs.MOBILE_VERSION }}
+          persist-credentials: false
+          sparse-checkout: |
+            detox/utils/build-tsio-job-config.js
+
+      - name: Resolve branch ref for TSIO display URL
+        id: branch
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          RUN_TYPE: ${{ inputs.run_type || 'PR' }}
+        with:
+          script: |
+            const versionName = (process.env.VERSION_NAME || '').trim();
+            if (versionName) {
+              core.setOutput('branch', versionName.replace(/^refs\/heads\//, '').replace(/^refs\/tags\//, ''));
+              return;
+            }
+            const runType = (process.env.RUN_TYPE || 'PR').toUpperCase();
+            // Matterwick still sends MASTER for main-branch pushes; treat as MAIN.
+            if (runType === 'MAIN' || runType === 'MASTER') {
+              core.setOutput('branch', 'main');
+              return;
+            }
+            const prInput = parseInt(process.env.PR_NUMBER, 10);
+            if (Number.isFinite(prInput)) {
+              const {data: pr} = await github.rest.pulls.get({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: prInput,
+              });
+              core.setOutput('branch', pr.head.ref);
+              return;
+            }
+            core.setOutput('branch', context.ref_name || 'main');
+
+      - id: id
+        env:
+          PLATFORM: ${{ inputs.PLATFORM }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          MM_SHA: ${{ inputs.MOBILE_VERSION }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          RUN_TYPE: ${{ inputs.run_type || 'PR' }}
+          BRANCH: ${{ steps.branch.outputs.branch }}
+        run: |
+          # Matterwick main-push still sends MASTER; canonicalize to MAIN → mobile-main.
+          if [ "${RUN_TYPE}" = "MASTER" ]; then
+            RUN_TYPE=MAIN
+          fi
+          RUN_TYPE_LOWER=$(echo "${RUN_TYPE}" | tr '[:upper:]' '[:lower:]')
+          RUN_NAME="mobile-${RUN_TYPE_LOWER}"
+          if [ -n "${PR_NUMBER}" ]; then
+            BASE=$(jq -nc \
+              --arg repo "$GITHUB_REPOSITORY" --arg sha "$MM_SHA" --arg run_id "$GITHUB_RUN_ID" \
+              --arg attempt "$GITHUB_RUN_ATTEMPT" --arg branch "$BRANCH" --arg pr "$PR_NUMBER" --arg name "$RUN_NAME" \
+              '{repository:$repo, commit_sha:$sha, gh_run_id:$run_id, gh_run_attempt:$attempt, branch:$branch, name:$name, run_group:$name, gh_pr_number:$pr, framework:"detox"}')
+          else
+            BASE=$(jq -nc \
+              --arg repo "$GITHUB_REPOSITORY" --arg sha "$MM_SHA" --arg run_id "$GITHUB_RUN_ID" \
+              --arg attempt "$GITHUB_RUN_ATTEMPT" --arg branch "$BRANCH" --arg name "$RUN_NAME" \
+              '{repository:$repo, commit_sha:$sha, gh_run_id:$run_id, gh_run_attempt:$attempt, branch:$branch, name:$name, run_group:$name, framework:"detox"}')
+          fi
+          export BASE PLATFORM
+          JOB_CONFIGS=$(node -e '
+            const {buildTsioJobConfigMap, jobKeysForPlatform} = require("./detox/utils/build-tsio-job-config.js");
+            const base = JSON.parse(process.env.BASE);
+            const keys = jobKeysForPlatform(process.env.PLATFORM);
+            process.stdout.write(JSON.stringify(buildTsioJobConfigMap(base, keys)));
+          ')
+          echo "job-configs=$JOB_CONFIGS" >> "$GITHUB_OUTPUT"
+          echo "job-keys=$(echo "$JOB_CONFIGS" | jq -r 'keys | join(",")')" >> "$GITHUB_OUTPUT"
+          echo "job-keys-json=$(echo "$JOB_CONFIGS" | jq -c 'keys')" >> "$GITHUB_OUTPUT"
+
+  update-initial-tsio-status:
+    name: Set pending per-job TSIO commit statuses
+    runs-on: ubuntu-24.04
+    needs:
+      - resolve-e2e-policy
+      - calculate-tsio-identity
+    if: >-
+      needs.resolve-e2e-policy.outputs.e2e_override != 'true'
+      && needs.resolve-e2e-policy.outputs.trusted == 'true'
+      && needs.calculate-tsio-identity.result == 'success'
+      && (inputs.run_type == 'PR' || inputs.run_type == 'MAIN' || inputs.run_type == 'MASTER')
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ inputs.MOBILE_VERSION }}
+          persist-credentials: false
+      - name: Post pending status for each platform job
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          JOB_CONFIGS: ${{ needs.calculate-tsio-identity.outputs.job-configs }}
+          COMMIT_SHA: ${{ inputs.MOBILE_VERSION }}
+          REPO: ${{ github.repository }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          echo "$JOB_CONFIGS" | jq -c 'to_entries[]' | while read -r entry; do
+            CTX=$(echo "$entry" | jq -r '.value.status_context')
+            NAME=$(echo "$entry" | jq -r '.value.composite_identity.name')
+            gh api --method POST "repos/${REPO}/statuses/${COMMIT_SHA}" \
+              -f state=pending \
+              -f context="$CTX" \
+              -f description="Mobile E2E (${NAME}) — waiting for TSIO report" \
+              -f target_url="$TARGET_URL"
+          done
+
+  resolve-server-topology:
+    name: Resolve test server topology
+    runs-on: ubuntu-24.04
+    needs: resolve-e2e-policy
+    if: needs.resolve-e2e-policy.outputs.e2e_override != 'true'
+    outputs:
+      android-site-1-url: ${{ steps.topology.outputs.android-site-1-url }}
+      android-site-2-url: ${{ steps.topology.outputs.android-site-2-url }}
+      ios-site-1-url: ${{ steps.topology.outputs.ios-site-1-url }}
+      ios-site-2-url: ${{ steps.topology.outputs.ios-site-2-url }}
+      site-3-url: ${{ steps.topology.outputs.site-3-url }}
+    steps:
+      - name: Resolve five-server inputs
+        id: topology
+        env:
+          ANDROID_SITE_1_URL: ${{ inputs.ANDROID_SITE_1_URL }}
+          ANDROID_SITE_2_URL: ${{ inputs.ANDROID_SITE_2_URL }}
+          IOS_SITE_1_URL: ${{ inputs.IOS_SITE_1_URL }}
+          IOS_SITE_2_URL: ${{ inputs.IOS_SITE_2_URL }}
+          SITE_3_URL: ${{ inputs.SITE_3_URL }}
+        run: |
+          for name in ANDROID_SITE_1_URL ANDROID_SITE_2_URL IOS_SITE_1_URL IOS_SITE_2_URL SITE_3_URL; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name is required for the five-server topology"
+              exit 1
+            fi
+          done
+
+          {
+            echo "android-site-1-url=$ANDROID_SITE_1_URL"
+            echo "android-site-2-url=$ANDROID_SITE_2_URL"
+            echo "ios-site-1-url=$IOS_SITE_1_URL"
+            echo "ios-site-2-url=$IOS_SITE_2_URL"
+            echo "site-3-url=$SITE_3_URL"
+          } >> "$GITHUB_OUTPUT"
+
+      # e2e-flake-verify.yml re-runs specs against this run's servers, which live as long as the PR,
+      # but the URLs exist only as this run's dispatch inputs. They are test-server addresses, not
+      # secrets, so they are kept as an artifact for that workflow to read.
+      - name: Write server topology
+        env:
+          ANDROID_SITE_1_URL: ${{ steps.topology.outputs.android-site-1-url }}
+          ANDROID_SITE_2_URL: ${{ steps.topology.outputs.android-site-2-url }}
+          IOS_SITE_1_URL: ${{ steps.topology.outputs.ios-site-1-url }}
+          IOS_SITE_2_URL: ${{ steps.topology.outputs.ios-site-2-url }}
+          SITE_3_URL: ${{ steps.topology.outputs.site-3-url }}
+        run: |
+          jq -n '{
+            "android-site-1-url": env.ANDROID_SITE_1_URL,
+            "android-site-2-url": env.ANDROID_SITE_2_URL,
+            "ios-site-1-url": env.IOS_SITE_1_URL,
+            "ios-site-2-url": env.IOS_SITE_2_URL,
+            "site-3-url": env.SITE_3_URL
+          }' > e2e-topology.json
+
+      - name: Upload server topology
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          repository_full_name: ${{ github.repository }}
-          commit_sha: ${{ github.event.pull_request.head.sha }}
-          context: e2e/detox-android-tests
-          description: Detox Android tests for mattermost mobile app have started ...
-          status: pending
+          name: e2e-topology-${{ github.run_id }}
+          path: e2e-topology.json
+          retention-days: 7
+          # A re-run of all jobs uploads it again under the same name.
+          overwrite: true
 
   build-ios-simulator:
-    if: contains(github.event.label.name, 'E2E iOS tests for PR')
-    runs-on: macos-14
+    if: >-
+      !cancelled()
+      && needs.resolve-e2e-policy.outputs.e2e_override != 'true'
+      && needs.resolve-e2e-policy.outputs.trusted == 'true'
+      && (inputs.PLATFORM == 'ios' || inputs.PLATFORM == 'both')
+    # Runner / Xcode image is not in the git tree. Changing this label (or the
+    # Xcode on it) without bumping CACHE_VERSION in
+    # compute-e2e-build-fingerprint/action.yml serves stale cached binaries.
+    runs-on: macos-26
     needs:
-      - update-initial-status-ios
+      - resolve-e2e-policy
+      - compute-build-fingerprints
+    permissions:
+      contents: read
+      actions: write
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.MOBILE_VERSION }}
+
+      # S3 build cache — skip rebuild when fingerprint matches (test-only PRs hit the cache seeded by main-push runs).
+      - name: Check for cached iOS build
+        id: cache-check
+        continue-on-error: true
+        uses: ./.github/actions/s3-build-cache
+        env:
+          DETOX_AWS_ACCESS_KEY_ID: ${{ secrets.MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID }}
+          DETOX_AWS_SECRET_ACCESS_KEY: ${{ secrets.MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY }}
+        with:
+          fingerprint: ${{ needs.compute-build-fingerprints.outputs.ios }}
+          scope: ${{ needs.compute-build-fingerprints.outputs.cache-scope }}
+          platform: ios
+          bucket: ${{ env.DETOX_AWS_S3_BUCKET }}
+          cache-path: 'Mattermost-simulator-*.app.zip'
+          mode: restore
+
+      - name: Skip build if cache hit
+        if: steps.cache-check.outputs.cache-hit == 'true'
+        run: echo "SKIP_BUILD=true" >> "$GITHUB_ENV"
 
       - name: Prepare iOS Build
+        if: env.SKIP_BUILD != 'true'
         uses: ./.github/actions/prepare-ios-build
+        with:
+          intune-enabled: ${{ env.INTUNE_ENABLED }}
+          intune-ssh-private-key: ${{ secrets.MM_MOBILE_INTUNE_DEPLOY_KEY }}
+
+      - name: Set .env with RUNNING_E2E=true
+        if: env.SKIP_BUILD != 'true'
+        run: echo "RUNNING_E2E=true" > .env
 
       - name: Build iOS Simulator
+        if: env.SKIP_BUILD != 'true'
         env:
-          TAG: "${{ github.event.pull_request.head.sha }}"
-          AWS_ACCESS_KEY_ID: "${{ secrets.MM_MOBILE_BETA_AWS_ACCESS_KEY_ID }}"
-          AWS_SECRET_ACCESS_KEY: "${{ secrets.MM_MOBILE_BETA_AWS_SECRET_ACCESS_KEY }}"
-          GITHUB_TOKEN: "${{ secrets.MM_MOBILE_GITHUB_TOKEN }}"
+          TAG: ${{ inputs.MOBILE_VERSION }}
+          GITHUB_TOKEN: ${{ secrets.MM_MOBILE_GITHUB_TOKEN }}
         run: bundle exec fastlane ios simulator --env ios.simulator
         working-directory: ./fastlane
 
+      # Always upload artifact (from cache or fresh build) so test jobs can download it.
       - name: Upload iOS Simulator Build
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && hashFiles('Mattermost-simulator-*.app.zip') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ios-build-simulator-${{ github.run_id }}
-          path: Mattermost-simulator-x86_64.app.zip
+          path: Mattermost-simulator-*.app.zip
+
+      - name: Save iOS build to S3
+        if: env.SKIP_BUILD != 'true' && hashFiles('Mattermost-simulator-*.app.zip') != ''
+        continue-on-error: true
+        uses: ./.github/actions/s3-build-cache
+        env:
+          DETOX_AWS_ACCESS_KEY_ID: ${{ secrets.MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID }}
+          DETOX_AWS_SECRET_ACCESS_KEY: ${{ secrets.MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY }}
+        with:
+          fingerprint: ${{ needs.compute-build-fingerprints.outputs.ios }}
+          scope: ${{ needs.compute-build-fingerprints.outputs.cache-scope }}
+          platform: ios
+          bucket: ${{ env.DETOX_AWS_S3_BUCKET }}
+          cache-path: 'Mattermost-simulator-*.app.zip'
+          mode: save
 
   build-android-apk:
+    if: >-
+      !cancelled()
+      && needs.resolve-e2e-policy.outputs.e2e_override != 'true'
+      && needs.resolve-e2e-policy.outputs.trusted == 'true'
+      && (inputs.PLATFORM == 'android' || inputs.PLATFORM == 'both')
+    # Runner image is not in the git tree — bump CACHE_VERSION in
+    # compute-e2e-build-fingerprint/action.yml when changing this label.
     runs-on: ubuntu-latest-8-cores
-    if: contains(github.event.label.name, 'E2E Android tests for PR')
     needs:
-      - update-initial-status-android
+      - resolve-e2e-policy
+      - compute-build-fingerprints
+    permissions:
+      contents: read
+      actions: write
     env:
       ORG_GRADLE_PROJECT_jvmargs: -Xmx8g
     steps:
       - name: Prune Docker to free up space
         run: docker system prune -af
 
-      - name: Remove npm Temporary Files
-        run: |
-          rm -rf ~/.npm/_cacache
-
       - name: Checkout Repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.MOBILE_VERSION }}
+
+      # S3 build cache — skip rebuild when fingerprint matches.
+      - name: Check for cached Android Detox build
+        id: cache-check
+        continue-on-error: true
+        uses: ./.github/actions/s3-build-cache
+        env:
+          DETOX_AWS_ACCESS_KEY_ID: ${{ secrets.MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID }}
+          DETOX_AWS_SECRET_ACCESS_KEY: ${{ secrets.MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY }}
+        with:
+          fingerprint: ${{ needs.compute-build-fingerprints.outputs.android-detox }}
+          scope: ${{ needs.compute-build-fingerprints.outputs.cache-scope }}
+          platform: android-detox
+          bucket: ${{ env.DETOX_AWS_S3_BUCKET }}
+          cache-path: 'android/app/build'
+          mode: restore
+
+      - name: Skip build if cache hit
+        if: steps.cache-check.outputs.cache-hit == 'true'
+        run: echo "SKIP_BUILD=true" >> "$GITHUB_ENV"
 
       - name: Prepare Android Build
+        if: env.SKIP_BUILD != 'true'
         uses: ./.github/actions/prepare-android-build
         env:
-          STORE_FILE: "${{ secrets.MM_MOBILE_STORE_FILE }}"
-          STORE_ALIAS: "${{ secrets.MM_MOBILE_STORE_ALIAS }}"
-          STORE_PASSWORD: "${{ secrets.MM_MOBILE_STORE_PASSWORD }}"
-          MATTERMOST_BUILD_GH_TOKEN: "${{ secrets.MATTERMOST_BUILD_GH_TOKEN }}"
+          STORE_FILE: ${{ secrets.MM_MOBILE_STORE_FILE }}
+          STORE_ALIAS: ${{ secrets.MM_MOBILE_STORE_ALIAS }}
+          STORE_PASSWORD: ${{ secrets.MM_MOBILE_STORE_PASSWORD }}
+          MATTERMOST_BUILD_GH_TOKEN: ${{ secrets.MATTERMOST_BUILD_GH_TOKEN }}
 
-      - name: Install Dependencies
-        run: sudo apt-get clean && sudo apt-get update && sudo apt-get install -y default-jdk
+      # Cache Gradle dependencies — same key as e2e-detox-release.yml so the
+      # PR + release workflows share cache. Saves 3-5 min on warm runs by
+      # skipping gradle plugin resolution + Maven dep downloads.
+      - name: Cache Gradle dependencies
+        if: env.SKIP_BUILD != 'true'
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: /home/runner/.gradle/caches/modules-2/
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: ${{ runner.os }}-gradle-
 
       - name: Detox build
+        if: env.SKIP_BUILD != 'true'
         run: |
           cd detox
-          npm install
-          npm install -g detox-cli
-          npm run e2e:android-inject-settings
+          npm ci --prefer-offline --no-audit --no-fund
           npm run e2e:android-build
 
+      - name: Verify Detox APKs
+        run: |
+          for apk in android/app/build/outputs/apk/debug/app-debug.apk \
+                     android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk; do
+            [ -f "$apk" ] || { echo "::error::Missing $apk"; exit 1; }
+          done
+
+      # Upload the APKs (from cache or fresh build) so test jobs can download them.
       - name: Upload Android Build
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: android-build-files-${{ github.run_id }}
-          path: "android/app/build/**/*"
-        
-  run-ios-tests-on-pr:
-    if: contains(github.event.label.name, 'E2E iOS tests for PR')
-    name: iOS Mobile Tests on PR
-    uses: ./.github/workflows/e2e-ios-template.yml
+          # The leading ** keeps outputs/apk/... in the artifact, the layout
+          # e2e-android-template.yml downloads into android/app/build.
+          path: |
+            android/app/build/**/outputs/apk/debug/app-debug.apk
+            android/app/build/**/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+
+      - name: Save Android Detox build to S3
+        if: env.SKIP_BUILD != 'true' && hashFiles('android/app/build/**/*') != ''
+        continue-on-error: true
+        uses: ./.github/actions/s3-build-cache
+        env:
+          DETOX_AWS_ACCESS_KEY_ID: ${{ secrets.MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID }}
+          DETOX_AWS_SECRET_ACCESS_KEY: ${{ secrets.MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY }}
+        with:
+          fingerprint: ${{ needs.compute-build-fingerprints.outputs.android-detox }}
+          scope: ${{ needs.compute-build-fingerprints.outputs.cache-scope }}
+          platform: android-detox
+          bucket: ${{ env.DETOX_AWS_S3_BUCKET }}
+          cache-path: 'android/app/build'
+          mode: save
+
+  build-android-apk-maestro:
+    if: >-
+      !cancelled()
+      && needs.resolve-e2e-policy.outputs.e2e_override != 'true'
+      && needs.resolve-e2e-policy.outputs.trusted == 'true'
+      && (inputs.PLATFORM == 'android' || inputs.PLATFORM == 'both')
+    # Runner image is not in the git tree — bump CACHE_VERSION in
+    # compute-e2e-build-fingerprint/action.yml when changing this label.
+    runs-on: ubuntu-latest-8-cores
     needs:
+      - resolve-e2e-policy
+      - compute-build-fingerprints
+    permissions:
+      contents: read
+      actions: write
+    env:
+      ORG_GRADLE_PROJECT_jvmargs: -Xmx8g
+    steps:
+      - name: Prune Docker to free up space
+        run: docker system prune -af
+
+      - name: Checkout Repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.MOBILE_VERSION }}
+
+      # S3 build cache — skip rebuild when fingerprint matches.
+      - name: Check for cached Android Maestro build
+        id: cache-check
+        continue-on-error: true
+        uses: ./.github/actions/s3-build-cache
+        env:
+          DETOX_AWS_ACCESS_KEY_ID: ${{ secrets.MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID }}
+          DETOX_AWS_SECRET_ACCESS_KEY: ${{ secrets.MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY }}
+        with:
+          fingerprint: ${{ needs.compute-build-fingerprints.outputs.android-maestro }}
+          scope: ${{ needs.compute-build-fingerprints.outputs.cache-scope }}
+          platform: android-maestro
+          bucket: ${{ env.DETOX_AWS_S3_BUCKET }}
+          cache-path: 'android/app/build/outputs/apk/release/'
+          mode: restore
+
+      - name: Skip build if cache hit
+        if: steps.cache-check.outputs.cache-hit == 'true'
+        run: echo "SKIP_BUILD=true" >> "$GITHUB_ENV"
+
+      - name: Prepare Android Build
+        if: env.SKIP_BUILD != 'true'
+        uses: ./.github/actions/prepare-android-build
+        env:
+          STORE_FILE: ${{ secrets.MM_MOBILE_STORE_FILE }}
+          STORE_ALIAS: ${{ secrets.MM_MOBILE_STORE_ALIAS }}
+          STORE_PASSWORD: ${{ secrets.MM_MOBILE_STORE_PASSWORD }}
+          MATTERMOST_BUILD_GH_TOKEN: ${{ secrets.MATTERMOST_BUILD_GH_TOKEN }}
+
+      - name: Build Maestro Android APK
+        if: env.SKIP_BUILD != 'true'
+        uses: ./.github/actions/build-android-maestro-apk
+
+      # Always upload artifact (from cache or fresh build) so test jobs can download it.
+      - name: Upload Maestro Android Build
+        if: always() && hashFiles('android/app/build/outputs/apk/release/*.apk') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: android-maestro-build-files-${{ github.run_id }}
+          path: android/app/build/outputs/apk/release/
+
+      - name: Save Android Maestro build to S3
+        if: env.SKIP_BUILD != 'true' && hashFiles('android/app/build/outputs/apk/release/*.apk') != ''
+        continue-on-error: true
+        uses: ./.github/actions/s3-build-cache
+        env:
+          DETOX_AWS_ACCESS_KEY_ID: ${{ secrets.MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID }}
+          DETOX_AWS_SECRET_ACCESS_KEY: ${{ secrets.MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY }}
+        with:
+          fingerprint: ${{ needs.compute-build-fingerprints.outputs.android-maestro }}
+          scope: ${{ needs.compute-build-fingerprints.outputs.cache-scope }}
+          platform: android-maestro
+          bucket: ${{ env.DETOX_AWS_S3_BUCKET }}
+          cache-path: 'android/app/build/outputs/apk/release/'
+          mode: save
+
+  provision-servers:
+    name: Provision test servers
+    needs:
+      - resolve-e2e-policy
+      - resolve-server-topology
+    if: >-
+      needs.resolve-e2e-policy.outputs.e2e_override != 'true'
+      && needs.resolve-e2e-policy.outputs.trusted == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ inputs.MOBILE_VERSION }}
+          persist-credentials: false
+
+      - name: Collect server URLs
+        id: urls
+        env:
+          ANDROID_SITE_1_URL: ${{ needs.resolve-server-topology.outputs.android-site-1-url }}
+          ANDROID_SITE_2_URL: ${{ needs.resolve-server-topology.outputs.android-site-2-url }}
+          IOS_SITE_1_URL: ${{ needs.resolve-server-topology.outputs.ios-site-1-url }}
+          IOS_SITE_2_URL: ${{ needs.resolve-server-topology.outputs.ios-site-2-url }}
+          SITE_3_URL: ${{ needs.resolve-server-topology.outputs.site-3-url }}
+        run: |
+          # Site 2 is mutation server B; a repeated URL would run its server-wide changes on a pool or shared server.
+          DUPES=$(printf '%s\n' "$ANDROID_SITE_1_URL" "$ANDROID_SITE_2_URL" "$IOS_SITE_1_URL" "$IOS_SITE_2_URL" "$SITE_3_URL" | sort | uniq -d)
+          if [ -n "$DUPES" ]; then
+            echo "::error::PR test server URLs must be distinct; a site 2 URL that repeats another server would mix mutation specs into a pool or shared server:"
+            printf '%s\n' "$DUPES"
+            exit 1
+          fi
+          {
+            echo "list<<EOF"
+            printf '%s\n' "$ANDROID_SITE_1_URL" "$ANDROID_SITE_2_URL" "$IOS_SITE_1_URL" "$IOS_SITE_2_URL" "$SITE_3_URL"
+            echo "EOF"
+            # The dialog specs run on pool server A (site 1) and mutation server B (site 2); the shared SITE_3 does not get the demo plugin.
+            echo "demo<<EOF"
+            printf '%s\n' "$ANDROID_SITE_1_URL" "$ANDROID_SITE_2_URL" "$IOS_SITE_1_URL" "$IOS_SITE_2_URL"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Provision test servers
+        uses: ./.github/actions/provision-e2e-servers
+        env:
+          ADMIN_USERNAME: ${{ secrets.MM_MOBILE_E2E_ADMIN_USERNAME }}
+          ADMIN_PASSWORD: ${{ secrets.MM_MOBILE_E2E_ADMIN_PASSWORD }}
+        with:
+          server-urls: ${{ steps.urls.outputs.list }}
+          demo-plugin-server-urls: ${{ steps.urls.outputs.demo }}
+
+  # iOS and Android Detox jobs are separate so each platform starts as soon as its
+  # own build finishes — Android does not wait for build-ios-simulator.
+  run-detox-ios:
+    name: Detox iOS E2E
+    needs:
+      - resolve-e2e-policy
+      - calculate-tsio-identity
       - build-ios-simulator
+      - provision-servers
+      - resolve-server-topology
+    permissions:
+      contents: read
+      statuses: write
+      actions: read
+      id-token: write
+      # Finalize re-reads the PR labels for E2E/Override; a reusable workflow
+      # cannot escalate past the caller, so grant it here too.
+      issues: read
+    if: |
+      !cancelled() &&
+      needs.resolve-e2e-policy.outputs.e2e_override != 'true' &&
+      needs.resolve-e2e-policy.outputs.trusted == 'true' &&
+      (inputs.PLATFORM == 'ios' || inputs.PLATFORM == 'both') &&
+      needs.provision-servers.result == 'success' &&
+      (needs.build-ios-simulator.result == 'success' || needs.build-ios-simulator.result == 'skipped')
+    uses: ./.github/workflows/e2e-detox.yml
     with:
-      run-type: "PR"
-      MOBILE_VERSION: ${{ github.event.pull_request.head.sha }}
-      low_bandwidth_mode: ${{ contains(github.event.label.name,'LBW') && true || false }}
+      MOBILE_VERSION: ${{ inputs.MOBILE_VERSION }}
+      PLATFORM: ios
+      ANDROID_SITE_1_URL: ${{ needs.resolve-server-topology.outputs.android-site-1-url }}
+      ANDROID_SITE_2_URL: ${{ needs.resolve-server-topology.outputs.android-site-2-url }}
+      IOS_SITE_1_URL: ${{ needs.resolve-server-topology.outputs.ios-site-1-url }}
+      IOS_SITE_2_URL: ${{ needs.resolve-server-topology.outputs.ios-site-2-url }}
+      SITE_3_URL: ${{ needs.resolve-server-topology.outputs.site-3-url }}
+      run_type: ${{ inputs.run_type || 'PR' }}
+      artifact_run_id: ${{ github.run_id }}
+      tsio-job-configs: ${{ needs.calculate-tsio-identity.outputs.job-configs }}
     secrets: inherit
 
-  run-android-tests-on-pr:
-    if: contains(github.event.label.name, 'E2E Android tests for PR')
-    name: Android Mobile Tests on PR
-    uses: ./.github/workflows/e2e-android-template.yml
+  run-detox-android:
+    name: Detox Android E2E
     needs:
+      - resolve-e2e-policy
+      - calculate-tsio-identity
       - build-android-apk
+      - provision-servers
+      - resolve-server-topology
+    permissions:
+      contents: read
+      statuses: write
+      actions: read
+      id-token: write
+      # Finalize re-reads the PR labels for E2E/Override; a reusable workflow
+      # cannot escalate past the caller, so grant it here too.
+      issues: read
+    if: |
+      !cancelled() &&
+      needs.resolve-e2e-policy.outputs.e2e_override != 'true' &&
+      needs.resolve-e2e-policy.outputs.trusted == 'true' &&
+      (inputs.PLATFORM == 'android' || inputs.PLATFORM == 'both') &&
+      needs.provision-servers.result == 'success' &&
+      (needs.build-android-apk.result == 'success' || needs.build-android-apk.result == 'skipped')
+    uses: ./.github/workflows/e2e-detox.yml
     with:
-      run-android-tests: true
-      run-type: "PR"
-      MOBILE_VERSION: ${{ github.event.pull_request.head.sha }}
+      MOBILE_VERSION: ${{ inputs.MOBILE_VERSION }}
+      PLATFORM: android
+      ANDROID_SITE_1_URL: ${{ needs.resolve-server-topology.outputs.android-site-1-url }}
+      ANDROID_SITE_2_URL: ${{ needs.resolve-server-topology.outputs.android-site-2-url }}
+      IOS_SITE_1_URL: ${{ needs.resolve-server-topology.outputs.ios-site-1-url }}
+      IOS_SITE_2_URL: ${{ needs.resolve-server-topology.outputs.ios-site-2-url }}
+      SITE_3_URL: ${{ needs.resolve-server-topology.outputs.site-3-url }}
+      run_type: ${{ inputs.run_type || 'PR' }}
+      artifact_run_id: ${{ github.run_id }}
+      tsio-job-configs: ${{ needs.calculate-tsio-identity.outputs.job-configs }}
     secrets: inherit
 
-  update-final-status-ios:
-    runs-on: ubuntu-22.04
-    if: contains(github.event.label.name, 'E2E iOS tests for PR')
-    needs:
-      - run-ios-tests-on-pr
+  validate-maestro-flow-headers:
+    name: Validate Maestro flow headers
+    needs: resolve-e2e-policy
+    if: >-
+      needs.resolve-e2e-policy.outputs.e2e_override != 'true'
+      && needs.resolve-e2e-policy.outputs.trusted == 'true'
+    runs-on: ubuntu-24.04
     steps:
-      - uses: mattermost/actions/delivery/update-commit-status@main
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+      - name: Checkout Repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
-          repository_full_name: ${{ github.repository }}
-          commit_sha: ${{ github.event.pull_request.head.sha }}
-          context: e2e/detox-ios-tests
-          description: Completed with ${{ needs.run-ios-tests-on-pr.outputs.FAILURES }} failures
-          status: ${{ needs.run-ios-tests-on-pr.outputs.STATUS }}
-          target_url: ${{ needs.run-ios-tests-on-pr.outputs.TARGET_URL }}
+          persist-credentials: false
+          ref: ${{ inputs.MOBILE_VERSION }}
 
-  update-final-status-android:
-    runs-on: ubuntu-22.04
-    if: contains(github.event.label.name, 'E2E Android tests for PR')
+      - name: Validate flow header contract
+        run: bash detox/maestro/scripts/validate-flow-headers.sh
+
+  # Maestro orchestration lives in e2e-maestro-pr.yml so Detox and Maestro CI
+  # can evolve independently. Maestro downloads ios-build-simulator-* and
+  # android-maestro-build-files-* (release APK with embedded bundle) from this
+  # workflow run via artifact_run_id.
+  # iOS and Android are separate jobs so each platform starts as soon as its
+  # own build finishes — Android does not wait for build-ios-simulator.
+  run-maestro-ios:
+    name: Maestro iOS E2E
     needs:
-      - run-android-tests-on-pr
+      - resolve-e2e-policy
+      - calculate-tsio-identity
+      - build-ios-simulator
+      - provision-servers
+      - validate-maestro-flow-headers
+      - resolve-server-topology
+    permissions:
+      contents: read
+      statuses: write
+      actions: read
+      id-token: write
+      # Finalize re-reads the PR labels for E2E/Override; a reusable workflow
+      # cannot escalate past the caller, so grant it here too.
+      issues: read
+    if: |
+      !cancelled() &&
+      needs.resolve-e2e-policy.outputs.e2e_override != 'true' &&
+      needs.resolve-e2e-policy.outputs.trusted == 'true' &&
+      (inputs.PLATFORM == 'ios' || inputs.PLATFORM == 'both') &&
+      needs.provision-servers.result == 'success' &&
+      needs.validate-maestro-flow-headers.result == 'success' &&
+      (needs.build-ios-simulator.result == 'success' || needs.build-ios-simulator.result == 'skipped')
+    uses: ./.github/workflows/e2e-maestro-pr.yml
+    with:
+      MOBILE_VERSION: ${{ inputs.MOBILE_VERSION }}
+      PLATFORM: ios
+      ANDROID_SITE_1_URL: ${{ needs.resolve-server-topology.outputs.android-site-1-url }}
+      ANDROID_SITE_2_URL: ${{ needs.resolve-server-topology.outputs.android-site-2-url }}
+      IOS_SITE_1_URL: ${{ needs.resolve-server-topology.outputs.ios-site-1-url }}
+      IOS_SITE_2_URL: ${{ needs.resolve-server-topology.outputs.ios-site-2-url }}
+      SITE_3_URL: ${{ needs.resolve-server-topology.outputs.site-3-url }}
+      run_type: ${{ inputs.run_type || 'PR' }}
+      artifact_run_id: ${{ github.run_id }}
+      record_tests_in_zephyr: ${{ inputs.run_type == 'RELEASE' || inputs.run_type == 'MAIN' || inputs.run_type == 'MASTER' }}
+      tsio-job-configs: ${{ needs.calculate-tsio-identity.outputs.job-configs }}
+    secrets: inherit
+
+  run-maestro-android:
+    name: Maestro Android E2E
+    needs:
+      - resolve-e2e-policy
+      - calculate-tsio-identity
+      - build-android-apk-maestro
+      - provision-servers
+      - validate-maestro-flow-headers
+      - resolve-server-topology
+    permissions:
+      contents: read
+      statuses: write
+      actions: read
+      id-token: write
+      # Finalize re-reads the PR labels for E2E/Override; a reusable workflow
+      # cannot escalate past the caller, so grant it here too.
+      issues: read
+    if: |
+      !cancelled() &&
+      needs.resolve-e2e-policy.outputs.e2e_override != 'true' &&
+      needs.resolve-e2e-policy.outputs.trusted == 'true' &&
+      (inputs.PLATFORM == 'android' || inputs.PLATFORM == 'both') &&
+      needs.provision-servers.result == 'success' &&
+      needs.validate-maestro-flow-headers.result == 'success' &&
+      (needs.build-android-apk-maestro.result == 'success' || needs.build-android-apk-maestro.result == 'skipped')
+    uses: ./.github/workflows/e2e-maestro-pr.yml
+    with:
+      MOBILE_VERSION: ${{ inputs.MOBILE_VERSION }}
+      PLATFORM: android
+      ANDROID_SITE_1_URL: ${{ needs.resolve-server-topology.outputs.android-site-1-url }}
+      ANDROID_SITE_2_URL: ${{ needs.resolve-server-topology.outputs.android-site-2-url }}
+      IOS_SITE_1_URL: ${{ needs.resolve-server-topology.outputs.ios-site-1-url }}
+      IOS_SITE_2_URL: ${{ needs.resolve-server-topology.outputs.ios-site-2-url }}
+      SITE_3_URL: ${{ needs.resolve-server-topology.outputs.site-3-url }}
+      run_type: ${{ inputs.run_type || 'PR' }}
+      artifact_run_id: ${{ github.run_id }}
+      record_tests_in_zephyr: ${{ inputs.run_type == 'RELEASE' || inputs.run_type == 'MAIN' || inputs.run_type == 'MASTER' }}
+      tsio-job-configs: ${{ needs.calculate-tsio-identity.outputs.job-configs }}
+    secrets: inherit
+
+  finalize-unstarted-lanes:
+    name: Finalize unstarted E2E statuses
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: e2e-status-write-${{ inputs.MOBILE_VERSION }}
+      cancel-in-progress: false
+      queue: max
+    needs:
+      - resolve-e2e-policy
+      - calculate-tsio-identity
+      - update-initial-tsio-status
+      - build-ios-simulator
+      - build-android-apk
+      - build-android-apk-maestro
+      - provision-servers
+      - validate-maestro-flow-headers
+    if: >-
+      !cancelled() &&
+      (inputs.run_type == 'PR' || inputs.run_type == 'MAIN' || inputs.run_type == 'MASTER') &&
+      needs.resolve-e2e-policy.outputs.e2e_override != 'true' &&
+      needs.resolve-e2e-policy.outputs.trusted == 'true' &&
+      needs.calculate-tsio-identity.result == 'success' &&
+      (needs.provision-servers.result != 'success' ||
+       needs.validate-maestro-flow-headers.result != 'success' ||
+       (needs.build-ios-simulator.result != 'success' && needs.build-ios-simulator.result != 'skipped') ||
+       (needs.build-android-apk.result != 'success' && needs.build-android-apk.result != 'skipped') ||
+       (needs.build-android-apk-maestro.result != 'success' && needs.build-android-apk-maestro.result != 'skipped'))
+    permissions:
+      contents: read
+      statuses: write
+      issues: read
+      pull-requests: read
     steps:
-      - uses: mattermost/actions/delivery/update-commit-status@main
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
-          repository_full_name: ${{ github.repository }}
-          commit_sha: ${{ github.event.pull_request.head.sha }}
-          context: e2e/detox-android-tests
-          description: Completed with ${{ needs.run-android-tests-on-pr.outputs.FAILURES }} failures
-          status: ${{ needs.run-android-tests-on-pr.outputs.STATUS }}
-          target_url: ${{ needs.run-android-tests-on-pr.outputs.TARGET_URL }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/e2e-override-label/
+            detox/utils/tsio-finalize-unstarted.js
+            detox/utils/tsio-triage-settle.js
+            detox/utils/tsio-report-status.js
+            detox/utils/cli-args.js
+          sparse-checkout-cone-mode: false
+      - name: Check E2E/Override on the PR
+        id: e2e-override
+        uses: ./.github/actions/e2e-override-label
+        with:
+          pr_number: ${{ needs.resolve-e2e-policy.outputs.pr_number || inputs.pr_number }}
+      - name: Finalize unstarted per-job TSIO statuses
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          JOB_CONFIGS: ${{ needs.calculate-tsio-identity.outputs.job-configs }}
+          SHA: ${{ inputs.MOBILE_VERSION }}
+          PR_NUMBER: ${{ needs.resolve-e2e-policy.outputs.pr_number || inputs.pr_number }}
+          E2E_OVERRIDE: ${{ steps.e2e-override.outputs.override }}
+          PROVISION_SERVERS: ${{ needs.provision-servers.result }}
+          VALIDATE_MAESTRO_FLOW_HEADERS: ${{ needs.validate-maestro-flow-headers.result }}
+          BUILD_IOS_SIMULATOR: ${{ needs.build-ios-simulator.result }}
+          BUILD_ANDROID_APK: ${{ needs.build-android-apk.result }}
+          BUILD_ANDROID_APK_MAESTRO: ${{ needs.build-android-apk-maestro.result }}
+        run: |
+          UPSTREAM_RESULTS=$(jq -nc \
+            --arg provision "$PROVISION_SERVERS" \
+            --arg validate "$VALIDATE_MAESTRO_FLOW_HEADERS" \
+            --arg ios "$BUILD_IOS_SIMULATOR" \
+            --arg android "$BUILD_ANDROID_APK" \
+            --arg maestro_android "$BUILD_ANDROID_APK_MAESTRO" \
+            '{
+              "provision-servers": $provision,
+              "validate-maestro-flow-headers": $validate,
+              "build-ios-simulator": $ios,
+              "build-android-apk": $android,
+              "build-android-apk-maestro": $maestro_android
+            }')
+          export UPSTREAM_RESULTS
+          node detox/utils/tsio-finalize-unstarted.js
 
-  e2e-remove-ios-label:
-    runs-on: ubuntu-22.04
+  e2e-remove-matterwick-label:
+    name: Remove Matterwick E2E label from PR
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
     needs:
-      - run-ios-tests-on-pr
+      - resolve-e2e-policy
+      - run-detox-ios
+      - run-detox-android
+      - run-maestro-ios
+      - run-maestro-android
+    # Strip E2E/Run* after tests finish unless Maestro was externally cancelled
+    # (leave the label so the suite can be re-triggered).
+    if: |
+      !cancelled() &&
+      needs.resolve-e2e-policy.outputs.e2e_override != 'true' &&
+      needs.resolve-e2e-policy.outputs.trusted == 'true' &&
+      contains(fromJSON('["success","failure","skipped"]'), needs.run-detox-ios.result) &&
+      contains(fromJSON('["success","failure","skipped"]'), needs.run-detox-android.result) &&
+      contains(fromJSON('["success","failure","skipped"]'), needs.run-maestro-ios.result) &&
+      contains(fromJSON('["success","failure","skipped"]'), needs.run-maestro-android.result)
     steps:
       - name: e2e/remove-label-from-pr
-        uses: actions/github-script@e7aeb8c663f696059ebb5f9ab1425ed2ef511bdb # v7.0.1
-        continue-on-error: true # Label might have been removed manually
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
+          github-token: ${{ secrets.MATTERMOST_BUILD_GH_TOKEN }}
           script: |
-            const iosLabel = 'E2E iOS tests for PR';
-            context.payload.pull_request.labels.forEach(label => {
-              if (label.name.includes(iosLabel)) {
-                github.rest.issues.removeLabel({
-                  issue_number: context.issue.number,
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  name: label.name,
-                });
-              }
-            });
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const runLabels = ['E2E/Run', 'E2E/Run-iOS', 'E2E/Run-Android'];
 
-  e2e-remove-android-label:
-    runs-on: ubuntu-22.04
-    needs:
-      - run-android-tests-on-pr
-    steps:
-      - name: e2e/remove-label-from-pr
-        uses: actions/github-script@e7aeb8c663f696059ebb5f9ab1425ed2ef511bdb # v7.0.1
-        continue-on-error: true # Label might have been removed manually
-        with:
-          script: |
-            const androidLabel = 'E2E Android tests for PR';
-            context.payload.pull_request.labels.forEach(label => {
-              if (label.name.includes(androidLabel)) {
-                github.rest.issues.removeLabel({
-                  issue_number: context.issue.number,
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  name: label.name,
-                });
+            let prNumber = parseInt(process.env.PR_NUMBER, 10);
+            if (!Number.isFinite(prNumber) && process.env.MOBILE_VERSION) {
+              const {data: prs} = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+                owner,
+                repo,
+                commit_sha: process.env.MOBILE_VERSION,
+              });
+              const openPr = prs.find((pr) => pr.state === 'open');
+              if (openPr) {
+                prNumber = openPr.number;
+                console.log(`Resolved PR #${prNumber} from commit ${process.env.MOBILE_VERSION}`);
               }
-            });
+            }
+            if (!Number.isFinite(prNumber)) {
+              const branch = process.env.BRANCH;
+              if (branch) {
+                const {data: prs} = await github.rest.pulls.list({
+                  owner,
+                  repo,
+                  head: `${owner}:${branch}`,
+                  state: 'open',
+                  per_page: 1,
+                });
+                if (prs.length > 0) {
+                  prNumber = prs[0].number;
+                }
+              }
+            }
+            if (!Number.isFinite(prNumber)) {
+              core.warning('No PR found — skipping label removal');
+              return;
+            }
+
+            const {data: workflows} = await github.rest.actions.listRepoWorkflows({owner, repo});
+            const e2eWorkflow = workflows.workflows.find((workflow) => workflow.name === 'E2E');
+            if (e2eWorkflow) {
+              // Cache PR lookups per head_sha to avoid quadratic API calls.
+              const prsForSha = new Map();
+              const lookupPRsForSha = async (sha) => {
+                if (!sha) return [];
+                if (prsForSha.has(sha)) return prsForSha.get(sha);
+                try {
+                  const {data} = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+                    owner,
+                    repo,
+                    commit_sha: sha,
+                  });
+                  const numbers = (data || []).map((p) => p.number);
+                  prsForSha.set(sha, numbers);
+                  return numbers;
+                } catch (err) {
+                  core.warning(`listPullRequestsAssociatedWithCommit failed for ${sha}: ${err.message}`);
+                  prsForSha.set(sha, []);
+                  return [];
+                }
+              };
+
+              for (const status of ['queued', 'in_progress', 'waiting']) {
+                const {data: activeRuns} = await github.rest.actions.listWorkflowRuns({
+                  owner,
+                  repo,
+                  workflow_id: e2eWorkflow.id,
+                  status,
+                  branch: process.env.BRANCH,
+                });
+                for (const run of activeRuns.workflow_runs) {
+                  if (run.id === context.runId) {
+                    continue;
+                  }
+                  // Fall back to per-SHA PR lookup when run.pull_requests is empty (fork PRs / webhook timing).
+                  let belongsToPR;
+                  if (run.pull_requests?.length) {
+                    belongsToPR = run.pull_requests.some((pr) => pr.number === prNumber);
+                  } else {
+                    const numbers = await lookupPRsForSha(run.head_sha);
+                    belongsToPR = numbers.includes(prNumber);
+                  }
+                  if (belongsToPR) {
+                    core.info(`PR #${prNumber} has another active E2E run — skipping label removal (run ${run.id}).`);
+                    return;
+                  }
+                }
+              }
+            }
+
+            console.log(`Removing E2E labels from PR #${prNumber} (workflow conclusion: ${process.env.WORKFLOW_CONCLUSION || 'unknown'})`);
+            for (const label of runLabels) {
+              try {
+                await github.rest.issues.removeLabel({
+                  issue_number: prNumber,
+                  owner,
+                  repo,
+                  name: label,
+                });
+                console.log(`Removed ${label}`);
+              } catch (err) {
+                if (err.status !== 404) {
+                  throw err;
+                }
+              }
+            }
+        env:
+          PR_NUMBER: ${{ inputs.pr_number }}
+          MOBILE_VERSION: ${{ inputs.MOBILE_VERSION }}
+          BRANCH: ${{ github.ref_name }}
+          WORKFLOW_CONCLUSION: ${{ job.status }}
+
+  # Per-platform TSIO commit statuses are finalized inside each Detox/Maestro
+  # generate-report / maestro job after that job's upload (total_reports_expected=1).
+  # No combined e2e/mobile finalizer — avoids cross-job clobber and pending races.
+
+  # One Mattermost channel rollup (best-effort). Per-job finalize leaves channel
+  # notify off so N legs do not spam; this job posts a single summary.
+  # Main only: re-run, on fresh devices, the failed specs triage could not clear (new on main, a product bug, or
+  # not enough history), so the channel message can say for certain whether each is a product bug: one that
+  # fails again on the same commit and servers is real; one that passes is not. Up to 10 specs per lane; more
+  # than that failing at once is the run's setup, and is not re-run.
+  plan-rerun:
+    name: Plan re-run of failed specs
+    runs-on: ubuntu-24.04
+    if: >-
+      !cancelled() &&
+      (inputs.run_type == 'MAIN' || inputs.run_type == 'MASTER') &&
+      needs.tsio-triage.result != 'skipped'
+    needs:
+      - tsio-triage
+    permissions:
+      contents: read
+    outputs:
+      detox-specs: ${{ steps.plan.outputs.detox-specs }}
+      maestro-flows: ${{ steps.plan.outputs.maestro-flows }}
+    steps:
+      # Always check out rerun/reporting helpers from the workflow dispatch ref (main), never stale branch refs.
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            detox/utils/rerun-failed.js
+            detox/utils/tsio-channel-notify-rollup.js
+            detox/utils/tsio-report-status.js
+            detox/utils/cmt-channel-notify.js
+            detox/utils/build-tsio-job-config.js
+            detox/utils/cli-args.js
+      - name: Download triage findings
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: e2e-triage-findings-*-a${{ github.run_attempt }}
+          path: triage-findings
+      - name: Plan the re-run
+        id: plan
+        run: node detox/utils/rerun-failed.js --findings-dir triage-findings
+
+  rerun-detox:
+    name: Re-run failed Detox specs
+    needs:
+      - resolve-e2e-policy
+      - calculate-tsio-identity
+      - resolve-server-topology
+      - plan-rerun
+    permissions:
+      contents: read
+      statuses: write
+      actions: read
+      id-token: write
+      issues: read
+    if: >-
+      !cancelled() &&
+      needs.plan-rerun.result == 'success' &&
+      needs.plan-rerun.outputs.detox-specs != '' &&
+      needs.plan-rerun.outputs.detox-specs != '{}'
+    uses: ./.github/workflows/e2e-detox.yml
+    with:
+      MOBILE_VERSION: ${{ inputs.MOBILE_VERSION }}
+      PLATFORM: ${{ inputs.PLATFORM }}
+      ANDROID_SITE_1_URL: ${{ needs.resolve-server-topology.outputs.android-site-1-url }}
+      ANDROID_SITE_2_URL: ${{ needs.resolve-server-topology.outputs.android-site-2-url }}
+      IOS_SITE_1_URL: ${{ needs.resolve-server-topology.outputs.ios-site-1-url }}
+      IOS_SITE_2_URL: ${{ needs.resolve-server-topology.outputs.ios-site-2-url }}
+      SITE_3_URL: ${{ needs.resolve-server-topology.outputs.site-3-url }}
+      run_type: ${{ inputs.run_type }}
+      artifact_run_id: ${{ github.run_id }}
+      tsio-job-configs: ${{ needs.calculate-tsio-identity.outputs.job-configs }}
+      rerun-specs: ${{ needs.plan-rerun.outputs.detox-specs }}
+    secrets: inherit
+
+  rerun-maestro:
+    name: Re-run failed Maestro flows
+    needs:
+      - resolve-e2e-policy
+      - calculate-tsio-identity
+      - resolve-server-topology
+      - plan-rerun
+    permissions:
+      contents: read
+      statuses: write
+      actions: read
+      id-token: write
+      issues: read
+    if: >-
+      !cancelled() &&
+      needs.plan-rerun.result == 'success' &&
+      needs.plan-rerun.outputs.maestro-flows != '' &&
+      needs.plan-rerun.outputs.maestro-flows != '{}'
+    uses: ./.github/workflows/e2e-maestro-pr.yml
+    with:
+      MOBILE_VERSION: ${{ inputs.MOBILE_VERSION }}
+      PLATFORM: ${{ inputs.PLATFORM }}
+      ANDROID_SITE_1_URL: ${{ needs.resolve-server-topology.outputs.android-site-1-url }}
+      ANDROID_SITE_2_URL: ${{ needs.resolve-server-topology.outputs.android-site-2-url }}
+      IOS_SITE_1_URL: ${{ needs.resolve-server-topology.outputs.ios-site-1-url }}
+      IOS_SITE_2_URL: ${{ needs.resolve-server-topology.outputs.ios-site-2-url }}
+      SITE_3_URL: ${{ needs.resolve-server-topology.outputs.site-3-url }}
+      run_type: ${{ inputs.run_type }}
+      artifact_run_id: ${{ github.run_id }}
+      record_tests_in_zephyr: false
+      tsio-job-configs: ${{ needs.calculate-tsio-identity.outputs.job-configs }}
+      rerun-flows: ${{ needs.plan-rerun.outputs.maestro-flows }}
+    secrets: inherit
+
+  tsio-channel-notify:
+    name: Post Mattermost E2E channel rollup
+    runs-on: ubuntu-24.04
+    if: >-
+      always() &&
+      needs.resolve-e2e-policy.outputs.e2e_override != 'true' &&
+      needs.resolve-e2e-policy.outputs.trusted == 'true' &&
+      needs.calculate-tsio-identity.result == 'success' &&
+      (inputs.run_type == 'PR' || inputs.run_type == 'MAIN' || inputs.run_type == 'MASTER')
+    # After triage and the re-run of failed specs, so the message carries the verdict on each failed test.
+    needs:
+      - resolve-e2e-policy
+      - calculate-tsio-identity
+      - provision-servers
+      - validate-maestro-flow-headers
+      - build-ios-simulator
+      - build-android-apk
+      - build-android-apk-maestro
+      - finalize-unstarted-lanes
+      - run-detox-ios
+      - run-detox-android
+      - run-maestro-ios
+      - run-maestro-android
+      - tsio-triage
+      - rerun-detox
+      - rerun-maestro
+    permissions:
+      contents: read
+      id-token: write
+      actions: read
+    steps:
+      # Always check out channel reporting helpers from the workflow dispatch ref (main), never stale branch refs.
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            detox/utils/tsio-channel-notify-rollup.js
+            detox/utils/tsio-report-status.js
+            detox/utils/cmt-channel-notify.js
+            detox/utils/build-tsio-job-config.js
+            detox/utils/cli-args.js
+            detox/utils/rerun-failed.js
+      # This attempt's triage verdicts (none when no run failed, or triage did not finish); an earlier attempt's
+      # are not this run's.
+      - name: Download triage findings
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: e2e-triage-findings-*-a${{ github.run_attempt }}
+          path: triage-findings
+      # The re-run's result per test (main only; none when nothing was re-run).
+      - name: Download re-run results
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: e2e-rerun-results-*-a${{ github.run_attempt }}
+          path: rerun-results
+      # download-artifact extracts a single match straight into the path, without the artifact-named folder.
+      - name: Keep a single result in its artifact folder
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          file=""
+          for f in rerun-results/jest-results-merged.json rerun-results/maestro-report.xml; do
+            if [ -f "$f" ]; then
+              file="$f"
+              break
+            fi
+          done
+          if [ -z "$file" ]; then
+            exit 0
+          fi
+          name=$(gh api "repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" --paginate \
+            --jq '.artifacts[] | select(.expired | not) | .name' \
+            | grep -E "^e2e-rerun-results-.+-a${RUN_ATTEMPT}$" || true)
+          count=$(printf '%s\n' "$name" | grep -c . || true)
+          if [ "$count" != "1" ]; then
+            echo "::warning::A single result was downloaded but $count rerun artifacts are listed; leaving it unread"
+            exit 0
+          fi
+          mkdir -p "rerun-results/$name"
+          mv "$file" "rerun-results/$name/"
+      - name: Aggregate per-job TSIO groups and notify channel
+        env:
+          JOB_CONFIGS: ${{ needs.calculate-tsio-identity.outputs.job-configs }}
+          TRIAGE_FINDINGS_DIR: triage-findings
+          RERUN_RESULTS_DIR: rerun-results
+          FINALIZE_UNSTARTED_RESULT: ${{ needs.finalize-unstarted-lanes.result }}
+          GITHUB_TOKEN: ${{ github.token }}
+          MATTERMOST_E2E_WEBHOOK_URL: ${{ secrets.MM_MOBILE_E2E_WEBHOOK_URL }}
+          MATTERMOST_MASTER_HEALTH_WEBHOOK_URL: ${{ secrets.MM_E2E_MASTER_HEALTH_WEBHOOK_URL }}
+          MATTERMOST_CMT_WEBHOOK_URL: ${{ secrets.MM_E2E_RELEASE_WEBHOOK_URL }}
+        run: |
+          UPSTREAM="true"
+          if [ "$FINALIZE_UNSTARTED_RESULT" != "skipped" ]; then
+            UPSTREAM="false"
+          fi
+          for r in "${{ needs.provision-servers.result }}" "${{ needs.validate-maestro-flow-headers.result }}"; do
+            if [ "$r" != "success" ]; then
+              UPSTREAM="false"
+            fi
+          done
+          for r in "${{ needs.build-ios-simulator.result }}" "${{ needs.build-android-apk.result }}" "${{ needs.build-android-apk-maestro.result }}" "${{ needs.run-detox-ios.result }}" "${{ needs.run-detox-android.result }}" "${{ needs.run-maestro-ios.result }}" "${{ needs.run-maestro-android.result }}"; do
+            case "$r" in
+              success|skipped) ;;
+              *) UPSTREAM="false" ;;
+            esac
+          done
+          node detox/utils/tsio-channel-notify-rollup.js \
+            --job-configs="$JOB_CONFIGS" \
+            --upstream-succeeded="$UPSTREAM" \
+            --poll-attempts=6 || true
+
+  # Filter to ONLY failing/missing lanes before spinning triage runners: all-pass runs skip triage completely,
+  # and a single failing lane never wastes runner minutes triaging passing siblings. Fail-closed on API error.
+  plan-triage:
+    name: Plan E2E triage lanes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: >-
+      !cancelled() &&
+      (inputs.run_type == 'PR' || inputs.run_type == 'MAIN' || inputs.run_type == 'MASTER') &&
+      needs.resolve-e2e-policy.outputs.e2e_override != 'true' &&
+      needs.calculate-tsio-identity.result == 'success' &&
+      (needs.finalize-unstarted-lanes.result != 'skipped' ||
+       !contains(fromJSON('["success", "skipped"]'), needs.run-detox-ios.result) ||
+       !contains(fromJSON('["success", "skipped"]'), needs.run-detox-android.result) ||
+       !contains(fromJSON('["success", "skipped"]'), needs.run-maestro-ios.result) ||
+       !contains(fromJSON('["success", "skipped"]'), needs.run-maestro-android.result) ||
+       !contains(fromJSON('["success", "skipped"]'), needs.build-ios-simulator.result) ||
+       !contains(fromJSON('["success", "skipped"]'), needs.build-android-apk.result) ||
+       !contains(fromJSON('["success", "skipped"]'), needs.build-android-apk-maestro.result) ||
+       !contains(fromJSON('["success", "skipped"]'), needs.provision-servers.result) ||
+       !contains(fromJSON('["success", "skipped"]'), needs.validate-maestro-flow-headers.result))
+    needs:
+      - resolve-e2e-policy
+      - calculate-tsio-identity
+      - build-ios-simulator
+      - build-android-apk
+      - build-android-apk-maestro
+      - provision-servers
+      - validate-maestro-flow-headers
+      - finalize-unstarted-lanes
+      - run-detox-ios
+      - run-detox-android
+      - run-maestro-ios
+      - run-maestro-android
+    permissions:
+      contents: read
+      statuses: read
+    outputs:
+      failing-job-keys: ${{ steps.plan.outputs.failing-job-keys }}
+      has-failing: ${{ steps.plan.outputs.has-failing }}
+    steps:
+      - name: Select failing lanes from commit statuses
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          JOB_CONFIGS: ${{ needs.calculate-tsio-identity.outputs.job-configs }}
+          JOB_KEYS: ${{ needs.calculate-tsio-identity.outputs.job-keys-json }}
+        run: |
+          SHA=$(jq -r '[.[].composite_identity.commit_sha] | first // empty' <<<"$JOB_CONFIGS")
+          FAILING="$JOB_KEYS"
+          if [ -n "$SHA" ] && RAW=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SHA}/statuses?per_page=100" --paginate 2>/dev/null) && STATUSES=$(jq -s 'add // []' <<<"$RAW" 2>/dev/null); then
+            if FILTERED=$(jq -cn --argjson cfg "$JOB_CONFIGS" --argjson keys "$JOB_KEYS" --argjson rows "$STATUSES" '
+              ($rows | reduce .[] as $r ({}; if has($r.context) then . else .[$r.context] = $r.state end)) as $latest
+              | [$keys[] | select(($cfg[.].status_context // "") as $ctx | ($ctx == "" or ($latest[$ctx] // "missing") != "success"))]
+            ' 2>/dev/null); then
+              FAILING="$FILTERED"
+            fi
+          fi
+          HAS_FAILING=$(jq -r 'length > 0' <<<"$FAILING")
+          {
+            echo "failing-job-keys=${FAILING}"
+            echo "has-failing=${HAS_FAILING}"
+          } >> "$GITHUB_OUTPUT"
+
+  # Judges each red lane in parallel (no shared aggregate write -> no SHA lock needed). Passing lanes are skipped
+  # above; settle-triage-check consolidates all per-lane findings and settles e2e-test/triage once at the end.
+  tsio-triage:
+    name: Triage E2E failures (${{ matrix.job-key }})
+    runs-on: ubuntu-24.04
+    # The channel message waits for this job: a hang must not hold it for hours (recent runs take under a minute).
+    timeout-minutes: 15
+    if: >-
+      !cancelled() &&
+      needs.plan-triage.outputs.has-failing == 'true'
+    needs:
+      - resolve-e2e-policy
+      - calculate-tsio-identity
+      - plan-triage
+    permissions:
+      contents: read
+      statuses: write
+      pull-requests: read
+      # Triage reads the run's failed jobs before it asks for an automatic re-run.
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        job-key: ${{ fromJSON(needs.plan-triage.outputs.failing-job-keys) }}
+    steps:
+      # The triage composite is a local action, so it must be in the workspace first. It is
+      # checked out from the dispatch ref, never MOBILE_VERSION: this job holds the API key,
+      # and the branch under test must not run code with it. Sparse, so the workspace holds
+      # only the composite directory.
+      - name: Checkout triage action
+        continue-on-error: true
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/e2e-triage/
+          sparse-checkout-cone-mode: false
+      - name: e2e/triage
+        continue-on-error: true
+        uses: ./.github/actions/e2e-triage
+        with:
+          job-key: ${{ matrix.job-key }}
+          composite-identity: ${{ toJSON(fromJSON(needs.calculate-tsio-identity.outputs.job-configs)[matrix.job-key].composite_identity) }}
+          status-context: ${{ fromJSON(needs.calculate-tsio-identity.outputs.job-configs)[matrix.job-key].status_context }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # A triage failure must never change the outcome of the E2E run itself.
+          mode: ${{ vars.E2E_TRIAGE_MODE || 'enforce' }}
+          # On a PR, a lane red only on infrastructure (a dead job, missing reports) asks for one
+          # automatic re-run of the failed jobs; e2e-tests-rerun.yml carries it out. Main asks for
+          # none: Matterwick destroys a main run's servers as soon as the run completes (PR servers
+          # are kept), so the re-run fails its server health check and posts a second channel
+          # message (run 43976673835). Go back to '1' once Matterwick keeps them for a re-run.
+          rerun-attempts: ${{ (inputs.run_type == 'MAIN' || inputs.run_type == 'MASTER') && '0' || '1' }}
+
+  # Consolidates parallel per-lane triage findings, writes unified Human & Agent summaries, and settles
+  # the single PR-wide e2e-test/triage check once under the SHA lock (including Attempt-2 all-pass cleanup).
+  settle-triage-check:
+    name: Consolidate & settle E2E triage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: >-
+      !cancelled() &&
+      (inputs.run_type == 'PR' || inputs.run_type == 'MAIN' || inputs.run_type == 'MASTER') &&
+      needs.resolve-e2e-policy.outputs.e2e_override != 'true' &&
+      needs.calculate-tsio-identity.result == 'success' &&
+      (needs.tsio-triage.result != 'skipped' || needs.plan-triage.result == 'failure' || (github.run_attempt != '1' && (vars.E2E_TRIAGE_MODE || 'enforce') == 'enforce'))
+    needs:
+      - resolve-e2e-policy
+      - calculate-tsio-identity
+      - finalize-unstarted-lanes
+      - run-detox-ios
+      - run-detox-android
+      - run-maestro-ios
+      - run-maestro-android
+      - plan-triage
+      - tsio-triage
+      - rerun-detox
+      - rerun-maestro
+    permissions:
+      contents: read
+      statuses: write
+    concurrency:
+      group: e2e-status-write-${{ inputs.MOBILE_VERSION }}
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - name: Download triage findings
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: e2e-triage-findings-*-a${{ github.run_attempt }}
+          path: triage-findings
+      - name: Derive consolidation inputs
+        id: meta
+        env:
+          JOB_CONFIGS: ${{ needs.calculate-tsio-identity.outputs.job-configs }}
+        run: |
+          {
+            echo "composite_identity=$(jq -c '[.[].composite_identity] | first // empty' <<<"$JOB_CONFIGS")"
+            echo "lanes=$(jq -r '[.[].status_context] | join(",")' <<<"$JOB_CONFIGS")"
+          } >> "$GITHUB_OUTPUT"
+      - name: Consolidate E2E triage
+        uses: mattermost/mattermost-test-automation-toolkit/actions/e2e-test-triage/consolidate@main
+        with:
+          composite-identity: ${{ steps.meta.outputs.composite_identity }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          triage-status-context: ${{ (vars.E2E_TRIAGE_MODE || 'enforce') == 'enforce' && 'e2e-test/triage' || '' }}
+          only-if-exists: ${{ needs.tsio-triage.result == 'skipped' && needs.plan-triage.result != 'failure' }}
+          triage-lanes: ${{ steps.meta.outputs.lanes }}
+          findings-dir: triage-findings
+          summary-file: triage-summary.json
+          write-summary: "true"
+      - name: Upload consolidated triage summary
+        if: always() && hashFiles('triage-summary.json') != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: e2e-triage-summary-a${{ github.run_attempt }}
+          path: triage-summary.json
+          retention-days: 7

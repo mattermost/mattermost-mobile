@@ -1,17 +1,19 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import React, {useEffect, useMemo} from 'react';
+import React, {useMemo} from 'react';
 import {type StyleProp, View, type ViewStyle} from 'react-native';
 
 import {fetchStatusInBatch} from '@actions/remote/user';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
+import useDidMount from '@hooks/did_mount';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 
 import Image from './image';
 import Status from './status';
 
+import type {CompassIconName} from '@components/compass_icon';
 import type UserModel from '@typings/database/models/servers/user';
 import type {ImageSource} from 'expo-image';
 
@@ -19,13 +21,15 @@ type ProfilePictureProps = {
     author?: UserModel | UserProfile;
     forwardRef?: React.RefObject<any>;
     iconSize?: number;
+    imageBackgroundColor?: string;
+    isOnCenterBg?: boolean;
     showStatus?: boolean;
     size: number;
     statusSize?: number;
     containerStyle?: StyleProp<ViewStyle>;
     statusStyle?: StyleProp<ViewStyle>;
     testID?: string;
-    source?: ImageSource | string;
+    source?: ImageSource | CompassIconName;
     url?: string;
 };
 
@@ -59,6 +63,8 @@ const ProfilePicture = ({
     author,
     forwardRef,
     iconSize,
+    imageBackgroundColor,
+    isOnCenterBg = true,
     showStatus = true,
     size = 64,
     statusSize = 14,
@@ -75,11 +81,11 @@ const ProfilePicture = ({
     const style = getStyleSheet(theme);
     const isBot = author && (('isBot' in author) ? author.isBot : author.is_bot);
 
-    useEffect(() => {
+    useDidMount(() => {
         if (!isBot && author && !author.status && showStatus) {
             fetchStatusInBatch(serverUrl, author.id);
         }
-    }, []);
+    });
 
     const viewStyle = useMemo(
         () => [style.container, {width: size, height: size}, containerStyle],
@@ -95,6 +101,8 @@ const ProfilePicture = ({
                 author={author}
                 forwardRef={forwardRef}
                 iconSize={iconSize}
+                imageBackgroundColor={imageBackgroundColor}
+                isOnCenterBg={isOnCenterBg}
                 size={size}
                 source={source}
                 url={serverUrl}

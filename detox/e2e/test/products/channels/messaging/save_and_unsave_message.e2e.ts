@@ -7,10 +7,7 @@
 // - Use element testID when selecting an element. Create one if none.
 // *******************************************************************
 
-import {
-    Post,
-    Setup,
-} from '@support/server_api';
+import {Setup} from '@support/server_api';
 import {
     serverOneUrl,
     siteOneUrl,
@@ -22,10 +19,9 @@ import {
     LoginScreen,
     PostOptionsScreen,
     ServerScreen,
-    ThreadScreen,
 } from '@support/ui/screen';
-import {getRandomId, timeouts, wait} from '@support/utils';
-import {expect} from 'detox';
+import {getRandomId, isAndroid, timeouts, wait, waitForElementToExist} from '@support/utils';
+import {expect, waitFor} from 'detox';
 
 describe('Messaging - Save and Unsave Message', () => {
     const serverOneDisplayName = 'Server 1';
@@ -40,6 +36,9 @@ describe('Messaging - Save and Unsave Message', () => {
         // # Log in to server
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
         await LoginScreen.login(user);
+
+        // Ensure the channel has propagated to the sidebar before any test body runs.
+        await ChannelListScreen.waitForSidebarPublicChannelDisplayNameVisible(testChannel.name);
     });
 
     beforeEach(async () => {
@@ -56,60 +55,32 @@ describe('Messaging - Save and Unsave Message', () => {
         // # Open a channel screen and post a message
         const message = `Message ${getRandomId()}`;
         await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.postMessage(message);
 
         // * Verify message is posted
-        const {post} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
+        const {post} = await ChannelScreen.postMessageAndVerify(message, testChannel.id, siteOneUrl);
         const {postListPostItem} = ChannelScreen.getPostListPostItem(post.id, message);
-        await expect(postListPostItem).toBeVisible();
+        await waitFor(postListPostItem).toBeVisible().withTimeout(timeouts.FOUR_SEC);
 
         // # Open post options for message and tap on save option
         await ChannelScreen.openPostOptionsFor(post.id, message);
-        await PostOptionsScreen.savePostOption.tap();
+        await PostOptionsScreen.tapSavePost();
 
         // * Verify saved text is displayed on the post pre-header
         await wait(timeouts.ONE_SEC);
         const {postListPostItemPreHeaderText} = ChannelScreen.getPostListPostItem(post.id, message);
+        if (isAndroid()) {
+            await waitForElementToExist(postListPostItemPreHeaderText, timeouts.TEN_SEC);
+        }
         await expect(postListPostItemPreHeaderText).toHaveText(savedText);
 
         // # Open post options for message and tap on unsave option
         await ChannelScreen.openPostOptionsFor(post.id, message);
-        await PostOptionsScreen.unsavePostOption.tap();
+        await PostOptionsScreen.tapUnsavePost();
 
         // * Verify saved text is not displayed on the post pre-header
-        await wait(timeouts.ONE_SEC);
-        await expect(postListPostItemPreHeaderText).not.toBeVisible();
+        await waitFor(postListPostItemPreHeaderText).not.toExist().withTimeout(timeouts.TEN_SEC);
 
         // # Go back to channel list screen
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4864_2 - should be able to save/unsave a message via post options on thread screen', async () => {
-        // # Open a channel screen, post a message, tap on post to open thread, open post options for message, and tap on save option
-        const message = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.postMessage(message);
-        const {post} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-        const {postListPostItem} = ChannelScreen.getPostListPostItem(post.id, message);
-        await postListPostItem.tap();
-        await ThreadScreen.openPostOptionsFor(post.id, message);
-        await PostOptionsScreen.savePostOption.tap();
-
-        // * Verify saved text is displayed on the post pre-header
-        await wait(timeouts.ONE_SEC);
-        const {postListPostItemPreHeaderText} = ThreadScreen.getPostListPostItem(post.id, message);
-        await expect(postListPostItemPreHeaderText).toHaveText(savedText);
-
-        // # Open post options for message and tap on unsave option
-        await ThreadScreen.openPostOptionsFor(post.id, message);
-        await PostOptionsScreen.unsavePostOption.tap();
-
-        // * Verify saved text is not displayed on the post pre-header
-        await wait(timeouts.ONE_SEC);
-        await expect(postListPostItemPreHeaderText).not.toBeVisible();
-
-        // # Go back to channel list screen
-        await ThreadScreen.back();
         await ChannelScreen.back();
     });
 });

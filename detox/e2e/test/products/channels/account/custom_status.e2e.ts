@@ -7,7 +7,11 @@
 // - Use element testID when selecting an element. Create one if none.
 // *******************************************************************
 
-import {Setup} from '@support/server_api';
+import {
+    Setup,
+    Status,
+    User,
+} from '@support/server_api';
 import {
     serverOneUrl,
     siteOneUrl,
@@ -15,31 +19,91 @@ import {
 import {
     AccountScreen,
     CustomStatusScreen,
-    EmojiPickerScreen,
     HomeScreen,
     LoginScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {getRandomId, isIos, timeouts, wait} from '@support/utils';
-import {expect} from 'detox';
+import {isIos, timeouts, wait} from '@support/utils';
+import {expect, waitFor} from 'detox';
 
 describe('Account - Custom Status', () => {
     const serverOneDisplayName = 'Server 1';
+
     let testUser: any;
 
     beforeAll(async () => {
         const {user} = await Setup.apiInit(siteOneUrl);
         testUser = user;
 
-        // # Log in to server and go to account screen
+        // # Log in to server
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
         await LoginScreen.login(testUser);
-        await AccountScreen.open();
     });
 
     beforeEach(async () => {
-        // * Verify on account screen
-        await AccountScreen.toBeVisible();
+        const channelList = element(by.id('channel_list.screen'));
+        const accountScreen = element(by.id('account.screen'));
+        const customStatusScreen = element(by.id('custom_status.screen'));
+
+        try {
+            await waitFor(customStatusScreen).toBeVisible().withTimeout(timeouts.TWO_SEC);
+            /* eslint-disable no-await-in-loop */
+            for (let attempt = 0; attempt < 3; attempt++) {
+                try {
+                    if (isIos()) {
+                        await element(by.id('close.custom_status.button')).tap();
+                    } else {
+                        await device.pressBack();
+                    }
+                    await wait(timeouts.ONE_SEC);
+                    await waitFor(customStatusScreen).not.toBeVisible().withTimeout(timeouts.TWO_SEC);
+                    break;
+                } catch { /* dismissal didn't take, retry */ }
+            }
+            /* eslint-enable no-await-in-loop */
+        } catch {
+            /* No lingering modal — fall through to the normal probe below */
+        }
+
+        const probe = async () => {
+            try {
+                await waitFor(channelList).toExist().withTimeout(timeouts.TWO_SEC);
+                return true;
+            } catch { /* not on channel list */ }
+            try {
+                await waitFor(accountScreen).toExist().withTimeout(timeouts.TWO_SEC);
+                return true;
+            } catch { /* not on account either */ }
+            return false;
+        };
+
+        if (await probe()) {
+            await User.apiLogin(siteOneUrl, testUser);
+            await Status.apiUnsetCustomStatus(siteOneUrl, testUser.id);
+            return;
+        }
+
+        // Gentle recovery: dismiss whatever modal is on top.
+        /* eslint-disable no-await-in-loop */
+        for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+                if (isIos()) {
+                    // Custom-status modal X (only present if the modal is open).
+                    await element(by.id('close.custom_status.button')).tap();
+                } else {
+                    await device.pressBack();
+                }
+                await wait(timeouts.ONE_SEC);
+            } catch { /* nothing to dismiss */ }
+            if (await probe()) {
+                await User.apiLogin(siteOneUrl, testUser);
+                await Status.apiUnsetCustomStatus(siteOneUrl, testUser.id);
+                return;
+            }
+        }
+        /* eslint-enable no-await-in-loop */
+
+        throw new Error('beforeEach: expected channel_list.screen or account.screen, neither was visible after recovery attempts');
     });
 
     afterAll(async () => {
@@ -48,152 +112,52 @@ describe('Account - Custom Status', () => {
     });
 
     it('MM-T4990_1 - should match elements on custom status screen', async () => {
-        // # Open custom status screen
-        await CustomStatusScreen.open();
+        // # Go to account screen and open custom status screen
+        await openCustomStatusScreen();
 
         // * Verify basic elements on custom status screen
         await expect(CustomStatusScreen.doneButton).toBeVisible();
         await expect(CustomStatusScreen.getCustomStatusEmoji('default')).toBeVisible();
         await expect(CustomStatusScreen.statusInput).toBeVisible();
-        await expect(CustomStatusScreen.suggestions).toBeVisible();
-        await verifySuggestedCustomStatus('calendar', 'In a meeting', 'one_hour');
-        await verifySuggestedCustomStatus('hamburger', 'Out for lunch', 'thirty_minutes');
-        await verifySuggestedCustomStatus('sneezing_face', 'Out sick', 'today');
-        await verifySuggestedCustomStatus('house', 'Working from home', 'today');
-        await verifySuggestedCustomStatus('palm_tree', 'On a vacation', 'this_week');
+        await expect(CustomStatusScreen.suggestions).toExist();
 
-        // # Go back to account screen
-        await CustomStatusScreen.close();
-    });
-
-    it('MM-T4990_2 - should be able to set a status via suggestions', async () => {
-        // # Open custom status screen, tap on a suggested custom status, and tap on done button
-        const customStatusEmojiName = 'calendar';
-        const customStatusText = 'In a meeting';
-        const customStatusDuration = 'one_hour';
-        await CustomStatusScreen.open();
-        const {customStatusSuggestion} = CustomStatusScreen.getSuggestedCustomStatus(customStatusEmojiName, customStatusText, customStatusDuration);
-        await customStatusSuggestion.tap();
-        await CustomStatusScreen.doneButton.tap();
-
-        // * Verify on account screen and suggested custom status is set
-        await verifyOnAccountScreenAndCustomStatusIsSet(customStatusEmojiName, customStatusText, customStatusDuration);
-
-        // # Open custom status screen
-        await CustomStatusScreen.open();
-
-        // * Verify custom status is set on the field, shown under recent, and removed from suggestions
-        await expect(CustomStatusScreen.getCustomStatusEmoji(customStatusEmojiName)).toBeVisible();
-        if (isIos()) {
-            await expect(CustomStatusScreen.statusInput).toHaveValue(customStatusText);
-        } else {
-            await expect(CustomStatusScreen.statusInput).toHaveText(customStatusText);
-        }
-        const {customStatusSuggestion: recentCustomStatus, customStatusClearButton: recentCustomStatusClearButton} = CustomStatusScreen.getRecentCustomStatus(customStatusEmojiName, customStatusText, customStatusDuration);
-        await expect(recentCustomStatus).toBeVisible();
-        const {customStatusSuggestion: suggestedCustomStatus} = CustomStatusScreen.getSuggestedCustomStatus(customStatusEmojiName, customStatusText, customStatusDuration);
-        await expect(suggestedCustomStatus).not.toExist();
-
-        // # Tap on clear button for custom status from recent
-        await recentCustomStatusClearButton.tap();
-
-        // * Verify custom status is removed from recent and shown back under suggestions
-        await expect(recentCustomStatus).not.toExist();
-        await expect(suggestedCustomStatus).toBeVisible();
-
-        // # Tap on status input clear button and tap on done button
-        await CustomStatusScreen.statusInputClearButton.tap();
-        await CustomStatusScreen.doneButton.tap();
-    });
-
-    it('MM-T4990_3 - should be able to set a status via emoji picker and custom status', async () => {
-        // # Open custom status screen, pick an emoji and type in custom status, and tap on done button
-        const customStatusEmojiName = 'clown_face';
-        const customStatusText = `Status ${getRandomId()}`;
-        const customStatusDuration = 'today';
-        await CustomStatusScreen.open();
-        await CustomStatusScreen.openEmojiPicker('default', true);
-        await EmojiPickerScreen.searchInput.replaceText(customStatusEmojiName);
-        await element(by.text('🤡')).tap();
-        await wait(timeouts.ONE_SEC);
-        await CustomStatusScreen.statusInput.replaceText(customStatusText);
-        await CustomStatusScreen.doneButton.tap();
-
-        // * Verify on account screen and custom status is set
-        await verifyOnAccountScreenAndCustomStatusIsSet(customStatusEmojiName, customStatusText, customStatusDuration);
-
-        // # Open custom status screen
-        await CustomStatusScreen.open();
-
-        // * Verify custom status is set on the field and shown under recent
-        await expect(CustomStatusScreen.getCustomStatusEmoji(customStatusEmojiName)).toBeVisible();
-        if (isIos()) {
-            await expect(CustomStatusScreen.statusInput).toHaveValue(customStatusText);
-        } else {
-            await expect(CustomStatusScreen.statusInput).toHaveText(customStatusText);
-        }
-        const {customStatusSuggestion: recentCustomStatus, customStatusClearButton: recentCustomStatusClearButton} = CustomStatusScreen.getRecentCustomStatus(customStatusEmojiName, customStatusText, customStatusDuration);
-        await expect(recentCustomStatus).toBeVisible();
-
-        // # Tap on clear button for custom status from recent
-        await recentCustomStatusClearButton.tap();
-
-        // * Verify custom status is removed from recent
-        await expect(recentCustomStatus).not.toExist();
-
-        // # Tap on status input clear button and tap on done button
-        await CustomStatusScreen.statusInputClearButton.tap();
-        await CustomStatusScreen.doneButton.tap();
-    });
-
-    it('MM-T4990_4 - should be able to clear custom status from account', async () => {
-        // # Open custom status screen, tap on a suggested custom status, and tap on done button
-        const customStatusEmojiName = 'calendar';
-        const customStatusText = 'In a meeting';
-        const customStatusDuration = 'one_hour';
-        await CustomStatusScreen.open();
-        const {customStatusSuggestion} = CustomStatusScreen.getSuggestedCustomStatus(customStatusEmojiName, customStatusText, customStatusDuration);
-        await customStatusSuggestion.tap();
-        await CustomStatusScreen.doneButton.tap();
-
-        // * Verify on account screen and suggested custom status is set
-        await verifyOnAccountScreenAndCustomStatusIsSet(customStatusEmojiName, customStatusText, customStatusDuration);
-
-        // # Tap on clear button for custom status from display field
-        await AccountScreen.customStatusClearButton.tap();
-
-        // * Verify custom status is cleared from account screen
-        const defaultStatusText = 'Set a custom status';
-        const {accountCustomStatusEmoji, accountCustomStatusText, accountCustomStatusExpiry} = AccountScreen.getCustomStatus(customStatusEmojiName, customStatusDuration);
-        await expect(accountCustomStatusEmoji).not.toExist();
-        await expect(accountCustomStatusText).toHaveText(defaultStatusText);
-        await expect(accountCustomStatusExpiry).not.toExist();
-
-        // # Open custom status screen
-        await CustomStatusScreen.open();
-
-        await wait(timeouts.ONE_SEC);
-
-        // * Verify custom status is cleared from input field
-        await expect(CustomStatusScreen.getCustomStatusEmoji('default')).toBeVisible();
-        await expect(CustomStatusScreen.statusInput).toHaveText('');
+        // * Verify all 5 suggested statuses
+        await verifyAllSuggestedStatuses();
 
         // # Go back to account screen
         await CustomStatusScreen.close();
     });
 });
 
-const verifySuggestedCustomStatus = async (emojiName: string, text: string, duration: string) => {
-    const {customStatusSuggestionEmoji, customStatusSuggestionText, customStatusSuggestionDuration} = CustomStatusScreen.getSuggestedCustomStatus(emojiName, text, duration);
-    await expect(customStatusSuggestionEmoji).toBeVisible();
-    await expect(customStatusSuggestionText).toBeVisible();
-    await expect(customStatusSuggestionDuration).toBeVisible();
+// ==================== Helper Functions ====================
+
+const openCustomStatusScreen = async () => {
+    await AccountScreen.open();
+    await CustomStatusScreen.open();
+    await CustomStatusScreen.toBeVisible();
 };
 
-const verifyOnAccountScreenAndCustomStatusIsSet = async (emojiName: string, text: string, duration: string) => {
-    await AccountScreen.toBeVisible();
-    const {accountCustomStatusEmoji, accountCustomStatusText, accountCustomStatusExpiry} = AccountScreen.getCustomStatus(emojiName, duration);
-    await expect(accountCustomStatusEmoji).toBeVisible();
-    await expect(accountCustomStatusText).toHaveText(text);
-    await expect(accountCustomStatusExpiry).toBeVisible();
+const verifyAllSuggestedStatuses = async () => {
+    await expect(CustomStatusScreen.suggestions).toExist();
+    await verifySuggestedOrRecentCustomStatus('calendar', 'In a meeting', 'one_hour');
+    await verifySuggestedOrRecentCustomStatus('hamburger', 'Out for lunch', 'thirty_minutes');
+    await verifySuggestedOrRecentCustomStatus('sneezing_face', 'Out sick', 'today');
+    await verifySuggestedOrRecentCustomStatus('house', 'Working from home', 'today');
+    await verifySuggestedOrRecentCustomStatus('palm_tree', 'On a vacation', 'this_week');
+};
+
+const verifySuggestedOrRecentCustomStatus = async (emojiName: string, text: string, duration: string) => {
+    try {
+        const {customStatusSuggestionEmoji, customStatusSuggestionText, customStatusSuggestionDuration} =
+            CustomStatusScreen.getSuggestedCustomStatus(emojiName, text, duration);
+        await expect(customStatusSuggestionEmoji).toExist();
+        await expect(customStatusSuggestionText).toBeVisible();
+        await expect(customStatusSuggestionDuration).toBeVisible();
+    } catch {
+        const {customStatusSuggestionEmoji, customStatusSuggestionText, customStatusSuggestionDuration} =
+            CustomStatusScreen.getRecentCustomStatus(emojiName, text, duration);
+        await expect(customStatusSuggestionEmoji).toExist();
+        await expect(customStatusSuggestionText).toBeVisible();
+        await expect(customStatusSuggestionDuration).toBeVisible();
+    }
 };

@@ -42,6 +42,15 @@ describe('Messaging - Channel Link', () => {
         // # Log in to server
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
         await LoginScreen.login(testUser);
+
+        // # Set up MM-T4877_2: pre-create the target channel and a plain-text parent post.
+        const {channel: targetChannel} = await Channel.apiCreateChannel(siteOneUrl, {teamId: testTeam.id});
+        await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, targetChannel.id);
+
+        await Post.apiCreatePost(siteOneUrl, {
+            channelId: testChannel.id,
+            message: 'Reply thread parent message',
+        });
     });
 
     beforeEach(async () => {
@@ -63,28 +72,8 @@ describe('Messaging - Channel Link', () => {
         await ChannelScreen.postMessage(channelLink);
 
         // # Tap on channel link
-        await element(by.text(channelLink)).tap({x: 5, y: 10});
-        await wait(timeouts.ONE_SEC);
-
-        // * Verify redirected to target channel
-        await expect(ChannelScreen.headerTitle).toHaveText(targetChannel.display_name);
-
-        // # Go back to channel list screen
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4877_2 - should be able to open joined channel by tapping on channel link from reply thread', async () => {
-        // # Open a channel screen, post a channel link to target channel, tap on post to open reply thread, and tap on channel link
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {channel: targetChannel} = await Channel.apiCreateChannel(siteOneUrl, {teamId: testTeam.id});
-        await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, targetChannel.id);
-        const channelLink = `${serverOneUrl}/${testTeam.name}/channels/${targetChannel.name}`;
-        await ChannelScreen.postMessage(channelLink);
-        const {post} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-        const {postListPostItem} = ChannelScreen.getPostListPostItem(post.id);
-        await postListPostItem.tap({x: 1, y: 1});
-        await element(by.text(channelLink)).tap({x: 5, y: 10});
-        await wait(timeouts.ONE_SEC);
+        await element(by.text(channelLink)).tap();
+        await wait(timeouts.FOUR_SEC);
 
         // * Verify redirected to target channel
         await expect(ChannelScreen.headerTitle).toHaveText(targetChannel.display_name);

@@ -2,18 +2,13 @@
 // See LICENSE.txt for license information.
 
 import deepEqual from 'deep-equal';
-import merge from 'deepmerge';
-import {StatusBar, StyleSheet} from 'react-native';
+import {StyleSheet} from 'react-native';
 import tinyColor from 'tinycolor2';
 
 import {Preferences} from '@constants';
-import {MODAL_SCREENS_WITHOUT_BACK, SCREENS_AS_BOTTOM_SHEET, SCREENS_WITH_TRANSPARENT_BACKGROUND} from '@constants/screens';
 import EphemeralStore from '@store/ephemeral_store';
-import NavigationStore from '@store/navigation_store';
-import {appearanceControlledScreens, mergeNavigationOptions} from '@utils/navigation';
 
 import type {NamedStyles} from '@typings/global/styles';
-import type {Options} from 'react-native-navigation';
 
 const rgbPattern = /^rgba?\((\d+),(\d+),(\d+)(?:,([\d.]+))?\)$/;
 
@@ -75,67 +70,6 @@ export function changeOpacity(oldColor: string, opacity: number): string {
     } = getComponents(oldColor);
 
     return `rgba(${red},${green},${blue},${alpha * opacity})`;
-}
-
-export function concatStyles<T>(...styles: T[]) {
-    return ([] as T[]).concat(...styles);
-}
-
-export function setNavigatorStyles(componentId: string, theme: Theme, additionalOptions: Options = {}, statusBarColor?: string) {
-    const isDark = tinyColor(statusBarColor || theme.sidebarBg).isDark();
-    const options: Options = {
-        topBar: {
-            title: {
-                color: theme.sidebarHeaderTextColor,
-            },
-            background: {
-                color: theme.sidebarBg,
-            },
-            leftButtonColor: theme.sidebarHeaderTextColor,
-            rightButtonColor: theme.sidebarHeaderTextColor,
-        },
-        statusBar: {
-            backgroundColor: theme.sidebarBg,
-            style: isDark ? 'light' : 'dark',
-        },
-    };
-
-    if (SCREENS_AS_BOTTOM_SHEET.has(componentId)) {
-        options.topBar = {
-            leftButtonColor: changeOpacity(theme.centerChannelColor, 0.56),
-            background: {
-                color: theme.centerChannelBg,
-            },
-            title: {
-                color: theme.centerChannelColor,
-            },
-        };
-    }
-
-    if (!SCREENS_WITH_TRANSPARENT_BACKGROUND.has(componentId) && !SCREENS_AS_BOTTOM_SHEET.has(componentId)) {
-        options.layout = {
-            componentBackgroundColor: theme.centerChannelBg,
-        };
-    }
-
-    if (!MODAL_SCREENS_WITHOUT_BACK.has(componentId) && !SCREENS_AS_BOTTOM_SHEET.has(componentId) && options.topBar) {
-        options.topBar.backButton = {
-            color: theme.sidebarHeaderTextColor,
-        };
-    }
-    StatusBar.setBarStyle(isDark ? 'light-content' : 'dark-content');
-
-    const mergeOptions = merge(options, additionalOptions);
-
-    mergeNavigationOptions(componentId, mergeOptions);
-}
-
-export function setNavigationStackStyles(theme: Theme) {
-    NavigationStore.getScreensInStack().forEach((componentId) => {
-        if (!appearanceControlledScreens.has(componentId)) {
-            setNavigatorStyles(componentId, theme);
-        }
-    });
 }
 
 export function getKeyboardAppearanceFromTheme(theme: Theme) {
@@ -222,6 +156,30 @@ export function blendColors(background: string, foreground: string, opacity: num
     return `rgba(${red},${green},${blue},${alpha})`;
 }
 
+const DEFAULT_AVATAR_FILL_OPACITY = 0.08;
+const MIN_AVATAR_FILL_CONTRAST = 3;
+
+export function blendForContrast(background: string, foreground: string, minRatio: number, startOpacity = DEFAULT_AVATAR_FILL_OPACITY): string {
+    let opacity = startOpacity;
+    let fill = blendColors(background, foreground, opacity);
+    while (tinyColor.readability(fill, background) < minRatio && opacity < 1) {
+        opacity = Math.min(1, opacity + 0.04);
+        fill = blendColors(background, foreground, opacity);
+    }
+    return fill;
+}
+
+export function getProfileImageBackground(theme: Theme, isOnCenterBg = true): string {
+    const centerFill = blendColors(theme.centerChannelBg, theme.centerChannelColor, DEFAULT_AVATAR_FILL_OPACITY);
+    if (isOnCenterBg) {
+        return centerFill;
+    }
+    if (tinyColor.readability(centerFill, theme.sidebarBg) >= MIN_AVATAR_FILL_CONTRAST) {
+        return centerFill;
+    }
+    return blendForContrast(theme.sidebarBg, theme.sidebarText, MIN_AVATAR_FILL_CONTRAST);
+}
+
 const themeTypeMap: ThemeTypeMap = {
     Mattermost: 'denim',
     Organization: 'sapphire',
@@ -276,11 +234,8 @@ export function setThemeDefaults(theme: ExtendedTheme): Theme {
 }
 
 export const updateThemeIfNeeded = (theme: Theme, force = false) => {
-    const storedTheme = EphemeralStore.theme;
+    const storedTheme = EphemeralStore.getTheme();
     if (!deepEqual(theme, storedTheme) || force) {
-        EphemeralStore.theme = theme;
-        requestAnimationFrame(() => {
-            setNavigationStackStyles(theme);
-        });
+        EphemeralStore.setTheme(theme);
     }
 };

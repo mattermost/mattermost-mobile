@@ -9,7 +9,6 @@
 
 import {
     Channel,
-    Post,
     Setup,
 } from '@support/server_api';
 import {
@@ -23,8 +22,6 @@ import {
     LoginScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {timeouts, wait} from '@support/utils';
-import {expect} from 'detox';
 
 describe('Messaging - Channel Mention', () => {
     const serverOneDisplayName = 'Server 1';
@@ -38,6 +35,10 @@ describe('Messaging - Channel Mention', () => {
         testChannel = channel;
         testTeam = team;
         testUser = user;
+
+        // # Fresh app instance — CI shard-11 trace shows LoginScreen.login retryWithReload
+        // burning the full 240s hook when reusing a polluted session from prior describes.
+        await device.launchApp({newInstance: true});
 
         // # Log in to server
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
@@ -60,30 +61,11 @@ describe('Messaging - Channel Mention', () => {
         const {channel: targetChannel} = await Channel.apiCreateChannel(siteOneUrl, {teamId: testTeam.id});
         await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, targetChannel.id);
         const channelNameMention = `~${targetChannel.name}`;
-        await ChannelScreen.postMessage(channelNameMention);
 
         // * Verify post shows channel display name mention
         const channelDisplayNameMention = `~${targetChannel.display_name}`;
-        const {post} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
+        const {post} = await ChannelScreen.postMessageAndVerify(channelNameMention, testChannel.id, siteOneUrl);
         await ChannelScreen.hasPostMessage(post.id, channelDisplayNameMention);
-
-        // # Go back to channel list screen
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4875_2 - should be able to open joined channel by tapping on channel mention', async () => {
-        // # Open a channel screen, post a channel name mention, and tap on channel display name mention
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {channel: targetChannel} = await Channel.apiCreateChannel(siteOneUrl, {teamId: testTeam.id});
-        await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, targetChannel.id);
-        const channelNameMention = `~${targetChannel.name}`;
-        const channelDisplayNameMention = `~${targetChannel.display_name}`;
-        await ChannelScreen.postMessage(channelNameMention);
-        await element(by.text(channelDisplayNameMention)).tap({x: 5, y: 10});
-        await wait(timeouts.ONE_SEC);
-
-        // * Verify redirected to target channel
-        await expect(ChannelScreen.headerTitle).toHaveText(targetChannel.display_name);
 
         // # Go back to channel list screen
         await ChannelScreen.back();

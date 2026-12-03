@@ -1,40 +1,52 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import {useNavigation} from 'expo-router';
 import React, {useCallback, useEffect, useMemo, useReducer, useState} from 'react';
-import {useIntl} from 'react-intl';
+import {defineMessages, useIntl} from 'react-intl';
 import {Keyboard, StyleSheet, View} from 'react-native';
 
 import {createChannel, patchChannel as handlePatchChannel, switchToChannelById} from '@actions/remote/channel';
-import CompassIcon from '@components/compass_icon';
-import {General} from '@constants';
+import {type ChannelAttributeFormValues} from '@components/channel_attribute_form';
+import NavigationButton from '@components/navigation_button';
+import {General, Screens} from '@constants';
 import {MIN_CHANNEL_NAME_LENGTH} from '@constants/channel';
+import {MISSING_REQUIRED_ATTRIBUTES_ERROR_ID} from '@constants/channel_attributes';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
 import useAndroidHardwareBackHandler from '@hooks/android_back_handler';
-import useNavButtonPressed from '@hooks/navigation_button_pressed';
-import SecurityManager from '@managers/security_manager';
-import {buildNavigationButton, dismissModal, popTopScreen, setButtons} from '@screens/navigation';
+import {navigateBack} from '@screens/navigation';
 import {validateDisplayName} from '@utils/channel';
+import {isPropertyFieldRequired, isPropertyValueSet, pruneStaleAttributeValues, type ChannelAttributeField} from '@utils/channel_attributes';
+import {getServerError} from '@utils/errors';
+import {changeOpacity} from '@utils/theme';
 
 import ChannelInfoForm from './channel_info_form';
 
+import type {ChannelAttributeValueInput} from '@actions/remote/channel_attributes';
 import type ChannelModel from '@typings/database/models/servers/channel';
 import type ChannelInfoModel from '@typings/database/models/servers/channel_info';
-import type {AvailableScreens} from '@typings/screens/navigation';
-import type {ImageResource} from 'react-native-navigation';
+
+const messages = defineMessages({
+    missingRequiredAttributes: {
+        id: 'channel_attributes.create.missing_required',
+        defaultMessage: 'This channel is missing a required attribute. Check the channel attributes and try again.',
+    },
+    unsupportedRequiredAttribute: {
+        id: 'channel_attributes.create.unsupported_required',
+        defaultMessage: 'A required channel attribute cannot be set from this device yet. Ask an administrator to create this channel from a computer.',
+    },
+});
 
 type Props = {
-    componentId: AvailableScreens;
     channel?: ChannelModel;
     channelInfo?: ChannelInfoModel;
     headerOnly?: boolean;
-    isModal: boolean;
+    canCreatePublicChannels: boolean;
+    canCreatePrivateChannels: boolean;
+    attributeFields: ChannelAttributeField[];
+    attributesBlocked: boolean;
 }
-
-const CLOSE_BUTTON_ID = 'close-channel';
-const EDIT_BUTTON_ID = 'update-channel';
-const CREATE_BUTTON_ID = 'create-channel';
 
 enum RequestActions {
     START = 'Start',
@@ -52,21 +64,13 @@ interface RequestAction {
     error?: string;
 }
 
-const close = (componentId: AvailableScreens, isModal: boolean): void => {
+const close = async (): Promise<void> => {
     Keyboard.dismiss();
-    if (isModal) {
-        dismissModal({componentId});
-    } else {
-        popTopScreen(componentId);
-    }
+    await navigateBack();
 };
 
 const isDirect = (channel?: ChannelModel): boolean => {
     return channel?.type === General.DM_CHANNEL || channel?.type === General.GM_CHANNEL;
-};
-
-const makeCloseButton = (icon: ImageResource) => {
-    return buildNavigationButton(CLOSE_BUTTON_ID, 'close.create_or_edit_channel.button', icon);
 };
 
 const styles = StyleSheet.create({
@@ -76,12 +80,15 @@ const styles = StyleSheet.create({
 });
 
 const CreateOrEditChannel = ({
-    componentId,
+    canCreatePrivateChannels,
+    canCreatePublicChannels,
     channel,
     channelInfo,
     headerOnly,
-    isModal,
+    attributeFields,
+    attributesBlocked,
 }: Props) => {
+    const navigation = useNavigation();
     const intl = useIntl();
     const {formatMessage} = intl;
     const theme = useTheme();
@@ -95,6 +102,7 @@ const CreateOrEditChannel = ({
     const [displayName, setDisplayName] = useState<string>(channel?.displayName || '');
     const [purpose, setPurpose] = useState<string>(channelInfo?.purpose || '');
     const [header, setHeader] = useState<string>(channelInfo?.header || '');
+    const [attributeValues, setAttributeValues] = useState<ChannelAttributeFormValues>({});
 
     const [appState, dispatch] = useReducer((state: RequestState, action: RequestAction) => {
         switch (action.type) {
@@ -122,45 +130,6 @@ const CreateOrEditChannel = ({
         saving: false,
     });
 
-    const rightButton = useMemo(() => {
-        const base = buildNavigationButton(
-            editing ? EDIT_BUTTON_ID : CREATE_BUTTON_ID,
-            editing ? 'create_or_edit_channel.save.button' : 'create_or_edit_channel.create.button',
-            undefined,
-            editing ? formatMessage({id: 'mobile.edit_channel', defaultMessage: 'Save'}) : formatMessage({id: 'mobile.create_channel', defaultMessage: 'Create'}),
-        );
-        base.enabled = canSave;
-        base.showAsAction = 'always';
-        base.color = theme.sidebarHeaderTextColor;
-        return base;
-    }, [editing, theme.sidebarHeaderTextColor, intl, canSave]);
-
-    useEffect(() => {
-        setButtons(componentId, {
-            rightButtons: [rightButton],
-        });
-    }, [rightButton, componentId]);
-
-    useEffect(() => {
-        if (isModal) {
-            const icon = CompassIcon.getImageSourceSync('close', 24, theme.sidebarHeaderTextColor);
-            setButtons(componentId, {
-                leftButtons: [makeCloseButton(icon)],
-            });
-        }
-    }, [theme, isModal]);
-
-    useEffect(() => {
-        setCanSave(
-            displayName.length >= MIN_CHANNEL_NAME_LENGTH && (
-                displayName !== channel?.displayName ||
-                purpose !== channelInfo?.purpose ||
-                header !== channelInfo?.header ||
-                type !== channel.type
-            ),
-        );
-    }, [channel, displayName, purpose, header, type]);
-
     const isValidDisplayName = useCallback((): boolean => {
         if (isDirect(channel)) {
             return true;
@@ -175,7 +144,37 @@ const CreateOrEditChannel = ({
             return false;
         }
         return true;
-    }, [channel, displayName]);
+    }, [channel, displayName, intl]);
+
+    // Fields or options can be removed while this screen is open; drop stale picks or the server rejects Create.
+    useEffect(() => {
+        setAttributeValues((current) => pruneStaleAttributeValues(attributeFields, current));
+    }, [attributeFields]);
+
+    // Also pruned synchronously: a sheet opened before an option update can submit a stale pick after the effect runs.
+    const validAttributeValues = useMemo(
+        () => pruneStaleAttributeValues(attributeFields, attributeValues),
+        [attributeFields, attributeValues],
+    );
+
+    const allRequiredAttributesSet = editing || attributeFields.every((field) => !isPropertyFieldRequired(field) || isPropertyValueSet(validAttributeValues[field.id]));
+
+    // attributesBlocked: a required attribute has no mobile editor, so nothing here could satisfy the server.
+    const canSubmitAttributes = editing || !attributesBlocked;
+
+    const onAttributeValueChange = useCallback((fieldId: string, value: ChannelAttributeValueInput) => {
+        setAttributeValues((current) => {
+            if (!isPropertyValueSet(value)) {
+                if (!(fieldId in current)) {
+                    return current;
+                }
+                const next = {...current};
+                delete next[fieldId];
+                return next;
+            }
+            return {...current, [fieldId]: value as string | string[]};
+        });
+    }, []);
 
     const onCreateChannel = useCallback(async () => {
         dispatch({type: RequestActions.START});
@@ -184,20 +183,33 @@ const CreateOrEditChannel = ({
             return;
         }
 
-        setCanSave(false);
-        const createdChannel = await createChannel(serverUrl, displayName, purpose, header, type);
-        if (createdChannel.error) {
+        // The header button may hold a stale callback, so re-check the gate.
+        if (!allRequiredAttributesSet || !canSubmitAttributes) {
             dispatch({
                 type: RequestActions.FAILURE,
-                error: createdChannel.error as string,
+                error: formatMessage(canSubmitAttributes ? messages.missingRequiredAttributes : messages.unsupportedRequiredAttribute),
+            });
+            return;
+        }
+
+        const propertyValues = attributeFields.
+            filter((field) => isPropertyValueSet(validAttributeValues[field.id])).
+            map((field) => ({field_id: field.id, value: validAttributeValues[field.id]}));
+        const createdChannel = await createChannel(serverUrl, displayName, purpose, header, type, propertyValues);
+        if (createdChannel.error) {
+            const isMissingRequiredAttributes = getServerError(createdChannel.error) === MISSING_REQUIRED_ATTRIBUTES_ERROR_ID;
+            dispatch({
+                type: RequestActions.FAILURE,
+                error: isMissingRequiredAttributes ? formatMessage(messages.missingRequiredAttributes) : createdChannel.error as string,
             });
             return;
         }
 
         dispatch({type: RequestActions.COMPLETE});
-        close(componentId, isModal);
+        navigation.getParent()?.goBack();
+        await new Promise((resolve) => setTimeout(resolve, 250));
         switchToChannelById(serverUrl, createdChannel.channel!.id, createdChannel.channel!.team_id);
-    }, [serverUrl, type, displayName, header, isModal, purpose, isValidDisplayName]);
+    }, [isValidDisplayName, allRequiredAttributesSet, canSubmitAttributes, serverUrl, displayName, purpose, header, type, attributeFields, validAttributeValues, formatMessage, navigation]);
 
     const onUpdateChannel = useCallback(async () => {
         if (!channel) {
@@ -217,7 +229,6 @@ const CreateOrEditChannel = ({
             },
         };
 
-        setCanSave(false);
         const patchedChannel = await handlePatchChannel(serverUrl, channel.id, patchChannel);
         if (patchedChannel.error) {
             dispatch({
@@ -227,25 +238,45 @@ const CreateOrEditChannel = ({
             return;
         }
         dispatch({type: RequestActions.COMPLETE});
-        close(componentId, isModal);
-    }, [channel?.id, channel?.type, displayName, header, isModal, purpose, isValidDisplayName]);
+        close();
+    }, [channel, isValidDisplayName, header, displayName, purpose, serverUrl]);
 
-    const handleClose = useCallback(() => {
-        close(componentId, isModal);
-    }, [isModal]);
+    const isEnabled = canSave && !appState.saving;
 
-    useNavButtonPressed(CLOSE_BUTTON_ID, componentId, handleClose, [handleClose]);
-    useNavButtonPressed(CREATE_BUTTON_ID, componentId, onCreateChannel, [onCreateChannel]);
-    useNavButtonPressed(EDIT_BUTTON_ID, componentId, onUpdateChannel, [onUpdateChannel]);
-    useAndroidHardwareBackHandler(componentId, handleClose);
+    useEffect(() => {
+        const buttonText = editing ? formatMessage({id: 'mobile.edit_channel', defaultMessage: 'Save'}) : formatMessage({id: 'mobile.create_channel', defaultMessage: 'Create'});
+        navigation.setOptions({
+            headerRight: () => (
+                <NavigationButton
+                    onPress={editing ? onUpdateChannel : onCreateChannel}
+                    text={buttonText}
+                    testID={editing ? 'create_or_edit_channel.save.button' : 'create_or_edit_channel.create.button'}
+                    color={isEnabled ? theme.sidebarHeaderTextColor : changeOpacity(theme.sidebarHeaderTextColor, 0.5)}
+                    disabled={!isEnabled}
+                />
+            ),
+        });
+    }, [editing, formatMessage, navigation, onUpdateChannel, onCreateChannel, isEnabled, theme.sidebarHeaderTextColor]);
+
+    useEffect(() => {
+        setCanSave(
+            displayName.length >= MIN_CHANNEL_NAME_LENGTH && (
+                displayName !== channel?.displayName ||
+                purpose !== channelInfo?.purpose ||
+                header !== channelInfo?.header ||
+                type !== channel.type
+            ) && allRequiredAttributesSet && canSubmitAttributes,
+        );
+    }, [channel, displayName, purpose, header, type, channelInfo?.purpose, channelInfo?.header, allRequiredAttributesSet, canSubmitAttributes]);
+
+    useAndroidHardwareBackHandler(Screens.CREATE_OR_EDIT_CHANNEL, close);
+
+    const displayError = appState.error || (canSubmitAttributes ? '' : formatMessage(messages.unsupportedRequiredAttribute));
 
     return (
-        <View
-            nativeID={SecurityManager.getShieldScreenId(componentId)}
-            style={styles.container}
-        >
+        <View style={styles.container}>
             <ChannelInfoForm
-                error={appState.error}
+                error={displayError}
                 saving={appState.saving}
                 channelType={channel?.type}
                 editing={editing}
@@ -258,6 +289,11 @@ const CreateOrEditChannel = ({
                 onHeaderChange={setHeader}
                 purpose={purpose}
                 onPurposeChange={setPurpose}
+                canCreatePrivateChannels={canCreatePrivateChannels}
+                canCreatePublicChannels={canCreatePublicChannels}
+                attributeFields={attributeFields}
+                attributeValues={validAttributeValues}
+                onAttributeValueChange={onAttributeValueChange}
             />
         </View>
     );

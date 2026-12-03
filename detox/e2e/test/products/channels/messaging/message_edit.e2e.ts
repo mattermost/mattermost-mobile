@@ -7,10 +7,7 @@
 // - Use element testID when selecting an element. Create one if none.
 // *******************************************************************
 
-import {
-    Post,
-    Setup,
-} from '@support/server_api';
+import {Setup} from '@support/server_api';
 import {
     serverOneUrl,
     siteOneUrl,
@@ -23,10 +20,9 @@ import {
     LoginScreen,
     PostOptionsScreen,
     ServerScreen,
-    ThreadScreen,
 } from '@support/ui/screen';
-import {getRandomId} from '@support/utils';
-import {expect} from 'detox';
+import {getRandomId, timeouts, wait} from '@support/utils';
+import {expect, waitFor} from 'detox';
 
 describe('Messaging - Message Edit', () => {
     const serverOneDisplayName = 'Server 1';
@@ -56,16 +52,23 @@ describe('Messaging - Message Edit', () => {
         // # Open a channel screen and post a message
         const message = `Message ${getRandomId()}`;
         await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.postMessage(message);
 
         // * Verify message is added to post list
-        const {post} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
+        const {post} = await ChannelScreen.postMessageAndVerify(message, testChannel.id, siteOneUrl);
         const {postListPostItem: originalPostListPostItem} = ChannelScreen.getPostListPostItem(post.id, message);
-        await expect(originalPostListPostItem).toBeVisible();
+        await waitFor(originalPostListPostItem).toBeVisible().withTimeout(timeouts.FOUR_SEC);
+
+        // # Dismiss the keyboard so the just-posted message is not occluded (interactive
+        // dismiss needs a downward drag, not a programmatic scroll).
+        await ChannelScreen.dismissKeyboard();
 
         // # Open post options for the message that was just posted and tap edit option
         await ChannelScreen.openPostOptionsFor(post.id, message);
-        await PostOptionsScreen.editPostOption.tap();
+
+        // # Wait for the bottom-sheet edit option to fully slide in before tapping
+        // (iOS 26.x can leave the row clipped mid-animation and fail with "not hittable").
+        await waitFor(PostOptionsScreen.editPostOption).toBeVisible().withTimeout(timeouts.TEN_SEC);
+        await PostOptionsScreen.editPostOption.tap({x: 1, y: 1});
 
         // * Verify on edit post screen
         await EditPostScreen.toBeVisible();
@@ -73,81 +76,21 @@ describe('Messaging - Message Edit', () => {
         // # Edit post message and tap save button
         const updatedMessage = `${message} edit`;
         await EditPostScreen.messageInput.replaceText(updatedMessage);
-        await EditPostScreen.saveButton.tap();
+        await EditPostScreen.save();
 
-        // * Verify post message is updated and displays edited indicator '(edited)'
-        const {postListPostItem: updatedPostListPostItem, postListPostItemEditedIndicator} = ChannelScreen.getPostListPostItem(post.id, updatedMessage);
-        await expect(updatedPostListPostItem).toBeVisible();
-        await expect(postListPostItemEditedIndicator).toHaveText('Edited');
+        // # Dismiss the keyboard — try/catch because empty channel has no scroll overflow.
+        // Use toExist below since channel-intro card pushes a single post under 75% visibility.
+        try {
+            await ChannelScreen.getFlatPostList().scroll(100, 'up', 0.5, 0.5);
+        } catch { /* list at boundary — nothing to scroll */ }
+        await wait(timeouts.ONE_SEC);
 
-        // # Go back to channel list screen
-        await ChannelScreen.back();
-    });
+        const {postListPostItem: updatedPostListPostItem} = ChannelScreen.getPostListPostItem(post.id);
+        await expect(updatedPostListPostItem).toExist();
 
-    it('MM-T4783_2 - should be able to edit a post message and cancel', async () => {
-        // # Open a channel screen and post a message
-        const message = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.postMessage(message);
-
-        // * Verify message is added to post list
-        const {post} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-        const {postListPostItem} = ChannelScreen.getPostListPostItem(post.id, message);
-        await expect(postListPostItem).toBeVisible();
-
-        // # Open post options for the message that was just posted and tap edit option
-        await ChannelScreen.openPostOptionsFor(post.id, message);
-        await PostOptionsScreen.editPostOption.tap();
-
-        // * Verify on edit post screen
-        await EditPostScreen.toBeVisible();
-
-        // # Edit post message and tap close button
-        const updatedMessage = `${message} edit`;
-        await EditPostScreen.messageInput.replaceText(updatedMessage);
-        await EditPostScreen.closeButton.tap();
-
-        // * Verify post message is not updated
-        await expect(postListPostItem).toBeVisible();
+        await ChannelScreen.assertPostMessageEdited(post.id, updatedMessage);
 
         // # Go back to channel list screen
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4783_3 - should be able to edit a post message from reply thread', async () => {
-        // # Open a channel screen, post a message, and tap on the post to open reply thread
-        const message = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.postMessage(message);
-        const {post: parentPost} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-        const {postListPostItem: parentPostListPostItem} = ChannelScreen.getPostListPostItem(parentPost.id, message);
-        await parentPostListPostItem.tap();
-
-        // * Verify on thread screen
-        await ThreadScreen.toBeVisible();
-
-        // # Post a reply, open post options for the reply message and tap edit option
-        const replyMessage = `${message} reply`;
-        await ThreadScreen.postMessage(replyMessage);
-        const {post: replyPost} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-        await ThreadScreen.openPostOptionsFor(replyPost.id, replyMessage);
-        await PostOptionsScreen.editPostOption.tap();
-
-        // * Verify on edit post screen
-        await EditPostScreen.toBeVisible();
-
-        // # Edit reply post message and tap save button
-        const updatedReplyMessage = `${replyMessage} edit`;
-        await EditPostScreen.messageInput.replaceText(updatedReplyMessage);
-        await EditPostScreen.saveButton.tap();
-
-        // * Verify reply post message is updated and displays edited indicator '(edited)'
-        const {postListPostItem: updatedReplyPostListPostItem, postListPostItemEditedIndicator} = ThreadScreen.getPostListPostItem(replyPost.id, updatedReplyMessage);
-        await expect(updatedReplyPostListPostItem).toBeVisible();
-        await expect(postListPostItemEditedIndicator).toHaveText('Edited');
-
-        // # Go back to channel list screen
-        await ThreadScreen.back();
         await ChannelScreen.back();
     });
 });

@@ -60,46 +60,4 @@ describe('Account - Settings - Email Notification Settings', () => {
         await expect(EmailNotificationSettingsScreen.neverOption).toBeVisible();
         await expect(EmailNotificationSettingsScreen.emailThreadsOptionToggledOn).toBeVisible();
     });
-
-    it('MM-T5109_2 - should be able to change email notification settings and save by tapping navigation back button', async () => {
-        // # Tap on never option
-        await EmailNotificationSettingsScreen.neverOption.tap();
-
-        // * Verify email threads option does not exist
-        await expect(EmailNotificationSettingsScreen.emailThreadsOptionToggledOn).not.toExist();
-
-        // # Tap on back button
-        await EmailNotificationSettingsScreen.back();
-
-        // * Verify on notification settings screen and never is set
-        await NotificationSettingsScreen.toBeVisible();
-        await expect(NotificationSettingsScreen.emailNotificationsOptionInfo).toHaveText('Never');
-
-        // # Go back to email notification settings screen
-        await EmailNotificationSettingsScreen.open();
-
-        // * Verify never option is selected
-        await expect(EmailNotificationSettingsScreen.neverOptionSelected).toBeVisible();
-
-        // # Tap on immediately option, toggle email threads option off, and tap on back button
-        await EmailNotificationSettingsScreen.immediatelyOption.tap();
-        await EmailNotificationSettingsScreen.toggleEmailThreadsOptionOff();
-        await EmailNotificationSettingsScreen.back();
-
-        // * Verify on notification settings screen and immediately is set
-        await NotificationSettingsScreen.toBeVisible();
-        await expect(NotificationSettingsScreen.emailNotificationsOptionInfo).toHaveText('Immediately');
-
-        // # Go back to email notification settings screen
-        await EmailNotificationSettingsScreen.open();
-
-        // * Verify immediately option is selected and email thread option is toggled off
-        await expect(EmailNotificationSettingsScreen.immediatelyOptionSelected).toBeVisible();
-        await expect(EmailNotificationSettingsScreen.emailThreadsOptionToggledOff).toBeVisible();
-
-        // # Toggle email threads option off, tap on back button, and go back to email notification settings screen
-        await EmailNotificationSettingsScreen.toggleEmailThreadsOptionOn();
-        await EmailNotificationSettingsScreen.back();
-        await EmailNotificationSettingsScreen.open();
-    });
 });

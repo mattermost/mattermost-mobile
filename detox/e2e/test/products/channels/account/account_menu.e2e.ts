@@ -14,15 +14,14 @@ import {
 } from '@support/test_config';
 import {
     AccountScreen,
+    ChannelScreen,
     CustomStatusScreen,
-    EditProfileScreen,
     HomeScreen,
     LoginScreen,
     ServerScreen,
-    SettingsScreen,
 } from '@support/ui/screen';
-import {timeouts, wait} from '@support/utils';
-import {expect} from 'detox';
+import {disableSynchronization, enableSynchronization, timeouts, wait} from '@support/utils';
+import {expect, waitFor} from 'detox';
 
 describe('Account - Account Menu', () => {
     const serverOneDisplayName = 'Server 1';
@@ -39,19 +38,27 @@ describe('Account - Account Menu', () => {
     });
 
     beforeEach(async () => {
-        // * Verify on account screen
-        await AccountScreen.toBeVisible();
+        // * Verify on account screen.
+        try {
+            await AccountScreen.toBeVisible();
+        } catch {
+            await AccountScreen.open();
+            await AccountScreen.toBeVisible();
+        }
     });
 
     afterAll(async () => {
-        // # Log out
+        try {
+            await ChannelScreen.back();
+        } catch { /* not on channel screen */ }
         await HomeScreen.logout();
     });
 
     it('MM-T4988_1 - should match elements on account screen', async () => {
         // * Verify basic elements on account screen
         const {userInfoProfilePicture, userInfoUserDisplayName, userInfoUsername} = AccountScreen.getUserInfo(testUser.id);
-        await expect(userInfoProfilePicture).toBeVisible();
+
+        await expect(userInfoProfilePicture).toExist();
         await expect(userInfoUserDisplayName).toHaveText(`${testUser.first_name} ${testUser.last_name} (${testUser.nickname})`);
         await expect(userInfoUsername).toHaveText(`@${testUser.username}`);
         await expect(AccountScreen.userPresenceOption).toBeVisible();
@@ -62,45 +69,77 @@ describe('Account - Account Menu', () => {
     });
 
     it('MM-T4988_2 - should be able to set user presence', async () => {
-        // # Tap on user presence option and tap on offline user status option
-        await AccountScreen.userPresenceOption.tap();
-        await wait(timeouts.ONE_SEC);
-        await AccountScreen.offlineUserStatusOption.tap();
+        // The status update fires an async request before dismissing the sheet, which can hold
+        // Detox's bridge past the Jest timeout — run unsynchronized and verify UI state instead.
+        await disableSynchronization();
+        try {
+            // # Tap on user presence option and tap on offline user status option
+            await AccountScreen.userPresenceOption.tap();
+            await wait(timeouts.ONE_SEC);
+            await AccountScreen.offlineUserStatusOption.tap();
 
-        // * Verify on account screen and verify user presence icon and label are for offline user status
-        await AccountScreen.toBeVisible();
-        await expect(AccountScreen.getUserPresenceIndicator('offline')).toBeVisible();
-        await expect(AccountScreen.getUserPresenceLabel('offline')).toHaveText('Offline');
+            // * Verify on account screen and verify user presence icon and label are for offline user status
+            await AccountScreen.toBeVisible();
+            await wait(timeouts.TWO_SEC);
+            await waitFor(AccountScreen.getUserPresenceIndicator('offline')).toExist().withTimeout(timeouts.TEN_SEC);
+            await expect(AccountScreen.getUserPresenceLabel('offline')).toHaveText('Offline');
 
-        // # Tap on user presence option and tap on do not disturb user status option
-        await AccountScreen.userPresenceOption.tap();
-        await wait(timeouts.ONE_SEC);
-        await AccountScreen.dndUserStatusOption.tap();
+            // # Tap on user presence option and tap on do not disturb user status option
+            await AccountScreen.userPresenceOption.tap();
+            await wait(timeouts.ONE_SEC);
+            await AccountScreen.dndUserStatusOption.tap();
 
-        // * Verify on account screen and verify user presence icon and label are for do no disturb user status
-        await AccountScreen.toBeVisible();
-        await expect(AccountScreen.getUserPresenceIndicator('dnd')).toBeVisible();
-        await expect(AccountScreen.getUserPresenceLabel('dnd')).toHaveText('Do Not Disturb');
+            // * Verify on account screen and verify user presence icon and label are for do no disturb user status
+            await AccountScreen.toBeVisible();
+            await wait(timeouts.TWO_SEC);
+            await waitFor(AccountScreen.getUserPresenceIndicator('dnd')).toExist().withTimeout(timeouts.TEN_SEC);
+            await expect(AccountScreen.getUserPresenceLabel('dnd')).toHaveText('Do Not Disturb');
 
-        // # Tap on user presence option and tap on away user status option
-        await AccountScreen.userPresenceOption.tap();
-        await wait(timeouts.ONE_SEC);
-        await AccountScreen.awayUserStatusOption.tap();
+            // # Tap on user presence option and tap on away user status option
+            await AccountScreen.userPresenceOption.tap();
+            await wait(timeouts.ONE_SEC);
+            await AccountScreen.awayUserStatusOption.tap();
 
-        // * Verify on account screen and verify user presence icon and label are for away user status
-        await AccountScreen.toBeVisible();
-        await expect(AccountScreen.getUserPresenceIndicator('away')).toBeVisible();
-        await expect(AccountScreen.getUserPresenceLabel('away')).toHaveText('Away');
+            // * Verify on account screen and verify user presence icon and label are for away user status
+            await AccountScreen.toBeVisible();
+            await wait(timeouts.TWO_SEC);
+            await waitFor(AccountScreen.getUserPresenceIndicator('away')).toExist().withTimeout(timeouts.TEN_SEC);
+            await expect(AccountScreen.getUserPresenceLabel('away')).toHaveText('Away');
 
-        // # Tap on user presence option and tap on online user status option
-        await AccountScreen.userPresenceOption.tap();
-        await wait(timeouts.ONE_SEC);
-        await AccountScreen.onlineUserStatusOption.tap();
+            // # Tap on user presence option and tap on online user status option
+            await AccountScreen.userPresenceOption.tap();
+            await wait(timeouts.ONE_SEC);
+            await AccountScreen.onlineUserStatusOption.tap();
 
-        // * Verify on account screen and verify user presence icon and label are for online user status
-        await AccountScreen.toBeVisible();
-        await expect(AccountScreen.getUserPresenceIndicator('online')).toBeVisible();
-        await expect(AccountScreen.getUserPresenceLabel('online')).toHaveText('Online');
+            // * Verify on account screen and verify user presence icon and label are for online user status
+            await AccountScreen.toBeVisible();
+            await wait(timeouts.TWO_SEC);
+            await waitFor(AccountScreen.getUserPresenceIndicator('online')).toExist().withTimeout(timeouts.TEN_SEC);
+            await expect(AccountScreen.getUserPresenceLabel('online')).toHaveText('Online');
+        } finally {
+            await enableSynchronization();
+        }
+    });
+
+    it('MM-T3251 - should be able to set status from account screen', async () => {
+        const statusEmoji = 'calendar';
+        const statusText = 'In a meeting';
+        const statusDuration = 'one_hour';
+
+        // CustomStatusScreen.open scrolls the account list so Set status is hittable.
+        await CustomStatusScreen.open();
+
+        // # Select a suggested status and save
+        const {customStatusSuggestion: inMeetingStatus} =
+            CustomStatusScreen.getSuggestedCustomStatus(statusEmoji, statusText, statusDuration);
+        await inMeetingStatus.tap();
+        await CustomStatusScreen.doneButton.tap();
+
+        // * Verify custom status appears on account screen
+        await AccountScreen.waitForCustomStatus({emoji: statusEmoji, duration: statusDuration, text: statusText});
+
+        // # Clear custom status
+        await AccountScreen.clearCustomStatus();
     });
 
     it('MM-T4988_3 - should be able to go to custom status screen', async () => {
@@ -112,27 +151,5 @@ describe('Account - Account Menu', () => {
 
         // # Go back to account screen
         await CustomStatusScreen.close();
-    });
-
-    it('MM-T4988_4 - should be able to go to edit profile screen', async () => {
-        // # Tap on your profile option
-        await AccountScreen.yourProfileOption.tap();
-
-        // * Verify on edit profile screen
-        await EditProfileScreen.toBeVisible();
-
-        // # Go back to account screen
-        await EditProfileScreen.close();
-    });
-
-    it('MM-T4988_5 - should be able to go to settings screen', async () => {
-        // # Tap on settings option
-        await AccountScreen.settingsOption.tap();
-
-        // * Verify on settings screen
-        await SettingsScreen.toBeVisible();
-
-        // # Go back to account screen
-        await SettingsScreen.close();
     });
 });

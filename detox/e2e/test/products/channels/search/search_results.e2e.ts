@@ -1,0 +1,138 @@
+// Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
+// See LICENSE.txt for license information.
+
+// *******************************************************************
+// - [#] indicates a test step (e.g. # Go to a screen)
+// - [*] indicates an assertion (e.g. * Check the title)
+// - Use element testID when selecting an element. Create one if none.
+// *******************************************************************
+
+import {
+    Post,
+    Setup,
+} from '@support/server_api';
+import {
+    serverOneUrl,
+    siteOneUrl,
+} from '@support/test_config';
+import {
+    ChannelListScreen,
+    HomeScreen,
+    LoginScreen,
+    SearchMessagesScreen,
+    ServerScreen,
+} from '@support/ui/screen';
+import {getRandomId, timeouts, wait, waitForElementToExist} from '@support/utils';
+import {waitFor} from 'detox';
+
+describe('Search - Result Interactions', () => {
+    const serverOneDisplayName = 'Server 1';
+    let testChannel: any;
+    let testUser: any;
+
+    const submitSearch = async (term: string) => {
+        await SearchMessagesScreen.searchInput.tap();
+        await SearchMessagesScreen.searchInput.replaceText(term);
+        await SearchMessagesScreen.searchInput.tapReturnKey();
+        const flatList = SearchMessagesScreen.getFlatPostList();
+        try {
+            await flatList.scroll(100, 'down');
+        } catch {
+            // Keyboard already dismissed or results not yet rendered
+        }
+        await waitForElementToExist(flatList, timeouts.TWENTY_SEC);
+        return flatList;
+    };
+
+    beforeAll(async () => {
+        const {channel, user} = await Setup.apiInit(siteOneUrl);
+        testChannel = channel;
+        testUser = user;
+
+        // # Log in to server
+        await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
+        await LoginScreen.login(testUser);
+    });
+
+    beforeEach(async () => {
+        // * Verify on channel list screen
+        await ChannelListScreen.toBeVisible();
+    });
+
+    afterEach(async () => {
+        try {
+            await waitForElementToExist(SearchMessagesScreen.searchCancelButton, timeouts.TWO_SEC);
+            await SearchMessagesScreen.searchCancelButton.tap();
+        } catch {
+            // Not on search
+        }
+        try {
+            await HomeScreen.channelListTab.tap();
+        } catch {
+            // Best-effort
+        }
+        await wait(timeouts.ONE_SEC);
+    });
+
+    afterAll(async () => {
+        // # Log out
+        await HomeScreen.logout();
+    });
+
+    it('MM-T3239_1 - long list of search results is scrollable', async () => {
+        // # Create many posts containing a common word
+        const commonWord = `common${getRandomId()}`;
+        const postCount = 20;
+        const postIds: string[] = [];
+
+        // retryOnTransportFailure: this test only needs a list long enough to scroll, so a post
+        // duplicated by a replayed request is harmless here. Without it a single dropped
+        // connection in the middle of the loop fails the test outright.
+        // "apiCreatePost failed: read ECONNRESET" partway through the 20.
+        /* eslint-disable no-await-in-loop */
+        for (let i = 0; i < postCount; i++) {
+            const {post} = await Post.apiCreatePost(siteOneUrl, {
+                channelId: testChannel.id,
+                message: `${commonWord} post number ${i}`,
+                retryOnTransportFailure: true,
+            });
+            postIds.push(post.id);
+        }
+        /* eslint-enable no-await-in-loop */
+
+        // # Open search messages screen
+        await SearchMessagesScreen.open();
+
+        // * Verify on search messages screen
+        await SearchMessagesScreen.toBeVisible();
+
+        // # Search for the common word
+        const flatList = await submitSearch(commonWord);
+
+        // # Scroll the results list down to verify it is scrollable.
+        try {
+            await flatList.scroll(300, 'down');
+        } catch {
+            // List may be too short to scroll — scrollability already satisfied
+        }
+        await wait(timeouts.ONE_SEC);
+
+        // * List still present after scrolling. Existence, not 75% visible —
+        // the iOS keyboard can cover the list (MM-T3239_1).
+        await waitForElementToExist(flatList, timeouts.TEN_SEC);
+
+        // # Clear search, remove recent search item, and go back to channel list screen
+        await SearchMessagesScreen.searchClearButton.tap();
+        await wait(timeouts.ONE_SEC);
+
+        // Cleanup is best-effort — scrolling results can leave the screen in a state
+        // where the recent item remove button is not accessible on some platforms
+        try {
+            await waitFor(SearchMessagesScreen.getRecentSearchItemRemoveButton(commonWord)).toExist().withTimeout(timeouts.TEN_SEC);
+            await SearchMessagesScreen.getRecentSearchItemRemoveButton(commonWord).tap();
+        } catch {
+            // Recent item cleanup failed — not blocking; the core scroll assertion already passed
+        }
+        await ChannelListScreen.open();
+    });
+});

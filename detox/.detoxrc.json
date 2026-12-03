@@ -18,45 +18,104 @@
     "android.debug": {
       "type": "android.apk",
       "binaryPath": "../android/app/build/outputs/apk/debug/app-debug.apk",
-      "build": "cd ../android && ./gradlew clean && ./gradlew assembleDebug assembleAndroidTest -DtestBuildType=debug && cd ../detox"
+      "build": "./scripts/run_android_gradle_build.sh debug"
     },
     "android.release": {
       "type": "android.apk",
       "binaryPath": "../android/app/build/outputs/apk/release/app-release.apk",
-      "build": "cd ../android && ./gradlew clean && ./gradlew assembleRelease assembleAndroidTest -DtestBuildType=release && cd ../detox"
+      "build": "./scripts/run_android_gradle_build.sh release"
     }
   },
   "devices": {
     "ios.simulator": {
       "type": "ios.simulator",
       "device": {
-        "type": "__DEVICE_NAME__",
-        "os": "__DEVICE_OS_VERSION__"
+        "type": "iPhone 17 Pro"
+      }
+    },
+    "ios.ipad": {
+      "type": "ios.simulator",
+      "device": {
+        "type": "iPad Pro 13-inch (M5)"
       }
     },
     "android.emulator": {
       "type": "android.emulator",
       "device": {
-        "avdName": "detox_pixel_4_xl_api_34"
+        "avdName": "detox_pixel_8_api_35"
       }
     }
   },
   "configurations": {
     "ios.sim.debug": {
       "device": "ios.simulator",
-      "app": "ios.debug"
+      "app": "ios.debug",
+      "testRunner": {
+        "args": {
+          "testPathIgnorePatterns": [
+            "\\.ipad\\.e2e\\.ts$",
+            "\\.android\\.e2e\\.ts$"
+          ]
+        }
+      }
     },
     "ios.sim.release": {
       "device": "ios.simulator",
-      "app": "ios.release"
+      "app": "ios.release",
+      "testRunner": {
+        "args": {
+          "testPathIgnorePatterns": [
+            "\\.ipad\\.e2e\\.ts$",
+            "\\.android\\.e2e\\.ts$"
+          ]
+        }
+      }
+    },
+    "ios.ipad.debug": {
+      "device": "ios.ipad",
+      "app": "ios.debug",
+      "testRunner": {
+        "args": {
+          "_": [
+            "\\.ipad\\.e2e\\.ts$"
+          ]
+        }
+      }
+    },
+    "ios.ipad.release": {
+      "device": "ios.ipad",
+      "app": "ios.release",
+      "testRunner": {
+        "args": {
+          "_": [
+            "\\.ipad\\.e2e\\.ts$"
+          ]
+        }
+      }
     },
     "android.emu.debug": {
       "device": "android.emulator",
-      "app": "android.debug"
+      "app": "android.debug",
+      "testRunner": {
+        "args": {
+          "testPathIgnorePatterns": [
+            "\\.ipad\\.e2e\\.ts$",
+            "\\.ios\\.e2e\\.ts$"
+          ]
+        }
+      }
     },
     "android.emu.release": {
       "device": "android.emulator",
-      "app": "android.release"
+      "app": "android.release",
+      "testRunner": {
+        "args": {
+          "testPathIgnorePatterns": [
+            "\\.ipad\\.e2e\\.ts$",
+            "\\.ios\\.e2e\\.ts$"
+          ]
+        }
+      }
     }
   },
   "artifacts": {
@@ -76,7 +135,7 @@
   },
   "behavior": {
     "init": {
-      "reinstallApp": true,
+      "reinstallApp": false,
       "launchApp": false
     },
     "cleanup": {
@@ -84,11 +143,7 @@
     }
   },
   "session": {
-    "sessionId": "mobile-test-session",
-    "debugSynchronization": 5000,
+    "debugSynchronization": 20000,
     "autoStart": true
-  },
-  "visibility": {
-    "threshold": 75
   }
 }

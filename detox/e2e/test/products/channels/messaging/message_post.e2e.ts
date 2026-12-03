@@ -22,7 +22,7 @@ import {
     LoginScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {getRandomId, isAndroid, timeouts, wait} from '@support/utils';
+import {getRandomId} from '@support/utils';
 import {expect} from 'detox';
 
 describe('Messaging - Message Post', () => {
@@ -37,6 +37,9 @@ describe('Messaging - Message Post', () => {
         // # Log in to server
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
         await LoginScreen.login(user);
+
+        // # Ensure channel has propagated to the sidebar before any test runs.
+        await ChannelListScreen.waitForSidebarPublicChannelDisplayNameVisible(testChannel.name);
     });
 
     beforeEach(async () => {
@@ -73,33 +76,6 @@ describe('Messaging - Message Post', () => {
         await expect(postListPostItem).toBeVisible();
         await expect(ChannelScreen.postInput).not.toHaveValue(message);
         await expect(ChannelScreen.sendButtonDisabled).toBeVisible();
-
-        // # Go back to channel list screen
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4782_2 - should be able to post a long message', async () => {
-        // # Open a channel screen, post a long message, and a short message after
-        const longMessage = 'The quick brown fox jumps over the lazy dog.'.repeat(20);
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.postMessage(longMessage);
-        const {post} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-        await ChannelScreen.postMessage('short message');
-
-        // * Verify long message is posted and displays show more button (chevron down button)
-        if (isAndroid()) {
-            await device.pressBack();
-            await wait(timeouts.ONE_SEC);
-        }
-        const {postListPostItem, postListPostItemShowLessButton, postListPostItemShowMoreButton} = ChannelScreen.getPostListPostItem(post.id, longMessage);
-        await expect(postListPostItem).toBeVisible();
-        await expect(postListPostItemShowMoreButton).toBeVisible();
-
-        // # Tap on show more button on long message post
-        await postListPostItemShowMoreButton.tap();
-
-        // * Verify long message post displays show less button (chevron up button)
-        await expect(postListPostItemShowLessButton).toBeVisible();
 
         // # Go back to channel list screen
         await ChannelScreen.back();

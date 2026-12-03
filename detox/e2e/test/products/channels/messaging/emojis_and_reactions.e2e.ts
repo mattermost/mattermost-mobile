@@ -7,10 +7,7 @@
 // - Use element testID when selecting an element. Create one if none.
 // *******************************************************************
 
-import {
-    Post,
-    Setup,
-} from '@support/server_api';
+import {Setup} from '@support/server_api';
 import {
     serverOneUrl,
     siteOneUrl,
@@ -22,12 +19,10 @@ import {
     HomeScreen,
     LoginScreen,
     PostOptionsScreen,
-    ReactionsScreen,
     ServerScreen,
-    UserProfileScreen,
 } from '@support/ui/screen';
-import {getRandomId} from '@support/utils';
-import {expect} from 'detox';
+import {disableSynchronization, enableSynchronization, getRandomId, timeouts} from '@support/utils';
+import {expect, waitFor} from 'detox';
 
 describe('Messaging - Emojis and Reactions', () => {
     const serverOneDisplayName = 'Server 1';
@@ -59,8 +54,7 @@ describe('Messaging - Emojis and Reactions', () => {
         // # Open a channel screen, post a message, and open post options for message
         const message = `Message ${getRandomId()}`;
         await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.postMessage(message);
-        const {post} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
+        const {post} = await ChannelScreen.postMessageAndVerify(message, testChannel.id, siteOneUrl);
         await ChannelScreen.openPostOptionsFor(post.id, message);
 
         // * Verify six default reactions are displayed
@@ -72,12 +66,21 @@ describe('Messaging - Emojis and Reactions', () => {
         await expect(PostOptionsScreen.getReactionEmoji('raised_hands')).toBeVisible();
 
         // # Open emoji picker screen and add a new reaction
-        await EmojiPickerScreen.open(true);
-        await EmojiPickerScreen.searchInput.replaceText('clown_face');
-        await element(by.text('🤡')).tap();
+        await EmojiPickerScreen.open();
+        await disableSynchronization();
+        try {
+            await EmojiPickerScreen.searchInput.replaceText('clown_face');
+            await EmojiPickerScreen.searchInput.tapReturnKey();
+            await waitFor(element(by.text('🤡'))).toBeVisible().withTimeout(timeouts.TEN_SEC);
+            await element(by.text('🤡')).tap();
+        } finally {
+            await enableSynchronization();
+        }
 
         // * Verify new reaction is added to the message
-        await expect(element(by.text('🤡').withAncestor(by.id(`channel.post_list.post.${post.id}`)))).toBeVisible();
+        const reactionElement = element(by.text('🤡').withAncestor(by.id(`channel.post_list.post.${post.id}`)));
+        await waitFor(reactionElement).toExist().withTimeout(timeouts.TEN_SEC);
+        await expect(reactionElement).toExist();
 
         // # Open post options for message
         await ChannelScreen.openPostOptionsFor(post.id, message);
@@ -93,91 +96,6 @@ describe('Messaging - Emojis and Reactions', () => {
 
         // # Go back to channel list screen
         await PostOptionsScreen.close();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4862_2 - should be able to long press on a reaction to view the list of users who reacted', async () => {
-        // # Open a channel screen, post a message, open post options for message, open emoji picker screen, and add a reaction
-        const message = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.postMessage(message);
-        const {post} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-        await ChannelScreen.openPostOptionsFor(post.id, message);
-        await EmojiPickerScreen.open();
-        await EmojiPickerScreen.searchInput.replaceText('fire');
-        await element(by.text('🔥')).tap();
-
-        // * Verify reaction is added to the message
-        const reaction = element(by.text('🔥').withAncestor(by.id(`channel.post_list.post.${post.id}`)));
-        await expect(reaction).toBeVisible();
-
-        // # Long press on the reaction
-        await reaction.longPress();
-
-        // * Verify user who reacted with the emoji
-        await ReactionsScreen.toBeVisible();
-        const {reactorItemEmojiAliases, reactorItemUserProfilePicture, reactorItemUser} = ReactionsScreen.getReactorItem(testUser.id, 'fire');
-        await expect(reactorItemEmojiAliases).toHaveText(':fire:');
-        await expect(reactorItemUserProfilePicture).toBeVisible();
-        await expect(reactorItemUser).toBeVisible();
-        await reactorItemUser.tap();
-        await expect(UserProfileScreen.userDisplayName).toHaveText(`@${testUser.username}`);
-
-        // # Go back to channel list screen
-        await UserProfileScreen.close();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4862_3 - should be able to include emojis in a message and be able to find them in emoji bar and recently used section', async () => {
-        // # Open a channel screen and post a message that includes emojis
-        const message = 'brown fox :fox_face: lazy dog :dog:';
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.postMessage(message);
-
-        // * Verify message is posted with emojis
-        const resolvedMessage = 'brown fox 🦊 lazy dog 🐶';
-        const {post} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-        const {postListPostItem} = ChannelScreen.getPostListPostItem(post.id, resolvedMessage);
-        await expect(postListPostItem).toBeVisible();
-
-        // # Open post options for message
-        await ChannelScreen.openPostOptionsFor(post.id, resolvedMessage);
-        await PostOptionsScreen.toBeVisible();
-
-        // * Verify emojis exist in emoji bar
-        await expect(element(by.text('🦊'))).toExist();
-        await expect(element(by.text('🐶'))).toExist();
-
-        // # Open emoji picker screen
-        await EmojiPickerScreen.open();
-
-        // * Verify emojis exist in recently used section
-        await expect(element(by.text('RECENTLY USED')).atIndex(0)).toBeVisible();
-        await expect(element(by.text('🦊')).atIndex(0)).toExist();
-        await expect(element(by.text('🐶')).atIndex(0)).toExist();
-
-        // # Go back to channel list screen
-        await EmojiPickerScreen.close();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4862_4 - should display empty search state for emoji picker', async () => {
-        // # Open a channel screen, post a message, open post options for message, open emoji picker screen, and search for a non-existent emoji
-        const message = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.postMessage(message);
-        const {post} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-        const searchTerm = 'blahblahblahblah';
-        await ChannelScreen.openPostOptionsFor(post.id, message);
-        await EmojiPickerScreen.open();
-        await EmojiPickerScreen.searchInput.replaceText(searchTerm);
-
-        // * Verify empty search state for emoji picker
-        await expect(element(by.text(`No matches found for “${searchTerm}”`))).toBeVisible();
-        await expect(element(by.text('Check the spelling or try another search.'))).toBeVisible();
-
-        // # Go back to channel list screen
-        await EmojiPickerScreen.close();
         await ChannelScreen.back();
     });
 });

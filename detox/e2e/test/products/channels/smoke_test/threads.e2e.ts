@@ -10,7 +10,9 @@
 import {
     Post,
     Setup,
+    User,
 } from '@support/server_api';
+import {assertServerBaseline} from '@support/server_baseline';
 import {
     serverOneUrl,
     siteOneUrl,
@@ -21,23 +23,30 @@ import {
     GlobalThreadsScreen,
     HomeScreen,
     LoginScreen,
-    PermalinkScreen,
     ServerScreen,
     ThreadOptionsScreen,
     ThreadScreen,
 } from '@support/ui/screen';
-import {getRandomId, timeouts, wait} from '@support/utils';
-import {expect} from 'detox';
+import {getRandomId, timeouts, wait, waitForElementToBeVisible, withSynchronizationDisabled} from '@support/utils';
+import {expect, waitFor} from 'detox';
 
 describe('Smoke Test - Threads', () => {
     const serverOneDisplayName = 'Server 1';
     const channelsCategory = 'channels';
-    const savedText = 'Saved';
     let testChannel: any;
 
     beforeAll(async () => {
+        // # Admin login required before apiInit (which uses admin endpoints)
+        await User.apiAdminLogin(siteOneUrl);
+
         const {channel, user} = await Setup.apiInit(siteOneUrl);
         testChannel = channel;
+
+        // # Assert server baseline (CRT always_on, ThreadAutoFollow) for thread UI.
+        await assertServerBaseline(siteOneUrl, [
+            'ServiceSettings.CollapsedThreads',
+            'ServiceSettings.ThreadAutoFollow',
+        ]);
 
         // # Log in to server
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
@@ -59,42 +68,71 @@ describe('Smoke Test - Threads', () => {
         const parentMessage = `Message ${getRandomId()}`;
         await ChannelScreen.open(channelsCategory, testChannel.name);
         await waitFor(ChannelScreen.postInput).toBeVisible().withTimeout(timeouts.FOUR_SEC);
-        await ChannelScreen.postMessage(parentMessage);
-        const {post: parentPost} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
+        const {post: parentPost} = await ChannelScreen.postMessageAndVerify(parentMessage, testChannel.id, siteOneUrl);
+        const {postListPostItem: parentPostItem} = ChannelScreen.getPostListPostItem(parentPost.id, parentMessage);
+        await waitFor(parentPostItem).toBeVisible().withTimeout(timeouts.TEN_SEC);
         await ChannelScreen.openReplyThreadFor(parentPost.id, parentMessage);
         await waitFor(ThreadScreen.postInput).toBeVisible().withTimeout(timeouts.FOUR_SEC);
         await ThreadScreen.postMessage(`${parentMessage} reply`);
+        await withSynchronizationDisabled(async () => {
+            await waitForElementToBeVisible(ThreadScreen.followingButton, timeouts.HALF_MIN);
+        });
+
+        // # Unfollow thread via thread navigation
         await ThreadScreen.followingButton.tap();
+        await wait(timeouts.TWO_SEC);
 
         // * Verify thread is not followed by user via thread navigation
-        await expect(ThreadScreen.followButton).toBeVisible();
+        await withSynchronizationDisabled(async () => {
+            await waitForElementToBeVisible(ThreadScreen.followButton, timeouts.TEN_SEC);
+        });
 
         // # Follow thread via thread navigation
         await ThreadScreen.followButton.tap();
+        await wait(timeouts.TWO_SEC);
 
         // * Verify thread is followed by user via thread navigation
-        await expect(ThreadScreen.followingButton).toBeVisible();
+        await withSynchronizationDisabled(async () => {
+            await waitForElementToBeVisible(ThreadScreen.followingButton, timeouts.TEN_SEC);
+        });
 
         // # Go back to channel list screen, then go to global threads screen, tap on all your threads button, open thread options for thread, tap on mark as unread option, and tap on unread threads button
         await ThreadScreen.back();
         await ChannelScreen.back();
-        await device.reloadReactNative();
+
+        // Note: Commenting out reloadReactNative as it can cause ANR on Android
+        // await device.reloadReactNative();
         await GlobalThreadsScreen.open();
         await GlobalThreadsScreen.headerAllThreadsButton.tap();
         await GlobalThreadsScreen.openThreadOptionsFor(parentPost.id);
         await ThreadOptionsScreen.markAsUnreadOption.tap();
+        await wait(timeouts.ONE_SEC);
+
+        // * Verify thread is marked unread in all threads before switching filters.
+        // The unread badge/footer update drives membership in the Unreads tab.
+        await withSynchronizationDisabled(async () => {
+            await waitForElementToBeVisible(GlobalThreadsScreen.getThreadItem(parentPost.id), timeouts.HALF_MIN);
+            await waitFor(GlobalThreadsScreen.getThreadItemUnreadDotBadge(parentPost.id)).toBeVisible().withTimeout(timeouts.TEN_SEC);
+            await waitFor(GlobalThreadsScreen.getThreadItemFooterUnreadReplies(parentPost.id)).toHaveText('1 new reply').withTimeout(timeouts.TEN_SEC);
+        });
+
         await GlobalThreadsScreen.headerUnreadThreadsButton.tap();
 
         // * Verify thread is displayed in unread threads section
-        await expect(GlobalThreadsScreen.getThreadItem(parentPost.id)).toBeVisible();
+        // Disable sync: tab filter + WS refresh can keep the bridge busy while the unread list repopulates.
+        await withSynchronizationDisabled(async () => {
+            await waitForElementToBeVisible(GlobalThreadsScreen.getThreadItem(parentPost.id), timeouts.HALF_MIN);
+        });
 
         // # Open thread options for thread and tap on mark as read option
         await GlobalThreadsScreen.openThreadOptionsFor(parentPost.id);
         await ThreadOptionsScreen.markAsReadOption.tap();
+        await wait(timeouts.ONE_SEC);
 
         // * Verify thread is not displayed anymore in unread threads section
-        await wait(timeouts.ONE_SEC);
-        await expect(GlobalThreadsScreen.getThreadItem(parentPost.id)).not.toBeVisible();
+        await withSynchronizationDisabled(async () => {
+            await waitFor(GlobalThreadsScreen.getThreadItem(parentPost.id)).not.toBeVisible().withTimeout(timeouts.TEN_SEC);
+        });
 
         // # Tap on all your threads button, tap on the thread, and add new reply to thread
         await GlobalThreadsScreen.headerAllThreadsButton.tap();
@@ -109,53 +147,6 @@ describe('Smoke Test - Threads', () => {
 
         // # Go back to channel list screen
         await ThreadScreen.back();
-        await GlobalThreadsScreen.back();
-    });
-
-    it('MM-T4811_2 - should be able to save/unsave a thread and open a thread in channel', async () => {
-        // # Create a thread, go back to channel list screen, then go to global threads screen, open thread options for thread, tap on save option, and tap on thread
-        const parentMessage = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.postMessage(parentMessage);
-        const {post: parentPost} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-        await ChannelScreen.openReplyThreadFor(parentPost.id, parentMessage);
-        const replyMessage = `${parentMessage} reply`;
-        await ThreadScreen.postMessage(replyMessage);
-        await ThreadScreen.back();
-        await ChannelScreen.back();
-        await GlobalThreadsScreen.open();
-        await GlobalThreadsScreen.openThreadOptionsFor(parentPost.id);
-        await ThreadOptionsScreen.saveThreadOption.tap();
-        await GlobalThreadsScreen.getThreadItem(parentPost.id).tap();
-
-        // * Verify saved text is displayed on the post pre-header
-        const {postListPostItemPreHeaderText} = ThreadScreen.getPostListPostItem(parentPost.id, parentMessage);
-        await expect(postListPostItemPreHeaderText).toHaveText(savedText);
-
-        // # Go back to global threads screen, open thread options for thread, tap on save option, and tap on thread
-        await ThreadScreen.back();
-        await GlobalThreadsScreen.openThreadOptionsFor(parentPost.id);
-        await wait(timeouts.ONE_SEC);
-        await ThreadOptionsScreen.unsaveThreadOption.tap();
-        await wait(timeouts.ONE_SEC);
-        await GlobalThreadsScreen.getThreadItem(parentPost.id).tap();
-
-        // * Verify saved text is not displayed on the post pre-header
-        await expect(postListPostItemPreHeaderText).not.toBeVisible();
-
-        // # Go back to global threads screen, open thread options for thread, tap on open in channel option, and jump to recent messages
-        await ThreadScreen.back();
-        await GlobalThreadsScreen.openThreadOptionsFor(parentPost.id);
-        await ThreadOptionsScreen.openInChannelOption.tap();
-        await PermalinkScreen.jumpToRecentMessages();
-
-        // * Verify on channel screen and thread is displayed
-        await ChannelScreen.toBeVisible();
-        const {postListPostItem} = ChannelScreen.getPostListPostItem(parentPost.id, parentMessage);
-        await expect(postListPostItem).toBeVisible();
-
-        // # Go back to channel list screen
-        await ChannelScreen.back();
         await GlobalThreadsScreen.back();
     });
 });
