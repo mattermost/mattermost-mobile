@@ -651,10 +651,10 @@ jobs:
 
   # Calls the destroy workflow so the job runs in the file the CI role trusts. The name is what that
   # workflow's wait ignores. A timeout or a failed destroy must not turn a finished test run red.
+  # No always(), so a cancel cancels it; see that workflow's cancel job.
   cancel:
     name: Destroy on cancel
     needs: setup
-    if: always() && needs.setup.result == 'success'
     permissions:
       actions: read
       contents: read
