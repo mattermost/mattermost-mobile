@@ -1,0 +1,28 @@
+---
+name: E2E Tests build refused
+description: >-
+  For a build run whose start failed: post an error on the build's status and on each of its lanes', which the
+  dispatcher left pending. Posts nothing without a valid commit and target. Node 26 must be set up first.
+author: Mattermost
+inputs:
+  sha:
+    description: The commit the dispatcher posted on
+    required: true
+  target:
+    description: The build
+    required: true
+  lanes:
+    description: The lanes the build serves
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        SHA: ${{ inputs.sha }}
+        TARGET: ${{ inputs.target }}
+        LANES: ${{ inputs.lanes }}
+        URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: bash "${{ github.action_path }}/../run.sh" build-refused

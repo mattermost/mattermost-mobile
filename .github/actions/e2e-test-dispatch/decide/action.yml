@@ -108,6 +108,9 @@ outputs:
   server-image:
     description: A server image tag, or empty
     value: ${{ steps.decide.outputs.server-image }}
+  fork:
+    description: true when the pull request head is not this repository
+    value: ${{ steps.decide.outputs.fork }}
 runs:
   using: composite
   steps:

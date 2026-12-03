@@ -400,9 +400,36 @@ Maestro run time). It is baked into the JS bundle via `@env` and suppresses LogB
 | `e2e-detox.yml` | Detox test runs (reusable; called from `e2e-detox-pr.yml`) |
 | `e2e-maestro-pr.yml` | Maestro orchestration + TSIO shard uploads (reusable) |
 | `e2e-maestro-template.yml` | Reusable runner: device bootstrap, seed, `maestro test`, reports |
+| `e2e-maestro-template-v2.yml` | `e2e-test-ci.yml`'s Maestro lanes on e2e-test-stack, dispatched by Test System IO: no provisioning job |
 
 Release, master, and CMT workflows call `e2e-maestro-template.yml` directly with
 `artifact_run_id: ${{ github.run_id }}` so they download artifacts from the same workflow run.
+
+### e2e-test-stack (`e2e-maestro-template-v2.yml`)
+
+Each lane is one Test System IO run with `parallelism` workers (default 3), and each worker gets its
+own licensed e2e-test-stack server; nothing is provisioned. Test System IO orchestrates and reports:
+begin finds the flows under `flows/` itself, less those with a tag that `config/tsio_exclude_tags.json`
+lists for the platform, so it queues `run_ci_batches.sh`'s flows plus the config-gated flows its batches
+leave out (`utils/tsio_exclude_tags.test.js` keeps the two in step). Each worker leases one flow at a
+time and runs `maestro test` on it with the seeded values (`tsio_maestro.sh env`) as `--env`; Test System
+IO reports Maestro's own JUnit and screenshots, and its summary is the lane's result. Test System IO has
+no per-flow hook, so the `maestro` the worker runs is `scripts/tsio_maestro.sh test`, which only resets
+the app, patches and then restores the config a gated flow needs, and redacts the seeded secrets from
+Maestro's output before it is reported or uploaded. A flow it does not run leaves no JUnit, which Test
+System IO reports as interrupted, with the reason in the worker's log.
+
+Each worker's Maestro suite sets up its server itself before seeding: `npm run maestro:server-setup` (from `detox/`, run
+by `detox/maestro/setup/index.ts`) checks the server has a paid licence (it never requests a trial),
+enables the prepackaged Calls plugin, and applies and verifies only the flows' keys of
+`detox/shared/server-baseline.ts` (`MAESTRO_BASELINE_KEYS`). `fixtures/seed.ts` then creates
+the run's team, channel and user as before, and settings a single flow flips stay with that flow
+(`onFlowStart`/`onFlowComplete`) or `tsio_maestro.sh`, which restores them.
+
+```bash
+cd detox
+SITE_1_URL=... ADMIN_USERNAME=... ADMIN_PASSWORD=... npm run maestro:server-setup
+```
 
 ### Phase 1 — builds (parallel)
 

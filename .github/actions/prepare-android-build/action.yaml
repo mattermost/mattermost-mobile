@@ -12,12 +12,18 @@ inputs:
   intune-ssh-private-key:
     description: 'SSH private key for Intune submodule repository access (required if intune-enabled is 1 or true)'
     required: false
+  save-cache:
+    description: "'false' restores caches without saving them, for a run of untrusted code"
+    required: false
+    default: "true"
 
 runs:
   using: composite
   steps:
     - name: ci/prepare-mobile-build
       uses: ./.github/actions/prepare-mobile-build
+      with:
+        save-cache: ${{ inputs.save-cache }}
 
     - name: ci/setup-intune
       if: inputs.intune-enabled == '1' || inputs.intune-enabled == 'true'

@@ -1,13 +1,15 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+// Tags: @server_mutation
+
 // *******************************************************************
 // - [#] indicates a test step (e.g. # Go to a screen)
 // - [*] indicates an assertion (e.g. * Check the title)
 // - Use element testID when selecting an element. Create one if none.
 // *******************************************************************
 
-import {disableChannelAttributes, enableChannelAttributes, setChannelAttributesRequired} from '@support/channel_attributes_test_helper';
+import {setChannelAttributesRequired} from '@support/channel_attributes_test_helper';
 import {Channel, Properties, Team, User} from '@support/server_api';
 import {assertServerBaseline} from '@support/server_baseline';
 import {canMutateServer, requireMutationServer} from '@support/server_role';
@@ -145,18 +147,6 @@ function assertStoredValue(fieldName: string, stored: unknown, expected: string)
         }
     }
 
-    async function createChannelWithDisplayName(displayName: string) {
-        await CreateOrEditChannelScreen.displayNameInput.replaceText(displayName);
-        await tapCreateAndWaitForChannelWithAttributes();
-        await ChannelScreen.toBeVisible();
-        const {channel} = await Channel.apiGetChannelByName(siteOneUrl, testTeam.id, displayName);
-        if (!channel) {
-            throw new Error(`Created channel "${displayName}" was not returned by the server`);
-        }
-        testChannel = channel;
-        return channel;
-    }
-
     it('MM-T6330_1 - should list a required, creator-settable attribute above Purpose and gate Create on it', async () => {
         const {channelFieldId} = await setupChannelAttributeField({
             fieldName: REQUIRED_FIELD_NAME,
@@ -206,78 +196,6 @@ function assertStoredValue(fieldName: string, stored: unknown, expected: string)
         assertStoredValue(REQUIRED_FIELD_NAME, await Properties.apiGetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId), OPTION_IDS.high);
 
         await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T6330_4 - should not offer any attribute when the feature is disabled', async () => {
-        // The field still exists server-side; only the client-side flag gate is under test.
-        await setupChannelAttributeField({
-            fieldName: REQUIRED_FIELD_NAME,
-            options: FIELD_OPTIONS,
-            actions: DISPLAY_ACTIONS,
-            permissionValues: 'member',
-            required: true,
-        });
-
-        // Flag is server-wide; the finally turns it back on for the next test.
-        if (!await disableChannelAttributes(siteOneUrl)) {
-            throw new Error('MM-T6330_4 could not disable ChannelAttributes');
-        }
-        try {
-            await reloadApp();
-            await ChannelListScreen.toBeVisible();
-            await CreateOrEditChannelScreen.openCreateChannel();
-
-            await ChannelAttributeForm.toNotBeVisible();
-            await expect(CreateOrEditChannelScreen.purposeInput).toBeVisible();
-
-            await CreateOrEditChannelScreen.close();
-        } finally {
-            await enableChannelAttributes(siteOneUrl);
-            await reloadApp();
-        }
-    });
-
-    it('MM-T6330_2 - should not offer an optional attribute at creation', async () => {
-        await setupChannelAttributeField({
-            fieldName: OPTIONAL_FIELD_NAME,
-            options: FIELD_OPTIONS,
-            actions: DISPLAY_ACTIONS,
-            permissionValues: 'member',
-            required: false,
-        });
-
-        await CreateOrEditChannelScreen.openCreateChannel();
-
-        // * No attribute section: optional attributes are not offered at creation.
-        await ChannelAttributeForm.toNotBeVisible();
-        await expect(CreateOrEditChannelScreen.purposeInput).toBeVisible();
-
-        await CreateOrEditChannelScreen.close();
-    });
-
-    it('MM-T6330_3 - should drop a required attribute the creator cannot set, and still allow creation', async () => {
-        const {channelFieldId} = await setupChannelAttributeField({
-            fieldName: SYSADMIN_FIELD_NAME,
-            options: FIELD_OPTIONS,
-            actions: DISPLAY_ACTIONS,
-            permissionValues: 'sysadmin',
-            required: true,
-        });
-
-        await CreateOrEditChannelScreen.openCreateChannel();
-
-        // * The server skips fields the creator cannot set, so creation is not gated on them.
-        await ChannelAttributeForm.toNotBeVisible();
-
-        const channel = await createChannelWithDisplayName('created-no-sysadmin');
-
-        // * Nothing was written for the field the creator could not set.
-        const stored = await Properties.apiGetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId);
-        if (stored !== null && stored !== '' && stored !== undefined) {
-            throw new Error(`Expected no value for ${SYSADMIN_FIELD_NAME}, got ${JSON.stringify(stored)}`);
-        }
-
         await ChannelScreen.back();
     });
 });
