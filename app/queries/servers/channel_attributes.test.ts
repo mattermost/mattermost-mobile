@@ -74,7 +74,7 @@ const makeField = (overrides?: Partial<PropertyField>): PropertyField => ({
 
 const seedFields = (fields: PropertyField[]) => operator.handlePropertyFields({fields, prepareRecordsOnly: false});
 
-const seedFlags = async ({requiredEnforced = true, classificationAvailable = true, version = '12.3.0'} = {}) => {
+const seedFlags = async ({requiredEnforced = true, classificationAvailable = true, version = '12.2.0'} = {}) => {
     await operator.handleSystem({
         systems: [{id: SYSTEM_IDENTIFIERS.LICENSE, value: {IsLicensed: 'true', SkuShortName: License.SKU_SHORT_NAME.EnterpriseAdvanced}}],
         prepareRecordsOnly: false,
@@ -554,7 +554,7 @@ describe('observeRequiredAttributesToAskForChannel', () => {
     });
 
     it('should resolve to nothing on a server whose privacy and restore endpoints ignore the values', async () => {
-        await seedFlags({version: '12.2.0'});
+        await seedFlags({version: '12.1.0'});
         await seedTeamAdmin();
         await seedChannel({team_id: teamId});
         await seedFields([makeField({id: 'f1', permission_values: 'admin', attrs: {required: true, options: OPTIONS}})]);
