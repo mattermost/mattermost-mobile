@@ -100,8 +100,8 @@ async function restoreChannelSkippingRequired(baseUrl: string, channelId: string
         return Channel.apiRestoreChannel(baseUrl, channelId);
     }
 
-    await setChannelAttributesRequired(baseUrl, false);
     try {
+        await setChannelAttributesRequired(baseUrl, false);
         return await Channel.apiRestoreChannel(baseUrl, channelId);
     } finally {
         await setChannelAttributesRequired(baseUrl, true);
