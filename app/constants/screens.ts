@@ -1,6 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+// E2E pipeline trial; not for merge.
 import AGENTS_SCREENS from '@agents/constants/screens';
 import PLAYBOOKS_SCREENS from '@playbooks/constants/screens';
 
