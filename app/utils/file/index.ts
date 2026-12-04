@@ -642,8 +642,8 @@ export const pathWithPrefix = (prefix: string, path: string) => {
 };
 
 export const isCacheFilePath = (path: string) => {
-    const uri = safeDecodeURIComponent(pathWithPrefix('file://', path));
-    return uri.startsWith(Paths.cache.uri) && !uri.split('/').includes('..');
+    const uri = Paths.normalize(safeDecodeURIComponent(pathWithPrefix('file://', path)));
+    return uri.startsWith(Paths.cache.uri);
 };
 
 export const deleteFile = (path: string) => {
