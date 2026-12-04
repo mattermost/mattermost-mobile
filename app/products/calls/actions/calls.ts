@@ -53,7 +53,7 @@ import NetworkManager from '@managers/network_manager';
 import WebsocketManager from '@managers/websocket_manager';
 import {getChannelById} from '@queries/servers/channel';
 import {getPostById} from '@queries/servers/post';
-import {getCurrentTeamId, setCurrentTeamId} from '@queries/servers/system';
+import {getCurrentTeamId, getCurrentUserId, setCurrentTeamId} from '@queries/servers/system';
 import {getThreadById} from '@queries/servers/thread';
 import {getCurrentUser} from '@queries/servers/user';
 import {navigateToRoot, dismissAllRoutesAndPopToScreen, navigateToScreen} from '@screens/navigation';
@@ -178,8 +178,9 @@ export const loadConfigAndCalls = async (serverUrl: string, userId: string, grou
 
 export const checkIsCallsPluginEnabled = async (serverUrl: string) => {
     let data: ClientPluginManifest[] = [];
+    let client;
     try {
-        const client = NetworkManager.getClient(serverUrl);
+        client = NetworkManager.getClient(serverUrl);
         data = await client.getPluginsManifests();
     } catch (error) {
         logDebug('error on checkIsCallsPluginEnabled', getFullErrorMessage(error));
@@ -187,13 +188,38 @@ export const checkIsCallsPluginEnabled = async (serverUrl: string) => {
         return {error};
     }
 
-    const enabled = data.findIndex((m) => m.id === Calls.PluginId) !== -1;
+    const pluginId = Calls.PluginIds.find((id) => data.some((m) => m.id === id));
+    const enabled = Boolean(pluginId);
+    if (pluginId) {
+        client.callsPluginId = pluginId;
+    }
     const curEnabled = getCallsConfig(serverUrl).pluginEnabled;
     if (enabled !== curEnabled) {
         setPluginEnabled(serverUrl, enabled);
     }
 
     return {data: enabled};
+};
+
+// Picks up a calls plugin being enabled, disabled or swapped for the other version at runtime.
+export const handleCallsPluginsChanged = async (serverUrl: string) => {
+    try {
+        const client = NetworkManager.getClient(serverUrl);
+        const prevEnabled = getCallsConfig(serverUrl).pluginEnabled;
+        const prevPluginId = client.callsPluginId;
+
+        const {data: enabled} = await checkIsCallsPluginEnabled(serverUrl);
+        if (!enabled || (prevEnabled && client.callsPluginId === prevPluginId)) {
+            return;
+        }
+
+        const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+        const userId = await getCurrentUserId(database);
+        loadConfig(serverUrl, true);
+        loadCalls(serverUrl, userId);
+    } catch (error) {
+        logDebug('error on handleCallsPluginsChanged', getFullErrorMessage(error));
+    }
 };
 
 export const enableChannelCalls = async (serverUrl: string, channelId: string, enable: boolean) => {

@@ -29,6 +29,7 @@ export {
     loadCallForChannel,
     loadConfigAndCalls,
     checkIsCallsPluginEnabled,
+    handleCallsPluginsChanged,
     canEndCall,
     getEndCallMessage,
 } from './calls';

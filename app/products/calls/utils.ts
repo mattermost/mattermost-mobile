@@ -126,6 +126,18 @@ export function isSupportedServerCalls(serverVersion?: string) {
     return false;
 }
 
+// WebsocketEvents' calls constants use the v1 plugin id; map events from any other
+// calls plugin id onto them so a single set of handlers serves both.
+export function normalizeCallsWebSocketEvent(event: string): string {
+    for (const id of Calls.PluginIds) {
+        const prefix = `custom_${id}_`;
+        if (id !== Calls.PluginId && event.startsWith(prefix)) {
+            return `custom_${Calls.PluginId}_${event.slice(prefix.length)}`;
+        }
+    }
+    return event;
+}
+
 export function getCallsTransport(config: CallsConfigState): CallsTransport {
     const isLiveKit = isMinimumServerVersion(
         config.version.version,

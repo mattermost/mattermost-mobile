@@ -4,6 +4,7 @@
 import * as bookmark from '@actions/local/channel_bookmark';
 import * as burnOnRead from '@actions/websocket/burn_on_read';
 import * as scheduledPost from '@actions/websocket/scheduled_post';
+import {handleCallsPluginsChanged} from '@calls/actions/calls';
 import * as calls from '@calls/connection/websocket_event_handlers';
 import {WebsocketEvents} from '@constants';
 import {handlePlaybookEvents} from '@playbooks/actions/websocket/events';
@@ -34,6 +35,7 @@ jest.mock('./system');
 jest.mock('./users');
 jest.mock('./threads');
 jest.mock('@calls/connection/websocket_event_handlers');
+jest.mock('@calls/actions/calls');
 jest.mock('./group');
 jest.mock('@actions/local/channel_bookmark');
 jest.mock('@actions/websocket/scheduled_post');
@@ -334,6 +336,22 @@ describe('handleWebSocketEvent', () => {
         msg.event = WebsocketEvents.CALLS_USER_JOINED;
         await handleWebSocketEvent(serverUrl, msg);
         expect(calls.handleCallUserJoined).toHaveBeenCalledWith(serverUrl, msg);
+    });
+
+    it('should handle CALLS_USER_JOINED event from the v2 calls plugin', async () => {
+        msg.event = 'custom_com.mattermost.calls_v2_user_joined';
+        await handleWebSocketEvent(serverUrl, msg);
+        expect(calls.handleCallUserJoined).toHaveBeenCalledWith(serverUrl, msg);
+    });
+
+    it.each([
+        WebsocketEvents.PLUGIN_ENABLED,
+        WebsocketEvents.PLUGIN_DISABLED,
+        WebsocketEvents.PLUGIN_STATUSES_CHANGED,
+    ])('should recheck the calls plugin on %s', async (event) => {
+        msg.event = event;
+        await handleWebSocketEvent(serverUrl, msg);
+        expect(handleCallsPluginsChanged).toHaveBeenCalledWith(serverUrl);
     });
 
     it('should handle CALLS_USER_LEFT event', async () => {

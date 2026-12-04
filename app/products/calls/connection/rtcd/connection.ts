@@ -108,7 +108,7 @@ export async function newRtcdConnection(
 
     const audioRoute = createAudioRouteManager();
 
-    const ws = new WebSocketClient(serverUrl, client.getWebSocketUrl(), credentials?.token);
+    const ws = new WebSocketClient(serverUrl, client.getWebSocketUrl(), credentials?.token, client.callsPluginId);
 
     await startAudioSession();
 
