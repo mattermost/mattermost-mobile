@@ -3,7 +3,7 @@
 
 import {chunk} from 'lodash';
 
-import {storeCategories} from '@actions/local/category';
+import {addDirectChannelsToDefaultCategories, storeCategories} from '@actions/local/category';
 import {removeCurrentUserFromChannel, storeAllMyChannels} from '@actions/local/channel';
 import {CHANNEL_READ_ACCESS_VERSION} from '@constants/versions';
 import DatabaseManager from '@database/manager';
@@ -12,6 +12,7 @@ import {queryAllMyChannel, queryMyChannelsByChannelIds, queryMyChannelsByTeam} f
 import {isChannelAccessEnforced} from '@queries/servers/render_permissions';
 import {getConfigValue, getCurrentChannelId, getCurrentTeamId} from '@queries/servers/system';
 import {getIsCRTEnabled} from '@queries/servers/thread';
+import {getCurrentUser, getTeammateNameDisplay} from '@queries/servers/user';
 import EphemeralStore, {type PendingChannelAccessChecks} from '@store/ephemeral_store';
 import {isDMorGM} from '@utils/channel';
 import {getFullErrorMessage} from '@utils/errors';
@@ -19,7 +20,7 @@ import {isMinimumServerVersion} from '@utils/helpers';
 import {logDebug, logError} from '@utils/log';
 
 import {fetchCategories} from './category';
-import {handleChannelAccessDenied} from './channel';
+import {fetchMissingDirectChannelsInfo, handleChannelAccessDenied} from './channel';
 import {fetchRenderPermissions} from './render_permissions';
 import {forceLogoutIfNecessary} from './session';
 
@@ -32,8 +33,8 @@ const BATCH_SIZE = 10;
 // events costs at most two passes and two passes never restore the same channel concurrently.
 const running = new Set<string>();
 
-// DMs and GMs are exempt from the policy, and an archived channel is not brought back by it.
-const isRestorable = (channel: Channel) => !isDMorGM(channel) && channel.delete_at === 0;
+// An archived channel is not brought back by the policy.
+const isRestorable = (channel: Channel) => channel.delete_at === 0;
 
 // The request itself failed: the server refused it or could not be reached.
 const logRequestFailure = (serverUrl: string, description: string, error: unknown) => {
@@ -60,36 +61,86 @@ async function fetchInBatches<T>(ids: string[], fetch: (id: string) => Promise<T
     return results;
 }
 
+// Direct and group messages belong to no team: they go back to every team's Direct Messages category
+// without a request, and their display names and missing profiles are fetched in one batch.
+async function prepareRestoredConversations(serverUrl: string, database: Database, operator: ServerDataOperator, conversations: Channel[]): Promise<Model[]> {
+    const [user, teammateDisplayNameSetting] = await Promise.all([getCurrentUser(database), getTeammateNameDisplay(database)]);
+
+    // Names the conversations in place, so they are stored named.
+    const {users} = await fetchMissingDirectChannelsInfo(serverUrl, conversations, user?.locale, teammateDisplayNameSetting, user?.id, true);
+    const {models: categoryModels} = await addDirectChannelsToDefaultCategories(serverUrl, conversations.map((c) => c.id), true);
+    const userModels = users?.length ? await operator.handleUsers({users, prepareRecordsOnly: true}) : [];
+    return [...(categoryModels ?? []), ...userModels];
+}
+
 // Puts restored channels back in their sidebar categories, fetched once per team. A team whose
 // categories cannot be fetched keeps its channels out until a later run.
-async function prepareRestoredChannels(serverUrl: string, database: Database, channels: Channel[], memberships: ChannelMembership[]): Promise<Model[]> {
-    const teamIds = [...new Set(channels.map((c) => c.team_id))];
+async function prepareRestoredChannels(serverUrl: string, operator: ServerDataOperator, channels: Channel[], memberships: ChannelMembership[]): Promise<Model[]> {
+    const {database} = operator;
+    const conversations = channels.filter(isDMorGM);
+    const teamChannels = channels.filter((c) => !isDMorGM(c));
+
+    const teamIds = [...new Set(teamChannels.map((c) => c.team_id))];
     const results = await fetchInBatches(teamIds, (teamId) => fetchCategories(serverUrl, teamId, false, true), 'team categories');
     const categories = results.flatMap((r) => r.categories ?? []);
 
     const categorizedTeamIds = new Set(categories.map((c) => c.team_id));
-    const restored = channels.filter((c) => categorizedTeamIds.has(c.team_id));
+    const restored = [...teamChannels.filter((c) => categorizedTeamIds.has(c.team_id)), ...conversations];
     if (!restored.length) {
         return [];
     }
 
+    const models: Model[] = conversations.length ? await prepareRestoredConversations(serverUrl, database, operator, conversations) : [];
     const isCRTEnabled = await getIsCRTEnabled(database);
     const {models: channelModels} = await storeAllMyChannels(serverUrl, restored, memberships, isCRTEnabled, true);
-    const {models: categoryModels} = await storeCategories(serverUrl, categories, true, true);
-    return [...(channelModels ?? []), ...(categoryModels ?? [])];
+    models.push(...(channelModels ?? []));
+    if (categories.length) {
+        const {models: categoryModels} = await storeCategories(serverUrl, categories, true, true);
+        models.push(...(categoryModels ?? []));
+    }
+    return models;
+}
+
+/**
+ * Removes channels the user can no longer read. The open one is kicked last: on tablet the kick switches
+ * to a fallback channel, which must not be one about to be removed.
+ */
+export async function removeDeniedChannels(serverUrl: string, operator: ServerDataOperator, deniedIds: string[]) {
+    const currentChannelId = await getCurrentChannelId(operator.database);
+    const removed: Model[] = [];
+    for (const id of deniedIds) {
+        if (id !== currentChannelId) {
+            // eslint-disable-next-line no-await-in-loop
+            const {models: prepared} = await removeCurrentUserFromChannel(serverUrl, id, true);
+            if (prepared?.length) {
+                removed.push(...prepared);
+            }
+        }
+    }
+
+    if (removed.length) {
+        await operator.batchRecords(removed, 'removeDeniedChannels');
+    }
+
+    if (deniedIds.includes(currentChannelId)) {
+        // Shared with a denied view call or render decision, so the open channel is kicked once.
+        await handleChannelAccessDenied(serverUrl, currentChannelId);
+    }
 }
 
 // The server leaves denied and archived channels out of the team's channel list, so the list alone
-// tells which stored channels were denied and which were regained. Memberships are only fetched to
-// restore the regained ones.
+// tells which stored channels were denied and which were regained. It lists the direct and group
+// messages too, each left out when a read policy denies it. Memberships are only fetched to restore the
+// regained ones.
 async function checkTeam(serverUrl: string, operator: ServerDataOperator, teamId: string): Promise<Model[]> {
     const {database} = operator;
     const client = NetworkManager.getClient(serverUrl);
 
     // Read before the request: a channel joined or left while it is in flight would otherwise be
     // compared against a list that predates it, and wrongly purged or restored.
-    const [teamChannelIds, allChannelIds] = await Promise.all([
+    const [teamChannelIds, conversationIds, allChannelIds] = await Promise.all([
         queryMyChannelsByTeam(database, teamId).fetchIds(),
+        queryMyChannelsByTeam(database, '').fetchIds(),
         queryAllMyChannel(database).fetchIds(),
     ]);
 
@@ -101,34 +152,12 @@ async function checkTeam(serverUrl: string, operator: ServerDataOperator, teamId
         return [];
     }
 
-    // An empty list means every stored team channel was denied: a user with no memberships at all
-    // gets a 404 instead, and DMs and GMs, which the policy never denies, would be listed.
+    // An empty list means every stored channel was denied: a user with no memberships at all gets a
+    // 404 instead.
     const listed = new Set(channels.map((c) => c.id));
-    const deniedIds = teamChannelIds.filter((id) => !listed.has(id));
-
+    const deniedIds = [...teamChannelIds, ...conversationIds].filter((id) => !listed.has(id));
     if (deniedIds.length) {
-        const currentChannelId = await getCurrentChannelId(database);
-        const removed: Model[] = [];
-        for (const id of deniedIds) {
-            if (id !== currentChannelId) {
-                // eslint-disable-next-line no-await-in-loop
-                const {models: prepared} = await removeCurrentUserFromChannel(serverUrl, id, true);
-                if (prepared?.length) {
-                    removed.push(...prepared);
-                }
-            }
-        }
-
-        // Written before the open channel is kicked: on tablet the kick switches to a fallback
-        // channel, which must not be one this pass is about to remove.
-        if (removed.length) {
-            await operator.batchRecords(removed, 'checkTeamChannelAccessDenied');
-        }
-
-        if (deniedIds.includes(currentChannelId)) {
-            // Shared with a denied view call or render decision, so the open channel is kicked once.
-            await handleChannelAccessDenied(serverUrl, currentChannelId);
-        }
+        await removeDeniedChannels(serverUrl, operator, deniedIds);
     }
 
     const models: Model[] = [];
@@ -137,7 +166,7 @@ async function checkTeam(serverUrl: string, operator: ServerDataOperator, teamId
     if (regained.length) {
         try {
             const memberships = await client.getMyChannelMembers(teamId);
-            models.push(...await prepareRestoredChannels(serverUrl, database, regained, memberships));
+            models.push(...await prepareRestoredChannels(serverUrl, operator, regained, memberships));
         } catch (error) {
             logRequestFailure(serverUrl, 'checkTeam memberships', error);
         }
@@ -146,9 +175,9 @@ async function checkTeam(serverUrl: string, operator: ServerDataOperator, teamId
     return models;
 }
 
-async function checkChannels(serverUrl: string, database: Database, channelIds: string[]): Promise<Model[]> {
+async function checkChannels(serverUrl: string, operator: ServerDataOperator, channelIds: string[]): Promise<Model[]> {
     const client = NetworkManager.getClient(serverUrl);
-    const storedIds = new Set(await queryMyChannelsByChannelIds(database, channelIds).fetchIds());
+    const storedIds = new Set(await queryMyChannelsByChannelIds(operator.database, channelIds).fetchIds());
 
     // A stored channel is re-checked through its render decision, which drops it when denied.
     await fetchInBatches(channelIds.filter((id) => storedIds.has(id)), (id) => fetchRenderPermissions(serverUrl, id), 'channel decisions');
@@ -163,7 +192,7 @@ async function checkChannels(serverUrl: string, database: Database, channelIds: 
     if (!regained.length) {
         return [];
     }
-    return prepareRestoredChannels(serverUrl, database, regained, fetched.map(([, membership]) => membership));
+    return prepareRestoredChannels(serverUrl, operator, regained, fetched.map(([, membership]) => membership));
 }
 
 async function runChecks(serverUrl: string, {teamIds, channelIds}: PendingChannelAccessChecks) {
@@ -189,7 +218,7 @@ async function runChecks(serverUrl: string, {teamIds, channelIds}: PendingChanne
         // Written separately from the team pass so a channel both regained there and named by an
         // event is created once.
         if (channelIds.size) {
-            const models = await checkChannels(serverUrl, database, [...channelIds]);
+            const models = await checkChannels(serverUrl, operator, [...channelIds]);
             if (models.length) {
                 await operator.batchRecords(models, 'checkChannelAccess');
             }

@@ -1,0 +1,131 @@
+// Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
+// See LICENSE.txt for license information.
+
+import {BehaviorSubject, type Observable} from 'rxjs';
+import {distinctUntilChanged} from 'rxjs/operators';
+
+import {DmGmAction} from '@constants/access_control';
+
+import {RENDER_PERMISSIONS_TTL_MS} from './render_permissions_store';
+
+export type DmGmAccessEntry = {
+    decisions: Record<string, RenderPermissionDecision>;
+
+    // Past its time to live, or taken before a change that may flip it. Still read until replaced.
+    expired?: boolean;
+};
+
+// Whether the user may read direct and group messages: in all of them, in none, or per conversation
+// because a rule reads the other people in it.
+export const DmGmReadScope = {
+    Allowed: 'allowed',
+    Denied: 'denied',
+    PerConversation: 'per_conversation',
+} as const;
+// eslint-disable-next-line @typescript-eslint/no-redeclare -- TypeScript supports same-name type/value pairs as enum alternative
+export type DmGmReadScope = typeof DmGmReadScope[keyof typeof DmGmReadScope];
+
+/**
+ * The read scope a session answer settles, if any. A deny carrying a reason is a fail-closed evaluation
+ * error, which says nothing about the policy, so it is not taken as a denial.
+ */
+export const getDmGmReadScope = (entry?: DmGmAccessEntry): DmGmReadScope | undefined => {
+    const decision = entry?.decisions[DmGmAction.ReadAccess];
+    if (!decision?.evaluated || decision.reason) {
+        return undefined;
+    }
+    if (decision.depends_on_other_users) {
+        return DmGmReadScope.PerConversation;
+    }
+    return decision.allowed ? DmGmReadScope.Allowed : DmGmReadScope.Denied;
+};
+
+// Identifies one request, so an answer can be matched to the claim it was sent under.
+type FetchClaim = object;
+
+/**
+ * The session's direct and group message decisions, one entry per server: what applies to every
+ * conversation, or that a conversation decides for itself.
+ */
+class DmGmAccessStoreSingleton {
+    private entries: {[serverUrl: string]: BehaviorSubject<DmGmAccessEntry | undefined>} = {};
+    private expiries: {[serverUrl: string]: ReturnType<typeof setTimeout>} = {};
+    private claims: {[serverUrl: string]: FetchClaim} = {};
+
+    private getSubject = (serverUrl: string) => {
+        if (!this.entries[serverUrl]) {
+            this.entries[serverUrl] = new BehaviorSubject<DmGmAccessEntry | undefined>(undefined);
+        }
+        return this.entries[serverUrl];
+    };
+
+    private clearExpiry = (serverUrl: string) => {
+        clearTimeout(this.expiries[serverUrl]);
+        delete this.expiries[serverUrl];
+    };
+
+    observeEntry = (serverUrl: string): Observable<DmGmAccessEntry | undefined> => {
+        return this.getSubject(serverUrl).pipe(distinctUntilChanged());
+    };
+
+    getEntry = (serverUrl: string) => {
+        return this.entries[serverUrl]?.value;
+    };
+
+    /**
+     * Claims the request slot for a server. Undefined while a request is already in flight, so concurrent
+     * triggers share one request.
+     */
+    startFetch = (serverUrl: string): FetchClaim | undefined => {
+        if (this.claims[serverUrl]) {
+            return undefined;
+        }
+        const claim = {};
+        this.claims[serverUrl] = claim;
+        return claim;
+    };
+
+    /**
+     * Releases the slot and stores the answer, unless the claim was revoked while the request was in
+     * flight (a policy or network change, or the server being removed). Returns whether it was kept.
+     */
+    finishFetch = (serverUrl: string, claim: FetchClaim, entry?: DmGmAccessEntry) => {
+        if (this.claims[serverUrl] !== claim) {
+            return false;
+        }
+        delete this.claims[serverUrl];
+        if (entry) {
+            this.clearExpiry(serverUrl);
+            this.getSubject(serverUrl).next(entry);
+            this.expiries[serverUrl] = setTimeout(() => this.expireServer(serverUrl), RENDER_PERMISSIONS_TTL_MS);
+        }
+        return true;
+    };
+
+    /**
+     * Marks the answer due for revalidation and revokes a request in flight, which was evaluated before
+     * the change. The decisions stay readable until the next answer replaces them.
+     */
+    expireServer = (serverUrl: string) => {
+        this.clearExpiry(serverUrl);
+        delete this.claims[serverUrl];
+
+        const subject = this.entries[serverUrl];
+        if (subject?.value && !subject.value.expired) {
+            subject.next({...subject.value, expired: true});
+        }
+    };
+
+    removeServer = (serverUrl: string) => {
+        this.clearExpiry(serverUrl);
+        delete this.claims[serverUrl];
+
+        // Emptied before it is dropped, so a subscriber still attached stops trusting its entry.
+        const subject = this.entries[serverUrl];
+        delete this.entries[serverUrl];
+        subject?.next(undefined);
+    };
+}
+
+const DmGmAccessStore = new DmGmAccessStoreSingleton();
+export default DmGmAccessStore;

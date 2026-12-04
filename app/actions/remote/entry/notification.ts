@@ -6,7 +6,6 @@ import {fetchPostById} from '@actions/remote/post';
 import {fetchMyTeam} from '@actions/remote/team';
 import {fetchAndSwitchToThread} from '@actions/remote/thread';
 import {refetchCurrentUser} from '@actions/remote/user';
-import {ServerErrors} from '@constants';
 import {getDefaultThemeByAppearance} from '@context/theme';
 import DatabaseManager from '@database/manager';
 import PerformanceMetricsManager from '@managers/performance_metrics_manager';
@@ -19,14 +18,21 @@ import {getCurrentTeamId, getCurrentUserId} from '@queries/servers/system';
 import {getMyTeamById} from '@queries/servers/team';
 import {getIsCRTEnabled} from '@queries/servers/thread';
 import EphemeralStore from '@store/ephemeral_store';
-import {getServerError, isErrorWithStatusCode} from '@utils/errors';
+import {ReadDenial, getReadDenial} from '@utils/channel_policy';
+import {isErrorWithStatusCode} from '@utils/errors';
 import {dismissKeyboard} from '@utils/keyboard';
-import {emitNotificationError} from '@utils/notification';
+import {emitNotificationError, type NotificationErrorType} from '@utils/notification';
 import {setThemeDefaults, updateThemeIfNeeded} from '@utils/theme';
 
 import type MyChannelModel from '@typings/database/models/servers/my_channel';
 import type MyTeamModel from '@typings/database/models/servers/my_team';
 import type PostModel from '@typings/database/models/servers/post';
+
+const READ_DENIAL_NOTIFICATION_ERRORS: Record<ReadDenial, NotificationErrorType> = {
+    [ReadDenial.Channel]: 'ChannelAccess',
+    [ReadDenial.DmGm]: 'DmGmAccess',
+    [ReadDenial.DmGmRecipient]: 'DmGmRecipientAccess',
+};
 
 export async function pushNotificationEntry(serverUrl: string, notification: NotificationData, groupLabel?: BaseRequestGroupLabel) {
     // We only reach this point if we have a channel Id in the notification payload
@@ -101,8 +107,9 @@ export async function pushNotificationEntry(serverUrl: string, notification: Not
     if (!myChannel) {
         const resp = await fetchMyChannel(serverUrl, teamId, channelId, false, groupLabel);
         if (resp.error) {
-            if (getServerError(resp.error) === ServerErrors.CHANNEL_ACCESS_DENIED) {
-                emitNotificationError('ChannelAccess');
+            const readDenial = getReadDenial(resp.error);
+            if (readDenial) {
+                emitNotificationError(READ_DENIAL_NOTIFICATION_ERRORS[readDenial]);
             } else if (isErrorWithStatusCode(resp.error) && resp.error.status_code === 403) {
                 emitNotificationError('Channel');
             } else {

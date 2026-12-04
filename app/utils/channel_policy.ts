@@ -9,6 +9,16 @@ import {getServerError} from '@utils/errors';
 
 export type ChannelPolicyDenial = 'write' | 'management';
 
+// Who a read denial is about: a channel, every direct and group message, or one conversation because of
+// the people in it.
+export const ReadDenial = {
+    Channel: 'channel',
+    DmGm: 'dm_gm',
+    DmGmRecipient: 'dm_gm_recipient',
+} as const;
+// eslint-disable-next-line @typescript-eslint/no-redeclare -- TypeScript supports same-name type/value pairs as enum alternative
+export type ReadDenial = typeof ReadDenial[keyof typeof ReadDenial];
+
 export const writeDeniedMessage = defineMessage({
     id: 'mobile.create_post.write_access_denied',
     defaultMessage: 'You do not have permission to post in this channel.',
@@ -23,6 +33,22 @@ export function getChannelPolicyDenial(error: unknown): ChannelPolicyDenial | un
             return 'write';
         case ServerErrors.CHANNEL_MANAGEMENT_ACCESS_DENIED:
             return 'management';
+        default:
+            return undefined;
+    }
+}
+
+/**
+ * The read access policy the server refused a request under, if any.
+ */
+export function getReadDenial(error: unknown): ReadDenial | undefined {
+    switch (getServerError(error)) {
+        case ServerErrors.CHANNEL_ACCESS_DENIED:
+            return ReadDenial.Channel;
+        case ServerErrors.DM_GM_READ_ACCESS_DENIED:
+            return ReadDenial.DmGm;
+        case ServerErrors.DM_GM_READ_ACCESS_RECIPIENT_DENIED:
+            return ReadDenial.DmGmRecipient;
         default:
             return undefined;
     }

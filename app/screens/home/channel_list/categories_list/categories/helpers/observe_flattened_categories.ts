@@ -11,6 +11,7 @@ import {filterAndSortMyChannels, makeChannelsMap} from '@helpers/database';
 import {queryCategoriesByTeamIds} from '@queries/servers/categories';
 import {getChannelById, observeChannelsByLastPostAt, observeNotifyPropsByChannels, queryMyChannelUnreads} from '@queries/servers/channel';
 import {queryPreferencesByCategoryAndName, querySidebarPreferences} from '@queries/servers/preference';
+import {observeDmGmReadDeniedEverywhere} from '@queries/servers/render_permissions';
 import {observeCurrentChannelId, observeLastUnreadChannelId} from '@queries/servers/system';
 import {observeDeactivatedUsers} from '@queries/servers/user';
 import {
@@ -325,10 +326,15 @@ export const observeFlattenedCategories = (
         return observeFlattenedUnreads(database, currentTeamId, isTablet);
     }
 
-    // Observe categories for the current team
+    // Observe categories for the current team. Direct Messages is hidden while reading them is denied
+    // everywhere.
     const categories = queryCategoriesByTeamIds(database, [currentTeamId]).observeWithColumns(['sort_order', 'collapsed']);
+    const dmGmHidden = observeDmGmReadDeniedEverywhere(database);
 
-    return categories.pipe(
-        switchMap((cats) => observeFlattenedCategoriesNormal(sortCategories(cats), database, currentUserId, locale, isTablet)),
+    return combineLatest([categories, dmGmHidden]).pipe(
+        switchMap(([cats, hidden]) => {
+            const shown = hidden ? cats.filter((c) => c.type !== DMS_CATEGORY) : cats;
+            return observeFlattenedCategoriesNormal(sortCategories(shown), database, currentUserId, locale, isTablet);
+        }),
     );
 };

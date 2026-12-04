@@ -9,8 +9,8 @@ import EphemeralStore from '@store/ephemeral_store';
 import {logDebug, logError} from '@utils/log';
 
 import {fetchCategories} from './category';
-import {handleChannelAccessDenied} from './channel';
-import {checkChannelAccess, reconcileChannelAccess} from './channel_access';
+import {fetchMissingDirectChannelsInfo, handleChannelAccessDenied} from './channel';
+import {checkChannelAccess, reconcileChannelAccess, removeDeniedChannels} from './channel_access';
 import {fetchRenderPermissions} from './render_permissions';
 
 import type ServerDataOperator from '@database/operator/server_data_operator';
@@ -23,6 +23,7 @@ jest.mock('./category', () => ({
 }));
 
 jest.mock('./channel', () => ({
+    fetchMissingDirectChannelsInfo: jest.fn(),
     handleChannelAccessDenied: jest.fn(),
 }));
 
@@ -38,6 +39,7 @@ const mockClient = {
 };
 const mockFetchCategories = jest.mocked(fetchCategories);
 const mockDenied = jest.mocked(handleChannelAccessDenied);
+const mockFetchDirectInfo = jest.mocked(fetchMissingDirectChannelsInfo);
 const mockFetchRenderPermissions = jest.mocked(fetchRenderPermissions);
 
 const serverUrl = 'baseHandler.test.com';
@@ -200,12 +202,10 @@ describe('channel access', () => {
             expect(mockDenied).not.toHaveBeenCalled();
         });
 
-        it('should keep DMs, GMs, archived channels and other teams\' channels absent from the channel list', async () => {
+        it('should keep archived channels and other teams\' channels absent from the channel list', async () => {
             await enableFeature();
             await seed([
                 channel('channel1'),
-                channel('dmchannel', {type: 'D', team_id: ''}),
-                channel('gmchannel', {type: 'G', team_id: ''}),
                 channel('archived', {delete_at: 123}),
                 channel('otherteam', {team_id: 'teamid2'}),
             ]);
@@ -213,7 +213,46 @@ describe('channel access', () => {
 
             await reconcileChannelAccess(serverUrl);
 
-            expect(await storedChannelIds()).toEqual(['archived', 'channel1', 'dmchannel', 'gmchannel', 'otherteam']);
+            expect(await storedChannelIds()).toEqual(['archived', 'channel1', 'otherteam']);
+        });
+
+        it('should remove the DMs and GMs absent from the channel list', async () => {
+            await enableFeature();
+            await seed([
+                channel('channel1'),
+                channel('dm1', {type: 'D', team_id: ''}),
+                channel('dm2', {type: 'D', team_id: ''}),
+                channel('gm1', {type: 'G', team_id: ''}),
+            ]);
+            mockClient.getMyChannels.mockResolvedValueOnce([channel('channel1'), channel('dm1', {type: 'D', team_id: ''})]);
+
+            await reconcileChannelAccess(serverUrl);
+
+            expect(await storedChannelIds()).toEqual(['channel1', 'dm1']);
+            expect(mockClient.getMyChannelMembers).not.toHaveBeenCalled();
+        });
+
+        it('should restore a regained DM into the Direct Messages categories without fetching categories', async () => {
+            await enableFeature();
+            await operator.handleTeam({teams: [{id: teamId} as Team], prepareRecordsOnly: false});
+            await operator.handleMyTeam({myTeams: [{id: teamId, roles: 'team_user'}], prepareRecordsOnly: false});
+            await operator.handleCategories({
+                categories: [{id: 'dmcategory', team_id: teamId, type: 'direct_messages'} as Category],
+                prepareRecordsOnly: false,
+            });
+            await seed([channel('channel1')]);
+            const dm = channel('dm1', {type: 'D', team_id: ''});
+            mockClient.getMyChannels.mockResolvedValueOnce([channel('channel1'), dm]);
+            mockClient.getMyChannelMembers.mockResolvedValueOnce(['channel1', 'dm1'].map(membership));
+            mockFetchDirectInfo.mockResolvedValueOnce({directChannels: [dm], users: []});
+
+            await reconcileChannelAccess(serverUrl);
+
+            expect(mockFetchCategories).not.toHaveBeenCalled();
+            expect(mockFetchDirectInfo).toHaveBeenCalledWith(serverUrl, [dm], undefined, 'username', undefined, true);
+            expect(await storedChannelIds()).toEqual(['channel1', 'dm1']);
+            const categoryChannels = await database.get('CategoryChannel').query().fetch();
+            expect(categoryChannels.map((c) => c._raw)).toEqual([expect.objectContaining({category_id: 'dmcategory', channel_id: 'dm1'})]);
         });
 
         it('should leave the denied current channel to the shared denial handler', async () => {
@@ -254,7 +293,7 @@ describe('channel access', () => {
             expect(storedAtKick).toEqual(['channel2']);
         });
 
-        it('should remove every stored team channel when the channel list response is empty', async () => {
+        it('should remove every stored team channel and conversation when the channel list response is empty', async () => {
             await enableFeature();
             await seed([
                 channel('channel1'),
@@ -266,7 +305,7 @@ describe('channel access', () => {
 
             await reconcileChannelAccess(serverUrl);
 
-            expect(await storedChannelIds()).toEqual(['archived', 'dmchannel']);
+            expect(await storedChannelIds()).toEqual(['archived']);
             expect(mockClient.getMyChannelMembers).not.toHaveBeenCalled();
         });
 
@@ -365,6 +404,22 @@ describe('channel access', () => {
             ]);
 
             expect(mockClient.getMyChannels).toHaveBeenCalledTimes(2);
+        });
+    });
+
+    describe('removeDeniedChannels', () => {
+        it('should remove the given channels, kicking the current one last through the denial handler', async () => {
+            await seed([channel('channel1'), channel('dm1', {type: 'D', team_id: ''}), channel('gm1', {type: 'G', team_id: ''})]);
+            await operator.handleSystem({
+                systems: [{id: SYSTEM_IDENTIFIERS.CURRENT_CHANNEL_ID, value: 'dm1'}],
+                prepareRecordsOnly: false,
+            });
+
+            await removeDeniedChannels(serverUrl, operator, ['dm1', 'gm1']);
+
+            expect(await storedChannelIds()).toEqual(['channel1', 'dm1']);
+            expect(mockDenied).toHaveBeenCalledTimes(1);
+            expect(mockDenied).toHaveBeenCalledWith(serverUrl, 'dm1');
         });
     });
 

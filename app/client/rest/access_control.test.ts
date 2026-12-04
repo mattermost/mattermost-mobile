@@ -22,4 +22,18 @@ describe('ClientAccessControl', () => {
             {method: 'post', body: {resource: {type: 'channel', id: 'channel-id'}}},
         );
     });
+
+    it('should search the system permission resource for direct and group messages, with the context only when given', async () => {
+        await client.searchDmGmDecisions();
+        expect(client.doFetch).toHaveBeenLastCalledWith(
+            `${client.urlVersion}/access_control/decisions/actions/search`,
+            {method: 'post', body: {resource: {type: 'permission', id: ''}}},
+        );
+
+        await client.searchDmGmDecisions({other_user_ids: ['user-id']});
+        expect(client.doFetch).toHaveBeenLastCalledWith(
+            `${client.urlVersion}/access_control/decisions/actions/search`,
+            {method: 'post', body: {resource: {type: 'permission', id: ''}, context: {other_user_ids: ['user-id']}}},
+        );
+    });
 });

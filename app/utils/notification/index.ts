@@ -17,6 +17,14 @@ const messages = defineMessages({
         id: 'notification.no_channel_access',
         defaultMessage: 'You do not currently have access to the channel this message belongs to.',
     },
+    noDmGmAccess: {
+        id: 'notification.no_dm_gm_access',
+        defaultMessage: 'You do not currently have access to direct and group messages.',
+    },
+    noDmGmRecipientAccess: {
+        id: 'notification.no_dm_gm_recipient_access',
+        defaultMessage: "You can't read messages in this conversation because of the people in it.",
+    },
 });
 
 export const convertToNotificationData = (notification: Notification, tapped = true): NotificationWithData => {
@@ -57,7 +65,7 @@ export const convertToNotificationData = (notification: Notification, tapped = t
     return notificationData;
 };
 
-export type NotificationErrorType = 'Team' | 'Channel' | 'ChannelAccess' | 'Connection' | 'Post';
+export type NotificationErrorType = 'Team' | 'Channel' | 'ChannelAccess' | 'DmGmAccess' | 'DmGmRecipientAccess' | 'Connection' | 'Post';
 
 export const notificationError = (intl: IntlShape, type: NotificationErrorType) => {
     const title = intl.formatMessage({id: 'notification.message_not_found', defaultMessage: 'Message not found'});
@@ -71,6 +79,12 @@ export const notificationError = (intl: IntlShape, type: NotificationErrorType) 
             break;
         case 'ChannelAccess':
             message = intl.formatMessage(messages.noChannelAccess);
+            break;
+        case 'DmGmAccess':
+            message = intl.formatMessage(messages.noDmGmAccess);
+            break;
+        case 'DmGmRecipientAccess':
+            message = intl.formatMessage(messages.noDmGmRecipientAccess);
             break;
         case 'Team':
             message = intl.formatMessage({
