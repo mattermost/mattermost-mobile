@@ -44,11 +44,18 @@ const getStyleSheet = makeStyleSheetFromTheme((theme) => {
         disabled: {
             backgroundColor: changeOpacity(theme.centerChannelColor, 0.1),
         },
+        compact: {
+            paddingHorizontal: 8,
+        },
     };
 });
 
 type Props = {
     label: string;
+
+    // Names the input for assistive tech when the visible label is suppressed
+    // (e.g. a grid cell, where the column header carries the name instead).
+    accessibilityLabel?: string;
     placeholder?: string;
     helpText?: string;
     errorText?: string;
@@ -64,9 +71,13 @@ type Props = {
     textContentType?: TextInputProps['textContentType'];
     testID: string;
     location: AvailableScreens;
+
+    // Narrower side padding for tight spaces such as a grid cell.
+    compact?: boolean;
 }
 function TextSetting({
     label,
+    accessibilityLabel,
     placeholder,
     helpText,
     errorText,
@@ -82,12 +93,16 @@ function TextSetting({
     textContentType,
     testID,
     location,
+    compact,
 }: Props) {
     const theme = useTheme();
     const style = getStyleSheet(theme);
 
     const inputContainerStyle = useMemo(() => (disabled ? [style.inputContainer, style.disabled] : style.inputContainer), [style, disabled]);
-    const inputStyle = useMemo(() => (multiline ? style.multiline : style.input), [multiline, style]);
+    const inputStyle = useMemo(() => {
+        const base = multiline ? style.multiline : style.input;
+        return compact ? [base, style.compact] : base;
+    }, [multiline, compact, style]);
 
     const actualKeyboardType: KeyboardTypeOptions = keyboardType === 'url' ? Platform.select({android: 'default', default: 'url'}) : keyboardType;
 
@@ -104,6 +119,7 @@ function TextSetting({
                 <View>
                     <TextInput
                         allowFontScaling={true}
+                        accessibilityLabel={accessibilityLabel}
                         value={value}
                         placeholder={placeholder}
                         placeholderTextColor={changeOpacity(theme.centerChannelColor, 0.5)}

@@ -14,6 +14,10 @@ import type {AvailableScreens} from '@typings/screens/navigation';
 
 type Props = {
     label?: string;
+
+    // Names the switch for assistive tech when the visible label is suppressed
+    // (e.g. a grid cell, where the column header carries the name instead).
+    accessibilityLabel?: string;
     value?: boolean;
     placeholder?: string;
     helpText?: string;
@@ -25,6 +29,10 @@ type Props = {
     testID: string;
     location: AvailableScreens;
     labelPosition?: 'before' | 'after';
+
+    // A grid cell: the column header carries the name and the row screen
+    // carries the hint. Only the switch fits the fixed cell width.
+    compact?: boolean;
 }
 
 const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
@@ -52,11 +60,20 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
             height: 1,
             width: '100%',
         },
+
+        // No 80% placeholder and no side padding stacked on a cell that is
+        // already clipping overflow. The switch alone fits the first column.
+        compactContainer: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            paddingHorizontal: 12,
+        },
     };
 });
 
 function BoolSetting({
     label,
+    accessibilityLabel,
     value,
     placeholder,
     helpText,
@@ -68,6 +85,7 @@ function BoolSetting({
     testID,
     location,
     labelPosition,
+    compact = false,
 }: Props) {
     const theme = useTheme();
     const style = getStyleSheet(theme);
@@ -81,12 +99,21 @@ function BoolSetting({
     );
     const switchEl = (
         <Switch
+            accessibilityLabel={accessibilityLabel}
             onValueChange={onChange}
             value={value}
             disabled={disabled}
             testID={`${testID}.toggled.${value}.button`}
         />
     );
+
+    if (compact) {
+        return (
+            <View style={style.compactContainer}>
+                {switchEl}
+            </View>
+        );
+    }
 
     return (
         <>
