@@ -1,0 +1,173 @@
+# E2E autofix PR plumbing, owned by GITHUB_TOKEN so the Cursor autofix agent never needs
+# gh write permissions (its token is read-only; see detox/E2E_AUTOFIX_INSTRUCTIONS.md).
+#
+# 1. label-autofix-pr: when a cursor[bot] PR carries the <!-- e2e-autofix --> body marker,
+#    apply e2e-autofix, AI/babysit and AI/ConflictsBabysit. The babysit labels are what the
+#    review/CI and merge-conflict automations key off.
+#
+# 2. dispatch-flake-verify: when the E2E run for such a PR completes, dispatch
+#    e2e-flake-verify.yml from main with the inputs declared in the PR body's
+#    <!-- e2e-autofix-verify ... --> block. Flake verify is Android-only, so a block for
+#    another platform is skipped here and stays a human step.
+#
+# Safety: neither job checks out or runs PR code. Both only read the PR/event payload
+# through the API and validate every dispatched input with the same rules
+# e2e-flake-verify.yml itself enforces. This file must be on main for the
+# workflow_run trigger to fire.
+name: E2E autofix PR
+
+on:
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - ready_for_review
+  workflow_run:
+    workflows: ["E2E"]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: e2e-autofix-pr-${{ github.event.pull_request.number || github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  label-autofix-pr:
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.base.ref == 'main'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.user.login == 'cursor[bot]'
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Apply autofix labels to a marked cursor[bot] PR
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            if (!pr.body?.includes('<!-- e2e-autofix -->')) {
+              core.info(`PR #${pr.number} has no e2e-autofix marker; nothing to label`);
+              return;
+            }
+            const labels = ['e2e-autofix', 'AI/babysit', 'AI/ConflictsBabysit'];
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: pr.number,
+              labels,
+            });
+            core.info(`PR #${pr.number}: applied ${labels.join(', ')}`);
+
+  dispatch-flake-verify:
+    if: >-
+      github.event_name == 'workflow_run'
+      && github.event.workflow_run.name == 'E2E'
+      && github.event.workflow_run.status == 'completed'
+      && github.event.workflow_run.conclusion != 'cancelled'
+      && github.event.workflow_run.head_branch != 'main'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
+      - name: Dispatch flake verify for a marked autofix PR
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+        with:
+          script: |
+            const {owner, repo} = context.repo;
+            const run = context.payload.workflow_run;
+
+            // The run's own PR association is the first choice; fall back to the
+            // open PR for the head branch (webhook timing can leave it empty).
+            let pr;
+            const associated = run.pull_requests?.[0]?.number;
+            if (associated) {
+              ({data: pr} = await github.rest.pulls.get({owner, repo, pull_number: associated}));
+            } else {
+              const {data: open} = await github.rest.pulls.list({
+                owner, repo, state: 'open', head: `${owner}:${process.env.HEAD_BRANCH}`, per_page: 2,
+              });
+              pr = open[0];
+            }
+            if (!pr) {
+              core.info(`E2E run ${process.env.SOURCE_RUN_ID}: no open PR for ${process.env.HEAD_BRANCH}; skipping`);
+              return;
+            }
+            if (pr.user?.login !== 'cursor[bot]' || !pr.body?.includes('<!-- e2e-autofix -->')) {
+              core.info(`PR #${pr.number} is not a marked e2e-autofix PR; skipping`);
+              return;
+            }
+            if (pr.state !== 'open' || pr.draft || pr.base.ref !== 'main' || pr.head.repo?.full_name !== `${owner}/${repo}`) {
+              core.info(`PR #${pr.number} is not an open, ready, same-repo PR targeting main; skipping`);
+              return;
+            }
+            if (pr.head.sha !== process.env.HEAD_SHA) {
+              core.info(`PR #${pr.number} head ${pr.head.sha} has moved past E2E run commit ${process.env.HEAD_SHA}; skipping`);
+              return;
+            }
+
+            const block = pr.body.match(/<!-- e2e-autofix-verify\s+([\s\S]*?)-->/);
+            if (!block) {
+              core.info(`PR #${pr.number} declares no e2e-autofix-verify block; skipping`);
+              return;
+            }
+            const fields = {};
+            for (const line of block[1].split('\n')) {
+              const match = line.match(/^\s*([a-z]+):\s*(.+?)\s*$/);
+              if (match) {
+                fields[match[1]] = match[2];
+              }
+            }
+            if (fields.platform !== 'android') {
+              core.info(`PR #${pr.number}: flake verify is Android-only, declared platform is ${fields.platform ?? 'unset'}; skipping`);
+              return;
+            }
+            const specs = (fields.specs ?? '').split(/\s+/).filter(Boolean);
+            const targets = (fields.targets ?? '').split(/\s+/).filter(Boolean);
+            if (specs.length < 1 || specs.length > 10 || !specs.every((spec) => /^detox\/e2e\/test\/[A-Za-z0-9_./-]+\.e2e\.ts$/.test(spec) && !spec.includes('..'))) {
+              core.setFailed(`PR #${pr.number}: verify block specs must name 1 to 10 Detox spec files`);
+              return;
+            }
+            if (!targets.length || !targets.every((target) => /^[A-Za-z0-9_.-]+$/.test(target))) {
+              core.setFailed(`PR #${pr.number}: verify block targets must name at least one test id`);
+              return;
+            }
+
+            // Baseline is computed, never taken from the PR body: it must be the
+            // branch point or flake verify would credit main's changes to the PR.
+            const {data: comparison} = await github.rest.repos.compareCommitsWithBasehead({
+              owner, repo, basehead: `${pr.head.sha}...main`,
+            });
+            const baselineSha = comparison.merge_base_commit?.sha;
+            if (!baselineSha) {
+              core.setFailed(`PR #${pr.number}: could not compute the merge base with main`);
+              return;
+            }
+
+            await github.rest.actions.createWorkflowDispatch({
+              owner,
+              repo,
+              workflow_id: 'e2e-flake-verify.yml',
+              ref: 'main',
+              inputs: {
+                PR_NUMBER: String(pr.number),
+                SOURCE_RUN_ID: String(process.env.SOURCE_RUN_ID),
+                CANDIDATE_SHA: pr.head.sha,
+                BASELINE_SHA: baselineSha,
+                PLATFORM: 'android',
+                SPECS: specs.join(' '),
+                TARGETS: targets.join(' '),
+                REPEATS: '10',
+                PARALLEL: '2',
+              },
+            });
+            core.info(`PR #${pr.number}: dispatched e2e-flake-verify for ${specs.join(' ')} (baseline ${baselineSha})`);
