@@ -139,6 +139,19 @@ describe('Gallery utils', () => {
             const result = galleryItemToFileInfo(gifItem);
             expect(result.mime_type).toBe('image/gif');
         });
+
+        it('should carry the size through so the cache check can detect a truncated file', () => {
+            const item = {
+                id: 'sized1',
+                name: 'document.pdf',
+                extension: 'pdf',
+                mime_type: 'application/pdf',
+                postId: 'post1',
+                authorId: 'user1',
+                size: 5000,
+            } as GalleryItemType;
+            expect(galleryItemToFileInfo(item).size).toBe(5000);
+        });
     });
 
     describe('getShouldRender', () => {
