@@ -1,3 +1,6 @@
+import { startBuilds } from "./build.ts";
+import type { Pull } from "./common.ts";
+import { LANES, PR_NUMBER, REPO_NAME, SERVER_IMAGE, SHA, TRUSTED, firstBadLane, isLane, repoPath } from "./common.ts";
 import { GitHubError } from "./github.ts";
 import type { Gh } from "./github.ts";
 import { impact } from "./impact.ts";
@@ -5,14 +8,7 @@ import { Halt } from "./io.ts";
 import type { Env, Io } from "./io.ts";
 import { envValue } from "./io.ts";
 
-const LANES = ["detox-ios", "detox-ipad", "detox-android", "maestro-ios", "maestro-android"] as const;
 const DEFAULT_LANES = LANES.join(",");
-const SHA = /^[0-9a-f]{40}$/;
-const PR_NUMBER = /^[1-9][0-9]{0,6}$/;
-const TRUSTED = /^(?:main|release-[0-9]+\.[0-9]+)$/;
-const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const SERVER_IMAGE =
-    /^((docker\.io|index\.docker\.io)\/)?(mattermost|mattermostdevelopment)\/mattermost-enterprise(-fips)?-edition:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
 const REQUIRED = [
     "e2e-test/detox-ios",
     "e2e-test/detox-android",
@@ -20,14 +16,6 @@ const REQUIRED = [
     "e2e-test/maestro-ios",
     "e2e-test/maestro-android",
 ] as const;
-
-interface Pull {
-    number?: number;
-    state?: string;
-    changed_files?: number | null;
-    head?: { sha?: string; ref?: string; repo?: { full_name?: string | null } | null };
-    base?: { ref?: string };
-}
 
 /** Decides whether this ci result starts E2E Tests. A refusal of a hand run exits 1. */
 export async function decide(env: Env, gh: Gh, io: Io): Promise<void> {
@@ -176,15 +164,22 @@ export async function decide(env: Env, gh: Gh, io: Io): Promise<void> {
         ref = base;
         changedFiles = pull.changed_files == null ? "" : String(pull.changed_files);
     }
-    if (fork)
-        return finish(
-            io,
-            event,
-            dryRun,
-            "refuse",
-            `pull request ${pr} is from a fork; E2E Tests do not run a fork pull request`,
-            hand,
-        );
+    if (fork) {
+        // The Maestro lanes run the existing template, which is not fork-safe.
+        lanes = lanes
+            .split(",")
+            .filter((lane) => !lane.startsWith("maestro-"))
+            .join(",");
+        if (!lanes)
+            return finish(
+                io,
+                event,
+                dryRun,
+                "refuse",
+                `pull request ${pr} is from a fork, which runs only the Detox lanes`,
+                hand,
+            );
+    }
 
     if (hand) {
         const body = (await gh.json(
@@ -200,7 +195,9 @@ export async function decide(env: Env, gh: Gh, io: Io): Promise<void> {
 
     let decision: "dispatch" | "skip" = "dispatch";
     let reason: string;
-    if (pr) {
+    if (fork) {
+        reason = `pull request ${pr} is from a fork; running ${lanes}`;
+    } else if (pr) {
         const filtered = await filterPullRequest(gh, repo, pr, envValue(env, "PATHS"), changedFiles);
         decision = filtered.decision;
         reason = filtered.reason;
@@ -229,6 +226,7 @@ export async function decide(env: Env, gh: Gh, io: Io): Promise<void> {
     io.output("channel", channel);
     io.output("server", server);
     io.output("server-image", image);
+    io.output("fork", String(fork));
     io.log(`${decision}: ${reason}`);
     const lines = ["### E2E Tests Dispatch", "", `- Decision: \`${decision}\``, `- ${reason}`];
     if (pr) lines.push(`- Pull request: ${pr}`);
@@ -237,7 +235,10 @@ export async function decide(env: Env, gh: Gh, io: Io): Promise<void> {
     io.summary(`${lines.join("\n")}\n`);
 }
 
-/** Starts e2e-test-ci.yml on the decided ref. Every value is checked again before the dispatch. */
+/**
+ * Starts e2e-test-ci.yml on the decided ref, or with BUILD_DISPATCH, each build's own run first (see build.ts). Every
+ * value is checked again before the dispatch.
+ */
 export async function start(env: Env, gh: Gh, io: Io): Promise<void> {
     const ref = envValue(env, "REF");
     const sha = envValue(env, "SHA");
@@ -260,6 +261,9 @@ export async function start(env: Env, gh: Gh, io: Io): Promise<void> {
     const bad = firstBadLane(lanes);
     if (bad !== undefined) return refuseStart(io, `refusing lane ${bad}`);
     if (image && !SERVER_IMAGE.test(image)) return refuseStart(io, "refusing server image");
+
+    if (envValue(env, "BUILD_DISPATCH") === "true")
+        return startBuilds(env, gh, io, { repo, ref, sha, pr, account, channel, server, image }, lanes);
 
     const inputs: Record<string, string> = {
         commit_sha: sha,
@@ -446,23 +450,4 @@ function cleanLanes(raw: string): { lanes: string; error?: string } {
     }
     if (lanes.length === 0) return { lanes: "", error: "lanes names no lane" };
     return { lanes: lanes.join(",") };
-}
-
-function isLane(name: string): name is (typeof LANES)[number] {
-    return (LANES as readonly string[]).includes(name);
-}
-
-/** The first lane token start should refuse, including an empty one from a trailing comma. */
-function firstBadLane(raw: string): string | undefined {
-    for (const name of raw.split(",")) {
-        if (!isLane(name)) return name;
-    }
-    return undefined;
-}
-
-function repoPath(repo: string): string {
-    const [owner, name] = repo.split("/");
-    if (!owner || !name || repo.split("/").length !== 2)
-        throw new Error("refusing to call GitHub without a repository");
-    return `${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
 }

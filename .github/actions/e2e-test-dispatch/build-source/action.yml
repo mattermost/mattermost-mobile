@@ -1,0 +1,74 @@
+---
+name: E2E Tests build source
+description: >-
+  Where a lane run's app comes from: inline, a build run (build_run_id) or a cached build (build_fingerprint). A build
+  run must be this repository's E2E Tests - App Build run of this commit for the lanes' one build, and must succeed; one
+  still in progress, as when its finalize started these lanes, is waited for up to wait-seconds. Reads only that run.
+  Node 26 must be set up first.
+author: Mattermost
+inputs:
+  lanes:
+    description: JSON array of the chosen lanes
+    required: true
+  sha:
+    description: The commit under test, lowercase
+    required: true
+  pr:
+    description: The pull request, or empty
+    required: false
+    default: ""
+  fork:
+    description: true for a fork pull request
+    required: true
+  build-run-id:
+    description: The build run to take the app from, or empty
+    required: false
+    default: ""
+  build-fingerprint:
+    description: The cached build's fingerprint, or empty
+    required: false
+    default: ""
+  wait-seconds:
+    description: How long to wait for a build run still in progress
+    required: false
+    default: "900"
+outputs:
+  build-source:
+    description: inline, run or cache
+    value: ${{ steps.source.outputs.build-source }}
+  build-target:
+    description: The one build the lanes share, for run and cache
+    value: ${{ steps.source.outputs.build-target }}
+  artifact-run-id:
+    description: The run the lanes download the app from
+    value: ${{ steps.source.outputs.artifact-run-id }}
+  build-name:
+    description: The build's name, ios-simulator-build, android-debug-build or android-release-build, for run and cache
+    value: ${{ steps.source.outputs.build-name }}
+  build-ios:
+    description: Whether this run builds the iOS simulator app
+    value: ${{ steps.source.outputs.build-ios }}
+  build-android-detox:
+    description: Whether this run builds the Android Detox APKs
+    value: ${{ steps.source.outputs.build-android-detox }}
+  build-android-maestro:
+    description: Whether this run builds the Android Maestro APK
+    value: ${{ steps.source.outputs.build-android-maestro }}
+runs:
+  using: composite
+  steps:
+    - id: source
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        RUN_ID: ${{ github.run_id }}
+        REF: ${{ github.ref_name }}
+        LANES: ${{ inputs.lanes }}
+        SHA: ${{ inputs.sha }}
+        PR: ${{ inputs.pr }}
+        FORK: ${{ inputs.fork }}
+        BUILD_RUN_ID: ${{ inputs.build-run-id }}
+        BUILD_FINGERPRINT: ${{ inputs.build-fingerprint }}
+        WAIT_SECONDS: ${{ inputs.wait-seconds }}
+      run: bash "${{ github.action_path }}/../run.sh" build-source
