@@ -102,7 +102,7 @@ class ChannelSettingsScreen {
         await this.archiveChannel(Alert.archivePublicChannelTitle, {confirm});
     };
 
-    convertToPrivateChannel = async (channelDisplayName: string, {confirm = true} = {}) => {
+    tapConvertPrivateOption = async () => {
         await this.scrollView.tap({x: 1, y: 1});
 
         // Scroll down to reveal the convert option. The scroll can fail with
@@ -113,6 +113,10 @@ class ChannelSettingsScreen {
         } catch { /* content may already fit without scrolling */ }
         await waitFor(this.convertPrivateOption).toBeVisible().whileElement(by.id(this.testID.scrollView)).scroll(50, 'down');
         await this.convertPrivateOption.tap({x: 1, y: 1});
+    };
+
+    convertToPrivateChannel = async (channelDisplayName: string, {confirm = true} = {}) => {
+        await this.tapConvertPrivateOption();
         const {
             channelNowPrivateTitle,
             convertToPrivateChannelTitle,

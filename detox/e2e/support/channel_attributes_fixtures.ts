@@ -1,7 +1,8 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {Channel} from '@support/server_api';
+import {setChannelAttributesRequired} from '@support/channel_attributes_test_helper';
+import {Channel, System} from '@support/server_api';
 import {ChannelListScreen, ChannelScreen} from '@support/ui/screen';
 import {getRandomId, reloadApp, timeouts, wait} from '@support/utils';
 import {waitFor} from 'detox';
@@ -90,6 +91,24 @@ export async function assertOnReloadedApp(steps: () => Promise<void>) {
 }
 
 /**
+ * Restore a channel even when it lacks a required value. Servers with mattermost/mattermost#40252
+ * refuse that restore while ChannelAttributesRequired is on, so the flag is lifted for the call.
+ */
+async function restoreChannelSkippingRequired(baseUrl: string, channelId: string) {
+    const {config} = await System.apiGetConfig(baseUrl);
+    if (config?.FeatureFlags?.ChannelAttributesRequired !== true) {
+        return Channel.apiRestoreChannel(baseUrl, channelId);
+    }
+
+    try {
+        await setChannelAttributesRequired(baseUrl, false);
+        return await Channel.apiRestoreChannel(baseUrl, channelId);
+    } finally {
+        await setChannelAttributesRequired(baseUrl, true);
+    }
+}
+
+/**
  * Run `fn` while `channelId` is archived so server-side required-attribute backfills skip it,
  * then restore the channel so callers can verify an existing channel missing a required value.
  */
@@ -107,7 +126,7 @@ export async function withArchivedChannel<T>(baseUrl: string, channelId: string,
         fnError = error;
     }
 
-    const restoreResult = await Channel.apiRestoreChannel(baseUrl, channelId);
+    const restoreResult = await restoreChannelSkippingRequired(baseUrl, channelId);
     if (fnError) {
         if (restoreResult.error) {
             throw new Error(`Failed after archiving channel ${channelId} (${String(fnError)}); restore also failed: ${JSON.stringify(restoreResult.error)}`);

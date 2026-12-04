@@ -195,6 +195,20 @@ export async function fetchChannelAttributeValues(serverUrl: string, channelId: 
 }
 
 /**
+ * Refetches the attribute fields and, with a channel id, that channel's values,
+ * after the server refused a change because the local copy was stale.
+ */
+export async function refreshChannelAttributeData(serverUrl: string, channelId?: string): Promise<{error?: unknown}> {
+    const fields = await fetchAccessControlAttributeFields(serverUrl, true);
+    if (!channelId) {
+        return fields;
+    }
+
+    const values = await fetchChannelAttributeValues(serverUrl, channelId, true);
+    return fields.error ? fields : values;
+}
+
+/**
  * Forces one field refresh when a value references an option the local field
  * definitions do not know about.
  *

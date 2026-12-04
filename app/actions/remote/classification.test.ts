@@ -14,7 +14,7 @@ import {getConfigValue} from '@queries/servers/system';
 import EphemeralStore from '@store/ephemeral_store';
 
 import {channelAttributeWriteLockKey} from './channel_attributes';
-import {accessControlWriteLockKey, fetchAccessControlAttributeFields, fetchChannelAttributeValues} from './classification';
+import {accessControlWriteLockKey, fetchAccessControlAttributeFields, fetchChannelAttributeValues, refreshChannelAttributeData} from './classification';
 
 import type {PropertyFieldModel, PropertyValueModel} from '@database/models/server';
 
@@ -853,5 +853,49 @@ describe('fetchChannelAttributeValues', () => {
 
         // A transient refresh failure must leave the guard unset so a later update retries.
         expect(EphemeralStore.getClassificationFieldSyncAttempted(serverUrl, 'channel-field-id:opt-unknown')).toBe(false);
+    });
+});
+
+describe('refreshChannelAttributeData', () => {
+    const channelId = 'channel-123';
+
+    it('should force both the field and the channel value fetches', async () => {
+        EphemeralStore.setClassificationBannerFetched(serverUrl);
+        EphemeralStore.setChannelAttributeValuesSynced(serverUrl, channelId);
+        setConfig({FeatureFlagClassificationMarkings: 'true', FeatureFlagChannelAttributes: 'true'});
+        mockClient.getPropertyFields.mockResolvedValueOnce([systemField]);
+        mockClient.getPropertyFields.mockResolvedValueOnce([channelField]);
+        mockClient.getSystemPropertyValues.mockResolvedValueOnce([systemValue]);
+        mockClient.getPropertyValues.mockResolvedValueOnce([]);
+
+        const result = await refreshChannelAttributeData(serverUrl, channelId);
+
+        expect(result).toEqual({});
+        expect(mockClient.getPropertyFields).toHaveBeenCalled();
+        expect(mockClient.getPropertyValues).toHaveBeenCalledTimes(1);
+        expect(mockClient.getPropertyValues).toHaveBeenCalledWith(expect.any(String), 'channel', channelId);
+    });
+
+    it('should skip the channel values without a channel id', async () => {
+        setConfig({FeatureFlagClassificationMarkings: 'true', FeatureFlagChannelAttributes: 'true'});
+        mockClient.getPropertyFields.mockResolvedValueOnce([systemField]);
+        mockClient.getPropertyFields.mockResolvedValueOnce([channelField]);
+        mockClient.getSystemPropertyValues.mockResolvedValueOnce([systemValue]);
+
+        await refreshChannelAttributeData(serverUrl);
+
+        expect(mockClient.getPropertyFields).toHaveBeenCalled();
+        expect(mockClient.getPropertyValues).not.toHaveBeenCalled();
+    });
+
+    it('should return the error of a failed fetch', async () => {
+        setConfig({FeatureFlagClassificationMarkings: 'true', FeatureFlagChannelAttributes: 'true'});
+        const networkError = new Error('network failure');
+        mockClient.getPropertyFields.mockRejectedValueOnce(networkError);
+        mockClient.getPropertyValues.mockResolvedValueOnce([]);
+
+        const result = await refreshChannelAttributeData(serverUrl, channelId);
+
+        expect(result).toEqual({error: networkError});
     });
 });
