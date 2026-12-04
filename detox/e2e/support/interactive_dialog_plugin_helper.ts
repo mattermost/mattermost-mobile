@@ -210,16 +210,22 @@ export async function selectChannel(channel?: {id: string; display_name: string}
     throw new Error('selectChannel: could not select a channel row');
 }
 
-// Deliberately not ChannelScreen.postSlashCommand: after tapping send it waits on
-// waitForElementToBeVisible(dialog, HALF_MIN) with Detox synchronization enabled, and the
-// dialog's bottom-sheet animation keeps the app busy so that poll never resolves — it burns
-// the full 30s on every call (measured 30.3s avg vs 5.9s here) and only succeeds via its
-// retry path. ensureDialogOpen() below does the same check with sync disabled in ~0.1s.
+/**
+ * Types a slash command into the composer and sends it, without waiting for the dialog.
+ * Every caller must follow with ensureDialogOpen(), which owns the wait for the dialog.
+ *
+ * Deliberately not ChannelScreen.postSlashCommand: after tapping send it waits on
+ * waitForElementToBeVisible(dialog, HALF_MIN) with Detox synchronization enabled, and the
+ * dialog's bottom-sheet animation keeps the app busy so that poll never resolves — it burns
+ * the full 30s on every call (measured 30.3s avg vs 5.9s here) and only succeeds via its
+ * retry path. Any sync-on wait for the dialog here would also throw before
+ * ensureDialogOpen()'s sync-off wait is reached.
+ * @param command the slash command to send, e.g. '/dialog selectfields'
+ */
 export async function postSlashCommandDirect(command: string) {
     await ChannelScreen.postInput.tap();
     await ChannelScreen.postInput.replaceText(command);
     await ChannelScreen.sendButton.tap();
-    await waitFor(InteractiveDialogScreen.interactiveDialogScreen).toExist().withTimeout(timeouts.FIVE_SEC);
 }
 
 export async function ensureDialogClosed() {
@@ -253,6 +259,7 @@ export async function ensureDialogClosed() {
     }
 }
 
+/** Waits up to 30s, with synchronization off, for the interactive dialog to be visible. */
 export async function ensureDialogOpen() {
     // Disable sync so the bottom sheet animation does not block the poll.
     await disableSynchronization();
