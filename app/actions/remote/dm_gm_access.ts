@@ -126,6 +126,30 @@ export function fetchDmGmDecisionsIfNeeded(serverUrl: string): Promise<void> {
 }
 
 /**
+ * Fetches the session's direct and group message decisions after the entry sync when no conversation is
+ * stored, without acting on them. Sync removes the conversations the user can't read, so a stored one
+ * means reading isn't denied everywhere; with none, the decisions tell an empty list apart from one a
+ * policy hides. Skipped while the server does not enforce channel access or predates the actions.
+ */
+export async function fetchDmGmDecisionsAfterSync(serverUrl: string) {
+    try {
+        const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+        const [enforced, version] = await Promise.all([isChannelAccessEnforced(database), getConfigValue(database, 'Version')]);
+        if (!enforced || !isMinimumServerVersion(version, ...DM_GM_ACCESS_VERSION)) {
+            return;
+        }
+        const storedCount = await queryMyChannelsByTeam(database, '', true).fetchCount();
+        if (storedCount) {
+            logDebug('fetchDmGmDecisionsAfterSync: conversations stored', storedCount);
+            return;
+        }
+        await fetchDmGmDecisionsIfNeeded(serverUrl);
+    } catch (error) {
+        logError('error on fetchDmGmDecisionsAfterSync', getFullErrorMessage(error));
+    }
+}
+
+/**
  * The start decision with these people, asked once per set of people while it is cached. Undefined when
  * the request failed.
  */

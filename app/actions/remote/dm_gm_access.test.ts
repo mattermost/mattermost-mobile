@@ -10,7 +10,7 @@ import {DmGmStartDecision, StartDenial} from '@utils/dm_gm_start';
 import {logDebug} from '@utils/log';
 
 import {reconcileChannelAccess, removeDeniedChannels} from './channel_access';
-import {fetchDmGmAccess, fetchDmGmDecisionsIfNeeded, fetchDmGmStartDecision, getDmGmStartDenial} from './dm_gm_access';
+import {fetchDmGmAccess, fetchDmGmDecisionsAfterSync, fetchDmGmDecisionsIfNeeded, fetchDmGmStartDecision, getDmGmStartDenial} from './dm_gm_access';
 
 import type ServerDataOperator from '@database/operator/server_data_operator';
 
@@ -211,6 +211,50 @@ describe('fetchDmGmDecisionsIfNeeded', () => {
         await fetchDmGmDecisionsIfNeeded(serverUrl);
 
         expect(mockClient.searchDmGmDecisions).not.toHaveBeenCalled();
+    });
+});
+
+describe('fetchDmGmDecisionsAfterSync', () => {
+    beforeAll(() => {
+        (NetworkManager.getClient as jest.Mock) = jest.fn(() => mockClient);
+    });
+
+    beforeEach(async () => {
+        await DatabaseManager.init([serverUrl]);
+        operator = DatabaseManager.serverDatabases[serverUrl]!.operator;
+    });
+
+    afterEach(async () => {
+        mockClient.searchDmGmDecisions.mockReset();
+        DmGmAccessStore.removeServer(serverUrl);
+        await DatabaseManager.destroyServerDatabase(serverUrl);
+    });
+
+    it('should make no request while channel access is not enforced', async () => {
+        await fetchDmGmDecisionsAfterSync(serverUrl);
+
+        expect(mockClient.searchDmGmDecisions).not.toHaveBeenCalled();
+    });
+
+    it('should make no request when a conversation is stored', async () => {
+        await enableFeature();
+        await seed([channel('channel1', {team_id: teamId, type: 'O'}), channel('gm1', {type: 'G', delete_at: 123})]);
+
+        await fetchDmGmDecisionsAfterSync(serverUrl);
+
+        expect(mockClient.searchDmGmDecisions).not.toHaveBeenCalled();
+    });
+
+    it('should store the answer without acting on it when no conversation is stored', async () => {
+        await enableFeature();
+        await seed([channel('channel1', {team_id: teamId, type: 'O'})]);
+        mockClient.searchDmGmDecisions.mockResolvedValueOnce(denied);
+
+        await fetchDmGmDecisionsAfterSync(serverUrl);
+
+        expect(mockClient.searchDmGmDecisions).toHaveBeenCalledTimes(1);
+        expect(DmGmAccessStore.getEntry(serverUrl)).toEqual({decisions: denied.decisions});
+        expect(removeDeniedChannels).not.toHaveBeenCalled();
     });
 });
 
