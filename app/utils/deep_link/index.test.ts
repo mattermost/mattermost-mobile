@@ -514,6 +514,29 @@ describe('mobile QR login deep link', () => {
             expect(result).toEqual({error: false});
         });
 
+        it('should alert and not redeem the code when the preview reports an existing session', async () => {
+            jest.mocked(getMobileQrLoginPreview).mockResolvedValueOnce({alreadySignedIn: 'https://existingserver.com'});
+            const result = await parseAndHandleDeepLink(`mattermost://alias.example.com/login/mobile_qr?t=${nextToken()}`, intl);
+
+            expect(mobileQrLogin).not.toHaveBeenCalled();
+            expect(Alert.alert).toHaveBeenCalledTimes(1);
+            expect(Alert.alert).toHaveBeenCalledWith('Already signed in', expect.any(String), [{text: 'OK'}]);
+            expect(result).toEqual({error: false});
+        });
+
+        it('should alert and not redeem the code when a session appears while the prompt is open', async () => {
+            jest.mocked(Alert.alert).mockImplementationOnce((...args) => {
+                jest.mocked(DatabaseManager.searchUrl).mockReturnValue('https://newserver.com');
+                pressConfirmButton('Sign in')(...args as [string, string?, AlertButton[]?]);
+            });
+            const result = await parseAndHandleDeepLink(`mattermost://newserver.com/login/mobile_qr?t=${nextToken()}`, intl);
+
+            expect(mobileQrLogin).not.toHaveBeenCalled();
+            expect(Alert.alert).toHaveBeenCalledTimes(2);
+            expect(Alert.alert).toHaveBeenLastCalledWith('Already signed in', expect.any(String), [{text: 'OK'}]);
+            expect(result).toEqual({error: false});
+        });
+
         it.each([
             ['401', 401, 'Sign-in code didn\'t work', 'This code has expired or was already used. Generate a new code on your computer and scan it again.'],
             ['404', 404, 'QR sign-in unavailable', 'This server doesn\'t support signing in with a QR code.'],

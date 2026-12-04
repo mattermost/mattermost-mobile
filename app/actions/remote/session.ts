@@ -507,10 +507,16 @@ export const magicLinkLogin = async (serverUrl: string, token: string): Promise<
     }
 };
 
-export const getMobileQrLoginPreview = async (serverUrl: string, token: string): Promise<{preview: MobileQrLoginPreview; serverUrl: string} | {error: unknown}> => {
+export const getMobileQrLoginPreview = async (serverUrl: string, token: string): Promise<{preview: MobileQrLoginPreview; serverUrl: string} | {alreadySignedIn: string} | {error: unknown}> => {
     const resolved = await resolveServerUrl(serverUrl);
     if ('error' in resolved) {
         return {error: resolved.error};
+    }
+
+    // createClient replaces a loaded server's client, which would drop its credentials.
+    const existingServerUrl = DatabaseManager.searchUrl(resolved.url);
+    if (existingServerUrl) {
+        return {alreadySignedIn: existingServerUrl};
     }
 
     try {

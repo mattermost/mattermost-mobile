@@ -158,18 +158,22 @@ type MobileQrLoginOutcome = {
     redeemAttempted: boolean;
 };
 
+const alertMobileQrAlreadySignedIn = async (existingServerUrl: string, intlShape?: IntlShape) => {
+    const {database} = DatabaseManager.getServerDatabaseAndOperator(existingServerUrl);
+    const user = await getCurrentUser(database);
+    const intl = intlShape || getIntlShape(user?.locale || DEFAULT_LOCALE);
+    Alert.alert(
+        intl.formatMessage(mobileQrMessages.alreadySignedInTitle),
+        intl.formatMessage(mobileQrMessages.alreadySignedInDescription),
+        [{text: intl.formatMessage(mobileQrMessages.ok)}],
+    );
+};
+
 const handleMobileQrLogin = async (serverUrl: string, token: string, intlShape?: IntlShape): Promise<MobileQrLoginOutcome> => {
     // Servers the user signed out of are not loaded, so a match here means there is an active session.
     const existingServerUrl = DatabaseManager.searchUrl(serverUrl);
     if (existingServerUrl) {
-        const {database} = DatabaseManager.getServerDatabaseAndOperator(existingServerUrl);
-        const user = await getCurrentUser(database);
-        const intl = intlShape || getIntlShape(user?.locale || DEFAULT_LOCALE);
-        Alert.alert(
-            intl.formatMessage(mobileQrMessages.alreadySignedInTitle),
-            intl.formatMessage(mobileQrMessages.alreadySignedInDescription),
-            [{text: intl.formatMessage(mobileQrMessages.ok)}],
-        );
+        await alertMobileQrAlreadySignedIn(existingServerUrl, intlShape);
         return {result: {error: false}, redeemAttempted: false};
     }
 
@@ -180,10 +184,21 @@ const handleMobileQrLogin = async (serverUrl: string, token: string, intlShape?:
         alertMobileQrLoginError(intl, previewResponse.error);
         return {result: {error: true, alertShown: true}, redeemAttempted: false};
     }
+    if ('alreadySignedIn' in previewResponse) {
+        await alertMobileQrAlreadySignedIn(previewResponse.alreadySignedIn, intlShape);
+        return {result: {error: false}, redeemAttempted: false};
+    }
 
     const confirmed = await confirmMobileQrLogin(intl, previewResponse.preview, urlParse(previewResponse.serverUrl).hostname);
     if (!confirmed) {
         return {result: {error: true, alertShown: true}, redeemAttempted: false};
+    }
+
+    // A sign-in that started earlier may have finished while the prompt was open.
+    const signedInServerUrl = DatabaseManager.searchUrl(serverUrl) || DatabaseManager.searchUrl(previewResponse.serverUrl);
+    if (signedInServerUrl) {
+        await alertMobileQrAlreadySignedIn(signedInServerUrl, intlShape);
+        return {result: {error: false}, redeemAttempted: false};
     }
 
     const result = await mobileQrLogin(serverUrl, token);

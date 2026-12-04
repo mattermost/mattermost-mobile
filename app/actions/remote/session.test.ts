@@ -614,6 +614,16 @@ describe('Session Actions', () => {
             expect(mockClient.loginByMobileQrToken).not.toHaveBeenCalled();
         });
 
+        it('should not replace the client of a loaded server', async () => {
+            jest.spyOn(DatabaseManager, 'searchUrl').mockReturnValueOnce(resolvedServerUrl);
+
+            const result = await getMobileQrLoginPreview(qrServerUrl, qrToken);
+
+            expect(result).toEqual({alreadySignedIn: resolvedServerUrl});
+            expect(NetworkManager.createClient).not.toHaveBeenCalled();
+            expect(mockClient.getMobileQrLoginPreview).not.toHaveBeenCalled();
+        });
+
         it('should return the error when the server cannot be reached', async () => {
             const error = new Error('unreachable');
             jest.mocked(getServerUrlAfterRedirect).mockResolvedValue({error});
