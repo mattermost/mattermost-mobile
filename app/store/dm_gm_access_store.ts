@@ -4,7 +4,7 @@
 import {BehaviorSubject, type Observable} from 'rxjs';
 import {distinctUntilChanged} from 'rxjs/operators';
 
-import {DmGmAction} from '@constants/access_control';
+import {DmGmAction, type DmGmActionName} from '@constants/access_control';
 
 import {RENDER_PERMISSIONS_TTL_MS} from './render_permissions_store';
 
@@ -15,30 +15,32 @@ export type DmGmAccessEntry = {
     expired?: boolean;
 };
 
-// Whether the user may read direct and group messages: in all of them, in none, or per conversation
-// because a rule reads the other people in it.
-export const DmGmReadScope = {
+// Whether the user may perform a direct and group message action: in all of them, in none, or per
+// conversation because a rule reads the other people in it.
+export const DmGmScope = {
     Allowed: 'allowed',
     Denied: 'denied',
     PerConversation: 'per_conversation',
 } as const;
 // eslint-disable-next-line @typescript-eslint/no-redeclare -- TypeScript supports same-name type/value pairs as enum alternative
-export type DmGmReadScope = typeof DmGmReadScope[keyof typeof DmGmReadScope];
+export type DmGmScope = typeof DmGmScope[keyof typeof DmGmScope];
 
 /**
- * The read scope a session answer settles, if any. A deny carrying a reason is a fail-closed evaluation
- * error, which says nothing about the policy, so it is not taken as a denial.
+ * The scope a session answer settles for an action, if any. A deny carrying a reason is a fail-closed
+ * evaluation error, which says nothing about the policy, so it is not taken as a denial.
  */
-export const getDmGmReadScope = (entry?: DmGmAccessEntry): DmGmReadScope | undefined => {
-    const decision = entry?.decisions[DmGmAction.ReadAccess];
+export const getDmGmScope = (entry: DmGmAccessEntry | undefined, action: DmGmActionName): DmGmScope | undefined => {
+    const decision = entry?.decisions[action];
     if (!decision?.evaluated || decision.reason) {
         return undefined;
     }
     if (decision.depends_on_other_users) {
-        return DmGmReadScope.PerConversation;
+        return DmGmScope.PerConversation;
     }
-    return decision.allowed ? DmGmReadScope.Allowed : DmGmReadScope.Denied;
+    return decision.allowed ? DmGmScope.Allowed : DmGmScope.Denied;
 };
+
+export const getDmGmReadScope = (entry?: DmGmAccessEntry) => getDmGmScope(entry, DmGmAction.ReadAccess);
 
 // Identifies one request, so an answer can be matched to the claim it was sent under.
 type FetchClaim = object;

@@ -1,19 +1,25 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import React from 'react';
+import React, {useEffect} from 'react';
 import {View} from 'react-native';
 import {type Edge, SafeAreaView} from 'react-native-safe-area-context';
 
+import {fetchDmGmDecisionsIfNeeded} from '@actions/remote/dm_gm_access';
 import CompassIcon from '@components/compass_icon';
 import FormattedText from '@components/formatted_text';
+import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
-import {writeDeniedMessage} from '@utils/channel_policy';
+import {getWriteDeniedMessage} from '@utils/channel_policy';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
+
+import type {DmGmScope} from '@store/dm_gm_access_store';
 
 interface ReadOnlyProps {
     testID?: string;
     writeDenied?: boolean;
+    isDmGm?: boolean;
+    dmGmWriteScope?: DmGmScope;
 }
 
 const getStyle = makeStyleSheetFromTheme((theme: Theme) => ({
@@ -47,9 +53,18 @@ const getStyle = makeStyleSheetFromTheme((theme: Theme) => ({
 
 const edges: Edge[] = ['bottom'];
 
-const ReadOnlyChannnel = ({testID, writeDenied}: ReadOnlyProps) => {
+const ReadOnlyChannnel = ({testID, writeDenied, isDmGm = false, dmGmWriteScope}: ReadOnlyProps) => {
     const theme = useTheme();
+    const serverUrl = useServerUrl();
     const style = getStyle(theme);
+
+    // Whether a direct or group message denial covers every conversation is a session answer, asked for
+    // once when none is current.
+    useEffect(() => {
+        if (writeDenied && isDmGm) {
+            fetchDmGmDecisionsIfNeeded(serverUrl);
+        }
+    }, [writeDenied, isDmGm, serverUrl]);
     return (
         <View style={style.wrapper}>
             <SafeAreaView
@@ -67,7 +82,7 @@ const ReadOnlyChannnel = ({testID, writeDenied}: ReadOnlyProps) => {
                     />
                     {writeDenied ? (
                         <FormattedText
-                            {...writeDeniedMessage}
+                            {...getWriteDeniedMessage(isDmGm, dmGmWriteScope)}
                             style={style.text}
                         />
                     ) : (

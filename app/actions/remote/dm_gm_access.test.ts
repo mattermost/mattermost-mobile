@@ -9,7 +9,7 @@ import DmGmAccessStore from '@store/dm_gm_access_store';
 import {logDebug} from '@utils/log';
 
 import {reconcileChannelAccess, removeDeniedChannels} from './channel_access';
-import {fetchDmGmAccess} from './dm_gm_access';
+import {fetchDmGmAccess, fetchDmGmDecisionsIfNeeded} from './dm_gm_access';
 
 import type ServerDataOperator from '@database/operator/server_data_operator';
 
@@ -181,5 +181,34 @@ describe('fetchDmGmAccess', () => {
 
         expect(DmGmAccessStore.getEntry(serverUrl)).toBeUndefined();
         expect(removeDeniedChannels).not.toHaveBeenCalled();
+    });
+});
+
+describe('fetchDmGmDecisionsIfNeeded', () => {
+    beforeAll(() => {
+        (NetworkManager.getClient as jest.Mock) = jest.fn(() => mockClient);
+    });
+
+    afterEach(() => {
+        mockClient.searchDmGmDecisions.mockReset();
+        DmGmAccessStore.removeServer(serverUrl);
+    });
+
+    it('should store the answer without acting on it when none is current', async () => {
+        mockClient.searchDmGmDecisions.mockResolvedValue(denied);
+
+        await fetchDmGmDecisionsIfNeeded(serverUrl);
+
+        expect(DmGmAccessStore.getEntry(serverUrl)).toEqual({decisions: denied.decisions});
+        expect(removeDeniedChannels).not.toHaveBeenCalled();
+    });
+
+    it('should make no request while the stored answer is current', async () => {
+        const claim = DmGmAccessStore.startFetch(serverUrl)!;
+        DmGmAccessStore.finishFetch(serverUrl, claim, {decisions: allowed.decisions});
+
+        await fetchDmGmDecisionsIfNeeded(serverUrl);
+
+        expect(mockClient.searchDmGmDecisions).not.toHaveBeenCalled();
     });
 });

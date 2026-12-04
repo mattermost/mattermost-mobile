@@ -4,7 +4,7 @@
 import {DmGmAction} from '@constants/access_control';
 import {advanceTimers} from '@test/timer_helpers';
 
-import {DmGmReadScope, getDmGmReadScope, type DmGmAccessEntry} from './dm_gm_access_store';
+import {DmGmScope, getDmGmReadScope, type DmGmAccessEntry} from './dm_gm_access_store';
 import {RENDER_PERMISSIONS_TTL_MS} from './render_permissions_store';
 
 const serverUrl = 'https://server.test';
@@ -19,9 +19,9 @@ describe('getDmGmReadScope', () => {
         ['no entry', undefined, undefined],
         ['an unevaluated decision', readEntry({allowed: false, evaluated: false}), undefined],
         ['a fail-closed evaluation error', readEntry({allowed: false, evaluated: true, reason: 'restricted_by_policy'}), undefined],
-        ['a decision that depends on the other people', readEntry({allowed: true, evaluated: true, depends_on_other_users: true}), DmGmReadScope.PerConversation],
-        ['an allow', readEntry({allowed: true, evaluated: true}), DmGmReadScope.Allowed],
-        ['a deny', readEntry({allowed: false, evaluated: true}), DmGmReadScope.Denied],
+        ['a decision that depends on the other people', readEntry({allowed: true, evaluated: true, depends_on_other_users: true}), DmGmScope.PerConversation],
+        ['an allow', readEntry({allowed: true, evaluated: true}), DmGmScope.Allowed],
+        ['a deny', readEntry({allowed: false, evaluated: true}), DmGmScope.Denied],
     ])('should map %s', (_, entry, expected) => {
         expect(getDmGmReadScope(entry)).toBe(expected);
     });

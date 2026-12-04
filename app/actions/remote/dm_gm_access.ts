@@ -7,7 +7,7 @@ import NetworkManager from '@managers/network_manager';
 import {queryMyChannelsByTeam} from '@queries/servers/channel';
 import {isChannelAccessEnforced} from '@queries/servers/render_permissions';
 import {getConfigValue} from '@queries/servers/system';
-import DmGmAccessStore, {DmGmReadScope, getDmGmReadScope} from '@store/dm_gm_access_store';
+import DmGmAccessStore, {DmGmScope, getDmGmReadScope} from '@store/dm_gm_access_store';
 import {getFullErrorMessage} from '@utils/errors';
 import {isMinimumServerVersion} from '@utils/helpers';
 import {logDebug, logError} from '@utils/log';
@@ -61,7 +61,7 @@ export async function fetchDmGmAccess(serverUrl: string): Promise<{decisions?: R
         }
 
         const scope = getDmGmReadScope({decisions});
-        if (scope === DmGmReadScope.Denied) {
+        if (scope === DmGmScope.Denied) {
             const conversationIds = await queryMyChannelsByTeam(database, '', true).fetchIds();
             if (conversationIds.length) {
                 await removeDeniedChannels(serverUrl, operator, conversationIds);
@@ -69,7 +69,7 @@ export async function fetchDmGmAccess(serverUrl: string): Promise<{decisions?: R
             return {decisions};
         }
 
-        if (scope && !(scope === DmGmReadScope.Allowed && previousScope === DmGmReadScope.Allowed)) {
+        if (scope && !(scope === DmGmScope.Allowed && previousScope === DmGmScope.Allowed)) {
             await reconcileChannelAccess(serverUrl);
             return {decisions, reconciled: true};
         }
@@ -80,5 +80,30 @@ export async function fetchDmGmAccess(serverUrl: string): Promise<{decisions?: R
         logError('error on fetchDmGmAccess', getFullErrorMessage(error));
         DmGmAccessStore.finishFetch(serverUrl, claim);
         return {error};
+    }
+}
+
+/**
+ * Fetches and stores the session's direct and group message decisions when none is current, without
+ * acting on them: for copy that depends on whether a denial covers every conversation. Shares a request
+ * in flight.
+ */
+export async function fetchDmGmDecisionsIfNeeded(serverUrl: string) {
+    const entry = DmGmAccessStore.getEntry(serverUrl);
+    if (entry && !entry.expired) {
+        return;
+    }
+    const claim = DmGmAccessStore.startFetch(serverUrl);
+    if (!claim) {
+        return;
+    }
+
+    try {
+        const {decisions = {}} = await NetworkManager.getClient(serverUrl).searchDmGmDecisions();
+        DmGmAccessStore.finishFetch(serverUrl, claim, {decisions});
+    } catch (error) {
+        logDebug('error on fetchDmGmDecisionsIfNeeded', getFullErrorMessage(error));
+        forceLogoutIfNecessary(serverUrl, error);
+        DmGmAccessStore.finishFetch(serverUrl, claim);
     }
 }

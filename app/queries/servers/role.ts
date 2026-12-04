@@ -82,13 +82,13 @@ const getChannelAccessAction = (permission: string) => {
 
 /**
  * The role grant, denied as well by an ABAC write or management policy on the channel when the
- * permission is one of those actions. Mirrors the webapp's haveIChannelPermission. DMs and GMs are
- * exempt from channel access policies.
+ * permission is one of those actions. Mirrors the webapp's haveIChannelPermission. In a DM or GM the
+ * server answers both actions through dm_gm_write_access for that conversation.
  */
 export function observePermissionForChannel(database: Database, channel: ChannelModel | null | undefined, user: UserModel | undefined, permission: string, defaultValue: boolean) {
     const rbacAllowed = observePermissionForChannelRBACOnly(database, channel, user, permission, defaultValue);
     const action = getChannelAccessAction(permission);
-    if (!action || !channel || isDMorGM(channel)) {
+    if (!action || !channel) {
         return rbacAllowed;
     }
 

@@ -4,10 +4,10 @@
 import {withDatabase, withObservables} from '@nozbe/watermelondb/react';
 import React from 'react';
 import {combineLatest, of as of$} from 'rxjs';
-import {filter, switchMap} from 'rxjs/operators';
+import {distinctUntilChanged, filter, map, switchMap} from 'rxjs/operators';
 
 import {General, Permissions} from '@constants';
-import {RenderPermissionAction} from '@constants/access_control';
+import {DmGmAction, RenderPermissionAction} from '@constants/access_control';
 import {withServerUrl} from '@context/server';
 import {observeChannel, observeIsReadOnlyChannel} from '@queries/servers/channel';
 import {queryDraft, observeFirstDraft} from '@queries/servers/drafts';
@@ -15,6 +15,8 @@ import {observeChannelActionDenied} from '@queries/servers/render_permissions';
 import {observePermissionForChannel} from '@queries/servers/role';
 import {observeCurrentChannelId} from '@queries/servers/system';
 import {observeCurrentUser, observeUser} from '@queries/servers/user';
+import DmGmAccessStore, {getDmGmScope} from '@store/dm_gm_access_store';
+import {isDMorGM} from '@utils/channel';
 import {getUserIdFromChannelName} from '@utils/user';
 
 import PostDraft from './post_draft';
@@ -55,6 +57,18 @@ const enhanced = withObservables(['channelId', 'rootId', 'channelIsArchived'], (
         switchMap((id) => observeChannelActionDenied(database, serverUrl, id, RenderPermissionAction.ChannelWriteAccess)),
     );
 
+    // In a direct or group message, whether the session answer denies writing in every conversation or
+    // depends on the people in each, which picks the copy of the read-only notice.
+    const isDmGm = channel.pipe(
+        map((c) => Boolean(c && isDMorGM(c))),
+        distinctUntilChanged(),
+    );
+    const dmGmWriteScope = isDmGm.pipe(
+        switchMap((dmGm) => (dmGm ? DmGmAccessStore.observeEntry(serverUrl) : of$(undefined))),
+        map((entry) => getDmGmScope(entry, DmGmAction.WriteAccess)),
+        distinctUntilChanged(),
+    );
+
     // Filter transient `undefined` emissions so the archived banner doesn't
     // flicker off during the archive-modal dismiss transition.
     const channelIsArchived = channel.pipe(
@@ -87,7 +101,9 @@ const enhanced = withObservables(['channelId', 'rootId', 'channelIsArchived'], (
         channelIsArchived,
         channelIsReadOnly,
         deactivatedChannel,
+        dmGmWriteScope,
         files,
+        isDmGm,
         message,
         writeDenied,
     };

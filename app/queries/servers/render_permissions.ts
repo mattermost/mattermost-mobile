@@ -8,7 +8,7 @@ import {observeRedactionEnforced, observeRequiredRedactionEpoch} from '@actions/
 import {License} from '@constants';
 import {RENDER_PERMISSIONS_VERSION} from '@constants/versions';
 import DatabaseManager from '@database/manager';
-import DmGmAccessStore, {DmGmReadScope, getDmGmReadScope} from '@store/dm_gm_access_store';
+import DmGmAccessStore, {DmGmScope, getDmGmReadScope} from '@store/dm_gm_access_store';
 import RenderPermissionsStore from '@store/render_permissions_store';
 import {isMinimumLicenseTier, isMinimumServerVersion} from '@utils/helpers';
 import {resolveRenderPermission, shouldFetchRenderPermissions} from '@utils/render_permissions';
@@ -147,7 +147,7 @@ export const observeDmGmReadDeniedEverywhere = (database: Database): Observable<
 
     return observeChannelAccessEnforced(database).pipe(
         switchMap((enforced) => (enforced ? DmGmAccessStore.observeEntry(serverUrl) : of$(undefined))),
-        map((entry) => getDmGmReadScope(entry) === DmGmReadScope.Denied),
+        map((entry) => getDmGmReadScope(entry) === DmGmScope.Denied),
         distinctUntilChanged(),
     );
 };

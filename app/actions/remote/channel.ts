@@ -23,7 +23,7 @@ import {getNthLastChannelFromTeam, getMyTeamById, getTeamByName, queryMyTeams, r
 import {getIsCRTEnabled} from '@queries/servers/thread';
 import {getCurrentUser} from '@queries/servers/user';
 import {navigateToRoot} from '@screens/navigation';
-import DmGmAccessStore, {DmGmReadScope, getDmGmReadScope} from '@store/dm_gm_access_store';
+import DmGmAccessStore, {DmGmScope, getDmGmReadScope} from '@store/dm_gm_access_store';
 import EphemeralStore from '@store/ephemeral_store';
 import {setTeamLoading} from '@store/team_load_store';
 import {generateChannelNameFromDisplayName, getDirectChannelName, isDMorGM} from '@utils/channel';
@@ -1558,7 +1558,7 @@ export const getDmGmAccessRevokedEvent = async (serverUrl: string, error?: unkno
             logDebug('error on getDmGmAccessRevokedEvent', getFullErrorMessage(e));
         }
     }
-    return getDmGmReadScope(entry) === DmGmReadScope.PerConversation ? Events.DM_GM_RECIPIENT_ACCESS_REVOKED : Events.DM_GM_ACCESS_REVOKED;
+    return getDmGmReadScope(entry) === DmGmScope.PerConversation ? Events.DM_GM_RECIPIENT_ACCESS_REVOKED : Events.DM_GM_ACCESS_REVOKED;
 };
 
 export const handleChannelAccessDenied = async (serverUrl: string, channelId: string, error?: unknown) => {
