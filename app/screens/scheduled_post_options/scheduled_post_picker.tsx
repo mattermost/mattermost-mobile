@@ -3,16 +3,16 @@
 
 import React, {useCallback, useMemo, useState} from 'react';
 import {useIntl} from 'react-intl';
-import {Platform, View} from 'react-native';
+import {type LayoutChangeEvent, Platform, View} from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import FormattedText from '@components/formatted_text';
 import {Screens} from '@constants';
 import {useTheme} from '@context/theme';
 import {usePreventDoubleTap} from '@hooks/utils';
-import BottomSheet from '@screens/bottom_sheet';
+import BottomSheet, {HANDLE_HEIGHT, PADDING_TOP_MOBILE} from '@screens/bottom_sheet';
 import {dismissBottomSheet} from '@screens/navigation';
 import PickerOption from '@screens/post_priority_picker/components/picker_option';
-import {FOOTER_HEIGHT} from '@screens/post_priority_picker/footer';
 import ScheduledPostCoreOptions from '@screens/scheduled_post_options/core_options';
 import CallbackStore from '@store/callback_store';
 import {logDebug} from '@utils/log';
@@ -22,7 +22,7 @@ import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 import {typography} from '@utils/typography';
 import {getTimezone} from '@utils/user';
 
-import ScheduledPostFooter from './footer';
+import ScheduledPostFooter, {FOOTER_HEIGHT} from './footer';
 
 import type {BottomSheetFooterProps} from '@gorhom/bottom-sheet';
 
@@ -31,6 +31,8 @@ const OPTIONS_SEPARATOR_HEIGHT = 1;
 const TITLE_HEIGHT = 54;
 const ITEM_HEIGHT = 48;
 const ERROR_HEIGHT = 16;
+const MAX_FIXED_OPTIONS = 2;
+const IOS_DATE_TIME_PICKER_HEIGHT = 6 * ITEM_HEIGHT;
 const TOGGLE_OPTION_MARGIN_TOP = 16;
 
 export const SCHEDULED_POST_OPTIONS_BUTTON = 'close-scheduled-post-options';
@@ -38,7 +40,6 @@ export const SCHEDULED_POST_OPTIONS_BUTTON = 'close-scheduled-post-options';
 const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     container: {
         backgroundColor: theme.centerChannelBg,
-        height: 200,
     },
     titleContainer: {
         alignItems: 'center',
@@ -73,11 +74,13 @@ type Props = {
 export function ScheduledPostOptions({currentUserTimezone, hasFiles, isRecurringEnabled}: Props) {
     const intl = useIntl();
     const theme = useTheme();
+    const {bottom} = useSafeAreaInsets();
     const [isScheduling, setIsScheduling] = useState(false);
     const [selectedTime, setSelectedTime] = useState<string | null>(null);
     const [customTimeSelected, setCustomTimeSelected] = useState(false);
     const [repeatWeekly, setRepeatWeekly] = useState(false);
     const [isError, setIsError] = useState(false);
+    const [contentHeight, setContentHeight] = useState<number | null>(null);
     const userTimezone = getTimezone(currentUserTimezone);
 
     // A file is bound to the first post it is attached to, so later occurrences of a weekly post would
@@ -86,18 +89,24 @@ export function ScheduledPostOptions({currentUserTimezone, hasFiles, isRecurring
 
     const style = getStyleSheet(theme);
 
-    const snapPoints = useMemo(() => {
-        const bottomSheetAdjust = Platform.select({ios: 0, default: 20});
+    const onContentLayout = useCallback((event: LayoutChangeEvent) => {
+        const height = Math.ceil(event.nativeEvent.layout.height);
+        if (height > 0) {
+            setContentHeight((current) => (current === height ? current : height));
+        }
+    }, []);
 
-        // 9 items to display inline date-time picker, 4 items otherwise
-        const iosNumberOfItems = customTimeSelected ? 9 : 4;
-        const andriodNumberOfItems = customTimeSelected ? 5 : 4;
+    const snapPoints = useMemo(() => {
+        const optionsHeight = OPTIONS_PADDING + (MAX_FIXED_OPTIONS * ITEM_HEIGHT) + OPTIONS_SEPARATOR_HEIGHT + ITEM_HEIGHT;
+        const pickerHeight = Platform.select({ios: IOS_DATE_TIME_PICKER_HEIGHT, default: ITEM_HEIGHT});
+        const dateTimePickerHeight = customTimeSelected ? pickerHeight : 0;
         const errorHeight = isError ? ERROR_HEIGHT : 0;
         const repeatWeeklyHeight = offerRepeatWeekly ? OPTIONS_SEPARATOR_HEIGHT + TOGGLE_OPTION_MARGIN_TOP + ITEM_HEIGHT : 0;
-        const numberOfItems = Platform.select({ios: iosNumberOfItems, default: andriodNumberOfItems});
-        const componentHeight = TITLE_HEIGHT + (numberOfItems * ITEM_HEIGHT) + FOOTER_HEIGHT + errorHeight + repeatWeeklyHeight + bottomSheetAdjust;
-        return [1, componentHeight];
-    }, [customTimeSelected, isError, offerRepeatWeekly]);
+        const estimatedContentHeight = TITLE_HEIGHT + optionsHeight + dateTimePickerHeight + repeatWeeklyHeight + errorHeight;
+        const measuredContentHeight = contentHeight === null ? null : contentHeight + PADDING_TOP_MOBILE;
+
+        return [1, HANDLE_HEIGHT + (measuredContentHeight ?? estimatedContentHeight) + FOOTER_HEIGHT + bottom];
+    }, [bottom, contentHeight, customTimeSelected, isError, offerRepeatWeekly]);
 
     const onSelectTime = useCallback((selectedValue: string) => {
         setIsError(false);
@@ -140,7 +149,11 @@ export function ScheduledPostOptions({currentUserTimezone, hasFiles, isRecurring
 
     const renderContent = () => {
         return (
-            <View style={style.container}>
+            <View
+                style={style.container}
+                onLayout={onContentLayout}
+                testID='scheduled_post_options.content'
+            >
                 <View style={style.titleContainer}>
                     <FormattedText
                         id='scheduled_post.picker.title'
