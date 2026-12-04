@@ -428,3 +428,13 @@ afterAll(() => {
         throw new Error(`Server-wide writes to a shared server (on a Matterwick pool shard, move the spec to detox/e2e/server_mutation_specs.json):\n${violations.join('\n')}`);
     }
 });
+
+// The server keeps at most 500 sessions per user and revokes the least recently used past that
+// (MM-55320). Every spec file logs the admin in again, so leaving each session open gets older
+// admin tokens on the same server revoked, such as the Maestro job's ADMIN_TOKEN.
+afterAll(async () => {
+    const {error} = await User.apiLogout(siteOneUrl);
+    if (error) {
+        logWarn(`[afterAll] could not end the API session on ${siteOneUrl}: ${JSON.stringify(error)}`);
+    }
+});

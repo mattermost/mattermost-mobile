@@ -181,12 +181,16 @@ export const apiLogin = async (baseUrl: string, user: any): Promise<any> => {
  * Logout from the Mattermost server.
  * See https://api.mattermost.com/#operation/Logout
  * @param {string} baseUrl - the base server URL
- * @return {Object} returns {status} on success
+ * @return {Object} returns {status} on success or {error, status} on error
  */
 export const apiLogout = async (baseUrl: string): Promise<any> => {
-    const response = await client.post(`${baseUrl}/api/v4/users/logout`);
+    try {
+        const response = await client.post(`${baseUrl}/api/v4/users/logout`);
 
-    return {status: response.status};
+        return {status: response.status};
+    } catch (err) {
+        return getResponseFromError(err);
+    }
 };
 
 /**
