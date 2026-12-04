@@ -1,13 +1,15 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import {DmGmAction} from '@constants/access_control';
 import {DM_GM_ACCESS_VERSION} from '@constants/versions';
 import DatabaseManager from '@database/manager';
 import NetworkManager from '@managers/network_manager';
-import {queryMyChannelsByTeam} from '@queries/servers/channel';
+import {hasStoredConversationWith, queryMyChannelsByTeam} from '@queries/servers/channel';
 import {isChannelAccessEnforced} from '@queries/servers/render_permissions';
-import {getConfigValue} from '@queries/servers/system';
-import DmGmAccessStore, {DmGmScope, getDmGmReadScope} from '@store/dm_gm_access_store';
+import {getConfigValue, getCurrentUserId} from '@queries/servers/system';
+import DmGmAccessStore, {DmGmScope, getDmGmReadScope, getDmGmScope, getRecipientKey} from '@store/dm_gm_access_store';
+import {DmGmStartDecision, toStartDenial, type StartDenial} from '@utils/dm_gm_start';
 import {getFullErrorMessage} from '@utils/errors';
 import {isMinimumServerVersion} from '@utils/helpers';
 import {logDebug, logError} from '@utils/log';
@@ -83,27 +85,146 @@ export async function fetchDmGmAccess(serverUrl: string): Promise<{decisions?: R
     }
 }
 
+// The most other people a decision request may name, as many as a group message holds besides the user.
+const MAX_CONTEXT_USERS = 7;
+
+// The request fetchDmGmDecisionsIfNeeded has in flight per server, so a caller can wait for its answer.
+const sessionRequests: {[serverUrl: string]: Promise<void>} = {};
+
 /**
  * Fetches and stores the session's direct and group message decisions when none is current, without
- * acting on them: for copy that depends on whether a denial covers every conversation. Shares a request
- * in flight.
+ * acting on them: for copy that depends on whether a denial covers every conversation, and for the start
+ * check. Shares a request in flight; while fetchDmGmAccess holds the slot, returns without waiting.
  */
-export async function fetchDmGmDecisionsIfNeeded(serverUrl: string) {
+export function fetchDmGmDecisionsIfNeeded(serverUrl: string): Promise<void> {
     const entry = DmGmAccessStore.getEntry(serverUrl);
     if (entry && !entry.expired) {
-        return;
+        return Promise.resolve();
+    }
+    if (serverUrl in sessionRequests) {
+        return sessionRequests[serverUrl];
     }
     const claim = DmGmAccessStore.startFetch(serverUrl);
     if (!claim) {
-        return;
+        return Promise.resolve();
     }
 
+    const request = (async () => {
+        try {
+            const {decisions = {}} = await NetworkManager.getClient(serverUrl).searchDmGmDecisions();
+            DmGmAccessStore.finishFetch(serverUrl, claim, {decisions});
+        } catch (error) {
+            logDebug('error on fetchDmGmDecisionsIfNeeded', getFullErrorMessage(error));
+            forceLogoutIfNecessary(serverUrl, error);
+            DmGmAccessStore.finishFetch(serverUrl, claim);
+        } finally {
+            delete sessionRequests[serverUrl];
+        }
+    })();
+    sessionRequests[serverUrl] = request;
+    return request;
+}
+
+/**
+ * The start decision with these people, asked once per set of people while it is cached. Undefined when
+ * the request failed.
+ */
+function fetchRecipientStartDecision(serverUrl: string, otherUserIds: string[]): Promise<RenderPermissionDecision | undefined> {
+    const key = getRecipientKey(otherUserIds);
+    const cached = DmGmAccessStore.getRecipientDecision(serverUrl, key);
+    if (cached) {
+        return Promise.resolve(cached);
+    }
+    const pending = DmGmAccessStore.getRecipientRequest(serverUrl, key);
+    if (pending) {
+        return pending;
+    }
+
+    const generation = DmGmAccessStore.getGeneration(serverUrl);
+    const request = (async () => {
+        try {
+            const {decisions = {}} = await NetworkManager.getClient(serverUrl).searchDmGmDecisions({other_user_ids: otherUserIds});
+            const decision = decisions[DmGmAction.Start];
+            if (decision) {
+                DmGmAccessStore.setRecipientDecision(serverUrl, key, decision, generation);
+            }
+            return decision;
+        } catch (error) {
+            logDebug('error on fetchRecipientStartDecision', getFullErrorMessage(error));
+            forceLogoutIfNecessary(serverUrl, error);
+            return undefined;
+        }
+    })();
+    DmGmAccessStore.trackRecipientRequest(serverUrl, key, request);
+    return request;
+}
+
+/**
+ * Whether the user may start a direct or group message with these people, and whether reading them is
+ * denied in every conversation. The session's decision settles it unless it depends on the people, who
+ * are then asked about (the current user aside, at most as many as a group message holds). Unknown when
+ * the server could not say, so the start is left to the server. No request while the server does not
+ * enforce channel access or predates the actions.
+ */
+export async function fetchDmGmStartDecision(serverUrl: string, otherUserIds: string[]): Promise<{decision: DmGmStartDecision; readDeniedEverywhere: boolean}> {
     try {
-        const {decisions = {}} = await NetworkManager.getClient(serverUrl).searchDmGmDecisions();
-        DmGmAccessStore.finishFetch(serverUrl, claim, {decisions});
+        const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+        const [enforced, version, currentUserId] = await Promise.all([
+            isChannelAccessEnforced(database),
+            getConfigValue(database, 'Version'),
+            getCurrentUserId(database),
+        ]);
+        if (!enforced || !isMinimumServerVersion(version, ...DM_GM_ACCESS_VERSION)) {
+            return {decision: DmGmStartDecision.Allowed, readDeniedEverywhere: false};
+        }
+
+        await fetchDmGmDecisionsIfNeeded(serverUrl);
+        const entry = DmGmAccessStore.getEntry(serverUrl);
+        const readDeniedEverywhere = getDmGmReadScope(entry) === DmGmScope.Denied;
+
+        switch (getDmGmScope(entry, DmGmAction.Start)) {
+            case DmGmScope.Allowed:
+                return {decision: DmGmStartDecision.Allowed, readDeniedEverywhere};
+            case DmGmScope.Denied:
+                return {decision: DmGmStartDecision.Denied, readDeniedEverywhere};
+            case DmGmScope.PerConversation:
+                break;
+            default:
+                return {decision: DmGmStartDecision.Unknown, readDeniedEverywhere};
+        }
+
+        const others = Array.from(new Set(otherUserIds.filter((id) => id !== currentUserId)));
+        if (!others.length || others.length > MAX_CONTEXT_USERS) {
+            logDebug('fetchDmGmStartDecision: no people to ask about', others.length);
+            return {decision: DmGmStartDecision.Unknown, readDeniedEverywhere};
+        }
+
+        const decision = await fetchRecipientStartDecision(serverUrl, others);
+        if (!decision?.evaluated || decision.reason) {
+            return {decision: DmGmStartDecision.Unknown, readDeniedEverywhere};
+        }
+        return {decision: decision.allowed ? DmGmStartDecision.Allowed : DmGmStartDecision.DeniedForUsers, readDeniedEverywhere};
     } catch (error) {
-        logDebug('error on fetchDmGmDecisionsIfNeeded', getFullErrorMessage(error));
-        forceLogoutIfNecessary(serverUrl, error);
-        DmGmAccessStore.finishFetch(serverUrl, claim);
+        logError('error on fetchDmGmStartDecision', getFullErrorMessage(error));
+        return {decision: DmGmStartDecision.Unknown, readDeniedEverywhere: false};
+    }
+}
+
+/**
+ * Why the user can't open a direct or group message with these people, if they can't. One already stored
+ * always opens, with no request; a new one needs both Start and Read.
+ */
+export async function getDmGmStartDenial(serverUrl: string, otherUserIds: string[]): Promise<StartDenial | undefined> {
+    try {
+        const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+        const currentUserId = await getCurrentUserId(database);
+        if (await hasStoredConversationWith(database, currentUserId, otherUserIds)) {
+            return undefined;
+        }
+        const {decision, readDeniedEverywhere} = await fetchDmGmStartDecision(serverUrl, otherUserIds);
+        return toStartDenial(decision, readDeniedEverywhere);
+    } catch (error) {
+        logError('error on getDmGmStartDenial', getFullErrorMessage(error));
+        return undefined;
     }
 }

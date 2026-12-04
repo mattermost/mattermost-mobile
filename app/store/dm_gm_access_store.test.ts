@@ -4,7 +4,7 @@
 import {DmGmAction} from '@constants/access_control';
 import {advanceTimers} from '@test/timer_helpers';
 
-import {DmGmScope, getDmGmReadScope, type DmGmAccessEntry} from './dm_gm_access_store';
+import {DM_GM_RECIPIENT_CACHE_SIZE, DmGmScope, getDmGmReadScope, getRecipientKey, type DmGmAccessEntry} from './dm_gm_access_store';
 import {RENDER_PERMISSIONS_TTL_MS} from './render_permissions_store';
 
 const serverUrl = 'https://server.test';
@@ -87,5 +87,68 @@ describe('DmGmAccessStore', () => {
 
         expect(emitted).toEqual([undefined, entry, undefined]);
         expect(DmGmAccessStore.getEntry(serverUrl)).toBeUndefined();
+    });
+
+    describe('decisions about particular people', () => {
+        const denied: RenderPermissionDecision = {allowed: false, evaluated: true};
+
+        it('should key the same people in any order alike', () => {
+            expect(getRecipientKey(['b', 'a'])).toBe(getRecipientKey(['a', 'b']));
+        });
+
+        it('should keep a decision until its time to live has passed', async () => {
+            const generation = DmGmAccessStore.getGeneration(serverUrl);
+            expect(DmGmAccessStore.setRecipientDecision(serverUrl, 'a,b', denied, generation)).toBe(true);
+            expect(DmGmAccessStore.getRecipientDecision(serverUrl, 'a,b')).toBe(denied);
+            expect(DmGmAccessStore.getRecipientDecision(otherServerUrl, 'a,b')).toBeUndefined();
+
+            await advanceTimers(RENDER_PERMISSIONS_TTL_MS);
+
+            expect(DmGmAccessStore.getRecipientDecision(serverUrl, 'a,b')).toBeUndefined();
+        });
+
+        it('should drop the least recently read decision beyond the cache size', () => {
+            const generation = DmGmAccessStore.getGeneration(serverUrl);
+            for (let i = 0; i < DM_GM_RECIPIENT_CACHE_SIZE; i++) {
+                DmGmAccessStore.setRecipientDecision(serverUrl, `user${i}`, denied, generation);
+            }
+
+            // Reading the oldest keeps it; the next oldest goes instead.
+            DmGmAccessStore.getRecipientDecision(serverUrl, 'user0');
+            DmGmAccessStore.setRecipientDecision(serverUrl, 'extra', denied, generation);
+
+            expect(DmGmAccessStore.getRecipientDecision(serverUrl, 'user0')).toBe(denied);
+            expect(DmGmAccessStore.getRecipientDecision(serverUrl, 'user1')).toBeUndefined();
+            expect(DmGmAccessStore.getRecipientDecision(serverUrl, 'extra')).toBe(denied);
+        });
+
+        it('should drop the decisions and the requests in flight when the server expires, and not keep their answers', () => {
+            const generation = DmGmAccessStore.getGeneration(serverUrl);
+            DmGmAccessStore.setRecipientDecision(serverUrl, 'a', denied, generation);
+            DmGmAccessStore.trackRecipientRequest(serverUrl, 'b', new Promise(() => undefined));
+
+            DmGmAccessStore.expireServer(serverUrl);
+
+            expect(DmGmAccessStore.getRecipientDecision(serverUrl, 'a')).toBeUndefined();
+            expect(DmGmAccessStore.getRecipientRequest(serverUrl, 'b')).toBeUndefined();
+            expect(DmGmAccessStore.setRecipientDecision(serverUrl, 'b', denied, generation)).toBe(false);
+            expect(DmGmAccessStore.getRecipientDecision(serverUrl, 'b')).toBeUndefined();
+        });
+
+        it('should share a request in flight until it settles', async () => {
+            let resolve: (d: RenderPermissionDecision) => void = () => undefined;
+            const request = new Promise<RenderPermissionDecision>((r) => {
+                resolve = r;
+            });
+            DmGmAccessStore.trackRecipientRequest(serverUrl, 'a', request);
+
+            expect(DmGmAccessStore.getRecipientRequest(serverUrl, 'a')).toBe(request);
+
+            resolve(denied);
+            await request;
+            await Promise.resolve();
+
+            expect(DmGmAccessStore.getRecipientRequest(serverUrl, 'a')).toBeUndefined();
+        });
     });
 });

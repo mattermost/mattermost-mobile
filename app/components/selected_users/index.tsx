@@ -2,7 +2,7 @@
 // See LICENSE.txt for license information.
 
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {type LayoutChangeEvent, Platform, ScrollView, View} from 'react-native';
+import {type LayoutChangeEvent, Platform, ScrollView, Text, View} from 'react-native';
 import {useAnimatedKeyboard} from 'react-native-keyboard-controller';
 import Animated, {useAnimatedStyle, useDerivedValue, useSharedValue, withTiming} from 'react-native-reanimated';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
@@ -14,6 +14,7 @@ import Toast from '@components/toast';
 import {useTheme} from '@context/theme';
 import {useIsTablet} from '@hooks/device';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
+import {typography} from '@utils/typography';
 
 import type {CompassIconName} from '@components/compass_icon';
 
@@ -23,6 +24,16 @@ type Props = {
      * Name of the button Icon
      */
     buttonIcon: CompassIconName;
+
+    /**
+     * Disables the action button, beyond the user limit
+     */
+    buttonDisabled?: boolean;
+
+    /**
+     * Why the action is not available, shown above the button
+     */
+    errorMessage?: string;
 
     /*
      * Text displayed on the action button
@@ -92,6 +103,7 @@ const SCROLL_MAX_HEIGHT = USERS_CHIPS_MAX_HEIGHT + SCROLL_MARGIN_TOP + SCROLL_MA
 const PANEL_MAX_HEIGHT = SCROLL_MAX_HEIGHT + BUTTON_HEIGHT;
 const MARGIN_BOTTOM = 20;
 const TOAST_BOTTOM_MARGIN = 24;
+const ERROR_MESSAGE_MARGIN_BOTTOM = 12;
 
 const getStyleFromTheme = makeStyleSheetFromTheme((theme) => {
     return {
@@ -126,6 +138,11 @@ const getStyleFromTheme = makeStyleSheetFromTheme((theme) => {
             flexWrap: 'wrap',
             gap: CHIP_GAP,
         },
+        errorMessage: {
+            color: theme.errorTextColor,
+            marginBottom: ERROR_MESSAGE_MARGIN_BOTTOM,
+            ...typography('Body', 75, 'Regular'),
+        },
         message: {
             color: theme.centerChannelBg,
             fontSize: 12,
@@ -137,8 +154,10 @@ const getStyleFromTheme = makeStyleSheetFromTheme((theme) => {
 });
 
 export default function SelectedUsers({
+    buttonDisabled = false,
     buttonIcon,
     buttonText,
+    errorMessage,
     onPress,
     onRemove,
     selectedIds,
@@ -157,6 +176,7 @@ export default function SelectedUsers({
     const insets = useSafeAreaInsets();
 
     const usersChipsHeight = useSharedValue(0);
+    const errorMessageHeight = useSharedValue(0);
     const [isVisible, setIsVisible] = useState(false);
     const numberSelectedIds = selectedIds.size;
 
@@ -179,7 +199,7 @@ export default function SelectedUsers({
     }, [selectedIds, teammateNameDisplay, onRemove, testID]);
 
     const totalPanelHeight = useDerivedValue(() => (
-        isVisible ? usersChipsHeight.value + SCROLL_MARGIN_BOTTOM + SCROLL_MARGIN_TOP + BUTTON_HEIGHT : 0
+        isVisible ? usersChipsHeight.value + SCROLL_MARGIN_BOTTOM + SCROLL_MARGIN_TOP + BUTTON_HEIGHT + errorMessageHeight.value : 0
     ), [isVisible]);
 
     const handlePress = useCallback(() => {
@@ -192,6 +212,16 @@ export default function SelectedUsers({
             e.nativeEvent.layout.height,
         );
     }, [usersChipsHeight]);
+
+    const onErrorMessageLayout = useCallback((e: LayoutChangeEvent) => {
+        errorMessageHeight.value = e.nativeEvent.layout.height + ERROR_MESSAGE_MARGIN_BOTTOM;
+    }, [errorMessageHeight]);
+
+    useEffect(() => {
+        if (!errorMessage) {
+            errorMessageHeight.value = 0;
+        }
+    }, [errorMessage, errorMessageHeight]);
 
     const androidMaxHeight = Platform.select({
         android: {
@@ -216,7 +246,7 @@ export default function SelectedUsers({
     const animatedViewStyle = useAnimatedStyle(() => ({
         height: withTiming(totalPanelHeight.value, {duration: 250}),
         borderWidth: isVisible ? 1 : 0,
-        maxHeight: isVisible ? PANEL_MAX_HEIGHT + BUTTON_HEIGHT : 0,
+        maxHeight: isVisible ? PANEL_MAX_HEIGHT + BUTTON_HEIGHT + errorMessageHeight.value : 0,
     }), [isVisible]);
 
     const animatedButtonStyle = useAnimatedStyle(() => ({
@@ -239,7 +269,7 @@ export default function SelectedUsers({
         return () => clearTimeout(timer);
     }, [showToast, setShowToast]);
 
-    const isDisabled = Boolean(maxUsers && (numberSelectedIds > maxUsers));
+    const isDisabled = buttonDisabled || Boolean(maxUsers && (numberSelectedIds > maxUsers));
     return (
         <Animated.View style={[style.container, animatedContainerStyle, animatedViewStyle]}>
             {showToast &&
@@ -258,6 +288,15 @@ export default function SelectedUsers({
                     {users}
                 </View>
             </ScrollView>
+            {Boolean(errorMessage) && (
+                <Text
+                    onLayout={onErrorMessageLayout}
+                    style={style.errorMessage}
+                    testID={`${testID}.error_message`}
+                >
+                    {errorMessage}
+                </Text>
+            )}
             <Animated.View style={animatedButtonStyle}>
                 <Button
                     onPress={handlePress}

@@ -6,10 +6,11 @@ import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import NetworkManager from '@managers/network_manager';
 import DmGmAccessStore from '@store/dm_gm_access_store';
+import {DmGmStartDecision, StartDenial} from '@utils/dm_gm_start';
 import {logDebug} from '@utils/log';
 
 import {reconcileChannelAccess, removeDeniedChannels} from './channel_access';
-import {fetchDmGmAccess, fetchDmGmDecisionsIfNeeded} from './dm_gm_access';
+import {fetchDmGmAccess, fetchDmGmDecisionsIfNeeded, fetchDmGmStartDecision, getDmGmStartDenial} from './dm_gm_access';
 
 import type ServerDataOperator from '@database/operator/server_data_operator';
 
@@ -210,5 +211,159 @@ describe('fetchDmGmDecisionsIfNeeded', () => {
         await fetchDmGmDecisionsIfNeeded(serverUrl);
 
         expect(mockClient.searchDmGmDecisions).not.toHaveBeenCalled();
+    });
+});
+
+describe('fetchDmGmStartDecision and getDmGmStartDenial', () => {
+    const currentUserId = 'me';
+    const answer = (decisions: Record<string, RenderPermissionDecision>): ActionSearchResponse => ({
+        resource: {type: 'permission', id: ''},
+        results: [],
+        decisions,
+    });
+    const allow = {allowed: true, evaluated: true};
+    const deny = {allowed: false, evaluated: true};
+    const perConversationStart = answer({
+        [DmGmAction.ReadAccess]: allow,
+        [DmGmAction.Start]: {allowed: true, evaluated: true, depends_on_other_users: true},
+    });
+
+    beforeAll(() => {
+        (NetworkManager.getClient as jest.Mock) = jest.fn(() => mockClient);
+    });
+
+    beforeEach(async () => {
+        await DatabaseManager.init([serverUrl]);
+        operator = DatabaseManager.serverDatabases[serverUrl]!.operator;
+        await operator.handleSystem({
+            systems: [{id: SYSTEM_IDENTIFIERS.CURRENT_USER_ID, value: currentUserId}],
+            prepareRecordsOnly: false,
+        });
+    });
+
+    afterEach(async () => {
+        mockClient.searchDmGmDecisions.mockReset();
+        DmGmAccessStore.removeServer(serverUrl);
+        await DatabaseManager.destroyServerDatabase(serverUrl);
+    });
+
+    it('should allow without a request while channel access is not enforced', async () => {
+        const result = await fetchDmGmStartDecision(serverUrl, ['user1']);
+
+        expect(result).toEqual({decision: DmGmStartDecision.Allowed, readDeniedEverywhere: false});
+        expect(mockClient.searchDmGmDecisions).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['allowed', allow, DmGmStartDecision.Allowed],
+        ['denied', deny, DmGmStartDecision.Denied],
+        ['not evaluated', {allowed: false, evaluated: false}, DmGmStartDecision.Unknown],
+    ])('should answer from the session decision when it is %s, with one request', async (_, start, expected) => {
+        await enableFeature();
+        mockClient.searchDmGmDecisions.mockResolvedValue(answer({[DmGmAction.ReadAccess]: allow, [DmGmAction.Start]: start}));
+
+        const result = await fetchDmGmStartDecision(serverUrl, ['user1']);
+
+        expect(result).toEqual({decision: expected, readDeniedEverywhere: false});
+        expect(mockClient.searchDmGmDecisions).toHaveBeenCalledTimes(1);
+        expect(mockClient.searchDmGmDecisions).toHaveBeenCalledWith();
+    });
+
+    it('should report reading denied everywhere', async () => {
+        await enableFeature();
+        mockClient.searchDmGmDecisions.mockResolvedValue(answer({[DmGmAction.ReadAccess]: deny, [DmGmAction.Start]: allow}));
+
+        const result = await fetchDmGmStartDecision(serverUrl, ['user1']);
+
+        expect(result).toEqual({decision: DmGmStartDecision.Allowed, readDeniedEverywhere: true});
+    });
+
+    it('should ask about the other people, the user aside, once while the answer is cached', async () => {
+        await enableFeature();
+        mockClient.searchDmGmDecisions.mockImplementation(async (context?: ActionSearchContext) => (
+            context ? answer({[DmGmAction.Start]: deny}) : perConversationStart
+        ));
+
+        const [first, second] = await Promise.all([
+            fetchDmGmStartDecision(serverUrl, ['user2', currentUserId, 'user1', 'user2']),
+            fetchDmGmStartDecision(serverUrl, ['user1', 'user2']),
+        ]);
+        const third = await fetchDmGmStartDecision(serverUrl, ['user2', 'user1']);
+
+        expect(first.decision).toBe(DmGmStartDecision.DeniedForUsers);
+        expect(second.decision).toBe(DmGmStartDecision.DeniedForUsers);
+        expect(third.decision).toBe(DmGmStartDecision.DeniedForUsers);
+        const contextCalls = mockClient.searchDmGmDecisions.mock.calls.filter(([context]) => context);
+        expect(contextCalls).toHaveLength(1);
+        expect(contextCalls[0][0]).toEqual({other_user_ids: ['user2', 'user1']});
+    });
+
+    it('should leave the start to the server when asking about the people fails', async () => {
+        await enableFeature();
+        mockClient.searchDmGmDecisions.mockImplementation(async (context?: ActionSearchContext) => {
+            if (context) {
+                throw new Error('network');
+            }
+            return perConversationStart;
+        });
+
+        const result = await fetchDmGmStartDecision(serverUrl, ['user1']);
+
+        expect(result.decision).toBe(DmGmStartDecision.Unknown);
+        expect(DmGmAccessStore.getRecipientDecision(serverUrl, 'user1')).toBeUndefined();
+    });
+
+    it('should not ask about more people than a group message holds', async () => {
+        await enableFeature();
+        mockClient.searchDmGmDecisions.mockResolvedValue(perConversationStart);
+
+        const result = await fetchDmGmStartDecision(serverUrl, ['u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7', 'u8']);
+
+        expect(result.decision).toBe(DmGmStartDecision.Unknown);
+        expect(mockClient.searchDmGmDecisions).toHaveBeenCalledTimes(1);
+    });
+
+    it('should open a stored DM or a stored group message with exactly these people without a request', async () => {
+        await enableFeature();
+        await seed([
+            channel('dm1', {name: 'me__user1'}),
+            channel('gm1', {type: 'G', name: 'gm1'}),
+        ]);
+        await operator.handleChannelMembership({
+            channelMemberships: [
+                {channel_id: 'gm1', user_id: 'user1'},
+                {channel_id: 'gm1', user_id: 'user2'},
+                {channel_id: 'gm1', user_id: currentUserId},
+            ] as ChannelMembership[],
+            prepareRecordsOnly: false,
+        });
+
+        expect(await getDmGmStartDenial(serverUrl, ['user1'])).toBeUndefined();
+        expect(await getDmGmStartDenial(serverUrl, ['user2', 'user1'])).toBeUndefined();
+        expect(mockClient.searchDmGmDecisions).not.toHaveBeenCalled();
+
+        // Fewer people than the stored group message is another conversation.
+        mockClient.searchDmGmDecisions.mockResolvedValue(answer({[DmGmAction.ReadAccess]: allow, [DmGmAction.Start]: deny}));
+        await seed([channel('gm2', {type: 'G', name: 'gm2'})]);
+        await operator.handleChannelMembership({
+            channelMemberships: [
+                {channel_id: 'gm2', user_id: 'user1'},
+                {channel_id: 'gm2', user_id: 'user3'},
+                {channel_id: 'gm2', user_id: 'user4'},
+            ] as ChannelMembership[],
+            prepareRecordsOnly: false,
+        });
+        expect(await getDmGmStartDenial(serverUrl, ['user1', 'user3'])).toBe(StartDenial.Everywhere);
+    });
+
+    it.each([
+        ['reading is denied everywhere', answer({[DmGmAction.ReadAccess]: deny, [DmGmAction.Start]: allow}), StartDenial.ReadEverywhere],
+        ['starting is denied everywhere', answer({[DmGmAction.ReadAccess]: allow, [DmGmAction.Start]: deny}), StartDenial.Everywhere],
+        ['both are allowed', answer({[DmGmAction.ReadAccess]: allow, [DmGmAction.Start]: allow}), undefined],
+    ])('should refuse a new conversation when %s', async (_, response, expected) => {
+        await enableFeature();
+        mockClient.searchDmGmDecisions.mockResolvedValue(response);
+
+        expect(await getDmGmStartDenial(serverUrl, ['user9'])).toBe(expected);
     });
 });

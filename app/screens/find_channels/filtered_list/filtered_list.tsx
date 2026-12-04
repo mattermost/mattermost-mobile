@@ -8,6 +8,7 @@ import Animated, {FadeInDown, FadeOutUp, useAnimatedStyle, type SharedValue} fro
 
 import {switchToGlobalThreads} from '@actions/local/thread';
 import {joinChannelIfNeeded, makeDirectChannel, searchAllChannels, switchToChannelById} from '@actions/remote/channel';
+import {getDmGmStartDenial} from '@actions/remote/dm_gm_access';
 import {searchProfiles} from '@actions/remote/user';
 import ChannelItem from '@components/channel_item';
 import Loading from '@components/loading';
@@ -18,6 +19,7 @@ import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
 import {useDebounce} from '@hooks/utils';
 import {sortChannelsByDisplayName} from '@utils/channel';
+import {alertDmGmCreateDenial, alertStartDenial} from '@utils/dm_gm_start';
 import {displayUsername} from '@utils/user';
 
 import type ChannelModel from '@typings/database/models/servers/channel';
@@ -82,7 +84,8 @@ const FilteredList = ({
     const mounted = useRef(false);
     const serverUrl = useServerUrl();
     const theme = useTheme();
-    const {locale, formatMessage} = useIntl();
+    const intl = useIntl();
+    const {locale, formatMessage} = intl;
     const [remoteChannels, setRemoteChannels] = useState<RemoteChannels>({archived: [], startWith: [], matches: []});
 
     const totalLocalResults = channelsMatchStart.length + channelsMatch.length + usersMatchStart.length;
@@ -160,8 +163,18 @@ const FilteredList = ({
     }, [serverUrl, close, formatMessage]);
 
     const onOpenDirectMessage = useCallback(async (u: UserProfile | UserModel) => {
+        // Refused here rather than left to the server, which would start a DM the user then can't read.
+        const denial = await getDmGmStartDenial(serverUrl, [u.id]);
+        if (denial) {
+            alertStartDenial(intl, denial, 1);
+            return;
+        }
+
         const displayName = displayUsername(u, locale, teammateDisplayNameSetting);
         const {data, error} = await makeDirectChannel(serverUrl, u.id, displayName, false);
+        if (error && alertDmGmCreateDenial(serverUrl, intl, error, 1)) {
+            return;
+        }
         if (error || !data) {
             Alert.alert(
                 '',
@@ -175,7 +188,7 @@ const FilteredList = ({
 
         await close();
         switchToChannelById(serverUrl, data.id);
-    }, [locale, teammateDisplayNameSetting, serverUrl, close, formatMessage]);
+    }, [locale, teammateDisplayNameSetting, serverUrl, close, formatMessage, intl]);
 
     const onSwitchToChannel = useCallback(async (c: Channel | ChannelModel) => {
         await close();
