@@ -9,7 +9,7 @@ import {switchToChannelById} from '@actions/remote/channel';
 import {appEntry, pushNotificationEntry} from '@actions/remote/entry';
 import {fetchAndSwitchToThread} from '@actions/remote/thread';
 import LocalConfig from '@assets/config.json';
-import {DeepLink, Events, Launch, PushNotification, Screens} from '@constants';
+import {DeepLink, Events, Launch, PushNotification, Screens, Sso} from '@constants';
 import {PostTypes} from '@constants/post';
 import {getDefaultThemeByAppearance} from '@context/theme';
 import DatabaseManager from '@database/manager';
@@ -55,7 +55,10 @@ export async function determineInitialExpoRoute(): Promise<ExpoRouterLaunchResul
 
     // Check for deep link launch
     const deepLinkUrl = await Linking.getInitialURL();
-    if (deepLinkUrl) {
+
+    // SSO callbacks are consumed by the SSO screen listener and would be read as a server URL here
+    const isSsoCallback = deepLinkUrl?.startsWith(Sso.REDIRECT_URL_SCHEME) || deepLinkUrl?.startsWith(Sso.REDIRECT_URL_SCHEME_DEV);
+    if (deepLinkUrl && !isSsoCallback) {
         return determineRouteFromDeeplink(deepLinkUrl);
     }
 
