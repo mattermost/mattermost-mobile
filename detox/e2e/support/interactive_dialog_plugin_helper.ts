@@ -215,11 +215,23 @@ export async function selectChannel(channel?: {id: string; display_name: string}
 // dialog's bottom-sheet animation keeps the app busy so that poll never resolves — it burns
 // the full 30s on every call (measured 30.3s avg vs 5.9s here) and only succeeds via its
 // retry path. ensureDialogOpen() below does the same check with sync disabled in ~0.1s.
+//
+// This helper used to add its own 5s wait with synchronization enabled before returning.
+// That wait threw first whenever the server answered /dialog in more than 5s (one main
+// failure answered in 5,440ms), so the caller's sync-off 30s budget in ensureDialogOpen()
+// was never reached. Delegating to ensureDialogOpen() is not a timeout raise: it removes
+// the redundant shorter sync-on wait in favour of the existing longer sync-off wait.
+
+/**
+ * Posts a slash command from the channel composer and waits for the interactive dialog.
+ * Every caller also calls ensureDialogOpen(); that second sync-off check is then cheap.
+ * @param {string} command - the slash command to post, e.g. '/dialog basic'
+ */
 export async function postSlashCommandDirect(command: string) {
     await ChannelScreen.postInput.tap();
     await ChannelScreen.postInput.replaceText(command);
     await ChannelScreen.sendButton.tap();
-    await waitFor(InteractiveDialogScreen.interactiveDialogScreen).toExist().withTimeout(timeouts.FIVE_SEC);
+    await ensureDialogOpen();
 }
 
 export async function ensureDialogClosed() {
@@ -253,6 +265,10 @@ export async function ensureDialogClosed() {
     }
 }
 
+/**
+ * Waits up to 30s for the interactive dialog, with Detox synchronization disabled so the
+ * bottom-sheet animation does not block the poll. Throws when the dialog never appears.
+ */
 export async function ensureDialogOpen() {
     // Disable sync so the bottom sheet animation does not block the poll.
     await disableSynchronization();
