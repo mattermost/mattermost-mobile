@@ -622,17 +622,21 @@ describe('markChannelAsViewed', () => {
     let operator: ServerDataOperator;
     const serverUrl = 'baseHandler.test.com';
     const channelId = 'id1';
-    const channel = TestHelper.fakeChannel({id: channelId});
+    const channel = TestHelper.fakeChannel({id: channelId, total_msg_count: 1, total_msg_count_root: 1});
     const channelMember = TestHelper.fakeChannelMember({
         channel_id: channelId,
         mention_count: 2,
         urgent_mention_count: 3,
+        msg_count: 0,
+        msg_count_root: 0,
     });
 
     beforeEach(async () => {
         await DatabaseManager.init([serverUrl]);
         operator = DatabaseManager.serverDatabases[serverUrl]!.operator;
-        await operator.handleMyChannel({channels: [channel], myChannels: [channelMember], prepareRecordsOnly: false});
+
+        // handleMyChannel rewrites the counts on the objects it gets, so pass a fresh copy each time.
+        await operator.handleMyChannel({channels: [channel], myChannels: [{...channelMember}], prepareRecordsOnly: false});
     });
 
     afterEach(async () => {
@@ -646,6 +650,22 @@ describe('markChannelAsViewed', () => {
         expect(error).toBeUndefined();
         expect(member?.mentionsCount).toBe(0);
         expect(member?.urgentMentionCount).toBe(0);
+    });
+
+    it('should keep the message count for the new messages banner', async () => {
+        await markChannelAsViewed(serverUrl, channelId);
+        const member = await getMyChannel(operator.database, channelId);
+
+        expect(member?.isUnread).toBe(false);
+        expect(member?.messageCount).toBe(1);
+    });
+
+    it('should clear the message count when viewed elsewhere', async () => {
+        await markChannelAsViewed(serverUrl, channelId, false, false, true);
+        const member = await getMyChannel(operator.database, channelId);
+
+        expect(member?.isUnread).toBe(false);
+        expect(member?.messageCount).toBe(0);
     });
 });
 
