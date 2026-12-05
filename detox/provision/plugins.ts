@@ -121,8 +121,8 @@ function failDemoPluginReadiness(message: string): never {
     throw new Error(message);
 }
 
-async function waitForDemoPluginRunning(client: MattermostClient, token: string): Promise<void> {
-    const deadline = Date.now() + DEMO_PLUGIN_READY_TIMEOUT_MS;
+async function waitForDemoPluginRunning(client: MattermostClient, token: string, timeoutMs: number, pollMs: number): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
 
     /* eslint-disable no-await-in-loop -- poll plugin status until it reports running */
     for (;;) {
@@ -135,10 +135,10 @@ async function waitForDemoPluginRunning(client: MattermostClient, token: string)
             const detail = status ?
                 `state=${status.state}${status.error ? `, error=${status.error}` : ''}` :
                 'status unavailable';
-            failDemoPluginReadiness(`Demo plugin did not reach running state (${PLUGIN_STATE_RUNNING}) within ${DEMO_PLUGIN_READY_TIMEOUT_MS}ms: ${detail}`);
+            failDemoPluginReadiness(`Demo plugin did not reach running state (${PLUGIN_STATE_RUNNING}) within ${timeoutMs}ms: ${detail}`);
         }
 
-        await sleep(DEMO_PLUGIN_POLL_INTERVAL_MS);
+        await sleep(pollMs);
     }
     /* eslint-enable no-await-in-loop */
 
@@ -166,8 +166,8 @@ async function getCommandVerificationTeamId(client: MattermostClient, token: str
     return createdTeam.id;
 }
 
-async function waitForDialogCommand(client: MattermostClient, token: string, teamId: string): Promise<void> {
-    const deadline = Date.now() + DEMO_PLUGIN_READY_TIMEOUT_MS;
+async function waitForDialogCommand(client: MattermostClient, token: string, teamId: string, timeoutMs: number, pollMs: number): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
 
     const hasDialog = (commands: SlashCommand[]) => commands.some((command) => command.trigger === 'dialog');
 
@@ -202,10 +202,10 @@ async function waitForDialogCommand(client: MattermostClient, token: string, tea
         }
 
         if (Date.now() >= deadline) {
-            failDemoPluginReadiness(`/dialog was not registered within ${DEMO_PLUGIN_READY_TIMEOUT_MS}ms after ${DEMO_PLUGIN_ID} started (${diagnostics.join('; ')}).`);
+            failDemoPluginReadiness(`/dialog was not registered within ${timeoutMs}ms after ${DEMO_PLUGIN_ID} started (${diagnostics.join('; ')}).`);
         }
 
-        await sleep(DEMO_PLUGIN_POLL_INTERVAL_MS);
+        await sleep(pollMs);
     }
     /* eslint-enable no-await-in-loop */
 
@@ -249,10 +249,19 @@ export async function ensureDemoPluginSettingsEntry(client: MattermostClient, to
     logInfo(`Set DialogOnlyMode in the ${DEMO_PLUGIN_ID} settings entry so it posts nothing and its config hook keeps other settings intact.`);
 }
 
-export async function ensureDemoPluginReady(client: MattermostClient, token: string): Promise<void> {
-    await waitForDemoPluginRunning(client, token);
+/**
+ * Waits until the demo plugin is running and its /dialog command is registered. Throws when either
+ * does not happen in time, so provisioning of a server that is supposed to have the demo plugin
+ * fails fast instead of letting every dialog spec fail later in its beforeAll.
+ */
+export async function ensureDemoPluginReady(
+    client: MattermostClient,
+    token: string,
+    {timeoutMs = DEMO_PLUGIN_READY_TIMEOUT_MS, pollMs = DEMO_PLUGIN_POLL_INTERVAL_MS}: {timeoutMs?: number; pollMs?: number} = {},
+): Promise<void> {
+    await waitForDemoPluginRunning(client, token, timeoutMs, pollMs);
     const teamId = await getCommandVerificationTeamId(client, token);
-    await waitForDialogCommand(client, token, teamId);
+    await waitForDialogCommand(client, token, teamId, timeoutMs, pollMs);
 }
 
 async function installPluginFromUrl(

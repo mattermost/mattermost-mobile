@@ -55,6 +55,8 @@ const freshConfig = (): JsonRecord => ({
     ConnectedWorkspacesSettings: {EnableSharedChannels: false, EnableRemoteClusterService: false},
     ExperimentalSettings: {EnableSharedChannels: false, EnableRemoteClusterService: false},
     PluginSettings: {
+        Enable: false,
+        EnableUploads: false,
         Plugins: {
             'com.mattermost.agents': {apiKey: 'real-secret'},
             'com.mattermost.calls': {DefaultEnabled: false},
@@ -278,6 +280,17 @@ describe('applyBaseline', () => {
         assert.equal(flagWrites.length, 1);
         assert.deepEqual(Object.keys(flagWrites[0]?.body?.FeatureFlags ?? {}).sort(), initialFlagKeys);
         assert.equal(patchCalls(server.calls)[0]?.body?.FeatureFlags, undefined, 'the config patch carries no flags');
+    });
+
+    it('enables plugins and plugin uploads so provisioning can install the demo plugin', async () => {
+        const server = createFakeServer();
+        const report = await applyBaseline(server.transport, {serverUrl: SERVER_URL});
+
+        assert.equal(report.ok, true, JSON.stringify(report.failed));
+        assert.equal(server.config.PluginSettings.Enable, true);
+        assert.equal(server.config.PluginSettings.EnableUploads, true);
+        assert.ok(report.applied.includes('PluginSettings.Enable'));
+        assert.ok(report.applied.includes('PluginSettings.EnableUploads'));
     });
 
     it('never writes PluginStates, so plugins a spec enabled stay enabled', async () => {
