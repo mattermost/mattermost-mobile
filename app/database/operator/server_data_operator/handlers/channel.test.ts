@@ -350,18 +350,22 @@ describe('*** Operator: Channel Handlers tests ***', () => {
             },
         }];
 
-        const corruptLocalRecord = async (changes: {messageCount?: number; mentionsCount?: number}) => {
+        const setLocalRecord = async (changes: {messageCount?: number; mentionsCount?: number; lastPostAt?: number}) => {
             const record = await operator.database.get<MyChannelModel>(MY_CHANNEL).find(channelId);
             await operator.database.write(async () => {
                 await record.update((r) => {
                     r.messageCount = changes.messageCount ?? r.messageCount;
                     r.mentionsCount = changes.mentionsCount ?? r.mentionsCount;
+                    r.lastPostAt = changes.lastPostAt ?? r.lastPostAt;
                 });
             });
         };
 
         beforeEach(async () => {
             await operator.handleMyChannel({channels, myChannels: buildMyChannels(), isCRTEnabled: false, prepareRecordsOnly: false});
+
+            // The tests share one database, so start each one from the state the server reports.
+            await setLocalRecord({messageCount: 0, mentionsCount: 0, lastPostAt: 1000});
         });
 
         afterEach(async () => {
@@ -377,7 +381,7 @@ describe('*** Operator: Channel Handlers tests ***', () => {
             ['mentionsCount', {mentionsCount: 1}],
             ['messageCount', {messageCount: 1}],
         ])('should repair a stale %s when isUnread is already false', async (_, changes) => {
-            await corruptLocalRecord(changes);
+            await setLocalRecord(changes);
 
             const updated = await operator.handleMyChannel({channels, myChannels: buildMyChannels(), isCRTEnabled: false, prepareRecordsOnly: false});
             expect(updated).toHaveLength(1);
@@ -390,7 +394,7 @@ describe('*** Operator: Channel Handlers tests ***', () => {
 
         it('should keep the message count of the channel on screen for the new messages banner', async () => {
             await operator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.CURRENT_CHANNEL_ID, value: channelId}], prepareRecordsOnly: false});
-            await corruptLocalRecord({messageCount: 1});
+            await setLocalRecord({messageCount: 1});
 
             const updated = await operator.handleMyChannel({channels, myChannels: buildMyChannels(), isCRTEnabled: false, prepareRecordsOnly: false});
             expect(updated).toHaveLength(0);
@@ -399,8 +403,18 @@ describe('*** Operator: Channel Handlers tests ***', () => {
             expect(record.messageCount).toBe(1);
         });
 
+        it('should not let an older snapshot overwrite the counts of a newer record', async () => {
+            await setLocalRecord({messageCount: 2, lastPostAt: 3000});
+
+            const updated = await operator.handleMyChannel({channels, myChannels: buildMyChannels(), isCRTEnabled: false, prepareRecordsOnly: false});
+            expect(updated).toHaveLength(0);
+
+            const record = await operator.database.get<MyChannelModel>(MY_CHANNEL).find(channelId);
+            expect(record.messageCount).toBe(2);
+        });
+
         it('should repair a stale mentionsCount with collapsed reply threads enabled', async () => {
-            await corruptLocalRecord({mentionsCount: 1});
+            await setLocalRecord({mentionsCount: 1});
 
             const updated = await operator.handleMyChannel({channels, myChannels: buildMyChannels(), isCRTEnabled: true, prepareRecordsOnly: false});
             expect(updated).toHaveLength(1);

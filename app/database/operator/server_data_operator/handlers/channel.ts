@@ -286,7 +286,9 @@ const ChannelHandler = <TBase extends Constructor<ServerDataOperatorBase>>(super
             const lastPostAt = isCRT ? (chan.last_root_post_at || chan.last_post_at) : chan.last_post_at;
 
             // Repair stale counts, but leave the channel on screen alone: it keeps its local message count for the "new messages" banner.
+            // Also skip snapshots older than the stored record, so an out-of-order sync can't move the counts backward.
             const countsDiffer = my.channel_id !== currentChannelId &&
+                e.lastPostAt <= lastPostAt &&
                 (e.messageCount !== my.msg_count || e.mentionsCount !== my.mention_count);
             if ((chan && e.lastPostAt < lastPostAt) ||
                 e.isUnread !== my.is_unread || e.lastViewedAt < my.last_viewed_at || countsDiffer ||
