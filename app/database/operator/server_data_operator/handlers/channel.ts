@@ -284,6 +284,7 @@ const ChannelHandler = <TBase extends Constructor<ServerDataOperatorBase>>(super
             const lastPostAt = isCRT ? (chan.last_root_post_at || chan.last_post_at) : chan.last_post_at;
             if ((chan && e.lastPostAt < lastPostAt) ||
                 e.isUnread !== my.is_unread || e.lastViewedAt < my.last_viewed_at ||
+                e.messageCount !== my.msg_count || e.mentionsCount !== my.mention_count ||
                 e.roles !== my.roles || e.autotranslationDisabled !== my.autotranslation_disabled
             ) {
                 res.push(my);
