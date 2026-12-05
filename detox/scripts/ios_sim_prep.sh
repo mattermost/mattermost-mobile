@@ -27,6 +27,7 @@ readonly DEVICE_NAME="${DEVICE_NAME:-iPhone 17 Pro}"
 readonly DEVICE_OS_VERSION="${DEVICE_OS_VERSION:?DEVICE_OS_VERSION is required, e.g. \"iOS 26.5\"}"
 readonly PREWARM="${IOS_SIM_PREWARM:-1}"
 readonly PREWARM_SECS="${IOS_SIM_PREWARM_SECS:-15}"
+readonly PREWARM_LAUNCH_TIMEOUT_SECS="${IOS_SIM_PREWARM_LAUNCH_TIMEOUT_SECS:-120}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly REPO_ROOT
 
@@ -154,11 +155,42 @@ install_app() {
     xcrun simctl install "$SIMULATOR_ID" "$app"
 }
 
+# Run a command for at most $1 seconds. Returns 124 when it had to be killed. macOS has no timeout(1), and simctl launch
+# and terminate can hang on a slow iOS 26.x runner, which would hold the job until its own timeout.
+run_bounded() {
+    local seconds="$1"
+    shift
+    local pid ticks=0
+    "$@" &
+    pid=$!
+    while kill -0 "$pid" 2> /dev/null; do
+        if [ "$ticks" -ge $((seconds * 2)) ]; then
+            kill -9 "$pid" 2> /dev/null || true
+            wait "$pid" 2> /dev/null || true
+            return 124
+        fi
+        sleep 0.5
+        ticks=$((ticks + 1))
+    done
+    wait "$pid"
+}
+
+# Kill the app through the simulator's launchd, which works when simctl terminate does not.
+kill_app_via_launchd() {
+    local pid
+    pid=$(xcrun simctl spawn "$SIMULATOR_ID" launchctl list 2> /dev/null | grep "$BUNDLE_ID" | awk '{print $1}' | grep -E '^[0-9]+$' || true)
+    [ -z "$pid" ] || xcrun simctl spawn "$SIMULATOR_ID" kill -9 "$pid" 2> /dev/null || true
+}
+
+# An optimization, so a launch that fails or hangs is logged and does not fail the prep.
 prewarm_app() {
     log "Launching the app once (${PREWARM_SECS}s) so Detox's first launch is not the slow one"
-    xcrun simctl launch "$SIMULATOR_ID" "$BUNDLE_ID" > /dev/null
-    sleep "$PREWARM_SECS"
-    xcrun simctl terminate "$SIMULATOR_ID" "$BUNDLE_ID" > /dev/null 2>&1 || true
+    if run_bounded "$PREWARM_LAUNCH_TIMEOUT_SECS" xcrun simctl launch "$SIMULATOR_ID" "$BUNDLE_ID" > /dev/null; then
+        sleep "$PREWARM_SECS"
+    else
+        log "Warning: the pre-warm launch failed or did not return within ${PREWARM_LAUNCH_TIMEOUT_SECS}s; continuing"
+    fi
+    run_bounded 30 xcrun simctl terminate "$SIMULATOR_ID" "$BUNDLE_ID" > /dev/null 2>&1 || kill_app_via_launchd
 }
 
 # --- Main ----------------------------------------------------------------------------------------------------------
