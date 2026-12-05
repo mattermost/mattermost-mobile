@@ -71,9 +71,11 @@ export type BaselineKeyStatus = {
 export const CONFIG_BASELINE: Readonly<Record<string, BaselineEntry>> = {
 
     // The server rejects plugin installs with "Plugins and/or plugin uploads have been disabled"
-    // when either is off, which is how the demo-plugin install failed on fresh PR servers.
+    // when plugins are off, which is how the demo-plugin install failed on fresh PR servers.
+    // EnableUploads is deliberately not a baseline key: the server forbids toggling it through
+    // the config API (patchConfig answers 403, failing the whole patch), so it must already be
+    // on from server provisioning; if it is off, demo-plugin readiness fails provisioning instead.
     'PluginSettings.Enable': {value: true},
-    'PluginSettings.EnableUploads': {value: true},
     'PluginSettings.Plugins[com.mattermost.calls].DefaultEnabled': {value: true},
     'FileSettings.MaxFileSize': {value: DEFAULT_MAX_FILE_SIZE_BYTES, atLeast: true},
     'FileSettings.EnablePublicLink': {value: true},
