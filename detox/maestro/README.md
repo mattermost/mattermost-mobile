@@ -527,7 +527,7 @@ If you hit it: re-run. Do not exclude the tag, and do not work around it in the 
 The flow is disabled in CI on both lanes (see “Disabled in CI” above); its dedicated v1 steps were removed. Do not “fix” it by returning the tag to the default PR batch — re-enable through the exclude lists and dedicated steps together.
 
 - **Flow:** `detox/maestro/flows/account/attach_logs_disabled_when_download_logs_off.yml` sets `SupportSettings.AllowDownloadLogs=false` in `onFlowStart` and restores `true` in `onFlowComplete` through `fixtures/set_allow_download_logs.js` (Maestro `runScript`, using its built-in `http` client and the `SITE_1_URL` / `ADMIN_TOKEN` env).
-- **CI:** `.github/workflows/e2e-maestro-template.yml` keeps only the standalone `always()` steps that restore `AllowDownloadLogs=true`, as a safety net for a manual or local flip left behind on a shared server; no CI job runs the flow itself.
+- **CI:** `.github/workflows/e2e-maestro-template.yml` keeps only the standalone `always()` steps that restore `AllowDownloadLogs=true`; no CI job runs the flow itself. Those steps only run when `detox/maestro/.maestro-test-env.sh` exists, so they are no safety net for a flip made outside a seeded CI job. If a manual or local run leaves the flag `false` on a shared server, restore it by hand: `curl -sS -X PUT -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" -d '{"SupportSettings":{"AllowDownloadLogs":true}}' "$SITE_1_URL/api/v4/config/patch"`.
 - **Local:** `source detox/maestro/.maestro-test-env.sh`, then `maestro test` that flow. No manual curl.
 
 ### Reports
