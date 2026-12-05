@@ -17,6 +17,7 @@ import {
     transformMyChannelSettingsRecord,
 } from '@database/operator/server_data_operator/transformers/channel';
 import {getUniqueRawsBy} from '@database/operator/utils/general';
+import {getCurrentChannelId} from '@queries/servers/system';
 import {getIsCRTEnabled} from '@queries/servers/thread';
 import ChannelBookmarkModel from '@typings/database/models/servers/channel_bookmark';
 import {logWarning} from '@utils/log';
@@ -273,6 +274,7 @@ const ChannelHandler = <TBase extends Constructor<ServerDataOperatorBase>>(super
             Q.where('id', Q.oneOf(ids)),
         ).fetch();
         const membershipMap = new Map<string, MyChannelModel>(existing.map((member) => [member.id, member]));
+        const currentChannelId = await getCurrentChannelId(db);
         const createOrUpdateRawValues = uniqueRaws.reduce((res: ChannelMembership[], my) => {
             const e = membershipMap.get(my.channel_id);
             if (!e) {
@@ -282,8 +284,14 @@ const ChannelHandler = <TBase extends Constructor<ServerDataOperatorBase>>(super
 
             const chan = channelMap[my.channel_id];
             const lastPostAt = isCRT ? (chan.last_root_post_at || chan.last_post_at) : chan.last_post_at;
+
+            // Repair stale counts, but leave the channel on screen alone: it keeps its local message count for the "new messages" banner.
+            // Also skip snapshots older than the stored record, so an out-of-order sync can't move the counts backward.
+            const countsDiffer = my.channel_id !== currentChannelId &&
+                e.lastPostAt <= lastPostAt &&
+                (e.messageCount !== my.msg_count || e.mentionsCount !== my.mention_count);
             if ((chan && e.lastPostAt < lastPostAt) ||
-                e.isUnread !== my.is_unread || e.lastViewedAt < my.last_viewed_at ||
+                e.isUnread !== my.is_unread || e.lastViewedAt < my.last_viewed_at || countsDiffer ||
                 e.roles !== my.roles || e.autotranslationDisabled !== my.autotranslation_disabled
             ) {
                 res.push(my);
