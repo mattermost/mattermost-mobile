@@ -372,8 +372,8 @@ jobs:
         env:
           DEVICE_NAME: ${{ env.E2E_IOS_DEVICE_NAME }}
           DEVICE_OS_VERSION: ${{ env.E2E_IOS_DEVICE_OS_VERSION }}
-          PREBOOT_SKIP_PREWARM: "1"
-        run: bash detox/scripts/preboot_ios_simulator.sh
+          IOS_SIM_PREWARM: "0"
+        run: bash detox/scripts/ios_sim_prep.sh
 
       # Old inline Maestro boot waited for SpringBoard via listapps before tests.
       - name: Wait for Simulator UI readiness
