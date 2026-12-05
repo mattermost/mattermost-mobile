@@ -468,8 +468,12 @@ platform :ios do
 
     UI.message("Building for #{build_arch} architecture on #{host_arch} host")
 
+    # By default xcodebuild compiles every valid simulator architecture (x86_64 and arm64), roughly doubling the native
+    # compile. SIMULATOR_HOST_ARCH_ONLY=1 builds only the host's, for CI that runs the app on the same architecture.
+    arch_args = ENV['SIMULATOR_HOST_ARCH_ONLY'] == '1' ? " ARCHS=#{build_arch} ONLY_ACTIVE_ARCH=NO" : ""
+
     build_ios_unsigned_or_simulator(
-      more_xc_args: "-sdk iphonesimulator -destination 'generic/platform=iOS Simulator'",
+      more_xc_args: "-sdk iphonesimulator -destination 'generic/platform=iOS Simulator'#{arch_args}",
       rel_build_dir: "Release-iphonesimulator",
       output_file: output_file,
       ci_optimized: true,
