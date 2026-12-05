@@ -2,6 +2,8 @@
 # screen, but without the app logs or the attach-app-logs toggle.
 #
 # PRE-CONDITIONS:
+#   - Disabled in CI (both lanes): broken on main with a 401 on the config/patch
+#     precondition; see detox/utils/tsio_exclude_tags.test.js. File kept for re-enable.
 #   - Logged-in test user
 #   - The flow patches SupportSettings.AllowDownloadLogs=false itself in onFlowStart and
 #     restores true in onFlowComplete (fixtures/set_allow_download_logs.js), so a local

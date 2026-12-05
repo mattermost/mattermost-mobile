@@ -513,6 +513,7 @@ PR vs nightly vs manual coverage is summarized below (and in `config/exclude_tag
   - `start_call.yml` — needs `calls_seed.ts`
   - **iOS only:** entire `flows/calls/` directory (CallKit/WebRTC unreliable on simulator)
 - `MM-T67856_4` needs `AllowDownloadLogs=false`; the flow patches it in `onFlowStart` and restores it in `onFlowComplete` (`fixtures/set_allow_download_logs.js`), so `maestro test` of that file is self-contained locally and in CI. Tag `MM-T67856_4` is listed in `detox/maestro/config/exclude_tags.json` (`default` key) so the default batch does not run it.
+- **Disabled in CI (both lanes):** `attach_logs_disabled_when_download_logs_off.yml` (MM-T67856_4, failed 6/12 recent main runs) and `report_problem_link_mode.yml` (MM-T3261_1, failed 5/12 recent main runs with the same 401 on its config/patch precondition, skip-stubbed the other 7). Their tags are in `config/tsio_exclude_tags.json` for both platforms and their dedicated v1 steps in `e2e-maestro-template.yml` are removed, so neither lane runs them; the flow files are kept for re-enable. `clock_display.yml` stays enabled — its single PR failure was a flake (12/12 on main, passed on re-run).
 - Multi-device sync (`MM-T3055`/`MM-T3056`) requires two physical devices via `run_two_device.sh`.
 
 #### Known flake: QUIC transport on the iOS Simulator

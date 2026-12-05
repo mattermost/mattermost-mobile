@@ -17,9 +17,17 @@ const EXCLUDE_TAGS = require('../maestro/config/tsio_exclude_tags.json');
 
 // The flows the v1 lane runs from their own steps, each on the server config it needs.
 const CONFIG_GATED = {
-    ios: ['attach_logs_disabled_when_download_logs_off.yml', 'report_problem_link_mode.yml'],
-    android: ['attach_logs_disabled_when_download_logs_off.yml', 'report_problem_link_mode.yml', 'report_problem_mail_mode.yml'],
+    ios: [],
+    android: ['report_problem_mail_mode.yml'],
 };
+
+// Disabled in CI on both lanes: broken on main, not just on one PR. report_problem_link_mode
+// (MM-T3261_1) failed 5/12 recent main runs with the same 401 on its config/patch precondition
+// (skip-stubbed the other 7, never genuinely passed in that sample) and
+// attach_logs_disabled_when_download_logs_off (MM-T67856_4) failed 6/12 main runs. Their tags are
+// in tsio_exclude_tags.json for both platforms and their v1 dedicated steps are removed, so
+// neither lane selects them. Re-enable by removing the tags here and restoring the v1 steps.
+const DISABLED = ['attach_logs_disabled_when_download_logs_off.yml', 'report_problem_link_mode.yml'];
 
 function flowTags(file) {
     const block = (/^tags:[ \t]*\n((?:[ \t]+-[ \t]*.+\n?)+)/m).exec(fs.readFileSync(file, 'utf8'));
@@ -68,6 +76,16 @@ describe('tsio_exclude_tags.json', () => {
             const expected = [...batchFlows(platform), ...CONFIG_GATED[platform].map((flow) => `detox/maestro/flows/account/${flow}`)].sort();
 
             assert.deepEqual(testSystemIoFlows(EXCLUDE_TAGS[platform]), expected);
+        });
+
+        it(`should not select the disabled ${platform} flows, and should still select clock_display`, () => {
+            const selected = testSystemIoFlows(EXCLUDE_TAGS[platform]);
+
+            for (const flow of DISABLED) {
+                assert.equal(selected.includes(`detox/maestro/flows/account/${flow}`), false, `${flow} should be disabled on ${platform}`);
+            }
+            assert.equal(selected.includes('detox/maestro/flows/timezone/clock_display.yml'), true, 'clock_display should stay enabled');
+            assert.equal(batchFlows(platform).includes('detox/maestro/flows/timezone/clock_display.yml'), true, 'clock_display should stay in the v1 batch');
         });
     }
 });

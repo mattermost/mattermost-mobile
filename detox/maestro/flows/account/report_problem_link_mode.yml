@@ -1,6 +1,8 @@
 # MM-T3261_1: In link mode, tapping Report a Problem opens the configured report link in the OS browser.
 #
 # PRE-CONDITIONS:
+#   - Disabled in CI (both lanes): broken on main with a 401 on the config/patch
+#     precondition; see detox/utils/tsio_exclude_tags.test.js. File kept for re-enable.
 #   - Logged-in test user (via subflows/auth/login.yml)
 #   - Server configured with SupportSettings.ReportAProblemType=link and
 #     ReportAProblemLink=https://mattermost.com/pl/report_a_problem_licensed.
