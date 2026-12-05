@@ -2,7 +2,7 @@
 // See LICENSE.txt for license information.
 
 import {updateMyChannelLastFetchedAt} from '@actions/local/channel';
-import {MM_TABLES} from '@constants/database';
+import {MM_TABLES, SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import {
     buildChannelMembershipKey,
@@ -364,6 +364,10 @@ describe('*** Operator: Channel Handlers tests ***', () => {
             await operator.handleMyChannel({channels, myChannels: buildMyChannels(), isCRTEnabled: false, prepareRecordsOnly: false});
         });
 
+        afterEach(async () => {
+            await operator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.CURRENT_CHANNEL_ID, value: ''}], prepareRecordsOnly: false});
+        });
+
         it('should not rewrite a record that already matches the server', async () => {
             const updated = await operator.handleMyChannel({channels, myChannels: buildMyChannels(), isCRTEnabled: false, prepareRecordsOnly: false});
             expect(updated).toHaveLength(0);
@@ -382,6 +386,17 @@ describe('*** Operator: Channel Handlers tests ***', () => {
             expect(record.isUnread).toBe(false);
             expect(record.messageCount).toBe(0);
             expect(record.mentionsCount).toBe(0);
+        });
+
+        it('should keep the message count of the channel on screen for the new messages banner', async () => {
+            await operator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.CURRENT_CHANNEL_ID, value: channelId}], prepareRecordsOnly: false});
+            await corruptLocalRecord({messageCount: 1});
+
+            const updated = await operator.handleMyChannel({channels, myChannels: buildMyChannels(), isCRTEnabled: false, prepareRecordsOnly: false});
+            expect(updated).toHaveLength(0);
+
+            const record = await operator.database.get<MyChannelModel>(MY_CHANNEL).find(channelId);
+            expect(record.messageCount).toBe(1);
         });
 
         it('should repair a stale mentionsCount with collapsed reply threads enabled', async () => {
