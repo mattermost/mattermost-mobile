@@ -289,7 +289,7 @@ Maestro flows run against Matterwick cloud servers (`SITE_1_URL`, `SITE_2_URL`, 
 | `EnableChannelBookmarks` | `detox/provision_server.js` | Bookmark flows |
 | `ExperimentalViewArchivedChannels` | `detox/provision_server.js` | Archive flows |
 | `RateLimitSettings.Enable=false` | `detox/provision_server.js` | Prevents 429s on burst traffic |
-| `AllowDownloadLogs=false` (MM-T67856_4 only) | Dedicated CI step | Isolated attach-logs variant |
+| `AllowDownloadLogs=false` (MM-T67856_4 only) | Flow's own hook (disabled in CI) | Isolated attach-logs variant |
 
 **iOS file bookmark fixture**: document picker reads from FileProvider.LocalStorage — CI copies `test_bookmark.png` there in `e2e-maestro-template.yml`.
 
