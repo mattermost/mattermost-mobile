@@ -121,6 +121,23 @@ to something like:
 
 To get your values run `xcrun simctl list devices` to find both the device and iOS version.
 
+### Prepare the simulator
+
+CI starts every iOS run from a fresh simulator and prepares it with `scripts/ios_sim_prep.sh`. Run the same script
+locally to get the CI starting state, so problems such as a system alert covering the app show up before CI:
+
+```sh
+# Needs the app in ../mobile-artifacts/*.app
+DEVICE_OS_VERSION="iOS 26.5" npm run e2e:ios-sim-prep   # DEVICE_NAME defaults to "iPhone 17 Pro"
+```
+
+It owns the state of the simulator itself: it finds (or creates) the device, restricts Password AutoFill while the
+device is shut down (otherwise a "Save Password?" sheet covers the app after login), boots it, dismisses the keyboard
+onboarding, installs the app and launches it once so Detox's first launch is not the slow one. It fails if the
+AutoFill restriction did not hold. Everything else is Detox's: the notification permission is granted at every launch by
+`e2e/test/setup.ts`, and `npm run detox:config-gen` pins the config to the printed `SIMULATOR_ID`. It reuses a matching
+simulator you already have, so it shuts that one down and reboots it.
+
 ### Run iOS Tests
 
 To execute the Detox tests on iOS, navigate to the `detox` folder and run:
