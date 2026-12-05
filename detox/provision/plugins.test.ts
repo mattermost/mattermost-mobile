@@ -6,7 +6,7 @@ import {describe, it} from 'node:test';
 
 import {DEMO_PLUGIN_REQUIREMENT, REQUIRED_PLUGINS} from './constants';
 import {isE2eTestStack} from './env';
-import {demoPluginSettingsPatch, demoPluginViolation, ensurePrepackagedPlugin, strayPluginIds} from './plugins';
+import {demoPluginSettingsPatch, demoPluginViolation, ensureDemoPluginReady, ensurePrepackagedPlugin, strayPluginIds} from './plugins';
 
 import type {MattermostClient} from './types';
 
@@ -150,6 +150,43 @@ describe('ensurePrepackagedPlugin errors', () => {
             ensurePrepackagedPlugin(failing('POST /api/v4/plugins/com.mattermost.calls/enable'), 'token', 'com.mattermost.calls', fast),
             /Could not enable prepackaged plugin com\.mattermost\.calls \(HTTP 500\): boom/,
         );
+    });
+});
+
+/** A server answering the demo-plugin status, team and command endpoints readiness polls. */
+const fakeDemoServer = ({state, commands}: {state: number; commands: Array<{trigger?: string}>}) => {
+    const client = {
+        serverUrl: 'https://site.example.test',
+        request: async (method: string, path: string) => {
+            if (method === 'GET' && path === '/api/v4/plugins/statuses') {
+                return {status: 200, data: [{plugin_id: 'com.mattermost.demo-plugin', state, version: '0.12.2'}], headers: {}};
+            }
+            if (method === 'GET' && path.startsWith('/api/v4/teams?')) {
+                return {status: 200, data: [{id: 'team-1'}], headers: {}};
+            }
+            if (method === 'GET' && (path.startsWith('/api/v4/commands?') || path.includes('/commands/autocomplete'))) {
+                return {status: 200, data: commands, headers: {}};
+            }
+            return {status: 200, data: {}, headers: {}};
+        },
+    } as unknown as MattermostClient;
+    return client;
+};
+
+describe('ensureDemoPluginReady', () => {
+    it('should resolve when the plugin is running and /dialog is registered', async () => {
+        const client = fakeDemoServer({state: RUNNING, commands: [{trigger: 'dialog'}]});
+        await ensureDemoPluginReady(client, 'token', {timeoutMs: 1000, pollMs: 0});
+    });
+
+    it('should throw when the plugin never reaches running, so provisioning fails fast', async () => {
+        const client = fakeDemoServer({state: STARTING, commands: [{trigger: 'dialog'}]});
+        await assert.rejects(ensureDemoPluginReady(client, 'token', {timeoutMs: 0, pollMs: 0}), /Demo plugin did not reach running state/);
+    });
+
+    it('should throw when /dialog is never registered after the plugin starts', async () => {
+        const client = fakeDemoServer({state: RUNNING, commands: []});
+        await assert.rejects(ensureDemoPluginReady(client, 'token', {timeoutMs: 0, pollMs: 0}), /\/dialog was not registered/);
     });
 });
 

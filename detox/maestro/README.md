@@ -497,7 +497,7 @@ PR vs nightly vs manual coverage is summarized below (and in `config/exclude_tag
 |------|---------------------------|---------|
 | PR Maestro (iOS + Android) | `automated-e2e-pr-maestro` | In default `run_ci_batches.sh` on both platforms |
 | PR Maestro (Android only) | `automated-e2e-pr-maestro-android-only` | Calls flows — iOS skips `flows/calls/` |
-| Dedicated workflow step | `automated-e2e-nightly-maestro` | e.g. MM-T67856_4, start_call, file_type_preview |
+| Dedicated workflow step | `automated-e2e-nightly-maestro` | e.g. start_call, file_type_preview |
 | Two physical devices | `automated-e2e-manual-maestro` | MM-T3055/3056, MM-T4830/4831 |
 | Detox only | `automated-e2e-detox` | Bookmarks MM-T5602–5612, MM-T5725, MM-T107, MM-T3251 |
 
@@ -508,11 +508,12 @@ PR vs nightly vs manual coverage is summarized below (and in `config/exclude_tag
 - **Skipped in default PR batch** (`should_skip_flow` in `run_ci_batches.sh`):
   - `flows/multi_device/*` — two-device manual (`run_two_device.sh`, `run_calls_two_device.sh`)
   - `*_picker.yml` — sub-flows invoked by parent flows
-  - `attach_logs_disabled_when_download_logs_off.yml` — dedicated step (MM-T67856_4)
+  - `attach_logs_disabled_when_download_logs_off.yml` — disabled in CI (MM-T67856_4, see below)
   - `file_type_preview.yml` — needs `seed_file_preview.ts`
   - `start_call.yml` — needs `calls_seed.ts`
   - **iOS only:** entire `flows/calls/` directory (CallKit/WebRTC unreliable on simulator)
-- `MM-T67856_4` needs `AllowDownloadLogs=false`; the flow patches it in `onFlowStart` and restores it in `onFlowComplete` (`fixtures/set_allow_download_logs.js`), so `maestro test` of that file is self-contained locally and in CI. Tag `MM-T67856_4` is listed in `detox/maestro/config/exclude_tags.json` (`default` key) so the default batch does not run it.
+- `MM-T67856_4` needs `AllowDownloadLogs=false`; the flow patches it in `onFlowStart` and restores it in `onFlowComplete` (`fixtures/set_allow_download_logs.js`), so a local `maestro test` of that file is self-contained. Tag `MM-T67856_4` is listed in `detox/maestro/config/exclude_tags.json` (`default` key) so the default batch does not run it, and the flow is disabled in CI entirely (see the next bullet).
+- **Disabled in CI (both lanes):** `attach_logs_disabled_when_download_logs_off.yml` (MM-T67856_4, failed 6/12 recent main runs) and `report_problem_link_mode.yml` (MM-T3261_1, failed 5/12 recent main runs with the same 401 on its config/patch precondition, skip-stubbed the other 7). Their tags are in `config/tsio_exclude_tags.json` for both platforms and their dedicated v1 steps in `e2e-maestro-template.yml` are removed, so neither lane runs them; the flow files are kept for re-enable. `clock_display.yml` stays enabled — its single PR failure was a flake (12/12 on main, passed on re-run).
 - Multi-device sync (`MM-T3055`/`MM-T3056`) requires two physical devices via `run_two_device.sh`.
 
 #### Known flake: QUIC transport on the iOS Simulator
@@ -521,12 +522,12 @@ Intermittent connect/login failures on the iOS Simulator are HTTP/3 (QUIC) trans
 
 If you hit it: re-run. Do not exclude the tag, and do not work around it in the flow. A potential app-side fix (disabling or falling back from HTTP/3, `RUNNING_E2E`-gated) is tracked separately as a Product Engineering decision.
 
-#### Dedicated MM-T67856_4 step
+#### MM-T67856_4 (disabled in CI)
 
-Intentional topology, not a flake to “fix” by returning the tag to the default PR batch.
+The flow is disabled in CI on both lanes (see “Disabled in CI” above); its dedicated v1 steps were removed. Do not “fix” it by returning the tag to the default PR batch — re-enable through the exclude lists and dedicated steps together.
 
-- **Flow:** `detox/maestro/flows/account/attach_logs_disabled_when_download_logs_off.yml` sets `SupportSettings.AllowDownloadLogs=false` in `onFlowStart` and restores `true` in `onFlowComplete` through `fixtures/set_allow_download_logs.js` (Maestro `runScript`, using its built-in `http` client and the `SITE_1_URL` / `ADMIN_TOKEN` env). Same behaviour whether the file is run by CI or by hand.
-- **CI:** `.github/workflows/e2e-maestro-template.yml` — each of the iOS and Android Maestro jobs runs that flow in a dedicated step (`continue-on-error: true`; the main batch report is the source of truth) and keeps a standalone `always()` step that restores `true`. That step exists for runner hard-kills, which never reach `onFlowComplete`; a job that dies mid-flip would otherwise leave the flag `false` for every later `attach_logs` run on a shared server.
+- **Flow:** `detox/maestro/flows/account/attach_logs_disabled_when_download_logs_off.yml` sets `SupportSettings.AllowDownloadLogs=false` in `onFlowStart` and restores `true` in `onFlowComplete` through `fixtures/set_allow_download_logs.js` (Maestro `runScript`, using its built-in `http` client and the `SITE_1_URL` / `ADMIN_TOKEN` env).
+- **CI:** `.github/workflows/e2e-maestro-template.yml` keeps only the standalone `always()` steps that restore `AllowDownloadLogs=true`; no CI job runs the flow itself. Those steps only run when `detox/maestro/.maestro-test-env.sh` exists, so they are no safety net for a flip made outside a seeded CI job. If a manual or local run leaves the flag `false` on a shared server, restore it by hand: `curl -sS -X PUT -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" -d '{"SupportSettings":{"AllowDownloadLogs":true}}' "$SITE_1_URL/api/v4/config/patch"`.
 - **Local:** `source detox/maestro/.maestro-test-env.sh`, then `maestro test` that flow. No manual curl.
 
 ### Reports

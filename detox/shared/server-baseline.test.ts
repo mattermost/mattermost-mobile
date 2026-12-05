@@ -55,6 +55,8 @@ const freshConfig = (): JsonRecord => ({
     ConnectedWorkspacesSettings: {EnableSharedChannels: false, EnableRemoteClusterService: false},
     ExperimentalSettings: {EnableSharedChannels: false, EnableRemoteClusterService: false},
     PluginSettings: {
+        Enable: false,
+        EnableUploads: false,
         Plugins: {
             'com.mattermost.agents': {apiKey: 'real-secret'},
             'com.mattermost.calls': {DefaultEnabled: false},
@@ -278,6 +280,19 @@ describe('applyBaseline', () => {
         assert.equal(flagWrites.length, 1);
         assert.deepEqual(Object.keys(flagWrites[0]?.body?.FeatureFlags ?? {}).sort(), initialFlagKeys);
         assert.equal(patchCalls(server.calls)[0]?.body?.FeatureFlags, undefined, 'the config patch carries no flags');
+    });
+
+    it('enables plugins so provisioning can install the demo plugin, without toggling plugin uploads through the API', async () => {
+        const server = createFakeServer();
+        const report = await applyBaseline(server.transport, {serverUrl: SERVER_URL});
+
+        assert.equal(report.ok, true, JSON.stringify(report.failed));
+        assert.equal(server.config.PluginSettings.Enable, true);
+        assert.ok(report.applied.includes('PluginSettings.Enable'));
+        for (const call of patchCalls(server.calls)) {
+            assert.equal(call.body?.PluginSettings?.EnableUploads, undefined, 'the server answers 403 when a patch toggles EnableUploads');
+        }
+        assert.equal(server.config.PluginSettings.EnableUploads, false, 'uploads stay as server provisioning left them');
     });
 
     it('never writes PluginStates, so plugins a spec enabled stay enabled', async () => {
@@ -593,6 +608,10 @@ describe('baseline declarations', () => {
 
     it('declares no PluginStates key', () => {
         assert.equal(Object.keys(CONFIG_BASELINE).some((key) => key.startsWith('PluginSettings.PluginStates')), false);
+    });
+
+    it('declares no PluginSettings.EnableUploads key, which the server forbids toggling through the config API', () => {
+        assert.equal('PluginSettings.EnableUploads' in CONFIG_BASELINE, false);
     });
 
     it('recognises baseline keys and rejects unknown ones', () => {

@@ -63,11 +63,11 @@ export async function provisionServer(serverUrl: string, credentials: ProvisionC
         }
         await installRequiredPlugin(client, token, plugin);
         if (plugin.id === DEMO_PLUGIN_ID) {
-            try {
-                await ensureDemoPluginReady(client, token);
-            } catch (error) {
-                logWarn(`Demo plugin readiness check failed: ${error instanceof Error ? error.message : String(error)} — dialog-dependent tests may be skipped.`);
-            }
+            // Fatal on purpose: this loop only contains the demo plugin on servers provisioned
+            // with it, so a plugin that never becomes ready would otherwise surface as every
+            // dialog spec failing in beforeAll. Servers provisioned without it never reach
+            // this and are guarded by assertDemoPluginAbsent below instead.
+            await ensureDemoPluginReady(client, token);
         }
     }
     /* eslint-enable no-await-in-loop */
