@@ -14,6 +14,10 @@ inputs:
   lanes:
     description: The lanes the build serves
     required: true
+  pr:
+    description: The pull request, or empty. The lane report is grouped under pr-<number>.
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -24,5 +28,10 @@ runs:
         SHA: ${{ inputs.sha }}
         TARGET: ${{ inputs.target }}
         LANES: ${{ inputs.lanes }}
+        PR: ${{ inputs.pr }}
+        REF: ${{ github.ref_name }}
         URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        RUN_ID: ${{ github.run_id }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+        USE_STAGING: ${{ vars.E2E_USE_STAGING_TEST_IO_URL }}
       run: bash "${{ github.action_path }}/../run.sh" build-refused

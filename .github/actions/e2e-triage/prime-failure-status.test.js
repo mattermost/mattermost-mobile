@@ -30,6 +30,22 @@ describe('prime-failure-status', () => {
         assert.equal(mayWriteStatus([{context: CONTEXT, target_url: runUrl('50'), state: 'pending'}], us), true);
     });
 
+    it('should allow a rerun to claim a label reset that has no owner', () => {
+        const us = {context: CONTEXT, repository: REPO, runId: '50', attempt: '1'};
+        assert.equal(mayWriteStatus([{
+            context: CONTEXT,
+            state: 'pending',
+            target_url: '',
+            description: 'E2E/Override removed — re-run E2E for a real result',
+        }], us), true);
+        assert.equal(mayWriteStatus([{
+            context: CONTEXT,
+            state: 'pending',
+            target_url: null,
+            description: 'E2E/Verified removed — re-run E2E for a real result',
+        }], us), true);
+    });
+
     it('should allow a re-run to replace a pending status that does not record its attempt', () => {
         const us = {context: CONTEXT, repository: REPO, runId: '50', attempt: '2'};
         assert.equal(mayWriteStatus([{context: CONTEXT, target_url: runUrl('50')}], us), true);
@@ -44,6 +60,12 @@ describe('prime-failure-status', () => {
             {context: CONTEXT, target_url: newerAttempt},
         ], us), false);
         assert.equal(mayWriteStatus([{context: CONTEXT, target_url: 'https://example.com/manual'}], us), false);
+        assert.equal(mayWriteStatus([{
+            context: CONTEXT,
+            state: 'pending',
+            target_url: null,
+            description: 'E2E/Verified removed — re-run E2E for a real result',
+        }, {context: CONTEXT, target_url: runUrl('60')}], us), false);
         assert.equal(mayWriteStatus([{context: 'e2e-test/other', target_url: runUrl('90')}], us), true);
     });
 

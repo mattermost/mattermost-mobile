@@ -102,6 +102,7 @@ runs:
         REF: ${{ github.ref_name }}
         RUN_ID: ${{ github.run_id }}
         RUN_ATTEMPT: ${{ github.run_attempt }}
+        USE_STAGING: ${{ vars.E2E_USE_STAGING_TEST_IO_URL }}
         SERVER_URL: ${{ github.server_url }}
         WORKFLOW_REF: ${{ github.workflow_ref }}
         MODE: ${{ inputs.mode }}

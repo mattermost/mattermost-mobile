@@ -31,11 +31,15 @@ inputs:
     required: false
     default: ""
   account:
-    description: e2e_test_stack_account from a hand run
+    description: >-
+      prod or dev. A hand run passes its e2e_test_stack_account input. A ci run passes
+      vars.E2E_TEST_STACK_ACCOUNT, or prod when that variable is unset.
     required: false
     default: ""
   channel:
-    description: e2e_test_stack_channel from a hand run
+    description: >-
+      v1 or edge. A hand run passes its e2e_test_stack_channel input. A ci run passes
+      vars.E2E_TEST_STACK_CHANNEL, or v1 when that variable is unset.
     required: false
     default: ""
   server:
