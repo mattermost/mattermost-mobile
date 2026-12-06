@@ -230,7 +230,6 @@ jobs:
               const post = shouldPostOverrideStatus({
                 override: decision.override,
                 skipReason: decision.skipReason,
-                trusted: trusted === 'true',
                 runType,
               });
               core.setOutput('e2e_override', String(decision.override));
@@ -314,8 +313,8 @@ jobs:
       cancel-in-progress: false
       queue: max
     needs: resolve-e2e-policy
-    # post_status is false for a RELEASE run, for a run that is not an override,
-    # and for a v2 stand-down whose head is not this repository.
+    # A test-stack stand-down does not post. The old required checks are replaced
+    # by the test stack's own contexts, so this job runs only for a real waiver.
     if: needs.resolve-e2e-policy.outputs.post_status == 'true'
     permissions:
       contents: read
@@ -330,11 +329,10 @@ jobs:
           description: >-
             ${{ needs.resolve-e2e-policy.outputs.skip_reason == 'non-main-base'
               && 'E2E skipped — PR does not target main'
-              || needs.resolve-e2e-policy.outputs.skip_reason == 'v2-enabled'
-              && 'E2E runs on the v2 pipeline'
               || 'e2e tests overridden' }}
           target_url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          # 'true' or 'false' from the policy step. A v2 stand-down leaves the lane contexts alone.
+          # A real waiver covers the test stack's lane contexts too. A stand-down
+          # does not reach this step.
           include_v2: ${{ needs.resolve-e2e-policy.outputs.include_v2 }}
 
   calculate-tsio-identity:

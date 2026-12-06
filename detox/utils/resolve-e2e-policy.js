@@ -42,8 +42,8 @@ function resolveE2ePolicy({v2Enabled, baseRef, hasOverrideLabel}) {
     let skipReason;
 
     // No pull request: a main or release dispatch, or a dispatch that never
-    // resolved one. v2 owns main and release pushes, so stand down without
-    // touching the lane contexts. Anything else keeps the old "run E2E" answer.
+    // resolved one. The test stack owns main and release pushes, so Matterwick
+    // stands down and posts nothing. Anything else keeps the old "run E2E" answer.
     if (baseRef == null) {
         if (enabled) {
             override = true;
@@ -65,8 +65,9 @@ function resolveE2ePolicy({v2Enabled, baseRef, hasOverrideLabel}) {
         override = true;
         skipReason = 'override-label';
     } else if (enabled) {
-        // main, or release-<major>.<minor> while v2 is on. v2 runs this and
-        // posts its own lane results, so the stand-down must not waive them.
+        // main, or release-<major>.<minor> while the test stack is on. Matterwick
+        // skips its jobs and posts no commit statuses. The old required checks are
+        // replaced by the test stack's own contexts.
         override = true;
         skipReason = 'v2-enabled';
     } else {
@@ -83,28 +84,21 @@ function resolveE2ePolicy({v2Enabled, baseRef, hasOverrideLabel}) {
 
 /**
  * Whether post-e2e-override-status should write commit statuses.
- * A v2 stand-down on an untrusted run (a fork) must not turn the required
- * Matterwick checks green: v2's real results are on different contexts, and
- * a fork has no maintainer waiver.
+ * A test-stack stand-down posts nothing: those required checks are replaced
+ * by the test stack's own contexts. A real waiver (the label, or a base
+ * Matterwick does not run) still posts, on PR, MAIN, and MASTER only.
  * @param {object} input
  * @param {boolean} input.override
  * @param {string} input.skipReason
- * @param {boolean} input.trusted - same-repo head, or a MAIN/MASTER/RELEASE dispatch
  * @param {string} input.runType
  * @returns {boolean}
  */
-function shouldPostOverrideStatus({override, skipReason, trusted, runType}) {
-    if (override !== true) {
+function shouldPostOverrideStatus({override, skipReason, runType}) {
+    if (override !== true || skipReason === 'v2-enabled') {
         return false;
     }
     const kind = String(runType || '').toUpperCase();
-    if (kind !== 'PR' && kind !== 'MAIN' && kind !== 'MASTER') {
-        return false;
-    }
-    if (skipReason === 'v2-enabled' && trusted !== true) {
-        return false;
-    }
-    return true;
+    return kind === 'PR' || kind === 'MAIN' || kind === 'MASTER';
 }
 
 /**

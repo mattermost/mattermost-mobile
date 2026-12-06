@@ -119,30 +119,40 @@ describe('resolveE2ePolicy', () => {
 });
 
 describe('shouldPostOverrideStatus', () => {
-    const posting = {override: true, skipReason: 'v2-enabled', trusted: true, runType: 'PR'};
-
-    it('should post a trusted v2 stand-down for PR, MAIN and MASTER only', () => {
+    it('should post a real waiver for PR, MAIN and MASTER only', () => {
         for (const runType of ['PR', 'MAIN', 'MASTER', 'pr']) {
-            assert.equal(shouldPostOverrideStatus({...posting, runType}), true);
+            assert.equal(shouldPostOverrideStatus({
+                override: true,
+                skipReason: 'override-label',
+                runType,
+            }), true);
         }
-        assert.equal(shouldPostOverrideStatus({...posting, runType: 'RELEASE'}), false);
-        assert.equal(shouldPostOverrideStatus({...posting, override: false}), false);
-    });
-
-    it('should not green the required checks for an untrusted v2 stand-down', () => {
-        assert.equal(shouldPostOverrideStatus({...posting, trusted: false}), false);
-        assert.equal(shouldPostOverrideStatus({
-            override: true,
-            skipReason: 'override-label',
-            trusted: false,
-            runType: 'PR',
-        }), true);
         assert.equal(shouldPostOverrideStatus({
             override: true,
             skipReason: 'non-main-base',
-            trusted: false,
             runType: 'PR',
         }), true);
+        assert.equal(shouldPostOverrideStatus({
+            override: true,
+            skipReason: 'override-label',
+            runType: 'RELEASE',
+        }), false);
+        assert.equal(shouldPostOverrideStatus({
+            override: false,
+            skipReason: '',
+            runType: 'PR',
+        }), false);
+    });
+
+    it('should not post commit statuses when the test stack stands Matterwick down', () => {
+        for (const runType of ['PR', 'MAIN', 'MASTER', 'RELEASE']) {
+            assert.equal(shouldPostOverrideStatus({
+                override: true,
+                skipReason: 'v2-enabled',
+                trusted: true,
+                runType,
+            }), false);
+        }
     });
 });
 
