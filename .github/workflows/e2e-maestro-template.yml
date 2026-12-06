@@ -368,12 +368,27 @@ jobs:
             plutil -insert LSSupportsOpeningDocumentsInPlace -bool true "$APP_PATH/Info.plist" 2>/dev/null || true
           echo "UIFileSharingEnabled patched in $APP_PATH/Info.plist"
 
+      # simctl privacy has no notifications service. ios_sim_prep.sh grants it through applesimutils.
+      - name: Install applesimutils
+        run: |
+          brew tap wix/brew
+          brew trust wix/brew
+          if brew list --formula wix/brew/applesimutils &>/dev/null || brew list --formula applesimutils &>/dev/null; then
+            brew link --overwrite --force wix/brew/applesimutils 2>/dev/null \
+              || brew link --overwrite --force applesimutils
+          else
+            brew install applesimutils
+            brew link --overwrite --force wix/brew/applesimutils 2>/dev/null \
+              || brew link --overwrite --force applesimutils
+          fi
+          command -v applesimutils
+
       - name: Pre-boot iOS Simulator (Detox-compatible)
         env:
           DEVICE_NAME: ${{ env.E2E_IOS_DEVICE_NAME }}
           DEVICE_OS_VERSION: ${{ env.E2E_IOS_DEVICE_OS_VERSION }}
-          PREBOOT_SKIP_PREWARM: "1"
-        run: bash detox/scripts/preboot_ios_simulator.sh
+          IOS_SIM_PREWARM: "0"
+        run: bash detox/scripts/ios_sim_prep.sh
 
       # Old inline Maestro boot waited for SpringBoard via listapps before tests.
       - name: Wait for Simulator UI readiness

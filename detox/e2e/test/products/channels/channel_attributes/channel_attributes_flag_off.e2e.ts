@@ -12,8 +12,8 @@
 import {
     makeChannelAttributeFieldNames,
     openChannel,
+    setupRequiredFieldLeftUnset,
     TEST_FIELD_OPTIONS,
-    withArchivedChannel,
 } from '@support/channel_attributes_fixtures';
 import {enableChannelAttributes, setChannelAttributesRequired} from '@support/channel_attributes_test_helper';
 import {Channel, Properties, Team, User} from '@support/server_api';
@@ -112,15 +112,11 @@ const {TEST_FIELD_NAME, ALL_TEST_FIELD_NAMES} = makeChannelAttributeFieldNames()
             await Channel.apiUpdateChannelMemberSchemeRoles(siteOneUrl, testUser.id, channel.id, true);
 
             // # Now create the required field while the channel is archived so backfill skips it.
-            await withArchivedChannel(siteOneUrl, channel.id, () => Properties.apiSetupChannelAttributeField(
-                siteOneUrl,
-                {
-                    fieldName: TEST_FIELD_NAME,
-                    options: TEST_FIELD_OPTIONS,
-                    actions: ['display_label_info'],
-                    required: true,
-                },
-            ));
+            await setupRequiredFieldLeftUnset(siteOneUrl, channel.id, {
+                fieldName: TEST_FIELD_NAME,
+                options: TEST_FIELD_OPTIONS,
+                actions: ['display_label_info'],
+            });
 
             await reloadApp();
 

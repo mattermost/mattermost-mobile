@@ -72,7 +72,7 @@ on:
       ios_device_os_name:
         description: "Simulator OS version"
         type: string
-        default: "iOS 26.2"
+        default: "iOS 26.5"
     outputs:
       report-url:
         description: "Test System IO report for this lane"
@@ -167,13 +167,20 @@ jobs:
             fi
           fi
 
+          # Test System IO groups a pull request's reports under pr-<number>, as the mattermost repository's E2E runs
+          # do, not under its branch name. The branch output stays the real branch, for the summary's ref-branch.
+          report_branch="$branch"
+          if [ -n "$PR_NUMBER" ]; then
+            report_branch="pr-${PR_NUMBER}"
+          fi
+
           identity=$(jq -nc \
             --arg repo "$GITHUB_REPOSITORY" \
             --arg sha "$COMMIT_SHA" \
             --arg run_id "$GITHUB_RUN_ID" \
             --arg attempt "$GITHUB_RUN_ATTEMPT" \
             --arg name "$LANE" \
-            --arg branch "$branch" \
+            --arg branch "$report_branch" \
             --arg pr "$PR_NUMBER" \
             '{repository:$repo, commit_sha:$sha, gh_run_id:$run_id, gh_run_attempt:$attempt, name:$name, branch:$branch}
               + (if $pr == "" then {} else {gh_pr_number:$pr} end)')
@@ -273,7 +280,7 @@ jobs:
       !cancelled() &&
       needs.e2e-test-stack-create.result == 'success' &&
       needs.begin.result == 'success'
-    runs-on: macos-15
+    runs-on: macos-26
     # Setup and simulator boot (up to ~16 min), Start Metro (25), dispatch-run (150), and margin; the 4h batch TTL
     # still leaves time for the macOS runner queue.
     timeout-minutes: 210

@@ -193,13 +193,20 @@ jobs:
             fi
           fi
 
+          # Test System IO groups a pull request's reports under pr-<number>, as the mattermost repository's E2E runs
+          # do, not under its branch name. The branch output stays the real branch, for the summary's ref-branch.
+          report_branch="$branch"
+          if [ -n "$PR_NUMBER" ]; then
+            report_branch="pr-${PR_NUMBER}"
+          fi
+
           identity=$(jq -nc \
             --arg repo "$GITHUB_REPOSITORY" \
             --arg sha "$COMMIT_SHA" \
             --arg run_id "$GITHUB_RUN_ID" \
             --arg attempt "$GITHUB_RUN_ATTEMPT" \
             --arg name "$LANE" \
-            --arg branch "$branch" \
+            --arg branch "$report_branch" \
             --arg pr "$PR_NUMBER" \
             '{repository:$repo, commit_sha:$sha, gh_run_id:$run_id, gh_run_attempt:$attempt, name:$name, branch:$branch}
               + (if $pr == "" then {} else {gh_pr_number:$pr} end)')
@@ -391,12 +398,27 @@ jobs:
             plutil -insert LSSupportsOpeningDocumentsInPlace -bool true "$APP_PATH/Info.plist" 2>/dev/null || true
           echo "UIFileSharingEnabled patched in $APP_PATH/Info.plist"
 
+      # simctl privacy has no notifications service. ios_sim_prep.sh grants it through applesimutils.
+      - name: Install applesimutils
+        run: |
+          brew tap wix/brew
+          brew trust wix/brew
+          if brew list --formula wix/brew/applesimutils &>/dev/null || brew list --formula applesimutils &>/dev/null; then
+            brew link --overwrite --force wix/brew/applesimutils 2>/dev/null \
+              || brew link --overwrite --force applesimutils
+          else
+            brew install applesimutils
+            brew link --overwrite --force wix/brew/applesimutils 2>/dev/null \
+              || brew link --overwrite --force applesimutils
+          fi
+          command -v applesimutils
+
       - name: Pre-boot iOS Simulator (Detox-compatible)
         env:
           DEVICE_NAME: ${{ env.E2E_IOS_DEVICE_NAME }}
           DEVICE_OS_VERSION: ${{ env.E2E_IOS_DEVICE_OS_VERSION }}
-          PREBOOT_SKIP_PREWARM: "1"
-        run: bash detox/scripts/preboot_ios_simulator.sh
+          IOS_SIM_PREWARM: "0"
+        run: bash detox/scripts/ios_sim_prep.sh
 
       # Old inline Maestro boot waited for SpringBoard via listapps before tests.
       - name: Wait for Simulator UI readiness

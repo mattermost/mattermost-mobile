@@ -906,7 +906,7 @@ test("lanes names each lane's status after its device and each build's after its
     const devices = JSON.parse(out.outputs.devices) as Record<string, Record<string, string>>;
     assert.deepEqual(devices["detox-ipad"], {
         ios_device_name: "iPad Pro 13-inch (M5)",
-        ios_device_os_name: "iOS 26.2",
+        ios_device_os_name: "iOS 26.5",
     });
     assert.deepEqual(devices["maestro-android"], {
         android_avd_name: "detox_pixel_8",

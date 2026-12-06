@@ -289,6 +289,8 @@ jobs:
         env:
           TAG: "${{ inputs.MOBILE_VERSION }}"
           GITHUB_TOKEN: "${{ secrets.MM_MOBILE_GITHUB_TOKEN }}"
+          # The test runners are the same architecture as this host. Skip the other simulator slice.
+          SIMULATOR_HOST_ARCH_ONLY: "1"
         run: bundle exec fastlane ios simulator --env ios.simulator
         working-directory: ./fastlane
 
