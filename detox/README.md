@@ -133,9 +133,9 @@ DEVICE_OS_VERSION="iOS 26.5" npm run e2e:ios-sim-prep   # DEVICE_NAME defaults t
 
 It owns the state of the simulator itself: it finds (or creates) the device, restricts Password AutoFill while the
 device is shut down (otherwise a "Save Password?" sheet covers the app after login), boots it, dismisses the keyboard
-onboarding, installs the app and launches it once so Detox's first launch is not the slow one. It fails if the
-AutoFill restriction did not hold. Everything else is Detox's: the notification permission is granted at every launch by
-`e2e/test/setup.ts`, and `npm run detox:config-gen` pins the config to the printed `SIMULATOR_ID`. It reuses a matching
+onboarding, installs the app, grants it the notification permission and launches it once so Detox's first launch is not
+the slow one. It fails if the AutoFill restriction did not hold. Everything else is Detox's: `npm run detox:config-gen`
+pins the config to the printed `SIMULATOR_ID`, and Detox grants the notification permission again at every launch. It reuses a matching
 simulator you already have, so it shuts that one down and reboots it.
 
 ### Run iOS Tests

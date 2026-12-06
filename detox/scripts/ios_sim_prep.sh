@@ -8,10 +8,11 @@
 #      hittable".
 #   3. Keyboard onboarding ("Slide to Type") is dismissed.
 #   4. The app in mobile-artifacts/ (or APP_PATH) is installed.
-#   5. The app has been launched once, so the first launch Detox makes is not the slow one (IOS_SIM_PREWARM=0 skips).
+#   5. The notification permission is granted to the app, so the system "Would Like to Send You Notifications" alert
+#      never covers it. Detox also passes it at every launch; Maestro does not, and the pre-warm below would meet the alert.
+#   6. The app has been launched once, so the first launch Detox makes is not the slow one (IOS_SIM_PREWARM=0 skips).
 #
-# Not done here, because Detox does it: the notification permission (e2e/test/setup.ts passes
-# permissions: {notifications: 'YES'} at every launch), config generation and launching the app.
+# Not done here, because Detox does it: config generation and launching the app.
 #
 # Usage:  DEVICE_OS_VERSION="iOS 26.5" bash scripts/ios_sim_prep.sh        (npm run e2e:ios-sim-prep)
 # Env:    DEVICE_OS_VERSION   required, e.g. "iOS 26.5"
@@ -155,6 +156,16 @@ install_app() {
     xcrun simctl install "$SIMULATOR_ID" "$app"
 }
 
+# Needs the app installed. applesimutils ships on the macOS runners; without it the grant is skipped, as Detox grants it at launch.
+grant_notification_permission() {
+    if ! command -v applesimutils > /dev/null; then
+        log "Warning: applesimutils is not installed; not granting the notification permission"
+        return 0
+    fi
+    log "Granting the notification permission"
+    applesimutils --byId "$SIMULATOR_ID" --bundle "$BUNDLE_ID" --setPermissions notifications=YES
+}
+
 # Run a command for at most $1 seconds. Returns 124 when it had to be killed. macOS has no timeout(1), and simctl launch
 # and terminate can hang on a slow iOS 26.x runner, which would hold the job until its own timeout.
 run_bounded() {
@@ -212,6 +223,7 @@ verify_autofill "after boot"
 
 dismiss_keyboard_onboarding
 install_app
+grant_notification_permission
 if [ "$PREWARM" = "1" ]; then
     prewarm_app
 fi
