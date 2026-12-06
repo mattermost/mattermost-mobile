@@ -31,8 +31,8 @@
 #            the account, and the rest queue. Their templates keep the lane's commit status pending and say why: before
 #            creating servers, macos-capacity waits (60 minutes at most, then goes on) while the macOS jobs running or
 #            queued in mattermost-mobile and mattermost/desktop leave no room for the lane's workers, and macos-watch
-#            reports how many workers have started while some still queue. The desktop count needs the optional secret
-#            E2E_MACOS_COUNT_TOKEN, a token that can read that repository's actions; without it only this one counts.
+#            reports how many workers have started while some still queue. The org secret GH_TOKEN, passed to the macOS lanes
+#            as E2E_MACOS_COUNT_TOKEN, reads the desktop repository's runs; without it only this one counts.
 #   results  posts each lane's status and picks the batches to destroy
 #   destroy  collects each picked batch's logs and destroys it
 #   cancel   calls e2e-test-stack-destroy.yml, already running during the lanes. That file is what the
@@ -570,7 +570,7 @@ jobs:
       e2e_test_stack_batch: ${{ fromJSON(needs.setup.outputs.batches)['detox-ios'] }}
     secrets:
       E2E_TEST_STACK_CREDENTIALS_KEY: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
-      E2E_MACOS_COUNT_TOKEN: ${{ secrets.E2E_MACOS_COUNT_TOKEN }}
+      E2E_MACOS_COUNT_TOKEN: ${{ secrets.GH_TOKEN }}
 
   # The iPad device and Detox configuration of e2e-detox.yml's run-ios-ipad-tests.
   # Its specs are the *.ipad.e2e.ts files under products/channels.
@@ -607,7 +607,7 @@ jobs:
       e2e_test_stack_batch: ${{ fromJSON(needs.setup.outputs.batches)['detox-ipad'] }}
     secrets:
       E2E_TEST_STACK_CREDENTIALS_KEY: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
-      E2E_MACOS_COUNT_TOKEN: ${{ secrets.E2E_MACOS_COUNT_TOKEN }}
+      E2E_MACOS_COUNT_TOKEN: ${{ secrets.GH_TOKEN }}
 
   detox-android:
     name: Detox Android
@@ -673,7 +673,7 @@ jobs:
       e2e_test_stack_batch: ${{ fromJSON(needs.setup.outputs.batches)['maestro-ios'] }}
     secrets:
       E2E_TEST_STACK_CREDENTIALS_KEY: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
-      E2E_MACOS_COUNT_TOKEN: ${{ secrets.E2E_MACOS_COUNT_TOKEN }}
+      E2E_MACOS_COUNT_TOKEN: ${{ secrets.GH_TOKEN }}
 
   maestro-android:
     name: Maestro Android
@@ -705,7 +705,6 @@ jobs:
       e2e_test_stack_batch: ${{ fromJSON(needs.setup.outputs.batches)['maestro-android'] }}
     secrets:
       E2E_TEST_STACK_CREDENTIALS_KEY: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
-      E2E_MACOS_COUNT_TOKEN: ${{ secrets.E2E_MACOS_COUNT_TOKEN }}
 
   # Calls the destroy workflow so the job runs in the file the CI role trusts. The name is what that
   # workflow's wait ignores. A timeout or a failed destroy must not turn a finished test run red.
