@@ -16,6 +16,7 @@ import {
     firstBadLane,
     isLane,
     laneContext,
+    laneLabel,
     repoPath,
 } from "./common.ts";
 import { GitHubError } from "./github.ts";
@@ -338,8 +339,10 @@ async function tryPostStatus(
     }
 }
 
-const laneDescription = (lane: string, text: string) => `Mobile E2E on e2e-test-stack (${lane}): ${text}`;
+const laneDescription = (lane: Lane, text: string) => `Mobile E2E on e2e-test-stack (${laneLabel(lane)}): ${text}`;
 const OVERRIDE_MARKER = "e2e overridden";
+/** A dispatch that threw outside GitHubError may already have been accepted, so it is never sent again. */
+const DISPATCH_SILENT = "dispatch got no response, not retried";
 
 /**
  * A non-success lane status while E2E/Override is set. Same rule as
@@ -491,13 +494,22 @@ export async function startBuilds(env: Env, gh: Gh, io: Io, c: Common, lanes: st
             });
             return true;
         } catch (e) {
-            const why =
-                e instanceof GitHubError ? "could not be dispatched" : "dispatch got no response and was not retried";
+            const why = e instanceof GitHubError ? "could not be dispatched" : DISPATCH_SILENT;
             io.error(`${context}: ${workflow} ${why}: ${messageOf(e)}`);
             failed.push(context);
             await write(context, "error", `${BUILD_NAME[target]}: ${workflow} ${why}`);
-            for (const lane of buildLanes)
-                await write(laneContext(lane), "error", laneDescription(lane, `not run: ${workflow} ${why}`));
+            // The build stays a real error. Each lane re-reads E2E/Override immediately
+            // before its own write, and this job shares e2e-status-write-<sha> with the
+            // label manager, so a removal cannot land between the read and the post.
+            for (const lane of buildLanes) {
+                const override = await hasE2EOverride(gh, c, io);
+                const adjusted = laneStatusUnderOverride(
+                    "error",
+                    laneDescription(lane, `not run: ${workflow} ${why}`),
+                    override,
+                );
+                await write(laneContext(lane), adjusted.state, adjusted.description);
+            }
             return false;
         }
     };
@@ -825,11 +837,12 @@ export async function finalize(env: Env, gh: Gh, io: Io): Promise<void> {
     if (firstBadLane(lanes) !== undefined || buildsFor(lanes).some((build) => build.target !== target))
         refuse(io, `lanes ${lanes} are not all served by the ${target} build`);
     const notRun = async (text: string) => {
-        // Read the label here, not at the start of finalize. A waiver applied or
-        // removed while the build ran must be the one these lane writes use.
-        // The build's own status above is left as the real result.
-        const override = await hasE2EOverride(gh, c, io);
+        // Read the label immediately before each lane, not at the start of finalize.
+        // A waiver applied or removed while the build ran must be the one this write
+        // uses. The build's own status above is left as the real result. The caller
+        // holds e2e-status-write-<sha> with the label manager for the whole job.
         for (const lane of chosen) {
+            const override = await hasE2EOverride(gh, c, io);
             const adjusted = laneStatusUnderOverride("error", laneDescription(lane, text), override);
             await tryPostStatus(
                 gh,
@@ -869,8 +882,7 @@ export async function finalize(env: Env, gh: Gh, io: Io): Promise<void> {
     } catch (e) {
         // The build stays success: only the handoff failed. Never retried, win or lose: a non-GitHubError dispatch may
         // already have been accepted.
-        const why =
-            e instanceof GitHubError ? "could not be dispatched" : "dispatch got no response and was not retried";
+        const why = e instanceof GitHubError ? "could not be dispatched" : DISPATCH_SILENT;
         await notRun(`not run: ${LANE_WORKFLOW} ${why}`);
         refuse(io, `${LANE_WORKFLOW} ${why} for ${lanes} with build run ${runId}: ${messageOf(e)}`);
     }
@@ -1036,16 +1048,22 @@ export async function restoreFallback(env: Env, gh: Gh, io: Io): Promise<void> {
         url,
         io,
     );
-    for (const lane of lanes.split(",").filter(isLane))
+    for (const lane of lanes.split(",").filter(isLane)) {
+        // A pending lane replaces a required check. Re-read the waiver immediately
+        // before this write so E2E/Override stays success with its marker. The build
+        // status above stays the real pending or, on a later failure, the real error.
+        const override = await hasE2EOverride(gh, c, io);
+        const adjusted = laneStatusUnderOverride("pending", laneDescription(lane, `waiting for ${context}`), override);
         await tryPostStatus(
             gh,
             c,
             laneContext(lane),
-            "pending",
-            laneDescription(lane, `waiting for ${context}`),
+            adjusted.state,
+            adjusted.description,
             laneStatusUrl(env, c, lane),
             io,
         );
+    }
     try {
         await gh.post(`/repos/${repoPath(c.repo)}/actions/workflows/${BUILD_WORKFLOW}/dispatches`, {
             ref: c.ref,
@@ -1054,8 +1072,7 @@ export async function restoreFallback(env: Env, gh: Gh, io: Io): Promise<void> {
     } catch (e) {
         // Never retried, win or lose: a non-GitHubError dispatch may already have been accepted. Either way nothing
         // will settle this build's pending status, so it is reported here.
-        const why =
-            e instanceof GitHubError ? "could not be dispatched" : "dispatch got no response and was not retried";
+        const why = e instanceof GitHubError ? "could not be dispatched" : DISPATCH_SILENT;
         io.error(`could not dispatch ${BUILD_WORKFLOW}: ${why}: ${messageOf(e)}`);
         await postStatus(
             gh,
@@ -1103,16 +1120,25 @@ export async function buildRefused(env: Env, gh: Gh, io: Io): Promise<void> {
         io,
     );
     const lanes = envValue(env, "LANES").replace(/\s/g, "").split(",").filter(isLane);
-    for (const lane of lanes.filter((lane) => LANE_TARGET[lane] === target))
+    for (const lane of lanes.filter((lane) => LANE_TARGET[lane] === target)) {
+        // The build status above stays the real error. Re-read E2E/Override immediately
+        // before this lane so a waiver applied while start waited is the one posted.
+        const override = await hasE2EOverride(gh, c, io);
+        const adjusted = laneStatusUnderOverride(
+            "error",
+            laneDescription(lane, `not run: ${context} did not start`),
+            override,
+        );
         await tryPostStatus(
             gh,
             c,
             laneContext(lane),
-            "error",
-            laneDescription(lane, `not run: ${context} did not start`),
+            adjusted.state,
+            adjusted.description,
             laneStatusUrl(env, c, lane),
             io,
         );
+    }
     io.log(`${context}: error; ${lanes.length} lane(s) not run`);
 }
 
@@ -1123,6 +1149,7 @@ export async function buildRefused(env: Env, gh: Gh, io: Io): Promise<void> {
 export function lanes(io: Io): void {
     io.output("contexts", JSON.stringify(Object.fromEntries(LANES.map((lane) => [lane, laneContext(lane)]))));
     io.output("devices", JSON.stringify(Object.fromEntries(LANES.map((lane) => [lane, deviceInputs(lane)]))));
+    io.output("labels", JSON.stringify(Object.fromEntries(LANES.map((lane) => [lane, laneLabel(lane)]))));
     io.output(
         "builds",
         JSON.stringify(

@@ -65,6 +65,15 @@ var LANE_DEVICE = {
   "maestro-ios": IPHONE,
   "maestro-android": PIXEL
 };
+function deviceName(lane) {
+  const device = LANE_DEVICE[lane];
+  if (device.platform === "ios") return device.name;
+  const model = device.avd.replace(/^detox_/, "").replace(/_/g, " ");
+  return `${model.replace(/\b[a-z]/g, (letter) => letter.toUpperCase())} (API ${device.apiLevel})`;
+}
+function laneLabel(lane) {
+  return `${lane}, ${deviceName(lane)}`;
+}
 function laneContext(lane) {
   return `e2e-test/${lane}`;
 }
@@ -410,8 +419,9 @@ async function tryPostStatus(gh, c, context, state, description, url, io) {
     io.error(`${context}: could not post ${state}: ${messageOf(e)}`);
   }
 }
-var laneDescription = (lane, text) => `Mobile E2E on e2e-test-stack (${lane}): ${text}`;
+var laneDescription = (lane, text) => `Mobile E2E on e2e-test-stack (${laneLabel(lane)}): ${text}`;
 var OVERRIDE_MARKER = "e2e overridden";
+var DISPATCH_SILENT = "dispatch got no response, not retried";
 function laneStatusUnderOverride(state, description, override) {
   if (!override || state === "success") return { state, description };
   const suffix = ` - ${OVERRIDE_MARKER}`;
@@ -520,12 +530,19 @@ async function startBuilds(env, gh, io, c, lanes2) {
       });
       return true;
     } catch (e) {
-      const why = e instanceof GitHubError ? "could not be dispatched" : "dispatch got no response and was not retried";
+      const why = e instanceof GitHubError ? "could not be dispatched" : DISPATCH_SILENT;
       io.error(`${context}: ${workflow} ${why}: ${messageOf(e)}`);
       failed.push(context);
       await write(context, "error", `${BUILD_NAME[target]}: ${workflow} ${why}`);
-      for (const lane of buildLanes)
-        await write(laneContext(lane), "error", laneDescription(lane, `not run: ${workflow} ${why}`));
+      for (const lane of buildLanes) {
+        const override = await hasE2EOverride(gh, c, io);
+        const adjusted = laneStatusUnderOverride(
+          "error",
+          laneDescription(lane, `not run: ${workflow} ${why}`),
+          override
+        );
+        await write(laneContext(lane), adjusted.state, adjusted.description);
+      }
       return false;
     }
   };
@@ -783,8 +800,8 @@ async function finalize(env, gh, io) {
   if (firstBadLane(lanes2) !== void 0 || buildsFor(lanes2).some((build) => build.target !== target))
     refuse(io, `lanes ${lanes2} are not all served by the ${target} build`);
   const notRun = async (text) => {
-    const override = await hasE2EOverride(gh, c, io);
     for (const lane of chosen) {
+      const override = await hasE2EOverride(gh, c, io);
       const adjusted = laneStatusUnderOverride("error", laneDescription(lane, text), override);
       await tryPostStatus(
         gh,
@@ -822,7 +839,7 @@ async function finalize(env, gh, io) {
       inputs: { ...laneInputs(c, lanes2), build_run_id: runId }
     });
   } catch (e) {
-    const why = e instanceof GitHubError ? "could not be dispatched" : "dispatch got no response and was not retried";
+    const why = e instanceof GitHubError ? "could not be dispatched" : DISPATCH_SILENT;
     await notRun(`not run: ${LANE_WORKFLOW} ${why}`);
     refuse(io, `${LANE_WORKFLOW} ${why} for ${lanes2} with build run ${runId}: ${messageOf(e)}`);
   }
@@ -949,23 +966,26 @@ async function restoreFallback(env, gh, io) {
     url,
     io
   );
-  for (const lane of lanes2.split(",").filter(isLane))
+  for (const lane of lanes2.split(",").filter(isLane)) {
+    const override = await hasE2EOverride(gh, c, io);
+    const adjusted = laneStatusUnderOverride("pending", laneDescription(lane, `waiting for ${context}`), override);
     await tryPostStatus(
       gh,
       c,
       laneContext(lane),
-      "pending",
-      laneDescription(lane, `waiting for ${context}`),
+      adjusted.state,
+      adjusted.description,
       laneStatusUrl(env, c, lane),
       io
     );
+  }
   try {
     await gh.post(`/repos/${repoPath(c.repo)}/actions/workflows/${BUILD_WORKFLOW}/dispatches`, {
       ref: c.ref,
       inputs: { ...laneInputs(c, lanes2), target }
     });
   } catch (e) {
-    const why2 = e instanceof GitHubError ? "could not be dispatched" : "dispatch got no response and was not retried";
+    const why2 = e instanceof GitHubError ? "could not be dispatched" : DISPATCH_SILENT;
     io.error(`could not dispatch ${BUILD_WORKFLOW}: ${why2}: ${messageOf(e)}`);
     await postStatus(
       gh,
@@ -1008,21 +1028,29 @@ async function buildRefused(env, gh, io) {
     io
   );
   const lanes2 = envValue(env, "LANES").replace(/\s/g, "").split(",").filter(isLane);
-  for (const lane of lanes2.filter((lane2) => LANE_TARGET[lane2] === target))
+  for (const lane of lanes2.filter((lane2) => LANE_TARGET[lane2] === target)) {
+    const override = await hasE2EOverride(gh, c, io);
+    const adjusted = laneStatusUnderOverride(
+      "error",
+      laneDescription(lane, `not run: ${context} did not start`),
+      override
+    );
     await tryPostStatus(
       gh,
       c,
       laneContext(lane),
-      "error",
-      laneDescription(lane, `not run: ${context} did not start`),
+      adjusted.state,
+      adjusted.description,
       laneStatusUrl(env, c, lane),
       io
     );
+  }
   io.log(`${context}: error; ${lanes2.length} lane(s) not run`);
 }
 function lanes(io) {
   io.output("contexts", JSON.stringify(Object.fromEntries(LANES.map((lane) => [lane, laneContext(lane)]))));
   io.output("devices", JSON.stringify(Object.fromEntries(LANES.map((lane) => [lane, deviceInputs(lane)]))));
+  io.output("labels", JSON.stringify(Object.fromEntries(LANES.map((lane) => [lane, laneLabel(lane)]))));
   io.output(
     "builds",
     JSON.stringify(

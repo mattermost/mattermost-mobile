@@ -316,9 +316,17 @@ jobs:
     if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.start == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # A failed dispatch posts lane errors. Same group as the label manager, and
+    # each lane re-reads E2E/Override immediately before that write. The build
+    # status stays the real error.
+    concurrency:
+      group: e2e-status-write-${{ needs.gate.outputs.sha }}
+      cancel-in-progress: false
+      queue: max
     permissions:
       actions: write
       contents: read
+      issues: read
       pull-requests: read
       statuses: write
     steps:

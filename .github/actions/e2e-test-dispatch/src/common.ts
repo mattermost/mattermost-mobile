@@ -58,6 +58,19 @@ export function deviceSlug(device: Device): string {
     return `${slug(device.avd.replace(/^detox_/, ""))}-api-${device.apiLevel}`;
 }
 
+/** The device a lane's status description names: "iPhone 17 Pro", "Pixel 8 (API 35)". */
+export function deviceName(lane: Lane): string {
+    const device = LANE_DEVICE[lane];
+    if (device.platform === "ios") return device.name;
+    const model = device.avd.replace(/^detox_/, "").replace(/_/g, " ");
+    return `${model.replace(/\b[a-z]/g, (letter) => letter.toUpperCase())} (API ${device.apiLevel})`;
+}
+
+/** Lane and device, for a commit status description. The context stays laneContext. */
+export function laneLabel(lane: Lane): string {
+    return `${lane}, ${deviceName(lane)}`;
+}
+
 /** The lane's commit status. These are the required checks: e2e-test/detox-ios, e2e-test/detox-ipad, and so on. */
 export function laneContext(lane: Lane): string {
     return `e2e-test/${lane}`;

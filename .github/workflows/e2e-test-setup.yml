@@ -105,6 +105,9 @@ on:
       devices:
         description: "JSON object of every lane's template device inputs, by lane"
         value: ${{ jobs.setup.outputs.devices }}
+      labels:
+        description: "JSON object of every lane's status description label, lane and device, by lane"
+        value: ${{ jobs.setup.outputs.labels }}
       builds:
         description: "JSON object of every build's commit status context and name, by target"
         value: ${{ jobs.setup.outputs.builds }}
@@ -135,6 +138,7 @@ jobs:
       fork: ${{ steps.branch.outputs.fork }}
       contexts: ${{ steps.lanes.outputs.contexts }}
       devices: ${{ steps.lanes.outputs.devices }}
+      labels: ${{ steps.lanes.outputs.labels }}
       builds: ${{ steps.lanes.outputs.builds }}
     steps:
       # This workflow's own commit, never the one under test: only the bundle runs, and it reads nothing.
@@ -396,11 +400,13 @@ jobs:
           BUILD_ANDROID_DETOX: ${{ steps.source.outputs.build-android-detox }}
           BUILD_ANDROID_MAESTRO: ${{ steps.source.outputs.build-android-maestro }}
           CONTEXTS: ${{ steps.lanes.outputs.contexts }}
+          LABELS: ${{ steps.lanes.outputs.labels }}
           BUILDS: ${{ steps.lanes.outputs.builds }}
         run: |
           set -euo pipefail
           for lane in $(jq -r '.[]' <<< "$LANES"); do
             context=$(jq -er --arg lane "$lane" '.[$lane]' <<< "$CONTEXTS")
+            label=$(jq -er --arg lane "$lane" '.[$lane]' <<< "$LABELS")
             # The lane's Test System IO report, the same URL dispatch-begin will post. Not the Actions run.
             report=$(
               LANE="$lane" REPORTED="" \
@@ -409,7 +415,7 @@ jobs:
             gh api --method POST "repos/${REPO}/statuses/${COMMIT_SHA}" \
               -f state=pending \
               -f context="$context" \
-              -f description="Mobile E2E on e2e-test-stack (${lane}): running" \
+              -f description="Mobile E2E on e2e-test-stack (${label}): running" \
               -f target_url="$report" > /dev/null
             echo "pending: ${context}"
           done

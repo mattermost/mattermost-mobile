@@ -91,8 +91,16 @@ jobs:
     name: Start
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # A refused start posts lane errors. Same group as the label manager, and
+    # each lane re-reads E2E/Override immediately before that write. The build
+    # status stays the real error.
+    concurrency:
+      group: e2e-status-write-${{ inputs.commit_sha }}
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
+      issues: read
       pull-requests: read
       statuses: write
     outputs:

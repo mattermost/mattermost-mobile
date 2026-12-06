@@ -325,9 +325,16 @@ jobs:
 
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # Same group as the label manager. Covers the build status and every lane
+    # write in this job, including a waiver read immediately before each one.
+    concurrency:
+      group: e2e-status-write-${{ needs.setup.outputs.commit-sha }}
+      cancel-in-progress: false
+      queue: max
     permissions:
       actions: write
       contents: read
+      issues: read
       pull-requests: read
       statuses: write
     outputs:
@@ -395,6 +402,12 @@ jobs:
     if: always() && needs.setup.result == 'success' && needs.setup.outputs.build-source == 'inline'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # Same group as the label manager, so a status from this job cannot land
+    # between a waiver write and the next one.
+    concurrency:
+      group: e2e-status-write-${{ needs.setup.outputs.commit-sha }}
+      cancel-in-progress: false
+      queue: max
     permissions:
       actions: read
       contents: read
@@ -783,6 +796,7 @@ jobs:
             {"ios": "${{ needs.build-ios.result }}", "android-detox": "${{ needs.build-android-detox.result }}",
             "android-maestro": "${{ needs.build-android-maestro.result }}"}
           CONTEXTS: ${{ needs.setup.outputs.contexts }}
+          LABELS: ${{ needs.setup.outputs.labels }}
           BUILD_CONTEXTS: ${{ needs.setup.outputs.builds }}
         run: |
           set -euo pipefail
@@ -806,6 +820,7 @@ jobs:
             result=$(jq -r --arg l "$lane" '.[$l]' <<< "$RESULTS")
             report=$(jq -r --arg l "$lane" '.[$l] // ""' <<< "$REPORTS")
             lane_context=$(jq -er --arg l "$lane" '.[$l]' <<< "$CONTEXTS")
+            label=$(jq -er --arg l "$lane" '.[$l]' <<< "$LABELS")
             case "$lane" in
               detox-android) build=android-detox ;;
               maestro-android) build=android-maestro ;;
@@ -831,19 +846,19 @@ jobs:
             case "$result" in
               success)
                 state=success
-                description="Mobile E2E on e2e-test-stack (${lane}): passed"
+                description="Mobile E2E on e2e-test-stack (${label}): passed"
                 ;;
               failure)
                 state=failure
-                description="Mobile E2E on e2e-test-stack (${lane}): failed"
+                description="Mobile E2E on e2e-test-stack (${label}): failed"
                 ;;
               cancelled)
                 state=error
-                description="Mobile E2E on e2e-test-stack (${lane}): cancelled"
+                description="Mobile E2E on e2e-test-stack (${label}): cancelled"
                 ;;
               *)
                 state=error
-                description="Mobile E2E on e2e-test-stack (${lane}): ${not_run}"
+                description="Mobile E2E on e2e-test-stack (${label}): ${not_run}"
                 ;;
             esac
             # The lane's own Test System IO report. A missing one, or an Actions run/job
