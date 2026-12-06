@@ -599,7 +599,7 @@ test("finalize posts the build's status, writes its manifest and dispatches its 
     assert.equal(status?.body.context, "e2e-test/android-debug-build");
     assert.equal(status?.body.state, "success");
     assert.equal(status?.body.description, "Android Detox debug APKs: built in 25m (cache miss)");
-    assert.equal(status?.body.target_url, "https://example.test/job/2");
+    assert.equal(status?.body.target_url, "https://example.test/job/2?status_run_id=123&status_run_attempt=1");
     const [dispatch] = dispatchesOf(gh);
     assert.match(dispatch.path, /e2e-test-ci\.yml\/dispatches$/);
     assert.equal((dispatch.body.inputs as Record<string, string>).build_run_id, "123");
@@ -738,7 +738,10 @@ test("finalize inline only posts the status, and a restore posts success only on
     const inline = client({ json: () => jobs("success") });
     await finalize(finalizeEnv({ MODE: "inline", JOB_PREFIX: "Build Android Detox APKs" }), inline, io());
     assert.deepEqual(statusesOf(inline), ["e2e-test/android-debug-build=success"]);
-    assert.equal(inline.posts[0].body.target_url, "https://github.com/mattermost/mattermost-mobile/actions/runs/123");
+    assert.equal(
+        inline.posts[0].body.target_url,
+        "https://github.com/mattermost/mattermost-mobile/actions/runs/123?status_run_id=123&status_run_attempt=1",
+    );
     assert.equal(dispatchesOf(inline).length, 0);
 
     const restore = client({});

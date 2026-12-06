@@ -77,9 +77,15 @@ on:
       report-url:
         description: "Test System IO report for this lane"
         value: ${{ jobs.summary.outputs.report-url || jobs.begin.outputs.report-url }}
+      triage-published:
+        description: "Whether triage wrote its verdict to the lane's status"
+        value: ${{ jobs.triage.outputs.published }}
     secrets:
       E2E_TEST_STACK_CREDENTIALS_KEY:
         required: true
+      ANTHROPIC_API_KEY:
+        description: "Triage judge key; without it only the history rules run"
+        required: false
 
 permissions: {}
 
@@ -481,6 +487,32 @@ jobs:
           batch-size: "1"
           detox-max-workers: "1"
 
+      # Each leased unit leaves worker-artifacts/iter-<n>/ with its Jest JSON and Detox artifacts. Detox output goes
+      # only to the job log, so the evidence has no busy-task or server-error notes.
+      - name: ci/triage-evidence
+        if: always()
+        continue-on-error: true
+        working-directory: detox
+        env:
+          WORKER: ${{ matrix.worker }}
+        run: |
+          shopt -s nullglob
+          for iter in ../worker-artifacts/*/iter-*; do
+            node utils/triage-evidence.js --results "${iter}/jest-results.json" --dir artifacts/triage-evidence \
+              --artifacts "${iter}/artifacts" --tag "${iter##*/}" --out "artifacts/triage-evidence/evidence-${WORKER}-${iter##*/}.json" \
+              || echo "triage-evidence failed for ${iter}" >&2
+          done
+
+      - name: ci/upload-triage-evidence
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: triage-evidence-${{ inputs.lane }}-${{ matrix.worker }}
+          path: detox/artifacts/triage-evidence/
+          if-no-files-found: ignore
+          overwrite: true
+
   summary:
     name: summary
     needs: [prepare, begin, dispatch-run]
@@ -513,3 +545,61 @@ jobs:
           pr-number: ${{ inputs.pr_number }}
           ref-branch: ${{ needs.prepare.outputs.branch }}
           image-tag: ${{ inputs.e2e_test_stack_server_image }}
+
+  # Judges this lane as soon as its summary fails, while other lanes may still run. In enforce mode the verdict is
+  # the lane's status, which E2E Tests' results then leaves as it is. A triage failure never changes the lane's result.
+  triage:
+    name: triage
+    needs: [prepare, summary]
+    if: ${{ !cancelled() && needs.summary.result == 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Same queue as setup's pending write and results, for this commit and context.
+    # A newer run waits its turn; it is not cancelled.
+    concurrency:
+      group: e2e-status-write-${{ inputs.commit_sha }}-${{ inputs.status_context }}
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      statuses: write
+      pull-requests: read
+      actions: read
+    outputs:
+      published: ${{ steps.triage.outputs.published }}
+    steps:
+      # This run's SHA, never the commit under test and never a branch tip that moved
+      # after the run started: this job holds the API key.
+      - name: Checkout triage action
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/actions/e2e-triage/
+          sparse-checkout-cone-mode: false
+
+      # Failure, owned by this run, so triage is allowed to replace the pending
+      # status. A newer run's status is left alone.
+      - name: ci/lane-failed-status
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          CONTEXT: ${{ inputs.status_context }}
+          LANE: ${{ inputs.lane }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node .github/actions/e2e-triage/prime-failure-status.js
+
+      - name: ci/triage
+        id: triage
+        continue-on-error: true
+        uses: ./.github/actions/e2e-triage
+        with:
+          job-key: ${{ inputs.lane }}
+          composite-identity: ${{ needs.prepare.outputs.identity }}
+          status-context: ${{ inputs.status_context }}
+          github-token: ${{ github.token }}
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          mode: ${{ vars.E2E_TRIAGE_MODE || 'enforce' }}
+          use-staging: ${{ vars.E2E_USE_STAGING_TEST_IO_URL == 'true' }}
