@@ -728,6 +728,20 @@ test("finalize keeps a lane waiver when the build fails after E2E/Override, and 
     assert.equal(dispatchesOf(gh).length, 0);
 });
 
+test("finalize still posts lane errors when the override label cannot be read", async () => {
+    const out = io();
+    const gh = client({
+        json: () => jobs("failure", "Detox build"),
+        pages: () => {
+            throw new TypeError("fetch failed");
+        },
+    });
+    await finalize(finalizeEnv({ RESULT: "failure" }), gh, out);
+    assert.equal(gh.posts[0].body.state, "failure");
+    assert.equal(gh.posts[1].body.state, "error");
+    assert.match(out.logs.join("\n"), /could not read labels/);
+});
+
 test("finalize does not start lanes for a commit the pull request moved past", async () => {
     const gh = client({
         json: (path) =>

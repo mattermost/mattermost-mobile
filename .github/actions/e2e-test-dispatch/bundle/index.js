@@ -418,13 +418,14 @@ function laneStatusUnderOverride(state, description, override) {
   const base = description.slice(0, Math.max(0, 140 - suffix.length));
   return { state: "success", description: `${base}${suffix}`.slice(0, 140) };
 }
-async function hasE2EOverride(gh, c) {
+async function hasE2EOverride(gh, c, io) {
   if (!c.pr || !PR_NUMBER.test(c.pr)) return false;
   try {
     const labels = await gh.pages(`/repos/${repoPath(c.repo)}/issues/${c.pr}/labels?per_page=100`);
-    return labels.some((label) => label.name === "E2E/Override");
-  } catch (e) {
-    if (!(e instanceof GitHubError)) throw e;
+    if (!Array.isArray(labels)) throw new TypeError("labels response was not a list");
+    return labels.some((label) => label?.name === "E2E/Override");
+  } catch {
+    io.log(`could not read labels for PR #${c.pr}; posting the real lane result`);
     return false;
   }
 }
@@ -782,7 +783,7 @@ async function finalize(env, gh, io) {
   if (firstBadLane(lanes2) !== void 0 || buildsFor(lanes2).some((build) => build.target !== target))
     refuse(io, `lanes ${lanes2} are not all served by the ${target} build`);
   const notRun = async (text) => {
-    const override = await hasE2EOverride(gh, c);
+    const override = await hasE2EOverride(gh, c, io);
     for (const lane of chosen) {
       const adjusted = laneStatusUnderOverride("error", laneDescription(lane, text), override);
       await tryPostStatus(

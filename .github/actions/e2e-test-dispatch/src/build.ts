@@ -358,16 +358,17 @@ export function laneStatusUnderOverride(
     return { state: "success", description: `${base}${suffix}`.slice(0, 140) };
 }
 
-/** True when the pull request currently carries E2E/Override. Unreadable labels fail closed. */
-async function hasE2EOverride(gh: Gh, c: Common): Promise<boolean> {
+/** True when the pull request currently carries E2E/Override. An unreadable response fails closed. */
+async function hasE2EOverride(gh: Gh, c: Common, io: Io): Promise<boolean> {
     if (!c.pr || !PR_NUMBER.test(c.pr)) return false;
     try {
         const labels = (await gh.pages(`/repos/${repoPath(c.repo)}/issues/${c.pr}/labels?per_page=100`)) as {
             name?: string;
         }[];
-        return labels.some((label) => label.name === "E2E/Override");
-    } catch (e) {
-        if (!(e instanceof GitHubError)) throw e;
+        if (!Array.isArray(labels)) throw new TypeError("labels response was not a list");
+        return labels.some((label) => label?.name === "E2E/Override");
+    } catch {
+        io.log(`could not read labels for PR #${c.pr}; posting the real lane result`);
         return false;
     }
 }
@@ -827,7 +828,7 @@ export async function finalize(env: Env, gh: Gh, io: Io): Promise<void> {
         // Read the label here, not at the start of finalize. A waiver applied or
         // removed while the build ran must be the one these lane writes use.
         // The build's own status above is left as the real result.
-        const override = await hasE2EOverride(gh, c);
+        const override = await hasE2EOverride(gh, c, io);
         for (const lane of chosen) {
             const adjusted = laneStatusUnderOverride("error", laneDescription(lane, text), override);
             await tryPostStatus(
