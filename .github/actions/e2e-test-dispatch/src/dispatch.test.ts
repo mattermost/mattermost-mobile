@@ -113,7 +113,40 @@ test("a fork pull request dispatches only the Detox lanes and skips the path fil
     assert.equal(out.outputs.start, "true");
     assert.equal(out.outputs.lanes, "detox-ios,detox-ipad,detox-android");
     assert.equal(out.outputs.fork, "true");
+    assert.equal(out.outputs.account, "prod");
+    assert.equal(out.outputs.channel, "v1");
     assert.match(out.outputs.reason, /from a fork/);
+});
+
+test("a ci run calls prod on the v1 channel unless the account and channel inputs say otherwise", async () => {
+    const base = {
+        EVENT: "workflow_run",
+        DRY_RUN: "false",
+        ENABLED: "true",
+        REPO: "mattermost/mattermost-mobile",
+        RUN_SHA: SHA,
+        RUN_BRANCH: "main",
+        RUN_REPO: "mattermost/mattermost-mobile",
+        RUN_EVENT: "push",
+    };
+    const unset = io();
+    await decide(base, client({}), unset);
+    assert.equal(unset.outputs.decision, "dispatch");
+    assert.equal(unset.outputs.account, "prod");
+    assert.equal(unset.outputs.channel, "v1");
+
+    const dev = io();
+    await decide({ ...base, INPUT_ACCOUNT: "Dev", INPUT_CHANNEL: "" }, client({}), dev);
+    assert.equal(dev.outputs.account, "dev");
+    assert.equal(dev.outputs.channel, "v1");
+
+    const refused = io();
+    await assert.rejects(
+        () => decide({ ...base, INPUT_ACCOUNT: "staging" }, client({}), refused),
+        (e: unknown) => e instanceof Halt && e.code === 0,
+    );
+    assert.equal(refused.outputs.decision, "refuse");
+    assert.match(refused.outputs.reason, /prod or dev/);
 });
 
 test("a hand run of only Maestro lanes for a fork pull request is refused", async () => {

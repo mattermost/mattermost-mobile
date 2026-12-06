@@ -36,16 +36,17 @@ export async function decide(env: Env, gh: Gh, io: Io): Promise<void> {
         sha = envValue(env, "INPUT_SHA").toLowerCase();
         pr = envValue(env, "INPUT_PR").replace(/\s/g, "");
         lanes = envValue(env, "INPUT_LANES").replace(/\s/g, "");
-        account = envValue(env, "INPUT_ACCOUNT") || "prod";
-        channel = envValue(env, "INPUT_CHANNEL") || "v1";
+        account = (envValue(env, "INPUT_ACCOUNT") || "prod").toLowerCase();
+        channel = (envValue(env, "INPUT_CHANNEL") || "v1").toLowerCase();
         server = envValue(env, "INPUT_SERVER") || "master";
         image = envValue(env, "INPUT_IMAGE");
     } else {
         sha = envValue(env, "RUN_SHA").toLowerCase();
         pr = "";
         lanes = DEFAULT_LANES;
-        account = "prod";
-        channel = "v1";
+        // E2E_TEST_STACK_ACCOUNT and E2E_TEST_STACK_CHANNEL from the workflow. Unset is prod on the v1 channel.
+        account = (envValue(env, "INPUT_ACCOUNT") || "prod").toLowerCase();
+        channel = (envValue(env, "INPUT_CHANNEL") || "v1").toLowerCase();
         server = "master";
         image = "";
     }
