@@ -400,13 +400,14 @@ function actionManifests(dir: string): string[] {
     return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
         const path = join(dir, entry.name);
         if (entry.isDirectory()) return entry.name === "node_modules" ? [] : actionManifests(path);
-        return entry.name === "action.yml" ? [path] : [];
+        return entry.name === "action.yml" || entry.name === "action.yaml" ? [path] : [];
     });
 }
 
 test("no composite action reads vars or secrets, which only a workflow can: it takes them as inputs", () => {
     const manifests = actionManifests(join(ACTION, ".."));
     assert.ok(manifests.length > 10);
+    assert.ok(manifests.some((path) => path.endsWith("action.yaml")));
     assert.deepEqual(manifests.filter((path) => UNAVAILABLE_IN_ACTIONS.test(read(path))).map(name), []);
     assert.match("X: ${{ vars['E2E_X'] }}", UNAVAILABLE_IN_ACTIONS);
 });
