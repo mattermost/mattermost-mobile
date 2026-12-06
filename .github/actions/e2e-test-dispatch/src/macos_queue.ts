@@ -9,7 +9,7 @@ import { envValue } from "./io.ts";
  * on the pull request to say so. Two actions use the lane's own commit status, which stays pending throughout:
  *
  *   macos-capacity  before the lane creates its servers: counts the macOS jobs running or queued in the repositories
- *                   named, and holds the lane back, posting how many are in use, until its workers fit. It is an
+ *                   named, and holds the lane back, posting how many are in use, until at least 20 are free (or all it needs, if fewer). It is an
  *                   estimate, two lanes can both see room, so it only ever delays: it gives up after a time limit, and
  *                   any error lets the lane go on.
  *   macos-watch     while the lane's macOS jobs run: reads their state from this run and posts how many have started
@@ -18,6 +18,8 @@ import { envValue } from "./io.ts";
 
 const STATUS_DESCRIPTION_MAX = 140;
 const DEFAULT_LIMIT = 50;
+/** The free macOS runners a lane waits for before it goes on, or all it needs when that is fewer. */
+export const MIN_FREE_RUNNERS = 20;
 const DEFAULT_POLL_SECONDS = 60;
 const DEFAULT_MAX_WAIT_MINUTES = 60;
 const RUNS_PER_PAGE = 100;
@@ -109,20 +111,28 @@ export async function countMacosUse(gh: Gh, repo: string): Promise<MacosUse> {
     return use;
 }
 
-/** Decides whether `need` more macOS jobs fit under `limit`, and the status description for it. */
+/**
+ * Decides whether enough macOS runners are free, and the status description for it. A lane goes on once
+ * MIN_FREE_RUNNERS are free, or all it needs if that is fewer: the rest of its workers may queue a little, and the
+ * watcher says so.
+ */
 export function decideCapacity(use: MacosUse, need: number, limit: number, scope: string): CapacityDecision {
     const inUse = use.running + use.queued;
-    if (inUse + need <= limit) {
+    const free = Math.max(0, limit - inUse);
+    const required = Math.min(need, MIN_FREE_RUNNERS);
+    if (free >= required) {
         return {
             proceed: true,
-            description: clampDescription(`macOS runners available: ${inUse} of ${limit} in use, ${scope}`),
+            description: clampDescription(
+                `macOS runners available: ${free} free (${inUse} of ${limit} in use), ${scope}`,
+            ),
         };
     }
     const queued = use.queued > 0 ? `, ${use.queued} queued` : "";
     return {
         proceed: false,
         description: clampDescription(
-            `Waiting for macOS runners: ${inUse} of ${limit} in use${queued}; this lane needs ${need} (${scope})`,
+            `Waiting for macOS runners: ${inUse} of ${limit} in use${queued}; ${required} must be free (${scope})`,
         ),
     };
 }
@@ -177,7 +187,7 @@ export interface Deps {
     now?: () => number;
 }
 
-/** Waits, with the lane's status as the report, until the lane's workers fit under the macOS limit or time is up. */
+/** Waits, with the lane's status as the report, until enough macOS runners are free or time is up. */
 export async function macosCapacity(env: Env, gh: Gh, io: Io, deps: Deps): Promise<void> {
     const repo = envValue(env, "REPO");
     const sha = envValue(env, "SHA");
@@ -222,7 +232,9 @@ export async function macosCapacity(env: Env, gh: Gh, io: Io, deps: Deps): Promi
             io.notice(`could not post the waiting status: ${String(error)}`);
         }
         if (now() - started >= maxWaitMs) {
-            io.notice(`still no room for ${need} macOS jobs after ${maxWaitMs / 60_000} min; continuing`);
+            io.notice(
+                `still fewer than ${Math.min(need, MIN_FREE_RUNNERS)} free macOS runners after ${maxWaitMs / 60_000} min; continuing`,
+            );
             try {
                 await post(
                     clampDescription(`Continuing without waiting any longer; macOS runners may queue (${scope})`),

@@ -29,9 +29,10 @@
 #            and so those lanes, fail. See the job.
 #            The iOS lanes (detox-ios, detox-ipad, maestro-ios) run on GitHub's macOS runners, at most 50 at a time for
 #            the account, and the rest queue. Their templates keep the lane's commit status pending and say why: before
-#            creating servers, macos-capacity waits (60 minutes at most, then goes on) while the macOS jobs running or
-#            queued in mattermost-mobile and mattermost/desktop leave no room for the lane's workers, and macos-watch
-#            reports how many workers have started while some still queue. The org secret GH_TOKEN, passed to the macOS lanes
+#            creating servers, macos-capacity waits (60 minutes at most, then goes on) until 20 macOS runners are free
+#            (or as many as the lane needs, if fewer), counting the macOS jobs running or queued in mattermost-mobile
+#            and mattermost/desktop, and macos-watch reports how many workers have started while some still queue. The
+#            org secret GH_TOKEN, passed to the macOS lanes
 #            as E2E_MACOS_COUNT_TOKEN, reads the desktop repository's runs; without it only this one counts.
 #   results  posts each lane's status and picks the batches to destroy
 #   destroy  collects each picked batch's logs and destroys it

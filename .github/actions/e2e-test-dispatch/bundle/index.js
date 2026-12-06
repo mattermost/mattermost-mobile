@@ -1430,6 +1430,7 @@ function cleanLanes(raw) {
 // src/macos_queue.ts
 var STATUS_DESCRIPTION_MAX = 140;
 var DEFAULT_LIMIT = 50;
+var MIN_FREE_RUNNERS = 20;
 var DEFAULT_POLL_SECONDS = 60;
 var DEFAULT_MAX_WAIT_MINUTES = 60;
 var RUNS_PER_PAGE = 100;
@@ -1493,17 +1494,21 @@ async function countMacosUse(gh, repo) {
 }
 function decideCapacity(use, need, limit, scope) {
   const inUse = use.running + use.queued;
-  if (inUse + need <= limit) {
+  const free = Math.max(0, limit - inUse);
+  const required = Math.min(need, MIN_FREE_RUNNERS);
+  if (free >= required) {
     return {
       proceed: true,
-      description: clampDescription(`macOS runners available: ${inUse} of ${limit} in use, ${scope}`)
+      description: clampDescription(
+        `macOS runners available: ${free} free (${inUse} of ${limit} in use), ${scope}`
+      )
     };
   }
   const queued = use.queued > 0 ? `, ${use.queued} queued` : "";
   return {
     proceed: false,
     description: clampDescription(
-      `Waiting for macOS runners: ${inUse} of ${limit} in use${queued}; this lane needs ${need} (${scope})`
+      `Waiting for macOS runners: ${inUse} of ${limit} in use${queued}; ${required} must be free (${scope})`
     )
   };
 }
@@ -1572,7 +1577,9 @@ async function macosCapacity(env, gh, io, deps) {
       io.notice(`could not post the waiting status: ${String(error)}`);
     }
     if (now() - started >= maxWaitMs) {
-      io.notice(`still no room for ${need} macOS jobs after ${maxWaitMs / 6e4} min; continuing`);
+      io.notice(
+        `still fewer than ${Math.min(need, MIN_FREE_RUNNERS)} free macOS runners after ${maxWaitMs / 6e4} min; continuing`
+      );
       try {
         await post(
           clampDescription(`Continuing without waiting any longer; macOS runners may queue (${scope})`)

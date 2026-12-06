@@ -76,8 +76,18 @@ test("should proceed when the workers fit and wait when they do not", () => {
     assert.equal(waiting.proceed, false);
     assert.equal(
         waiting.description,
-        "Waiting for macOS runners: 38 of 50 in use, 8 queued; this lane needs 30 (mobile + desktop)",
+        "Waiting for macOS runners: 38 of 50 in use, 8 queued; 20 must be free (mobile + desktop)",
     );
+});
+
+test("should proceed at exactly 20 free runners even when the lane needs more, and wait at 19", () => {
+    assert.equal(decideCapacity({ running: 30, queued: 0 }, 30, 50, "mobile").proceed, true);
+    assert.equal(decideCapacity({ running: 31, queued: 0 }, 30, 50, "mobile").proceed, false);
+});
+
+test("should ask for only the runners a small lane needs", () => {
+    assert.equal(decideCapacity({ running: 47, queued: 0 }, 3, 50, "mobile").proceed, true);
+    assert.equal(decideCapacity({ running: 48, queued: 0 }, 3, 50, "mobile").proceed, false);
 });
 
 test("should keep a status description within GitHub's 140 characters", () => {
@@ -145,7 +155,7 @@ test("should go on after the time limit when macOS stays full", async () => {
         },
         now: () => clock,
     });
-    assert.ok(lines.some((line) => line.startsWith("notice: still no room")));
+    assert.ok(lines.some((line) => line.startsWith("notice: still fewer than 20 free")));
     assert.match(String(posted.at(-1)?.description), /^Continuing without waiting/);
 });
 
