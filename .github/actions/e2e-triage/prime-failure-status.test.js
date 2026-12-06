@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const {describe, it} = require('node:test');
 
-const {statusOwner, mayWriteStatus, ownedTarget, readEnv} = require('./prime-failure-status');
+const {statusOwner, mayWriteStatus, ownedTarget, readEnv, laneDescription} = require('./prime-failure-status');
 
 const REPO = 'mattermost/mattermost-mobile';
 const CONTEXT = 'e2e-test/detox-ios-iphone-17-pro';
@@ -49,6 +49,12 @@ describe('prime-failure-status', () => {
         assert.equal(owned.pathname, `/${REPO}/actions/runs/50`);
         assert.throws(() => ownedTarget('https://example.com/actions/runs/50', REPO, '50', '1'));
         assert.throws(() => ownedTarget(runUrl('99'), REPO, '50', '1'));
+    });
+
+    it('should name a pending status as running and a pre-triage status as failed', () => {
+        assert.equal(laneDescription('detox-ios', 'pending'), 'Mobile E2E on e2e-test-stack (detox-ios): running');
+        assert.equal(laneDescription('detox-ios', 'failure'), 'Mobile E2E on e2e-test-stack (detox-ios): failed');
+        assert.ok(laneDescription('maestro-android', 'pending').length <= 140);
     });
 
     it('should refuse an unexpected sha, context, or lane before any request', () => {

@@ -2,8 +2,13 @@
 // See LICENSE.txt for license information.
 
 /**
- * Post this run's lane failure before triage, or report whether this run may
- * write the lane status at all.
+ * Post this run's lane status, or report whether this run may write it.
+ * `--pending` posts the setup "running" status. The default posts the failure
+ * that lets triage replace a pending status. Both refuse a newer owner.
+ *
+ * The caller holds `e2e-status-write-<sha>-<context>` with cancel-in-progress
+ * false across this read and write. That group is shared with every other
+ * writer of the context, so the check and the post cannot interleave.
  *
  * The toolkit refuses operation "triage" while the lane status is still
  * pending, and it refuses to overwrite a status whose owner it cannot read or
@@ -13,7 +18,7 @@
  *
  * `--may-write` does not post. It exits 0 when this run may write, 2 when a
  * newer or unknown owner holds the context, and 1 when the check itself fails.
- * Callers treat 1 as "post anyway" and 2 as "leave it".
+ * Callers leave the status on any non-zero exit.
  */
 
 const {execFileSync} = require('node:child_process');
@@ -150,7 +155,32 @@ function readEnv(env) {
     return {repo, sha, context, lane, target, runId, attempt};
 }
 
-function postFailure(env) {
+/**
+ * The lane status text. Pending is "running"; the pre-triage write is "failed".
+ * GitHub drops anything past 140 characters.
+ *
+ * @param {string} lane
+ * @param {'pending'|'failure'} state
+ * @returns {string}
+ */
+function laneDescription(lane, state) {
+    const tail = state === 'pending' ? 'running' : 'failed';
+    const description = `Mobile E2E on e2e-test-stack (${lane}): ${tail}`;
+    if (description.length > 140) {
+        throw new Error('status description is longer than 140 characters');
+    }
+    return description;
+}
+
+/**
+ * Post `state` for this run, or leave the context alone when a newer run owns it.
+ * Callers hold the `e2e-status-write-<sha>-<context>` concurrency group across this
+ * read and write, so another writer cannot land a status in between.
+ *
+ * @param {NodeJS.ProcessEnv} env
+ * @param {'pending'|'failure'} state
+ */
+function postOwned(env, state) {
     const input = readEnv(env);
     const statuses = fetchStatuses(input.repo, input.sha);
     const owner = {context: input.context, repository: input.repo, runId: input.runId, attempt: input.attempt};
@@ -159,15 +189,15 @@ function postFailure(env) {
         return;
     }
     const target = ownedTarget(input.target, input.repo, input.runId, input.attempt);
-    const description = `Mobile E2E on e2e-test-stack (${input.lane}): failed`;
+    const description = laneDescription(input.lane, state);
     execFileSync('gh', [
         'api', '--method', 'POST', `repos/${input.repo}/statuses/${input.sha}`,
-        '-f', 'state=failure',
+        '-f', `state=${state}`,
         '-f', `context=${input.context}`,
         '-f', `description=${description}`,
         '-f', `target_url=${target}`,
     ], {stdio: 'ignore'});
-    console.log(`status ${input.context}: failure`);
+    console.log(`status ${input.context}: ${state}`);
 }
 
 function checkMayWrite(env) {
@@ -186,7 +216,7 @@ function main() {
             checkMayWrite(process.env);
             return;
         }
-        postFailure(process.env);
+        postOwned(process.env, process.argv.includes('--pending') ? 'pending' : 'failure');
     } catch (error) {
         console.error(`prime-failure-status: ${error instanceof Error ? error.message : 'failed'}`);
         process.exit(1);
@@ -197,4 +227,4 @@ if (require.main === module) {
     main();
 }
 
-module.exports = {statusOwner, compareOwners, mayWriteStatus, ownedTarget, readEnv};
+module.exports = {statusOwner, compareOwners, mayWriteStatus, ownedTarget, readEnv, laneDescription};

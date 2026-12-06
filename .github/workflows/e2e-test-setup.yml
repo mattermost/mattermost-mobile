@@ -383,26 +383,17 @@ jobs:
       - name: e2e-tests/pending-statuses
         env:
           GH_TOKEN: ${{ github.token }}
-          LANES: ${{ steps.inputs.outputs.lanes }}
           COMMIT_SHA: ${{ steps.inputs.outputs.commit-sha }}
           REPO: ${{ github.repository }}
           TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BUILD_IOS: ${{ steps.source.outputs.build-ios }}
           BUILD_ANDROID_DETOX: ${{ steps.source.outputs.build-android-detox }}
           BUILD_ANDROID_MAESTRO: ${{ steps.source.outputs.build-android-maestro }}
-          CONTEXTS: ${{ steps.lanes.outputs.contexts }}
           BUILDS: ${{ steps.lanes.outputs.builds }}
         run: |
           set -euo pipefail
-          for lane in $(jq -r '.[]' <<< "$LANES"); do
-            context=$(jq -er --arg lane "$lane" '.[$lane]' <<< "$CONTEXTS")
-            gh api --method POST "repos/${REPO}/statuses/${COMMIT_SHA}" \
-              -f state=pending \
-              -f context="$context" \
-              -f description="Mobile E2E on e2e-test-stack (${lane}): running" \
-              -f target_url="$TARGET_URL" > /dev/null
-            echo "pending: ${context}"
-          done
+          # Lane statuses are posted by pending-status, one job per lane, so an older
+          # run cannot replace a newer run's terminal status with "running".
           # One status per build this run makes, whichever lanes share it. A build run or the dispatcher posts it
           # for an app this run is handed.
           for build in "ios:${BUILD_IOS}" "android-detox:${BUILD_ANDROID_DETOX}" "android-maestro:${BUILD_ANDROID_MAESTRO}"; do
@@ -442,3 +433,39 @@ jobs:
             echo "|---|---|---|"
             jq -r --argjson contexts "$CONTEXTS" 'to_entries[] | "| \(.key) | `\(.value)` | `\($contexts[.key])` |"' <<< "$BATCHES"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # One job per lane so the pending write holds the same commit-and-context queue
+  # as triage and results. cancel-in-progress is false: a newer run waits, it is
+  # not cancelled, and the script then refuses to overwrite that newer owner.
+  pending-status:
+    name: Pending ${{ matrix.lane }}
+    needs: setup
+    if: needs.setup.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: e2e-status-write-${{ needs.setup.outputs.commit-sha }}-${{ fromJSON(needs.setup.outputs.contexts)[matrix.lane] }}
+      cancel-in-progress: false
+      queue: max
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON(needs.setup.outputs.lanes) }}
+    steps:
+      - name: Checkout status owner guard
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/actions/e2e-triage/prime-failure-status.js
+          sparse-checkout-cone-mode: false
+
+      - name: e2e-tests/pending-status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ needs.setup.outputs.commit-sha }}
+          LANE: ${{ matrix.lane }}
+          CONTEXT: ${{ fromJSON(needs.setup.outputs.contexts)[matrix.lane] }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node .github/actions/e2e-triage/prime-failure-status.js --pending

@@ -608,7 +608,8 @@ jobs:
           for iter in build/maestro-artifacts/iter-*; do
             node detox/utils/maestro-triage-evidence.js --report "${iter}/maestro-batch.xml" --build "$iter" \
               --device-log build/sim-device.log --dir build/triage-evidence --tag "${iter##*/}" \
-              --out "build/triage-evidence/evidence-${iter##*/}.json"
+              --out "build/triage-evidence/evidence-${iter##*/}.json" \
+              || echo "triage-evidence failed for ${iter}" >&2
           done
 
       - name: Restore AllowDownloadLogs baseline (self-healing)
@@ -1068,7 +1069,8 @@ jobs:
           for iter in build/maestro-artifacts/iter-*; do
             node detox/utils/maestro-triage-evidence.js --report "${iter}/maestro-batch.xml" --build "$iter" \
               --device-log build/android-logcat.log --dir build/triage-evidence --tag "${iter##*/}" \
-              --out "build/triage-evidence/evidence-${iter##*/}.json"
+              --out "build/triage-evidence/evidence-${iter##*/}.json" \
+              || echo "triage-evidence failed for ${iter}" >&2
           done
 
       - name: Restore AllowDownloadLogs baseline (self-healing)
@@ -1202,6 +1204,12 @@ jobs:
     if: ${{ !cancelled() && needs.summary.result == 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # Same queue as setup's pending write and results, for this commit and context.
+    # A newer run waits its turn; it is not cancelled.
+    concurrency:
+      group: e2e-status-write-${{ inputs.commit_sha }}-${{ inputs.status_context }}
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       statuses: write

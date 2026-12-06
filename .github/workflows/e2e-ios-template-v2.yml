@@ -492,7 +492,8 @@ jobs:
           shopt -s nullglob
           for iter in ../worker-artifacts/iter-*; do
             node utils/triage-evidence.js --results "${iter}/jest-results.json" --dir artifacts/triage-evidence \
-              --artifacts "${iter}/artifacts" --tag "${iter##*/}" --out "artifacts/triage-evidence/evidence-${WORKER}-${iter##*/}.json"
+              --artifacts "${iter}/artifacts" --tag "${iter##*/}" --out "artifacts/triage-evidence/evidence-${WORKER}-${iter##*/}.json" \
+              || echo "triage-evidence failed for ${iter}" >&2
           done
 
       - name: ci/upload-triage-evidence
@@ -546,6 +547,12 @@ jobs:
     if: ${{ !cancelled() && needs.summary.result == 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # Same queue as setup's pending write and results, for this commit and context.
+    # A newer run waits its turn; it is not cancelled.
+    concurrency:
+      group: e2e-status-write-${{ inputs.commit_sha }}-${{ inputs.status_context }}
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       statuses: write

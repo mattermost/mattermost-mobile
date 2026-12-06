@@ -703,24 +703,9 @@ jobs:
     if: always() && needs.setup.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    permissions:
-      contents: read
-      statuses: write
     outputs:
       destroy: ${{ steps.pick.outputs.destroy }}
     steps:
-      # This run's SHA. The status guard below is what stops an older run from
-      # replacing a newer run's lane status. A checkout that fails leaves the
-      # guard absent, and the post below then writes as it did before.
-      - name: Checkout status owner guard
-        continue-on-error: true
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          sparse-checkout: .github/actions/e2e-triage/
-          sparse-checkout-cone-mode: false
-
       - name: e2e-tests/pick
         id: pick
         env:
@@ -749,12 +734,52 @@ jobs:
           done
           echo "destroy=${destroy}" >> "$GITHUB_OUTPUT"
 
-      # A failure here never keeps a batch up: destroy reads only the pick step's output.
+  # One job per lane, in the same queue as that lane's pending write and triage.
+  # The check and the post run while this job holds the queue, so another run
+  # cannot publish this context between them. A non-zero owner check leaves the
+  # status alone: posting anyway is how an older run used to cover a newer one.
+  lane-status:
+    name: Status ${{ matrix.lane }}
+    needs:
+      - setup
+      - build-ios
+      - build-android-detox
+      - build-android-maestro
+      - restore-build
+      - restore-status
+      - detox-ios
+      - detox-ipad
+      - detox-android
+      - maestro-ios
+      - maestro-android
+    if: always() && needs.setup.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: e2e-status-write-${{ needs.setup.outputs.commit-sha }}-${{ fromJSON(needs.setup.outputs.contexts)[matrix.lane] }}
+      cancel-in-progress: false
+      queue: max
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON(needs.setup.outputs.lanes) }}
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - name: Checkout status owner guard
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/actions/e2e-triage/prime-failure-status.js
+          sparse-checkout-cone-mode: false
+
       - name: e2e-tests/statuses
-        if: always()
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
+          ONLY_LANE: ${{ matrix.lane }}
           LANES: ${{ needs.setup.outputs.lanes }}
           RESULTS: >-
             {"detox-ios": "${{ needs.detox-ios.result }}", "detox-ipad": "${{ needs.detox-ipad.result }}",
@@ -786,6 +811,9 @@ jobs:
         run: |
           set -euo pipefail
           for lane in $(jq -r '.[]' <<< "$LANES"); do
+            if [ "$lane" != "$ONLY_LANE" ]; then
+              continue
+            fi
             result=$(jq -r --arg l "$lane" '.[$l]' <<< "$RESULTS")
             report=$(jq -r --arg l "$lane" '.[$l] // ""' <<< "$REPORTS")
             lane_context=$(jq -er --arg l "$lane" '.[$l]' <<< "$CONTEXTS")
@@ -837,12 +865,18 @@ jobs:
             if [ -n "$report" ] && [ "$report" != "null" ]; then
               target="$report"
             fi
-            # Exit 2: a newer run owns the status, so this run must not replace it.
-            # Any other exit, including a missing guard, still posts.
+            # The report URL is not an actions run URL. The owner query is what a
+            # later writer reads, including on that report link.
+            case "$target" in
+              *\?*) target="${target}&status_run_id=${GITHUB_RUN_ID}&status_run_attempt=${GITHUB_RUN_ATTEMPT}" ;;
+              *) target="${target}?status_run_id=${GITHUB_RUN_ID}&status_run_attempt=${GITHUB_RUN_ATTEMPT}" ;;
+            esac
+            # Any non-zero check leaves the status. Posting after a failed check is
+            # how an older run replaced a newer run's result.
             may=0
             CONTEXT="$lane_context" LANE="$lane" node .github/actions/e2e-triage/prime-failure-status.js --may-write || may=$?
-            if [ "$may" -eq 2 ]; then
-              echo "${lane_context}: left, a newer run owns it"
+            if [ "$may" -ne 0 ]; then
+              echo "${lane_context}: left, this run is not the status owner"
               continue
             fi
             gh api --method POST "repos/${REPO}/statuses/${COMMIT_SHA}" \
