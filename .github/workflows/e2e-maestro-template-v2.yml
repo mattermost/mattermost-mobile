@@ -605,7 +605,7 @@ jobs:
         continue-on-error: true
         run: |
           shopt -s nullglob
-          for iter in build/maestro-artifacts/iter-*; do
+          for iter in build/maestro-artifacts/*/iter-*; do
             node detox/utils/maestro-triage-evidence.js --report "${iter}/maestro-batch.xml" --build "$iter" \
               --device-log build/sim-device.log --dir build/triage-evidence --tag "${iter##*/}" \
               --out "build/triage-evidence/evidence-${iter##*/}.json" \
@@ -1066,7 +1066,7 @@ jobs:
         continue-on-error: true
         run: |
           shopt -s nullglob
-          for iter in build/maestro-artifacts/iter-*; do
+          for iter in build/maestro-artifacts/*/iter-*; do
             node detox/utils/maestro-triage-evidence.js --report "${iter}/maestro-batch.xml" --build "$iter" \
               --device-log build/android-logcat.log --dir build/triage-evidence --tag "${iter##*/}" \
               --out "build/triage-evidence/evidence-${iter##*/}.json" \

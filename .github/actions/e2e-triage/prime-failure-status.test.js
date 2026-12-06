@@ -17,6 +17,11 @@ describe('prime-failure-status', () => {
         assert.deepEqual(statusOwner(owned, REPO), {run: '42', attempt: '3'});
         assert.equal(statusOwner('https://example.com/not-a-run', REPO), null);
         assert.equal(statusOwner(runUrl('42'), 'other/repo'), null);
+        assert.equal(statusOwner(`${runUrl('50')}/job/9`, REPO), null);
+        assert.deepEqual(statusOwner(`${runUrl('50')}/job/9?status_run_id=50&status_run_attempt=2`, REPO), {
+            run: '50',
+            attempt: '2',
+        });
     });
 
     it('should allow the first status and a pending status this run owns', () => {

@@ -490,7 +490,7 @@ jobs:
           WORKER: ${{ matrix.worker }}
         run: |
           shopt -s nullglob
-          for iter in ../worker-artifacts/iter-*; do
+          for iter in ../worker-artifacts/*/iter-*; do
             node utils/triage-evidence.js --results "${iter}/jest-results.json" --dir artifacts/triage-evidence \
               --artifacts "${iter}/artifacts" --tag "${iter##*/}" --out "artifacts/triage-evidence/evidence-${WORKER}-${iter##*/}.json" \
               || echo "triage-evidence failed for ${iter}" >&2
