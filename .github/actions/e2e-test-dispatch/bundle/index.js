@@ -1624,7 +1624,7 @@ async function macosWatch(env, gh, io, deps = {}) {
   io.notice("macOS queue watch stopped: time limit reached");
 }
 
-// src/coderabbit_gate.ts
+// src/ai_approval_gate.ts
 var DEFAULT_REVIEWER = "coderabbitai[bot]";
 var DEFAULT_CONTEXT = "e2e-test/ai-approval-gate";
 var DEFAULT_POLL_SECONDS2 = 60;
@@ -1668,18 +1668,18 @@ var WAITING_ON = {
   dismissed: "review of this commit was dismissed"
 };
 function waitingDescription(verdict, waitedMinutes) {
-  return clampDescription(`Waiting for CodeRabbit approval: it ${WAITING_ON[verdict]} (${waitedMinutes} min)`);
+  return clampDescription(`Waiting for AI review approval: it ${WAITING_ON[verdict]} (${waitedMinutes} min)`);
 }
 function failedDescription(verdict, limitMinutes) {
   const last = verdict === "approved" ? "approved" : WAITING_ON[verdict];
-  return clampDescription(`CodeRabbit did not approve this commit within ${limitMinutes} min: it ${last}`);
+  return clampDescription(`AI review did not approve this commit within ${limitMinutes} min: it ${last}`);
 }
 function positiveInt2(value, fallback) {
   const parsed = Number.parseInt(value, 10);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 var realSleep2 = (ms) => new Promise((resolve2) => setTimeout(resolve2, ms));
-async function coderabbitGate(env, gh, io, deps = {}) {
+async function aiApprovalGate(env, gh, io, deps = {}) {
   const repo = envValue(env, "REPO");
   const pr = envValue(env, "PR");
   const sha = envValue(env, "SHA");
@@ -1691,7 +1691,7 @@ async function coderabbitGate(env, gh, io, deps = {}) {
   const sleep2 = deps.sleep ?? realSleep2;
   const now = deps.now ?? Date.now;
   if (!pr) {
-    io.log("no pull request, so no CodeRabbit approval to wait for");
+    io.log("no pull request, so no AI review approval to wait for");
     return;
   }
   if (!SHA2.test(sha) || !/^[0-9]+$/.test(pr)) {
@@ -1716,7 +1716,7 @@ async function coderabbitGate(env, gh, io, deps = {}) {
     }
     if (verdict === "approved") {
       io.log(`${reviewer} approved ${sha}`);
-      await post("success", "CodeRabbit approved this commit");
+      await post("success", "AI review approved this commit");
       return;
     }
     const waited = Math.floor((now() - started) / 6e4);
@@ -1731,7 +1731,7 @@ async function coderabbitGate(env, gh, io, deps = {}) {
   }
   const failed = failedDescription(verdict, limitMinutes);
   await post("failure", failed);
-  io.error(`${failed}. Re-run the workflow once CodeRabbit has approved ${sha}.`);
+  io.error(`${failed}. Re-run the workflow once the AI review has approved ${sha}.`);
   throw new Halt(1);
 }
 
@@ -1839,13 +1839,13 @@ async function run2(name, env) {
       if (!countRepos.some(({ repo }) => repo === own)) countRepos.unshift({ repo: own, gh });
       return macosCapacity(env, gh, io, { countRepos });
     }
-    case "coderabbit-gate":
-      return coderabbitGate(env, gh, io);
+    case "ai-approval-gate":
+      return aiApprovalGate(env, gh, io);
     case "macos-watch":
       return macosWatch(env, gh, io);
     default:
       throw new ActionError(
-        `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, fingerprints, fingerprint, build-start, finalize, build-refused, lanes, build-source, restore-fallback, stage, macos-capacity, macos-watch, coderabbit-gate`
+        `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, fingerprints, fingerprint, build-start, finalize, build-refused, lanes, build-source, restore-fallback, stage, macos-capacity, macos-watch, ai-approval-gate`
       );
   }
 }

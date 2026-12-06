@@ -24,7 +24,7 @@
 #              maestro-ios      e2e-maestro-template-v2.yml  ms-ios-<type>
 #              maestro-android  e2e-maestro-template-v2.yml  ms-andr-<type>
 #            <type> is pr with pr_number, else main on main and rel on a release branch.
-#   gate     a pull request's macOS lanes (detox-ios, detox-ipad, maestro-ios) wait for coderabbit-gate: CodeRabbit's
+#   gate     a pull request's macOS lanes (detox-ios, detox-ipad, maestro-ios) wait for ai-approval-gate: the AI review's
 #            approval of this commit passes at once, and anything else is waited on for 30 minutes before the gate,
 #            and so those lanes, fail. See the job.
 #            The iOS lanes (detox-ios, detox-ipad, maestro-ios) run on GitHub's macOS runners, at most 50 at a time for
@@ -502,16 +502,16 @@ jobs:
   # Detox lanes report to Test System IO and do not post a commit status. Results posts the
   # lane's status and links the report. The workers get no AWS keys and no admin
   # secrets: each batch has its own admin, which the lane reads from the batch.
-  # A pull request's macOS lanes wait for CodeRabbit to approve the commit, so the expensive macOS runners are not
-  # spent on a commit it has not approved: an approval of this commit passes at once, and anything else is waited on
-  # for 30 minutes before the gate fails and those lanes do not run. Verdicts on earlier commits do not count.
-  # Re-running the workflow (or "Re-run failed jobs") reads the reviews again. Skipped without a pr_number, when no
-  # macOS lane runs, and when vars.E2E_CODERABBIT_GATE is false (unset is on).
-  coderabbit-gate:
-    name: CodeRabbit gate
+  # A pull request's macOS lanes wait for the AI review (CodeRabbit) to approve the commit, so the expensive macOS
+  # runners are not spent on a commit it has not approved: an approval of this commit passes at once, and anything
+  # else is waited on for 30 minutes before the gate fails and those lanes do not run. Verdicts on earlier commits do
+  # not count. Re-running the workflow (or "Re-run failed jobs") reads the reviews again. Skipped without a pr_number,
+  # when no macOS lane runs, and when vars.E2E_AI_APPROVAL_GATE is false (unset is on).
+  ai-approval-gate:
+    name: AI approval gate
     needs: setup
     if: >-
-      needs.setup.result == 'success' && inputs.pr_number != '' && vars.E2E_CODERABBIT_GATE != 'false' &&
+      needs.setup.result == 'success' && inputs.pr_number != '' && vars.E2E_AI_APPROVAL_GATE != 'false' &&
       (contains(fromJSON(needs.setup.outputs.lanes), 'detox-ios') ||
         contains(fromJSON(needs.setup.outputs.lanes), 'detox-ipad') ||
         contains(fromJSON(needs.setup.outputs.lanes), 'maestro-ios'))
@@ -534,18 +534,18 @@ jobs:
         with:
           node-version: "26"
 
-      - name: ci/coderabbit-gate
-        uses: ./.github/actions/e2e-test-dispatch/coderabbit-gate
+      - name: ci/ai-approval-gate
+        uses: ./.github/actions/e2e-test-dispatch/ai-approval-gate
         with:
           sha: ${{ needs.setup.outputs.commit-sha }}
           pr: ${{ inputs.pr_number }}
 
   detox-ios:
     name: Detox iOS
-    needs: [setup, coderabbit-gate, build-ios, restore-build]
+    needs: [setup, ai-approval-gate, build-ios, restore-build]
     if: >-
       !cancelled() && needs.setup.result == 'success' &&
-      (needs.coderabbit-gate.result == 'success' || needs.coderabbit-gate.result == 'skipped') &&
+      (needs.ai-approval-gate.result == 'success' || needs.ai-approval-gate.result == 'skipped') &&
       (needs.build-ios.result == 'success' || needs.setup.outputs.build-source == 'run' ||
         (needs.setup.outputs.build-source == 'cache' && needs.restore-build.result == 'success')) &&
       contains(fromJSON(needs.setup.outputs.lanes), 'detox-ios')
@@ -577,10 +577,10 @@ jobs:
   # Its specs are the *.ipad.e2e.ts files under products/channels.
   detox-ipad:
     name: Detox iPad
-    needs: [setup, coderabbit-gate, build-ios, restore-build]
+    needs: [setup, ai-approval-gate, build-ios, restore-build]
     if: >-
       !cancelled() && needs.setup.result == 'success' &&
-      (needs.coderabbit-gate.result == 'success' || needs.coderabbit-gate.result == 'skipped') &&
+      (needs.ai-approval-gate.result == 'success' || needs.ai-approval-gate.result == 'skipped') &&
       (needs.build-ios.result == 'success' || needs.setup.outputs.build-source == 'run' ||
         (needs.setup.outputs.build-source == 'cache' && needs.restore-build.result == 'success')) &&
       contains(fromJSON(needs.setup.outputs.lanes), 'detox-ipad')
@@ -645,10 +645,10 @@ jobs:
   # refuses a Maestro lane for a fork pull request.
   maestro-ios:
     name: Maestro iOS
-    needs: [setup, coderabbit-gate, build-ios, restore-build]
+    needs: [setup, ai-approval-gate, build-ios, restore-build]
     if: >-
       !cancelled() && needs.setup.result == 'success' &&
-      (needs.coderabbit-gate.result == 'success' || needs.coderabbit-gate.result == 'skipped') &&
+      (needs.ai-approval-gate.result == 'success' || needs.ai-approval-gate.result == 'skipped') &&
       (needs.build-ios.result == 'success' || needs.setup.outputs.build-source == 'run' ||
         (needs.setup.outputs.build-source == 'cache' && needs.restore-build.result == 'success')) &&
       contains(fromJSON(needs.setup.outputs.lanes), 'maestro-ios')
@@ -741,7 +741,7 @@ jobs:
       - build-android-maestro
       - restore-build
       - restore-status
-      - coderabbit-gate
+      - ai-approval-gate
       - detox-ios
       - detox-ipad
       - detox-android
@@ -794,7 +794,7 @@ jobs:
             {"detox-ios": "${{ needs.detox-ios.result }}", "detox-ipad": "${{ needs.detox-ipad.result }}",
             "detox-android": "${{ needs.detox-android.result }}", "maestro-ios": "${{ needs.maestro-ios.result }}",
             "maestro-android": "${{ needs.maestro-android.result }}"}
-          GATE: ${{ needs.coderabbit-gate.result }}
+          GATE: ${{ needs.ai-approval-gate.result }}
           COMMIT_SHA: ${{ needs.setup.outputs.commit-sha }}
           REPO: ${{ github.repository }}
           TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -834,7 +834,7 @@ jobs:
             # A lane its build stopped reads as the build's, not the tests'.
             not_run="did not run"
             if [ "$GATE" = failure ] && [ "$build" = ios ]; then
-              not_run="not run: CodeRabbit did not approve this commit"
+              not_run="not run: AI review did not approve this commit"
             elif [ "$SOURCE" = inline ] && [ "$built" = failure ]; then
               not_run="not run: ${context} failed"
             elif [ "$SOURCE" = inline ] && [ "$built" = cancelled ]; then

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Gh } from "./github.ts";
 import { Halt, type Io } from "./io.ts";
-import { coderabbitGate, verdictFor } from "./coderabbit_gate.ts";
+import { aiApprovalGate, verdictFor } from "./ai_approval_gate.ts";
 
 const BOT = "coderabbitai[bot]";
 const SHA = "a".repeat(40);
@@ -86,7 +86,7 @@ test("should pass at once, without waiting, when the commit is already approved"
     ]);
     const { io } = memoryIo();
     let slept = 0;
-    await coderabbitGate(ENV, gh, io, {
+    await aiApprovalGate(ENV, gh, io, {
         sleep: async () => {
             slept++;
         },
@@ -107,29 +107,26 @@ test("should wait for an approval that arrives after the run started", async () 
             : [review("APPROVED", SHA, "2026-12-06T02:00:00Z")];
     });
     const { io } = memoryIo();
-    await coderabbitGate(ENV, gh, io, clock());
+    await aiApprovalGate(ENV, gh, io, clock());
     assert.equal(looks, 3);
     assert.deepEqual(
         posted.map((p) => p.state),
         ["pending", "pending", "success"],
     );
-    assert.equal(
-        posted[0].description,
-        "Waiting for CodeRabbit approval: it has only commented on this commit (0 min)",
-    );
+    assert.equal(posted[0].description, "Waiting for AI review approval: it has only commented on this commit (0 min)");
 });
 
 test("should fail after the time limit when the commit is not approved", async () => {
     const { gh, posted } = fakeGh(() => [review("CHANGES_REQUESTED", SHA, "2026-12-06T01:00:00Z")]);
     const { io, lines } = memoryIo();
     await assert.rejects(
-        coderabbitGate({ ...ENV, MAX_WAIT_MINUTES: "2" }, gh, io, clock()),
+        aiApprovalGate({ ...ENV, MAX_WAIT_MINUTES: "2" }, gh, io, clock()),
         (e) => e instanceof Halt && e.code === 1,
     );
     assert.equal(posted.at(-1)?.state, "failure");
     assert.equal(
         posted.at(-1)?.description,
-        "CodeRabbit did not approve this commit within 2 min: it requested changes on this commit",
+        "AI review did not approve this commit within 2 min: it requested changes on this commit",
     );
     assert.ok(lines.some((line) => line.includes("Re-run the workflow")));
 });
@@ -139,14 +136,14 @@ test("should fail, not pass, when the reviews cannot be read until the time limi
         throw new Error("rate limited");
     });
     const { io } = memoryIo();
-    await assert.rejects(coderabbitGate({ ...ENV, MAX_WAIT_MINUTES: "1" }, gh, io, clock()), Halt);
+    await assert.rejects(aiApprovalGate({ ...ENV, MAX_WAIT_MINUTES: "1" }, gh, io, clock()), Halt);
     assert.equal(posted.at(-1)?.state, "failure");
 });
 
 test("should pass without a pull request, and refuse a malformed commit", async () => {
     const { gh, posted } = fakeGh(() => []);
     const { io } = memoryIo();
-    await coderabbitGate({ ...ENV, PR: "" }, gh, io);
+    await aiApprovalGate({ ...ENV, PR: "" }, gh, io);
     assert.equal(posted.length, 0);
-    await assert.rejects(coderabbitGate({ ...ENV, SHA: "abc" }, gh, io), Halt);
+    await assert.rejects(aiApprovalGate({ ...ENV, SHA: "abc" }, gh, io), Halt);
 });

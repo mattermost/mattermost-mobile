@@ -3,11 +3,11 @@ import { Halt, envValue, type Env, type Io } from "./io.ts";
 import { clampDescription } from "./macos_queue.ts";
 
 /**
- * Holds a v2 run until CodeRabbit has approved the commit under test, with a commit status as the report.
+ * Holds a v2 run until the AI reviewer (coderabbitai[bot] by default) has approved the commit under test, with a commit status as the report.
  *
- * A pull request keeps the verdicts CodeRabbit gave earlier commits, so only a review made on this exact commit counts,
+ * A pull request keeps the verdicts the reviewer gave earlier commits, so only a review made on this exact commit counts,
  * and the latest of those wins. An approval passes at once. Anything else (no review yet, only comments, requested
- * changes) is waited on, because CodeRabbit may still review or approve; when the time limit passes the gate fails.
+ * changes) is waited on, because the reviewer may still review or approve; when the time limit passes the gate fails.
  * It reads nothing it keeps, so re-running the job re-reads the reviews and decides again.
  */
 
@@ -72,12 +72,12 @@ const WAITING_ON: Record<Exclude<Verdict, "approved">, string> = {
 };
 
 export function waitingDescription(verdict: Exclude<Verdict, "approved">, waitedMinutes: number): string {
-    return clampDescription(`Waiting for CodeRabbit approval: it ${WAITING_ON[verdict]} (${waitedMinutes} min)`);
+    return clampDescription(`Waiting for AI review approval: it ${WAITING_ON[verdict]} (${waitedMinutes} min)`);
 }
 
 export function failedDescription(verdict: Verdict, limitMinutes: number): string {
     const last = verdict === "approved" ? "approved" : WAITING_ON[verdict];
-    return clampDescription(`CodeRabbit did not approve this commit within ${limitMinutes} min: it ${last}`);
+    return clampDescription(`AI review did not approve this commit within ${limitMinutes} min: it ${last}`);
 }
 
 function positiveInt(value: string, fallback: number): number {
@@ -93,8 +93,8 @@ export interface GateDeps {
     now?: () => number;
 }
 
-/** Waits for CodeRabbit's approval of the commit; returns on approval and throws Halt(1) after the time limit. */
-export async function coderabbitGate(env: Env, gh: Gh, io: Io, deps: GateDeps = {}): Promise<void> {
+/** Waits for the AI reviewer's approval of the commit; returns on approval and throws Halt(1) after the time limit. */
+export async function aiApprovalGate(env: Env, gh: Gh, io: Io, deps: GateDeps = {}): Promise<void> {
     const repo = envValue(env, "REPO");
     const pr = envValue(env, "PR");
     const sha = envValue(env, "SHA");
@@ -107,7 +107,7 @@ export async function coderabbitGate(env: Env, gh: Gh, io: Io, deps: GateDeps = 
     const now = deps.now ?? Date.now;
 
     if (!pr) {
-        io.log("no pull request, so no CodeRabbit approval to wait for");
+        io.log("no pull request, so no AI review approval to wait for");
         return;
     }
     if (!SHA.test(sha) || !/^[0-9]+$/.test(pr)) {
@@ -136,7 +136,7 @@ export async function coderabbitGate(env: Env, gh: Gh, io: Io, deps: GateDeps = 
         }
         if (verdict === "approved") {
             io.log(`${reviewer} approved ${sha}`);
-            await post("success", "CodeRabbit approved this commit");
+            await post("success", "AI review approved this commit");
             return;
         }
         const waited = Math.floor((now() - started) / 60_000);
@@ -152,6 +152,6 @@ export async function coderabbitGate(env: Env, gh: Gh, io: Io, deps: GateDeps = 
 
     const failed = failedDescription(verdict, limitMinutes);
     await post("failure", failed);
-    io.error(`${failed}. Re-run the workflow once CodeRabbit has approved ${sha}.`);
+    io.error(`${failed}. Re-run the workflow once the AI review has approved ${sha}.`);
     throw new Halt(1);
 }
