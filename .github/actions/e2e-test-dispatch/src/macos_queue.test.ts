@@ -197,3 +197,20 @@ test("should watch until no worker is queued, posting when the report changes", 
         ],
     );
 });
+
+test("should wait 60 minutes by default before going on when macOS stays full", async () => {
+    const { gh } = fakeGh(
+        { in_progress: [1], queued: [] },
+        { 1: Array.from({ length: 50 }, (_, i) => job(`w${i}`, "in_progress")) },
+    );
+    const { io } = memoryIo();
+    let clock = 0;
+    await macosCapacity({ ...ENV, NEED: "30" }, gh, io, {
+        countRepos: [{ repo: "o/mobile", gh }],
+        sleep: async (ms) => {
+            clock += ms;
+        },
+        now: () => clock,
+    });
+    assert.equal(clock, 60 * 60_000);
+});

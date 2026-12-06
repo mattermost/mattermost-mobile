@@ -19,7 +19,7 @@ import { envValue } from "./io.ts";
 const STATUS_DESCRIPTION_MAX = 140;
 const DEFAULT_LIMIT = 50;
 const DEFAULT_POLL_SECONDS = 60;
-const DEFAULT_MAX_WAIT_MINUTES = 30;
+const DEFAULT_MAX_WAIT_MINUTES = 60;
 const RUNS_PER_PAGE = 100;
 const MAX_RUN_PAGES = 3;
 const JOB_FETCH_BATCH = 10;

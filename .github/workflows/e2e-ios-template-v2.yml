@@ -207,13 +207,13 @@ jobs:
 
   # Holds the lane back, with its commit status as the report, while GitHub's macOS runners are all taken, so the
   # servers below are not created and their TTL not spent waiting in the runner queue. An estimate that only delays:
-  # it gives up after 30 minutes and goes on after any error.
+  # it gives up after 60 minutes and goes on after any error.
   macos-capacity:
     name: macos-capacity
     needs: prepare
     if: needs.prepare.result == 'success' && inputs.fork != true
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 70
     permissions:
       contents: read
       statuses: write

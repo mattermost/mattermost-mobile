@@ -24,11 +24,12 @@
 #              maestro-ios      e2e-maestro-template-v2.yml  ms-ios-<type>
 #              maestro-android  e2e-maestro-template-v2.yml  ms-andr-<type>
 #            <type> is pr with pr_number, else main on main and rel on a release branch.
-#   gate     a pull request's lanes wait for coderabbit-gate: CodeRabbit's approval of this commit passes at once, and
-#            anything else is waited on for 30 minutes before the gate, and so the lanes, fail. See the job.
+#   gate     a pull request's macOS lanes (detox-ios, detox-ipad, maestro-ios) wait for coderabbit-gate: CodeRabbit's
+#            approval of this commit passes at once, and anything else is waited on for 30 minutes before the gate,
+#            and so those lanes, fail. See the job.
 #            The iOS lanes (detox-ios, detox-ipad, maestro-ios) run on GitHub's macOS runners, at most 50 at a time for
 #            the account, and the rest queue. Their templates keep the lane's commit status pending and say why: before
-#            creating servers, macos-capacity waits (30 minutes at most, then goes on) while the macOS jobs running or
+#            creating servers, macos-capacity waits (60 minutes at most, then goes on) while the macOS jobs running or
 #            queued in mattermost-mobile and mattermost/desktop leave no room for the lane's workers, and macos-watch
 #            reports how many workers have started while some still queue. The desktop count needs the optional secret
 #            E2E_MACOS_COUNT_TOKEN, a token that can read that repository's actions; without it only this one counts.
@@ -500,14 +501,19 @@ jobs:
   # Detox lanes report to Test System IO and do not post a commit status. Results posts the
   # lane's status and links the report. The workers get no AWS keys and no admin
   # secrets: each batch has its own admin, which the lane reads from the batch.
-  # A pull request's lanes wait for CodeRabbit to approve the commit: an approval of this commit passes at once, and
-  # anything else is waited on for 30 minutes (vars.E2E_CODERABBIT_WAIT_MINUTES) before the gate fails and the lanes
-  # do not run. Earlier commits' verdicts do not count. Re-running the workflow (or "Re-run failed jobs") reads the
-  # reviews again. Skipped without a pr_number, and when vars.E2E_CODERABBIT_GATE is false.
+  # A pull request's macOS lanes wait for CodeRabbit to approve the commit, so the expensive macOS runners are not
+  # spent on a commit it has not approved: an approval of this commit passes at once, and anything else is waited on
+  # for 30 minutes before the gate fails and those lanes do not run. Verdicts on earlier commits do not count.
+  # Re-running the workflow (or "Re-run failed jobs") reads the reviews again. Skipped without a pr_number, when no
+  # macOS lane runs, and when vars.E2E_CODERABBIT_GATE is false (unset is on).
   coderabbit-gate:
     name: CodeRabbit gate
     needs: setup
-    if: needs.setup.result == 'success' && inputs.pr_number != '' && vars.E2E_CODERABBIT_GATE != 'false'
+    if: >-
+      needs.setup.result == 'success' && inputs.pr_number != '' && vars.E2E_CODERABBIT_GATE != 'false' &&
+      (contains(fromJSON(needs.setup.outputs.lanes), 'detox-ios') ||
+        contains(fromJSON(needs.setup.outputs.lanes), 'detox-ipad') ||
+        contains(fromJSON(needs.setup.outputs.lanes), 'maestro-ios'))
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -532,7 +538,6 @@ jobs:
         with:
           sha: ${{ needs.setup.outputs.commit-sha }}
           pr: ${{ inputs.pr_number }}
-          max-wait-minutes: ${{ vars.E2E_CODERABBIT_WAIT_MINUTES || '30' }}
 
   detox-ios:
     name: Detox iOS
@@ -606,10 +611,9 @@ jobs:
 
   detox-android:
     name: Detox Android
-    needs: [setup, coderabbit-gate, build-android-detox, restore-build]
+    needs: [setup, build-android-detox, restore-build]
     if: >-
       !cancelled() && needs.setup.result == 'success' &&
-      (needs.coderabbit-gate.result == 'success' || needs.coderabbit-gate.result == 'skipped') &&
       (needs.build-android-detox.result == 'success' || needs.setup.outputs.build-source == 'run' ||
         (needs.setup.outputs.build-source == 'cache' && needs.restore-build.result == 'success')) &&
       contains(fromJSON(needs.setup.outputs.lanes), 'detox-android')
@@ -673,10 +677,9 @@ jobs:
 
   maestro-android:
     name: Maestro Android
-    needs: [setup, coderabbit-gate, build-android-maestro, restore-build]
+    needs: [setup, build-android-maestro, restore-build]
     if: >-
       !cancelled() && needs.setup.result == 'success' &&
-      (needs.coderabbit-gate.result == 'success' || needs.coderabbit-gate.result == 'skipped') &&
       (needs.build-android-maestro.result == 'success' || needs.setup.outputs.build-source == 'run' ||
         (needs.setup.outputs.build-source == 'cache' && needs.restore-build.result == 'success')) &&
       contains(fromJSON(needs.setup.outputs.lanes), 'maestro-android')
@@ -830,7 +833,7 @@ jobs:
             fi
             # A lane its build stopped reads as the build's, not the tests'.
             not_run="did not run"
-            if [ "$GATE" = failure ]; then
+            if [ "$GATE" = failure ] && [ "$build" = ios ]; then
               not_run="not run: CodeRabbit did not approve this commit"
             elif [ "$SOURCE" = inline ] && [ "$built" = failure ]; then
               not_run="not run: ${context} failed"
