@@ -163,7 +163,8 @@ const DISPLAY_ACTIONS = ['display_label_info', 'display_label_header'];
             required: false,
         });
 
-        // * Required is refused once every channel has a value, because no new channel could be given one.
+        // * Backfill first so the missing-values check is not what refuses the save.
+        // * Required is then refused because channel creators cannot set a sysadmin-tier field.
         await Properties.apiBackfillChannelAttribute(siteOneUrl, channelFieldId, OPTION_IDS.low);
         let refusal = '';
         try {
