@@ -339,6 +339,38 @@ async function tryPostStatus(
 }
 
 const laneDescription = (lane: string, text: string) => `Mobile E2E on e2e-test-stack (${lane}): ${text}`;
+const OVERRIDE_MARKER = "e2e overridden";
+
+/**
+ * A non-success lane status while E2E/Override is set. Same rule as
+ * laneStatusUnderOverride in detox/utils/resolve-e2e-policy.js: success with the
+ * marker, so a later build failure cannot replace the waiver, and removing the
+ * label can still find it. A passing status is unchanged.
+ */
+export function laneStatusUnderOverride(
+    state: string,
+    description: string,
+    override: boolean,
+): { state: string; description: string } {
+    if (!override || state === "success") return { state, description };
+    const suffix = ` - ${OVERRIDE_MARKER}`;
+    const base = description.slice(0, Math.max(0, 140 - suffix.length));
+    return { state: "success", description: `${base}${suffix}`.slice(0, 140) };
+}
+
+/** True when the pull request currently carries E2E/Override. Unreadable labels fail closed. */
+async function hasE2EOverride(gh: Gh, c: Common): Promise<boolean> {
+    if (!c.pr || !PR_NUMBER.test(c.pr)) return false;
+    try {
+        const labels = (await gh.pages(`/repos/${repoPath(c.repo)}/issues/${c.pr}/labels?per_page=100`)) as {
+            name?: string;
+        }[];
+        return labels.some((label) => label.name === "E2E/Override");
+    } catch (e) {
+        if (!(e instanceof GitHubError)) throw e;
+        return false;
+    }
+}
 
 /** The Test System IO report for a lane check. Build checks keep the Actions URL they are given. */
 function laneStatusUrl(env: Env, c: Common, lane: Lane): string {
@@ -792,16 +824,22 @@ export async function finalize(env: Env, gh: Gh, io: Io): Promise<void> {
     if (firstBadLane(lanes) !== undefined || buildsFor(lanes).some((build) => build.target !== target))
         refuse(io, `lanes ${lanes} are not all served by the ${target} build`);
     const notRun = async (text: string) => {
-        for (const lane of chosen)
+        // Read the label here, not at the start of finalize. A waiver applied or
+        // removed while the build ran must be the one these lane writes use.
+        // The build's own status above is left as the real result.
+        const override = await hasE2EOverride(gh, c);
+        for (const lane of chosen) {
+            const adjusted = laneStatusUnderOverride("error", laneDescription(lane, text), override);
             await tryPostStatus(
                 gh,
                 c,
                 laneContext(lane),
-                "error",
-                laneDescription(lane, text),
+                adjusted.state,
+                adjusted.description,
                 laneStatusUrl(env, c, lane),
                 io,
             );
+        }
     };
     if (result !== "success") {
         await notRun(

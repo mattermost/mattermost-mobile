@@ -255,9 +255,16 @@ jobs:
     if: always() && needs.start.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # Same group as the label manager, so a lane error here cannot land between
+    # a waiver write and the next one. The lane write itself re-reads the label.
+    concurrency:
+      group: e2e-status-write-${{ needs.start.outputs.commit-sha }}
+      cancel-in-progress: false
+      queue: max
     permissions:
       actions: write
       contents: read
+      issues: read
       pull-requests: read
       statuses: write
     steps:

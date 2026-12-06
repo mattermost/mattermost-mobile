@@ -73,7 +73,7 @@ function client(routes: {
             return routes.text(path);
         },
         pages: async (path) => {
-            if (!routes.pages) throw new Error(`unexpected pages ${path}`);
+            if (!routes.pages) return [];
             return routes.pages(path);
         },
         post: async (path, body) => {
@@ -721,6 +721,20 @@ test("finalize marks the lanes not run when the build failed, naming the failed 
         gh.posts[1].body.target_url,
         `https://test-io.test.mattermost.com/reports/mattermost-mobile/pr-4/${SHA.slice(0, 7)}/detox-android?gh_run_id=123&gh_run_attempt=1`,
     );
+    assert.equal(gh.posts[1].body.state, "error");
+});
+
+test("finalize keeps a lane waiver when the build fails after E2E/Override, and still reports the build", async () => {
+    const gh = client({
+        json: () => jobs("failure", "Detox build"),
+        pages: () => [{ name: "E2E/Override" }],
+    });
+    await finalize(finalizeEnv({ RESULT: "failure" }), gh, io());
+    assert.equal(gh.posts[0].body.context, "e2e-test/android-debug-build");
+    assert.equal(gh.posts[0].body.state, "failure");
+    assert.equal(gh.posts[1].body.context, "e2e-test/detox-android-pixel-8-api-35");
+    assert.equal(gh.posts[1].body.state, "success");
+    assert.match(String(gh.posts[1].body.description), /e2e overridden$/);
     assert.equal(dispatchesOf(gh).length, 0);
 });
 

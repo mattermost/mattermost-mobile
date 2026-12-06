@@ -417,6 +417,23 @@ async function tryPostStatus(gh, c, context, state, description, url, io) {
   }
 }
 var laneDescription = (lane, text) => `Mobile E2E on e2e-test-stack (${lane}): ${text}`;
+var OVERRIDE_MARKER = "e2e overridden";
+function laneStatusUnderOverride(state, description, override) {
+  if (!override || state === "success") return { state, description };
+  const suffix = ` - ${OVERRIDE_MARKER}`;
+  const base = description.slice(0, Math.max(0, 140 - suffix.length));
+  return { state: "success", description: `${base}${suffix}`.slice(0, 140) };
+}
+async function hasE2EOverride(gh, c) {
+  if (!c.pr || !PR_NUMBER.test(c.pr)) return false;
+  try {
+    const labels = await gh.pages(`/repos/${repoPath(c.repo)}/issues/${c.pr}/labels?per_page=100`);
+    return labels.some((label) => label.name === "E2E/Override");
+  } catch (e) {
+    if (!(e instanceof GitHubError)) throw e;
+    return false;
+  }
+}
 function laneStatusUrl(env, c, lane) {
   return laneReportURL({
     useStaging: envValue(env, "USE_STAGING") === "true",
@@ -771,16 +788,19 @@ async function finalize(env, gh, io) {
   if (firstBadLane(lanes2) !== void 0 || buildsFor(lanes2).some((build) => build.target !== target))
     refuse(io, `lanes ${lanes2} are not all served by the ${target} build`);
   const notRun = async (text) => {
-    for (const lane of chosen)
+    const override = await hasE2EOverride(gh, c);
+    for (const lane of chosen) {
+      const adjusted = laneStatusUnderOverride("error", laneDescription(lane, text), override);
       await tryPostStatus(
         gh,
         c,
         laneContext(lane),
-        "error",
-        laneDescription(lane, text),
+        adjusted.state,
+        adjusted.description,
         laneStatusUrl(env, c, lane),
         io
       );
+    }
   };
   if (result !== "success") {
     await notRun(

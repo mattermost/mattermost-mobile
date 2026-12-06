@@ -691,6 +691,13 @@ jobs:
     if: always() && needs.setup.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # Same group as the label manager's status writes. A waiver apply or removal
+    # cannot post while this job is posting, and this job cannot post while that
+    # write holds the group. The label is read again immediately before each lane.
+    concurrency:
+      group: e2e-status-write-${{ needs.setup.outputs.commit-sha }}
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       issues: read
@@ -781,19 +788,22 @@ jobs:
           BUILD_CONTEXTS: ${{ needs.setup.outputs.builds }}
         run: |
           set -euo pipefail
-          # A lane that finishes after E2E/Override was applied must not replace the
-          # waiver with a failure. Unreadable labels fail closed: post the real result.
-          override=false
-          if printf '%s' "$PR_NUMBER" | grep -Eq '^[1-9][0-9]{0,6}$'; then
-            if names=$(gh api --paginate "repos/${REPO}/issues/${PR_NUMBER}/labels" --jq '.[].name'); then
-              if printf '%s\n' "$names" | grep -qx 'E2E/Override'; then
-                override=true
+          # The label is read immediately before each post, not once for the loop.
+          # Unreadable labels fail closed: that lane keeps its real result. The job
+          # shares e2e-status-write-<sha> with the label manager, so a removal's
+          # reset cannot land between this read and this post.
+          override_now() {
+            override=false
+            if printf '%s' "$PR_NUMBER" | grep -Eq '^[1-9][0-9]{0,6}$'; then
+              if names=$(gh api --paginate "repos/${REPO}/issues/${PR_NUMBER}/labels" --jq '.[].name'); then
+                if printf '%s\n' "$names" | grep -qx 'E2E/Override'; then
+                  override=true
+                fi
+              else
+                echo "::warning::Could not read labels for PR #${PR_NUMBER}; posting the real lane result"
               fi
-            else
-              echo "::warning::Could not read labels for PR #${PR_NUMBER}; posting the real lane result"
             fi
-          fi
-          echo "E2E/Override=${override}"
+          }
           for lane in $(jq -r '.[]' <<< "$LANES"); do
             result=$(jq -r --arg l "$lane" '.[$l]' <<< "$RESULTS")
             report=$(jq -r --arg l "$lane" '.[$l] // ""' <<< "$REPORTS")
@@ -844,6 +854,7 @@ jobs:
               LANE="$lane" REPORTED="$report" \
                 node --experimental-strip-types .github/actions/e2e-test-dispatch/src/report-url-cli.ts
             )
+            override_now
             adjusted=$(STATE="$state" DESCRIPTION="$description" OVERRIDE="$override" node -e '
               const {laneStatusUnderOverride} = require("./detox/utils/resolve-e2e-policy.js");
               const result = laneStatusUnderOverride(
