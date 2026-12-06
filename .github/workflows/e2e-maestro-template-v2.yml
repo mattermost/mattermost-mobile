@@ -1216,6 +1216,22 @@ jobs:
           sparse-checkout: .github/actions/e2e-triage/
           sparse-checkout-cone-mode: false
 
+      - name: ci/lane-failed-status
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          CONTEXT: ${{ inputs.status_context }}
+          LANE: ${{ inputs.lane }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api --method POST "repos/${REPO}/statuses/${COMMIT_SHA}" \
+            -f state=failure \
+            -f context="$CONTEXT" \
+            -f description="Mobile E2E on e2e-test-stack (${LANE}): failed" \
+            -f target_url="$TARGET_URL" > /dev/null
+
       - name: ci/triage
         id: triage
         continue-on-error: true
@@ -1227,3 +1243,4 @@ jobs:
           github-token: ${{ github.token }}
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           mode: ${{ vars.E2E_TRIAGE_MODE || 'enforce' }}
+          use-staging: ${{ vars.E2E_USE_STAGING_TEST_IO_URL == 'true' }}

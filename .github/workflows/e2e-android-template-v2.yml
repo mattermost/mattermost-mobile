@@ -545,16 +545,17 @@ jobs:
           shopt -s nullglob
           for iter in ../worker-artifacts/iter-*; do
             node utils/triage-evidence.js --results "${iter}/jest-results.json" --dir artifacts/triage-evidence \
-              --artifacts "${iter}/artifacts" --out "artifacts/triage-evidence/evidence-${WORKER}-${iter##*/}.json"
+              --artifacts "${iter}/artifacts" --tag "${iter##*/}" --out "artifacts/triage-evidence/evidence-${WORKER}-${iter##*/}.json"
           done
 
       - name: ci/upload-triage-evidence
-        if: always() && hashFiles('detox/artifacts/triage-evidence/*.json') != ''
+        if: always()
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: triage-evidence-${{ inputs.lane }}-${{ matrix.worker }}
           path: detox/artifacts/triage-evidence/
+          if-no-files-found: ignore
           overwrite: true
 
   summary:
@@ -614,6 +615,22 @@ jobs:
           sparse-checkout: .github/actions/e2e-triage/
           sparse-checkout-cone-mode: false
 
+      - name: ci/lane-failed-status
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          CONTEXT: ${{ inputs.status_context }}
+          LANE: ${{ inputs.lane }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api --method POST "repos/${REPO}/statuses/${COMMIT_SHA}" \
+            -f state=failure \
+            -f context="$CONTEXT" \
+            -f description="Mobile E2E on e2e-test-stack (${LANE}): failed" \
+            -f target_url="$TARGET_URL" > /dev/null
+
       - name: ci/triage
         id: triage
         continue-on-error: true
@@ -625,3 +642,4 @@ jobs:
           github-token: ${{ github.token }}
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           mode: ${{ vars.E2E_TRIAGE_MODE || 'enforce' }}
+          use-staging: ${{ vars.E2E_USE_STAGING_TEST_IO_URL == 'true' }}

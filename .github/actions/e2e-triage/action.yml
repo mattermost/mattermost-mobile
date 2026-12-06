@@ -52,6 +52,10 @@ inputs:
     description: Optional TSIO report_name prefix whose history is queried (defaults to report_name)
     required: false
     default: ""
+  use-staging:
+    description: Read Test System IO staging instead of production (vars.E2E_USE_STAGING_TEST_IO_URL == 'true')
+    required: false
+    default: "false"
 
 outputs:
   published:
@@ -107,6 +111,7 @@ runs:
         infra-clears: "true"
         anthropic-api-key: ${{ inputs.anthropic-api-key }}
         mode: ${{ inputs.mode }}
+        use-staging: ${{ inputs.use-staging }}
         answers-cache: e2e-triage-answers.json
         rerun-attempts: ${{ inputs.rerun-attempts }}
         findings-file: e2e-triage-findings.json
