@@ -24,7 +24,8 @@
 #              maestro-ios      e2e-maestro-template-v2.yml  ms-ios-<type>
 #              maestro-android  e2e-maestro-template-v2.yml  ms-andr-<type>
 #            <type> is pr with pr_number, else main on main and rel on a release branch.
-#   results  posts each lane's status and picks the batches to destroy
+#   results  picks the batches to destroy
+#   lane-status  posts each lane's status, except one triage already set
 #   destroy  collects each picked batch's logs and destroys it
 #   cancel   calls e2e-test-stack-destroy.yml, already running during the lanes. That file is what the
 #            CI role trusts, so a cancel can still destroy batches.
@@ -42,7 +43,9 @@
 # batch. Each chosen lane's result is posted on the required check for that lane: e2e-test/detox-ios,
 # e2e-test/detox-ipad, e2e-test/detox-android, e2e-test/maestro-ios, e2e-test/maestro-android. The device is
 # in the description. setup still passes each lane's device to its template. Every lane reports to Test
-# System IO. The run posts no triage verdict and sends no channel message.
+# System IO. A failed lane is triaged by its template's triage job as soon as the lane ends; in enforce mode
+# (vars.E2E_TRIAGE_MODE, default enforce) the verdict is the lane's status, which the status job keeps. The run
+# sends no channel message.
 name: E2E Tests
 run-name: "E2E Tests · ${{ inputs.pr_number != '' && format('PR #{0}', inputs.pr_number) || github.ref_name }} · ${{ inputs.commit_sha }} · ${{ inputs.lanes }}"
 
@@ -517,6 +520,7 @@ jobs:
       actions: read
       id-token: write
       pull-requests: read
+      statuses: write
     uses: ./.github/workflows/e2e-ios-template-v2.yml
     with:
       lane: detox-ios
@@ -533,6 +537,7 @@ jobs:
       e2e_test_stack_batch: ${{ fromJSON(needs.setup.outputs.batches)['detox-ios'] }}
     secrets:
       E2E_TEST_STACK_CREDENTIALS_KEY: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
   # The iPad device and Detox configuration of e2e-detox.yml's run-ios-ipad-tests.
   # Its specs are the *.ipad.e2e.ts files under products/channels.
@@ -549,6 +554,7 @@ jobs:
       actions: read
       id-token: write
       pull-requests: read
+      statuses: write
     uses: ./.github/workflows/e2e-ios-template-v2.yml
     with:
       lane: detox-ipad
@@ -567,6 +573,7 @@ jobs:
       e2e_test_stack_batch: ${{ fromJSON(needs.setup.outputs.batches)['detox-ipad'] }}
     secrets:
       E2E_TEST_STACK_CREDENTIALS_KEY: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
   detox-android:
     name: Detox Android
@@ -581,6 +588,7 @@ jobs:
       actions: read
       id-token: write
       pull-requests: read
+      statuses: write
     uses: ./.github/workflows/e2e-android-template-v2.yml
     with:
       lane: detox-android
@@ -597,6 +605,7 @@ jobs:
       e2e_test_stack_batch: ${{ fromJSON(needs.setup.outputs.batches)['detox-android'] }}
     secrets:
       E2E_TEST_STACK_CREDENTIALS_KEY: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
   # The Maestro lanes report to Test System IO, one flow per lease, and post no commit status: results posts the
   # lane's status and links the report. They load local actions and scripts from the commit under test, so setup
@@ -614,6 +623,7 @@ jobs:
       actions: read
       id-token: write
       pull-requests: read
+      statuses: write
     uses: ./.github/workflows/e2e-maestro-template-v2.yml
     with:
       lane: maestro-ios
@@ -630,6 +640,7 @@ jobs:
       e2e_test_stack_batch: ${{ fromJSON(needs.setup.outputs.batches)['maestro-ios'] }}
     secrets:
       E2E_TEST_STACK_CREDENTIALS_KEY: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
   maestro-android:
     name: Maestro Android
@@ -644,6 +655,7 @@ jobs:
       actions: read
       id-token: write
       pull-requests: read
+      statuses: write
     uses: ./.github/workflows/e2e-maestro-template-v2.yml
     with:
       lane: maestro-android
@@ -660,6 +672,7 @@ jobs:
       e2e_test_stack_batch: ${{ fromJSON(needs.setup.outputs.batches)['maestro-android'] }}
     secrets:
       E2E_TEST_STACK_CREDENTIALS_KEY: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
   # Calls the destroy workflow so the job runs in the file the CI role trusts. The name is what that
   # workflow's wait ignores. A timeout or a failed destroy must not turn a finished test run red.
@@ -703,17 +716,8 @@ jobs:
     if: always() && needs.setup.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # Same group as the label manager's status writes. A waiver apply or removal
-    # cannot post while this job is posting, and this job cannot post while that
-    # write holds the group. The label is read again immediately before each lane.
-    concurrency:
-      group: e2e-status-write-${{ needs.setup.outputs.commit-sha }}
-      cancel-in-progress: false
-      queue: max
     permissions:
       contents: read
-      issues: read
-      statuses: write
     outputs:
       destroy: ${{ steps.pick.outputs.destroy }}
     steps:
@@ -745,19 +749,53 @@ jobs:
           done
           echo "destroy=${destroy}" >> "$GITHUB_OUTPUT"
 
-      # Workflow ref, not the commit under test: the helper decides the status a
-      # waived lane keeps, and the commit under test must not supply that code.
-      # always(), matching the status step, so a failed pick still leaves the helper
-      # in place for that step.
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+  # One job per lane. It shares e2e-status-write-<sha> with the label manager, and
+  # re-reads E2E/Override immediately before the post. --may-write leaves a status
+  # a newer run already owns. A lane triage already published is left as that verdict.
+  lane-status:
+    name: Status ${{ matrix.lane }}
+    needs:
+      - setup
+      - build-ios
+      - build-android-detox
+      - build-android-maestro
+      - restore-build
+      - restore-status
+      - detox-ios
+      - detox-ipad
+      - detox-android
+      - maestro-ios
+      - maestro-android
+    if: always() && needs.setup.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: e2e-status-write-${{ needs.setup.outputs.commit-sha }}
+      cancel-in-progress: false
+      queue: max
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON(needs.setup.outputs.lanes) }}
+    permissions:
+      contents: read
+      issues: read
+      statuses: write
+    steps:
+      # Workflow ref, not the commit under test. The waiver rule, the report URL,
+      # and the owner check must not come from that commit.
+      - name: Checkout status helpers
         if: always()
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: |
             detox/utils/resolve-e2e-policy.js
             .github/actions/e2e-test-dispatch/src/report-url.ts
             .github/actions/e2e-test-dispatch/src/report-url-cli.ts
             .github/actions/e2e-test-dispatch/package.json
+            .github/actions/e2e-triage/prime-failure-status.js
           sparse-checkout-cone-mode: false
 
       - name: e2e-tests/setup-node
@@ -766,12 +804,11 @@ jobs:
         with:
           node-version: "26"
 
-      # A failure here never keeps a batch up: destroy reads only the pick step's output.
       - name: e2e-tests/statuses
-        if: always()
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
+          ONLY_LANE: ${{ matrix.lane }}
           LANES: ${{ needs.setup.outputs.lanes }}
           RESULTS: >-
             {"detox-ios": "${{ needs.detox-ios.result }}", "detox-ipad": "${{ needs.detox-ipad.result }}",
@@ -790,6 +827,12 @@ jobs:
             "detox-android": "${{ needs.detox-android.outputs.report-url }}",
             "maestro-ios": "${{ needs.maestro-ios.outputs.report-url }}",
             "maestro-android": "${{ needs.maestro-android.outputs.report-url }}"}
+          TRIAGED: >-
+            {"detox-ios": "${{ needs.detox-ios.outputs.triage-published }}",
+            "detox-ipad": "${{ needs.detox-ipad.outputs.triage-published }}",
+            "detox-android": "${{ needs.detox-android.outputs.triage-published }}",
+            "maestro-ios": "${{ needs.maestro-ios.outputs.triage-published }}",
+            "maestro-android": "${{ needs.maestro-android.outputs.triage-published }}"}
           SOURCE: ${{ needs.setup.outputs.build-source }}
           RESTORE: ${{ needs.restore-build.result }}
           REBUILDING: ${{ needs.restore-status.outputs.rebuilding }}
@@ -818,6 +861,9 @@ jobs:
             fi
           }
           for lane in $(jq -r '.[]' <<< "$LANES"); do
+            if [ "$lane" != "$ONLY_LANE" ]; then
+              continue
+            fi
             result=$(jq -r --arg l "$lane" '.[$l]' <<< "$RESULTS")
             report=$(jq -r --arg l "$lane" '.[$l] // ""' <<< "$REPORTS")
             lane_context=$(jq -er --arg l "$lane" '.[$l]' <<< "$CONTEXTS")
@@ -833,6 +879,10 @@ jobs:
             # lane again.
             if [ "$SOURCE" = cache ] && [ "$RESTORE" != success ] && [ "$REBUILDING" = true ] && [ "$result" = skipped ]; then
               echo "${lane_context}: left waiting for ${context}, rebuilt after the cached build could not be restored"
+              continue
+            fi
+            if [ "$(jq -r --arg l "$lane" '.[$l]' <<< "$TRIAGED")" = true ]; then
+              echo "${lane_context}: left with triage's verdict"
               continue
             fi
             # A lane its build stopped reads as the build's, not the tests'.
@@ -863,11 +913,16 @@ jobs:
                 ;;
             esac
             # The lane's own Test System IO report. A missing one, or an Actions run/job
-            # link, is replaced with that report page.
+            # link, is replaced with that report page. status_run_id is what a later
+            # writer reads to see which run owns the status.
             target=$(
               LANE="$lane" REPORTED="$report" \
                 node --experimental-strip-types .github/actions/e2e-test-dispatch/src/report-url-cli.ts
             )
+            case "$target" in
+              *\?*) target="${target}&status_run_id=${GITHUB_RUN_ID}&status_run_attempt=${GITHUB_RUN_ATTEMPT}" ;;
+              *) target="${target}?status_run_id=${GITHUB_RUN_ID}&status_run_attempt=${GITHUB_RUN_ATTEMPT}" ;;
+            esac
             override_now
             adjusted=$(STATE="$state" DESCRIPTION="$description" OVERRIDE="$override" node -e '
               const {laneStatusUnderOverride} = require("./detox/utils/resolve-e2e-policy.js");
@@ -880,6 +935,14 @@ jobs:
             ')
             state=$(jq -er '.state' <<< "$adjusted")
             description=$(jq -er '.description' <<< "$adjusted")
+            # Any non-zero check leaves the status. Posting after a failed check is
+            # how an older run replaced a newer run's result.
+            may=0
+            CONTEXT="$lane_context" LANE="$lane" node .github/actions/e2e-triage/prime-failure-status.js --may-write || may=$?
+            if [ "$may" -ne 0 ]; then
+              echo "${lane_context}: left, this run is not the status owner"
+              continue
+            fi
             gh api --method POST "repos/${REPO}/statuses/${COMMIT_SHA}" \
               -f state="$state" \
               -f context="$lane_context" \

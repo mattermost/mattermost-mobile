@@ -404,6 +404,12 @@ function laneInputs(c, lanes2) {
   if (c.image) inputs.e2e_test_stack_server_image = c.image;
   return inputs;
 }
+function ownedStatusUrl(url, runId, attempt) {
+  const parsed = new URL(url);
+  parsed.searchParams.set("status_run_id", runId);
+  parsed.searchParams.set("status_run_attempt", attempt);
+  return parsed.href;
+}
 async function postStatus(gh, c, context, state, description, url) {
   await gh.post(`/repos/${repoPath(c.repo)}/statuses/${c.sha}`, {
     state,
@@ -712,7 +718,8 @@ async function finalize(env, gh, io) {
   const raw = envValue(env, "FINGERPRINT");
   const fp = FINGERPRINT.test(raw) ? raw : "";
   const cacheHit = envValue(env, "CACHE_HIT") === "true";
-  const runUrl = `${envValue(env, "SERVER_URL") || "https://github.com"}/${c.repo}/actions/runs/${runId}`;
+  const plainRunUrl = `${envValue(env, "SERVER_URL") || "https://github.com"}/${c.repo}/actions/runs/${runId}`;
+  const runUrl = ownedStatusUrl(plainRunUrl, runId, attempt);
   let job;
   let failed;
   if (mode !== "restore") {
@@ -731,7 +738,7 @@ async function finalize(env, gh, io) {
   const duration = seconds(job?.started_at, job?.completed_at);
   const queue = seconds(job?.created_at, job?.started_at);
   const step = failed?.steps?.find((s) => s.conclusion === "failure")?.name;
-  const jobUrl = (failed ?? job)?.html_url || runUrl;
+  const jobUrl = ownedStatusUrl((failed ?? job)?.html_url || plainRunUrl, runId, attempt);
   const context = BUILD_CONTEXT[target];
   const manifestPath = envValue(env, "MANIFEST");
   if (manifestPath) {
