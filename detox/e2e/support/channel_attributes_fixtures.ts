@@ -122,11 +122,20 @@ async function restoreChannelWithoutRequiredValues(baseUrl: string, channelId: s
         throw new Error(`Failed to log in as the restoring user: ${JSON.stringify(loginResult.error)}`);
     }
     let restoreResult;
+    let adminLoginError: unknown;
     try {
         restoreResult = await Channel.apiRestoreChannel(baseUrl, channelId);
     } finally {
         // The rest of the spec's setup talks to the server as the sysadmin.
-        await User.apiAdminLogin(baseUrl);
+        // apiLogin reports failure as {error}; it does not throw.
+        const adminLogin = await User.apiAdminLogin(baseUrl);
+        if (adminLogin?.error) {
+            adminLoginError = adminLogin.error;
+        }
+    }
+    if (adminLoginError) {
+        const restoreNote = restoreResult?.error ? `; restore also failed: ${JSON.stringify(restoreResult.error)}` : '';
+        throw new Error(`Failed to restore the sysadmin session: ${JSON.stringify(adminLoginError)}${restoreNote}`);
     }
     return restoreResult;
 }
@@ -149,14 +158,29 @@ export async function withArchivedChannel<T>(baseUrl: string, channelId: string,
         fnError = error;
     }
 
-    const restoreResult = await restoreChannelWithoutRequiredValues(baseUrl, channelId);
+    let restoreResult: {error?: unknown} | undefined;
+    let restoreError: unknown;
+    try {
+        restoreResult = await restoreChannelWithoutRequiredValues(baseUrl, channelId);
+    } catch (error) {
+        restoreError = error;
+    }
     if (fnError) {
-        if (restoreResult.error) {
-            throw new Error(`Failed after archiving channel ${channelId} (${String(fnError)}); restore also failed: ${JSON.stringify(restoreResult.error)}`);
+        let restoreFailure = '';
+        if (restoreError) {
+            restoreFailure = String(restoreError);
+        } else if (restoreResult?.error) {
+            restoreFailure = JSON.stringify(restoreResult.error);
+        }
+        if (restoreFailure) {
+            throw new Error(`Failed after archiving channel ${channelId} (${String(fnError)}); restore also failed: ${restoreFailure}`);
         }
         throw fnError;
     }
-    if (restoreResult.error) {
+    if (restoreError) {
+        throw restoreError;
+    }
+    if (restoreResult?.error) {
         throw new Error(`Failed to restore channel ${channelId}: ${JSON.stringify(restoreResult.error)}`);
     }
 
