@@ -126,6 +126,7 @@ jobs:
         uses: ./.github/actions/e2e-test-dispatch/build-refused
         with:
           sha: ${{ inputs.commit_sha }}
+          pr: ${{ inputs.pr_number }}
           target: ${{ inputs.target }}
           lanes: ${{ inputs.lanes }}
 

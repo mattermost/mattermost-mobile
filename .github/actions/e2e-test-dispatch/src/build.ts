@@ -22,6 +22,7 @@ import { GitHubError } from "./github.ts";
 import type { Gh } from "./github.ts";
 import { Halt, envValue } from "./io.ts";
 import type { Env, Io } from "./io.ts";
+import { laneReportURL } from "./report-url.ts";
 import { BUILD_NAME_OF } from "./manifest.ts";
 
 export const TARGETS = ["ios", "android-detox", "android-maestro"] as const;
@@ -339,6 +340,20 @@ async function tryPostStatus(
 
 const laneDescription = (lane: string, text: string) => `Mobile E2E on e2e-test-stack (${lane}): ${text}`;
 
+/** The Test System IO report for a lane check. Build checks keep the Actions URL they are given. */
+function laneStatusUrl(env: Env, c: Common, lane: Lane): string {
+    return laneReportURL({
+        useStaging: envValue(env, "USE_STAGING") === "true",
+        repository: c.repo,
+        commitSha: c.sha,
+        runId: envValue(env, "RUN_ID"),
+        runAttempt: envValue(env, "RUN_ATTEMPT") || "1",
+        lane,
+        refName: c.ref,
+        prNumber: c.pr,
+    });
+}
+
 /**
  * Why the pull request no longer stands for the commit (closed, or its head moved), or undefined while it is open with
  * the commit as its head.
@@ -423,8 +438,10 @@ export async function startBuilds(env: Env, gh: Gh, io: Io, c: Common, lanes: st
     const failed: string[] = [];
     // Every status write is tried on its own: one GitHub refuses must not keep the other builds from starting.
     const write = async (context: string, state: string, description: string) => {
+        const lane = LANES.find((name) => laneContext(name) === context);
+        const target = lane ? laneStatusUrl(env, c, lane) : url;
         try {
-            await postStatus(gh, c, context, state, description, url);
+            await postStatus(gh, c, context, state, description, target);
         } catch (e) {
             io.error(`${context}: could not post ${state}: ${messageOf(e)}`);
             failed.push(`${context} (${state} status)`);
@@ -774,21 +791,28 @@ export async function finalize(env: Env, gh: Gh, io: Io): Promise<void> {
     const chosen = lanes.split(",").filter(isLane);
     if (firstBadLane(lanes) !== undefined || buildsFor(lanes).some((build) => build.target !== target))
         refuse(io, `lanes ${lanes} are not all served by the ${target} build`);
-    const notRun = async (text: string, url: string) => {
+    const notRun = async (text: string) => {
         for (const lane of chosen)
-            await tryPostStatus(gh, c, laneContext(lane), "error", laneDescription(lane, text), url, io);
+            await tryPostStatus(
+                gh,
+                c,
+                laneContext(lane),
+                "error",
+                laneDescription(lane, text),
+                laneStatusUrl(env, c, lane),
+                io,
+            );
     };
     if (result !== "success") {
         await notRun(
             `not run: ${context} ${result === "failure" ? "failed" : result === "cancelled" ? "was cancelled" : "did not run"}`,
-            jobUrl,
         );
         return;
     }
     if (c.pr) {
         const why = await pullMoved(gh, c);
         if (why) {
-            await notRun(`not run: PR #${c.pr} ${why}`, runUrl);
+            await notRun(`not run: PR #${c.pr} ${why}`);
             io.log(`not dispatching lanes: pull request ${c.pr} ${why}`);
             return;
         }
@@ -808,7 +832,7 @@ export async function finalize(env: Env, gh: Gh, io: Io): Promise<void> {
         // already have been accepted.
         const why =
             e instanceof GitHubError ? "could not be dispatched" : "dispatch got no response and was not retried";
-        await notRun(`not run: ${LANE_WORKFLOW} ${why}`, jobUrl);
+        await notRun(`not run: ${LANE_WORKFLOW} ${why}`);
         refuse(io, `${LANE_WORKFLOW} ${why} for ${lanes} with build run ${runId}: ${messageOf(e)}`);
     }
     io.log(`dispatched E2E Tests for ${lanes} with build run ${runId}`);
@@ -980,7 +1004,7 @@ export async function restoreFallback(env: Env, gh: Gh, io: Io): Promise<void> {
             laneContext(lane),
             "pending",
             laneDescription(lane, `waiting for ${context}`),
-            url,
+            laneStatusUrl(env, c, lane),
             io,
         );
     try {
@@ -1015,9 +1039,9 @@ export async function restoreFallback(env: Env, gh: Gh, io: Io): Promise<void> {
 export async function buildRefused(env: Env, gh: Gh, io: Io): Promise<void> {
     const c: Common = {
         repo: envValue(env, "REPO"),
-        ref: "",
+        ref: envValue(env, "REF"),
         sha: envValue(env, "SHA").toLowerCase(),
-        pr: "",
+        pr: envValue(env, "PR"),
         account: "",
         channel: "",
         server: "",
@@ -1047,7 +1071,7 @@ export async function buildRefused(env: Env, gh: Gh, io: Io): Promise<void> {
             laneContext(lane),
             "error",
             laneDescription(lane, `not run: ${context} did not start`),
-            url,
+            laneStatusUrl(env, c, lane),
             io,
         );
     io.log(`${context}: error; ${lanes.length} lane(s) not run`);

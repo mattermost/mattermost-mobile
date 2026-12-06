@@ -692,6 +692,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      contents: read
+      issues: read
       statuses: write
     outputs:
       destroy: ${{ steps.pick.outputs.destroy }}
@@ -724,6 +726,27 @@ jobs:
           done
           echo "destroy=${destroy}" >> "$GITHUB_OUTPUT"
 
+      # Workflow ref, not the commit under test: the helper decides the status a
+      # waived lane keeps, and the commit under test must not supply that code.
+      # always(), matching the status step, so a failed pick still leaves the helper
+      # in place for that step.
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        if: always()
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            detox/utils/resolve-e2e-policy.js
+            .github/actions/e2e-test-dispatch/src/report-url.ts
+            .github/actions/e2e-test-dispatch/src/report-url-cli.ts
+            .github/actions/e2e-test-dispatch/package.json
+          sparse-checkout-cone-mode: false
+
+      - name: e2e-tests/setup-node
+        if: always()
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+
       # A failure here never keeps a batch up: destroy reads only the pick step's output.
       - name: e2e-tests/statuses
         if: always()
@@ -737,7 +760,11 @@ jobs:
             "maestro-android": "${{ needs.maestro-android.result }}"}
           COMMIT_SHA: ${{ needs.setup.outputs.commit-sha }}
           REPO: ${{ github.repository }}
-          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          REF_NAME: ${{ github.ref_name }}
+          USE_STAGING: ${{ vars.E2E_USE_STAGING_TEST_IO_URL }}
           REPORTS: >-
             {"detox-ios": "${{ needs.detox-ios.outputs.report-url }}",
             "detox-ipad": "${{ needs.detox-ipad.outputs.report-url }}",
@@ -754,6 +781,19 @@ jobs:
           BUILD_CONTEXTS: ${{ needs.setup.outputs.builds }}
         run: |
           set -euo pipefail
+          # A lane that finishes after E2E/Override was applied must not replace the
+          # waiver with a failure. Unreadable labels fail closed: post the real result.
+          override=false
+          if printf '%s' "$PR_NUMBER" | grep -Eq '^[1-9][0-9]{0,6}$'; then
+            if names=$(gh api --paginate "repos/${REPO}/issues/${PR_NUMBER}/labels" --jq '.[].name'); then
+              if printf '%s\n' "$names" | grep -qx 'E2E/Override'; then
+                override=true
+              fi
+            else
+              echo "::warning::Could not read labels for PR #${PR_NUMBER}; posting the real lane result"
+            fi
+          fi
+          echo "E2E/Override=${override}"
           for lane in $(jq -r '.[]' <<< "$LANES"); do
             result=$(jq -r --arg l "$lane" '.[$l]' <<< "$RESULTS")
             report=$(jq -r --arg l "$lane" '.[$l] // ""' <<< "$REPORTS")
@@ -798,10 +838,23 @@ jobs:
                 description="Mobile E2E on e2e-test-stack (${lane}): ${not_run}"
                 ;;
             esac
-            target="$TARGET_URL"
-            if [ -n "$report" ] && [ "$report" != "null" ]; then
-              target="$report"
-            fi
+            # The lane's own Test System IO report. A missing one, or an Actions run/job
+            # link, is replaced with that report page.
+            target=$(
+              LANE="$lane" REPORTED="$report" \
+                node --experimental-strip-types .github/actions/e2e-test-dispatch/src/report-url-cli.ts
+            )
+            adjusted=$(STATE="$state" DESCRIPTION="$description" OVERRIDE="$override" node -e '
+              const {laneStatusUnderOverride} = require("./detox/utils/resolve-e2e-policy.js");
+              const result = laneStatusUnderOverride(
+                process.env.STATE,
+                process.env.DESCRIPTION,
+                process.env.OVERRIDE === "true",
+              );
+              process.stdout.write(JSON.stringify(result));
+            ')
+            state=$(jq -er '.state' <<< "$adjusted")
+            description=$(jq -er '.description' <<< "$adjusted")
             gh api --method POST "repos/${REPO}/statuses/${COMMIT_SHA}" \
               -f state="$state" \
               -f context="$lane_context" \

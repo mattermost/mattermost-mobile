@@ -61,4 +61,7 @@ runs:
         BUILD_DISPATCH: ${{ inputs.build-dispatch }}
         NEEDS: ${{ inputs.needs }}
         URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        RUN_ID: ${{ github.run_id }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+        USE_STAGING: ${{ vars.E2E_USE_STAGING_TEST_IO_URL }}
       run: bash "${{ github.action_path }}/../run.sh" start

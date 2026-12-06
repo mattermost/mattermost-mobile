@@ -717,6 +717,10 @@ test("finalize marks the lanes not run when the build failed, naming the failed 
         gh.posts[1].body.description,
         "Mobile E2E on e2e-test-stack (detox-android): not run: e2e-test/android-debug-build failed",
     );
+    assert.equal(
+        gh.posts[1].body.target_url,
+        `https://test-io.test.mattermost.com/reports/mattermost-mobile/pr-4/${SHA.slice(0, 7)}/detox-android?gh_run_id=123&gh_run_attempt=1`,
+    );
     assert.equal(dispatchesOf(gh).length, 0);
 });
 

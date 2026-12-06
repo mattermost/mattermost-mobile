@@ -156,6 +156,22 @@ function github(token, fetchImpl = fetch) {
   };
 }
 
+// src/report-url.ts
+var PRODUCTION_REPORT_URL = "https://test-io.test.mattermost.com";
+var STAGING_REPORT_URL = "https://staging-test-io.test.mattermost.com";
+function encodeBranchPathSegment(branch) {
+  return (branch || "main").replace(/^refs\/heads\//, "").replace(/^refs\/tags\//, "").replace(/\//g, "~");
+}
+function laneReportURL(c) {
+  const base = c.useStaging ? STAGING_REPORT_URL : PRODUCTION_REPORT_URL;
+  const repo = encodeURIComponent((c.repository || "").split("/").pop() || c.repository);
+  const branch = encodeURIComponent(encodeBranchPathSegment(c.prNumber ? `pr-${c.prNumber}` : c.refName));
+  const shortSha = (c.commitSha || "").slice(0, 7);
+  const name = encodeURIComponent(c.lane);
+  const attempt = encodeURIComponent(c.runAttempt || "1");
+  return `${base}/reports/${repo}/${branch}/${shortSha}/${name}?gh_run_id=${encodeURIComponent(c.runId)}&gh_run_attempt=${attempt}`;
+}
+
 // builds-manifest.json
 var builds_manifest_default = {
   "ios-simulator-build": ["Mattermost-simulator-*.app.zip"],
@@ -401,6 +417,18 @@ async function tryPostStatus(gh, c, context, state, description, url, io) {
   }
 }
 var laneDescription = (lane, text) => `Mobile E2E on e2e-test-stack (${lane}): ${text}`;
+function laneStatusUrl(env, c, lane) {
+  return laneReportURL({
+    useStaging: envValue(env, "USE_STAGING") === "true",
+    repository: c.repo,
+    commitSha: c.sha,
+    runId: envValue(env, "RUN_ID"),
+    runAttempt: envValue(env, "RUN_ATTEMPT") || "1",
+    lane,
+    refName: c.ref,
+    prNumber: c.pr
+  });
+}
 async function pullMoved(gh, c) {
   let pull;
   try {
@@ -462,8 +490,10 @@ async function startBuilds(env, gh, io, c, lanes2) {
   }
   const failed = [];
   const write = async (context, state, description) => {
+    const lane = LANES.find((name) => laneContext(name) === context);
+    const target = lane ? laneStatusUrl(env, c, lane) : url;
     try {
-      await postStatus(gh, c, context, state, description, url);
+      await postStatus(gh, c, context, state, description, target);
     } catch (e) {
       io.error(`${context}: could not post ${state}: ${messageOf(e)}`);
       failed.push(`${context} (${state} status)`);
@@ -740,21 +770,28 @@ async function finalize(env, gh, io) {
   const chosen = lanes2.split(",").filter(isLane);
   if (firstBadLane(lanes2) !== void 0 || buildsFor(lanes2).some((build) => build.target !== target))
     refuse(io, `lanes ${lanes2} are not all served by the ${target} build`);
-  const notRun = async (text, url) => {
+  const notRun = async (text) => {
     for (const lane of chosen)
-      await tryPostStatus(gh, c, laneContext(lane), "error", laneDescription(lane, text), url, io);
+      await tryPostStatus(
+        gh,
+        c,
+        laneContext(lane),
+        "error",
+        laneDescription(lane, text),
+        laneStatusUrl(env, c, lane),
+        io
+      );
   };
   if (result !== "success") {
     await notRun(
-      `not run: ${context} ${result === "failure" ? "failed" : result === "cancelled" ? "was cancelled" : "did not run"}`,
-      jobUrl
+      `not run: ${context} ${result === "failure" ? "failed" : result === "cancelled" ? "was cancelled" : "did not run"}`
     );
     return;
   }
   if (c.pr) {
     const why = await pullMoved(gh, c);
     if (why) {
-      await notRun(`not run: PR #${c.pr} ${why}`, runUrl);
+      await notRun(`not run: PR #${c.pr} ${why}`);
       io.log(`not dispatching lanes: pull request ${c.pr} ${why}`);
       return;
     }
@@ -771,7 +808,7 @@ async function finalize(env, gh, io) {
     });
   } catch (e) {
     const why = e instanceof GitHubError ? "could not be dispatched" : "dispatch got no response and was not retried";
-    await notRun(`not run: ${LANE_WORKFLOW} ${why}`, jobUrl);
+    await notRun(`not run: ${LANE_WORKFLOW} ${why}`);
     refuse(io, `${LANE_WORKFLOW} ${why} for ${lanes2} with build run ${runId}: ${messageOf(e)}`);
   }
   io.log(`dispatched E2E Tests for ${lanes2} with build run ${runId}`);
@@ -904,7 +941,7 @@ async function restoreFallback(env, gh, io) {
       laneContext(lane),
       "pending",
       laneDescription(lane, `waiting for ${context}`),
-      url,
+      laneStatusUrl(env, c, lane),
       io
     );
   try {
@@ -931,9 +968,9 @@ async function restoreFallback(env, gh, io) {
 async function buildRefused(env, gh, io) {
   const c = {
     repo: envValue(env, "REPO"),
-    ref: "",
+    ref: envValue(env, "REF"),
     sha: envValue(env, "SHA").toLowerCase(),
-    pr: "",
+    pr: envValue(env, "PR"),
     account: "",
     channel: "",
     server: "",
@@ -963,7 +1000,7 @@ async function buildRefused(env, gh, io) {
       laneContext(lane),
       "error",
       laneDescription(lane, `not run: ${context} did not start`),
-      url,
+      laneStatusUrl(env, c, lane),
       io
     );
   io.log(`${context}: error; ${lanes2.length} lane(s) not run`);
@@ -1068,16 +1105,16 @@ async function decide(env, gh, io) {
     sha = envValue(env, "INPUT_SHA").toLowerCase();
     pr = envValue(env, "INPUT_PR").replace(/\s/g, "");
     lanes2 = envValue(env, "INPUT_LANES").replace(/\s/g, "");
-    account = envValue(env, "INPUT_ACCOUNT") || "prod";
-    channel = envValue(env, "INPUT_CHANNEL") || "v1";
+    account = (envValue(env, "INPUT_ACCOUNT") || "prod").toLowerCase();
+    channel = (envValue(env, "INPUT_CHANNEL") || "v1").toLowerCase();
     server = envValue(env, "INPUT_SERVER") || "master";
     image = envValue(env, "INPUT_IMAGE");
   } else {
     sha = envValue(env, "RUN_SHA").toLowerCase();
     pr = "";
     lanes2 = DEFAULT_LANES;
-    account = "prod";
-    channel = "v1";
+    account = (envValue(env, "INPUT_ACCOUNT") || "prod").toLowerCase();
+    channel = (envValue(env, "INPUT_CHANNEL") || "v1").toLowerCase();
     server = "master";
     image = "";
   }

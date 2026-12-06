@@ -386,6 +386,11 @@ jobs:
           LANES: ${{ steps.inputs.outputs.lanes }}
           COMMIT_SHA: ${{ steps.inputs.outputs.commit-sha }}
           REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          REF_NAME: ${{ github.ref_name }}
+          USE_STAGING: ${{ vars.E2E_USE_STAGING_TEST_IO_URL }}
           TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BUILD_IOS: ${{ steps.source.outputs.build-ios }}
           BUILD_ANDROID_DETOX: ${{ steps.source.outputs.build-android-detox }}
@@ -396,11 +401,16 @@ jobs:
           set -euo pipefail
           for lane in $(jq -r '.[]' <<< "$LANES"); do
             context=$(jq -er --arg lane "$lane" '.[$lane]' <<< "$CONTEXTS")
+            # The lane's Test System IO report, the same URL dispatch-begin will post. Not the Actions run.
+            report=$(
+              LANE="$lane" REPORTED="" \
+                node --experimental-strip-types .github/actions/e2e-test-dispatch/src/report-url-cli.ts
+            )
             gh api --method POST "repos/${REPO}/statuses/${COMMIT_SHA}" \
               -f state=pending \
               -f context="$context" \
               -f description="Mobile E2E on e2e-test-stack (${lane}): running" \
-              -f target_url="$TARGET_URL" > /dev/null
+              -f target_url="$report" > /dev/null
             echo "pending: ${context}"
           done
           # One status per build this run makes, whichever lanes share it. A build run or the dispatcher posts it
