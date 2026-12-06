@@ -6,9 +6,9 @@
  * `--pending` posts the setup "running" status. The default posts the failure
  * that lets triage replace a pending status. Both refuse a newer owner.
  *
- * The caller holds `e2e-status-write-<sha>-<context>` with cancel-in-progress
- * false across this read and write. That group is shared with every other
- * writer of the context, so the check and the post cannot interleave.
+ * The caller holds `e2e-status-write-<sha>` with cancel-in-progress false
+ * across this read and write. That group is shared with triage, the lane
+ * status, and the label manager, so the check and the post cannot interleave.
  *
  * The toolkit refuses operation "triage" while the lane status is still
  * pending, and it refuses to overwrite a status whose owner it cannot read or
@@ -69,19 +69,30 @@ function compareOwners(a, b) {
 
 /**
  * Whether this run may write `context`. False when the latest status has no
- * readable owner, or any status on the context belongs to a newer run.
+ * readable owner, unless that status is a deliberate E2E/Override or
+ * E2E/Verified reset, or when any status on the context belongs to a newer run.
  *
  * @param {{context?: string, target_url?: string|null}[]} statuses newest first, as GitHub returns them
  * @param {{context: string, repository: string, runId: string, attempt: string}} owner
  * @returns {boolean}
  */
+const LABEL_RESET = new Set([
+    'E2E/Override removed — re-run E2E for a real result',
+    'E2E/Verified removed — re-run E2E for a real result',
+]);
+
+/** A pending status the label manager posts with no link when a waiver is removed. */
+function isLabelReset(row) {
+    return row?.state === 'pending' && LABEL_RESET.has(String(row.description || ''));
+}
+
 function mayWriteStatus(statuses, owner) {
     const lane = (statuses || []).filter((row) => row && row.context === owner.context);
     if (!lane.length) {
         return true;
     }
     const us = {run: String(owner.runId), attempt: String(owner.attempt)};
-    if (!statusOwner(lane[0].target_url, owner.repository)) {
+    if (!statusOwner(lane[0].target_url, owner.repository) && !isLabelReset(lane[0])) {
         return false;
     }
     return !lane.some((row) => {
@@ -174,7 +185,7 @@ function laneDescription(lane, state) {
 
 /**
  * Post `state` for this run, or leave the context alone when a newer run owns it.
- * Callers hold the `e2e-status-write-<sha>-<context>` concurrency group across this
+ * Callers hold the `e2e-status-write-<sha>` concurrency group across this
  * read and write, so another writer cannot land a status in between.
  *
  * @param {NodeJS.ProcessEnv} env

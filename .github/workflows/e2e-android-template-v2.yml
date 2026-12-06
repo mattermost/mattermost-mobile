@@ -607,10 +607,10 @@ jobs:
     if: ${{ !cancelled() && needs.summary.result == 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # Same queue as setup's pending write and results, for this commit and context.
-    # A newer run waits its turn; it is not cancelled.
+    # Same queue as the label manager, setup's pending write, and the lane status,
+    # for this commit. A newer run waits its turn; it is not cancelled.
     concurrency:
-      group: e2e-status-write-${{ inputs.commit_sha }}-${{ inputs.status_context }}
+      group: e2e-status-write-${{ inputs.commit_sha }}
       cancel-in-progress: false
       queue: max
     permissions:
