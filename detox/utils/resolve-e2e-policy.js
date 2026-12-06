@@ -34,7 +34,7 @@ function readsOverrideLabel(v2Enabled, baseRef) {
  * @param {boolean} input.v2Enabled - vars.E2E_TEST_STACK_ENABLED === 'true'
  * @param {string|null} input.baseRef - PR base ref, or null when this run has no PR
  * @param {boolean} input.hasOverrideLabel - the PR carries E2E/Override
- * @returns {{override: boolean, skipReason: string, includeV2: boolean}}
+ * @returns {{override: boolean, skipReason: string}}
  */
 function resolveE2ePolicy({v2Enabled, baseRef, hasOverrideLabel}) {
     const enabled = v2Enabled === true;
@@ -60,14 +60,14 @@ function resolveE2ePolicy({v2Enabled, baseRef, hasOverrideLabel}) {
         skipReason = 'non-main-base';
     } else if (hasOverrideLabel === true) {
         // A maintainer waiver beats the stand-down, including on a release
-        // branch v2 would otherwise run. includeV2 stays true so the waiver
-        // covers the lane contexts too.
+        // branch the test stack would otherwise run. The waiver posts the same
+        // five required checks the lanes use.
         override = true;
         skipReason = 'override-label';
     } else if (enabled) {
         // main, or release-<major>.<minor> while the test stack is on. Matterwick
-        // skips its jobs and posts no commit statuses. The old required checks are
-        // replaced by the test stack's own contexts.
+        // skips its jobs and posts nothing. The test stack writes the same five
+        // required checks.
         override = true;
         skipReason = 'v2-enabled';
     } else {
@@ -75,17 +75,13 @@ function resolveE2ePolicy({v2Enabled, baseRef, hasOverrideLabel}) {
         skipReason = '';
     }
 
-    return {
-        override,
-        skipReason,
-        includeV2: skipReason !== 'v2-enabled',
-    };
+    return {override, skipReason};
 }
 
 /**
  * Whether post-e2e-override-status should write commit statuses.
- * A test-stack stand-down posts nothing: those required checks are replaced
- * by the test stack's own contexts. A real waiver (the label, or a base
+ * A test-stack stand-down posts nothing: the test stack writes the same
+ * required checks. A real waiver (the label, or a base
  * Matterwick does not run) still posts, on PR, MAIN, and MASTER only.
  * @param {object} input
  * @param {boolean} input.override

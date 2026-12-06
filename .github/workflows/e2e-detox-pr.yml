@@ -187,7 +187,6 @@ jobs:
       trusted: ${{ steps.policy.outputs.trusted }}
       pr_number: ${{ steps.policy.outputs.pr_number }}
       post_status: ${{ steps.policy.outputs.post_status }}
-      include_v2: ${{ steps.policy.outputs.include_v2 }}
     steps:
       # Per-branch cancellation used to happen here via cancel-e2e-runs (removed —
       # see the workflow-level `concurrency:` group above, which supersedes it via
@@ -234,12 +233,9 @@ jobs:
               });
               core.setOutput('e2e_override', String(decision.override));
               core.setOutput('skip_reason', decision.skipReason);
-              // A string, not a boolean expression: the action compares include_v2 to 'false'.
-              core.setOutput('include_v2', decision.includeV2 ? 'true' : 'false');
               core.setOutput('post_status', post ? 'true' : 'false');
               core.info(
-                `e2e_override=${decision.override} skip_reason=${decision.skipReason || '(none)'} ` +
-                `include_v2=${decision.includeV2} post_status=${post}`,
+                `e2e_override=${decision.override} skip_reason=${decision.skipReason || '(none)'} post_status=${post}`,
               );
             };
 
@@ -331,9 +327,6 @@ jobs:
               && 'E2E skipped — PR does not target main'
               || 'e2e tests overridden' }}
           target_url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          # A real waiver covers the test stack's lane contexts too. A stand-down
-          # does not reach this step.
-          include_v2: ${{ needs.resolve-e2e-policy.outputs.include_v2 }}
 
   calculate-tsio-identity:
     name: Calculate TSIO per-job identities

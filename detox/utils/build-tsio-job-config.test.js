@@ -6,7 +6,6 @@ const {describe, it} = require('node:test');
 
 const {
     E2E_STATUS_CONTEXTS,
-    E2E_V2_STATUS_CONTEXTS,
     buildTsioJobConfig,
     buildTsioJobConfigMap,
     jobKeysForPlatform,
@@ -26,22 +25,6 @@ describe('E2E_STATUS_CONTEXTS', () => {
             'e2e-test/maestro-ios',
             'e2e-test/maestro-android',
         ]);
-    });
-});
-
-describe('E2E_V2_STATUS_CONTEXTS', () => {
-    it('should list the five v2 lane contexts, none of them a required v1 context', () => {
-        assert.deepEqual(E2E_V2_STATUS_CONTEXTS, [
-            'e2e-test/detox-ios-iphone-17-pro',
-            'e2e-test/detox-ios-ipad-pro-13-inch-m5',
-            'e2e-test/detox-android-pixel-8-api-35',
-            'e2e-test/maestro-ios-iphone-17-pro',
-            'e2e-test/maestro-android-pixel-8-api-35',
-        ]);
-        assert.deepEqual(
-            E2E_V2_STATUS_CONTEXTS.filter((context) => E2E_STATUS_CONTEXTS.includes(context)),
-            [],
-        );
     });
 });
 

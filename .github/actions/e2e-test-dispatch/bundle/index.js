@@ -65,14 +65,8 @@ var LANE_DEVICE = {
   "maestro-ios": IPHONE,
   "maestro-android": PIXEL
 };
-var slug = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-function deviceSlug(device) {
-  if (device.platform === "ios") return slug(device.name);
-  return `${slug(device.avd.replace(/^detox_/, ""))}-api-${device.apiLevel}`;
-}
 function laneContext(lane) {
-  const device = LANE_DEVICE[lane];
-  return `e2e-test/${lane.split("-")[0]}-${device.platform}-${deviceSlug(device)}`;
+  return `e2e-test/${lane}`;
 }
 function deviceInputs(lane) {
   const device = LANE_DEVICE[lane];

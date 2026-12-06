@@ -44,7 +44,7 @@ describe('resolveE2ePolicy', () => {
             v2Enabled: false,
             baseRef: 'main',
             hasOverrideLabel: false,
-        }), {override: false, skipReason: '', includeV2: true});
+        }), {override: false, skipReason: ''});
     });
 
     it('should keep a maintainer waiver when v2 is off', () => {
@@ -52,7 +52,7 @@ describe('resolveE2ePolicy', () => {
             v2Enabled: false,
             baseRef: 'main',
             hasOverrideLabel: true,
-        }), {override: true, skipReason: 'override-label', includeV2: true});
+        }), {override: true, skipReason: 'override-label'});
     });
 
     it('should skip a PR that does not target main when v2 is off, without reading the label', () => {
@@ -61,7 +61,7 @@ describe('resolveE2ePolicy', () => {
                 v2Enabled: false,
                 baseRef,
                 hasOverrideLabel: true,
-            }), {override: true, skipReason: 'non-main-base', includeV2: true});
+            }), {override: true, skipReason: 'non-main-base'});
         }
     });
 
@@ -70,7 +70,7 @@ describe('resolveE2ePolicy', () => {
             v2Enabled: true,
             baseRef: 'main',
             hasOverrideLabel: false,
-        }), {override: true, skipReason: 'v2-enabled', includeV2: false});
+        }), {override: true, skipReason: 'v2-enabled'});
     });
 
     it('should stand down a release-branch PR the same way, and still honor E2E/Override', () => {
@@ -78,12 +78,12 @@ describe('resolveE2ePolicy', () => {
             v2Enabled: true,
             baseRef: 'release-2.40',
             hasOverrideLabel: false,
-        }), {override: true, skipReason: 'v2-enabled', includeV2: false});
+        }), {override: true, skipReason: 'v2-enabled'});
         assert.deepEqual(resolveE2ePolicy({
             v2Enabled: true,
             baseRef: 'release-2.40',
             hasOverrideLabel: true,
-        }), {override: true, skipReason: 'override-label', includeV2: true});
+        }), {override: true, skipReason: 'override-label'});
     });
 
     it('should not treat a near-miss release ref as a v2 base', () => {
@@ -101,12 +101,12 @@ describe('resolveE2ePolicy', () => {
             v2Enabled: true,
             baseRef: null,
             hasOverrideLabel: false,
-        }), {override: true, skipReason: 'v2-enabled', includeV2: false});
+        }), {override: true, skipReason: 'v2-enabled'});
         assert.deepEqual(resolveE2ePolicy({
             v2Enabled: false,
             baseRef: null,
             hasOverrideLabel: false,
-        }), {override: false, skipReason: '', includeV2: true});
+        }), {override: false, skipReason: ''});
     });
 
     it('should ignore a stringly-typed v2 flag', () => {

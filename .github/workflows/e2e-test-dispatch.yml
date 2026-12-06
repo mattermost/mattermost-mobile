@@ -5,9 +5,9 @@
 #                  true. Unset, Matterwick's pipeline is unchanged. A fork pull request whose ci
 #                  succeeded starts the Detox lanes. The fork's own ci file is only the trigger.
 #   workflow_dispatch  the same gates, by hand, whether or not the variable is set. A hand run
-#                  dispatches E2E Tests, which posts each lane's e2e-test/<detox|maestro>-<ios|android>-<device>
-#                  status (e2e-test/detox-ios-iphone-17-pro, ...). It writes the required
-#                  e2e-test/* contexts only when the variable is true and the gates skip the run.
+#                  dispatches E2E Tests, which posts each lane on its required check
+#                  (e2e-test/detox-ios, e2e-test/detox-android, e2e-test/detox-ipad, e2e-test/maestro-ios,
+#                  e2e-test/maestro-android). It also writes those contexts when the variable is true and the gates skip the run.
 #
 # Gate 1: ci succeeded for this commit. A run whose pull request has since moved on is skipped.
 # Gate 2: a same-repo pull request into main or release-<major>.<minor> whose files match the path
