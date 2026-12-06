@@ -5,6 +5,7 @@
 // - [#] indicates a test step (e.g. # Go to a screen)
 // - [*] indicates an assertion (e.g. * Check the title)
 // - Use element testID when selecting an element. Create one if none.
+// - This comment-only change exercises the v2 E2E pipeline on a pull request; it changes no test.
 // *******************************************************************
 
 import {Setup} from '@support/server_api';
