@@ -1,7 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {Channel, Team, User} from '@support/server_api';
+import {Channel, Properties, Team, User} from '@support/server_api';
 import client from '@support/server_api/client';
 import {ChannelListScreen, ChannelScreen} from '@support/ui/screen';
 import {getRandomId, reloadApp, timeouts, wait} from '@support/utils';
@@ -160,5 +160,30 @@ export async function withArchivedChannel<T>(baseUrl: string, channelId: string,
         throw new Error(`Failed to restore channel ${channelId}: ${JSON.stringify(restoreResult.error)}`);
     }
 
+    return result;
+}
+
+/**
+ * Create a required channel attribute field and leave it without a value on an existing channel.
+ *
+ * Archiving the channel keeps the server's required-attribute backfill from filling it, and the restore goes through
+ * restoreChannelWithoutRequiredValues, which only skips member-tier fields. The field is therefore created member-tier,
+ * then moved to `tier`. The server accepts that move only to a tier channel creators can fill ('admin'); 'sysadmin' and
+ * 'none' cannot be required.
+ */
+export async function setupRequiredFieldLeftUnset(
+    baseUrl: string,
+    channelId: string,
+    field: Omit<Parameters<typeof Properties.apiSetupChannelAttributeField>[1], 'permissionValues' | 'required'>,
+    tier: 'admin' | 'member' = 'admin',
+) {
+    const result = await withArchivedChannel(baseUrl, channelId, () => Properties.apiSetupChannelAttributeField(baseUrl, {
+        ...field,
+        permissionValues: 'member',
+        required: true,
+    }));
+    if (tier !== 'member') {
+        await Properties.apiSetChannelAttributeFieldValueWriteTier(baseUrl, result.channelFieldId, tier);
+    }
     return result;
 }
