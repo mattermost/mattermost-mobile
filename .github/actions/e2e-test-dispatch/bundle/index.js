@@ -566,8 +566,15 @@ async function startBuilds(env, gh, io, c, lanes2) {
     }
     const why = { miss: ", not in the build cache", failed: ", build cache lookup failed", none: "" }[lookup.state];
     await write(context, "pending", `${BUILD_NAME[build.target]}: queued${why}`);
-    for (const lane of build.lanes)
-      await write(laneContext(lane), "pending", laneDescription(lane, `waiting for ${context}`));
+    for (const lane of build.lanes) {
+      const override = await hasE2EOverride(gh, c, io);
+      const adjusted = laneStatusUnderOverride(
+        "pending",
+        laneDescription(lane, `waiting for ${context}`),
+        override
+      );
+      await write(laneContext(lane), adjusted.state, adjusted.description);
+    }
     if (await dispatchOrSettle(build.target, build.lanes, BUILD_WORKFLOW, {
       ...laneInputs(c, subset),
       target: build.target

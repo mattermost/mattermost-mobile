@@ -127,6 +127,7 @@ jobs:
     needs: check-ref
     permissions:
       contents: read
+      issues: read
       pull-requests: read
       statuses: write
     uses: ./.github/workflows/e2e-test-setup.yml

@@ -462,6 +462,21 @@ test("start keeps a lane waiver when a build dispatch fails, and still reports t
     assert.match(String(lane?.body.description), /e2e overridden$/);
 });
 
+test("start keeps a lane waiver when the lane is waiting for its build", async () => {
+    const gh = client({
+        json: (path) => (path.endsWith("/pulls/4") ? pull() : { workflow_runs: [] }),
+        pages: () => [{ name: "E2E/Override" }],
+    });
+    await start(startEnv({ LANES: "detox-ios", NEEDS: needs({}) }), gh, io());
+    const build = gh.posts.find((p) => p.body.context === "e2e-test/ios-simulator-build");
+    const lane = gh.posts.find((p) => p.body.context === "e2e-test/detox-ios");
+    assert.equal(build?.body.state, "pending");
+    assert.equal(lane?.body.state, "success");
+    assert.match(String(lane?.body.description), /waiting for e2e-test\/ios-simulator-build/);
+    assert.match(String(lane?.body.description), /e2e overridden$/);
+    assert.match(dispatchesOf(gh)[0].path, /e2e-test-app-build\.yml/);
+});
+
 test("start builds, and says why in the status, when the lookup missed, failed or was not made", async () => {
     const cases: [string, Record<string, unknown>, RegExp][] = [
         [

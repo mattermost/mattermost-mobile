@@ -537,8 +537,18 @@ export async function startBuilds(env: Env, gh: Gh, io: Io, c: Common, lanes: st
         // Said in the status, so a lookup that could not be made is never mistaken for a miss.
         const why = { miss: ", not in the build cache", failed: ", build cache lookup failed", none: "" }[lookup.state];
         await write(context, "pending", `${BUILD_NAME[build.target]}: queued${why}`);
-        for (const lane of build.lanes)
-            await write(laneContext(lane), "pending", laneDescription(lane, `waiting for ${context}`));
+        // The build stays pending. Each lane re-reads E2E/Override immediately before
+        // its write, so a waiver stays success instead of becoming pending. This job
+        // shares e2e-status-write-<sha> with the label manager.
+        for (const lane of build.lanes) {
+            const override = await hasE2EOverride(gh, c, io);
+            const adjusted = laneStatusUnderOverride(
+                "pending",
+                laneDescription(lane, `waiting for ${context}`),
+                override,
+            );
+            await write(laneContext(lane), adjusted.state, adjusted.description);
+        }
         if (
             await dispatchOrSettle(build.target, build.lanes, BUILD_WORKFLOW, {
                 ...laneInputs(c, subset),

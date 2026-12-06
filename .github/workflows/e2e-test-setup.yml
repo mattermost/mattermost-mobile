@@ -2,7 +2,7 @@
 name: E2E Tests - Setup
 
 # Setup for e2e-test-ci.yml: validates its inputs, resolves the e2e-test-stack account, channel and server image,
-# names each chosen lane's batch and posts a pending status for each chosen lane. A lane's status is the
+# and names each chosen lane's batch. The pending job then posts each lane's status. A lane's status is the
 # required check for that lane (e2e-test/detox-ios, e2e-test/detox-ipad, e2e-test/detox-android,
 # e2e-test/maestro-ios, e2e-test/maestro-android). The lane-to-device mapping in
 # .github/actions/e2e-test-dispatch still gives e2e-test-ci.yml each lane's device inputs.
@@ -114,6 +114,7 @@ on:
 
 permissions:
   contents: read
+  issues: read
   pull-requests: read
   statuses: write
 
@@ -384,56 +385,6 @@ jobs:
           build-run-id: ${{ inputs.build_run_id }}
           build-fingerprint: ${{ inputs.build_fingerprint }}
 
-      - name: e2e-tests/pending-statuses
-        env:
-          GH_TOKEN: ${{ github.token }}
-          LANES: ${{ steps.inputs.outputs.lanes }}
-          COMMIT_SHA: ${{ steps.inputs.outputs.commit-sha }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          RUN_ATTEMPT: ${{ github.run_attempt }}
-          PR_NUMBER: ${{ inputs.pr_number }}
-          REF_NAME: ${{ github.ref_name }}
-          USE_STAGING: ${{ vars.E2E_USE_STAGING_TEST_IO_URL }}
-          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          BUILD_IOS: ${{ steps.source.outputs.build-ios }}
-          BUILD_ANDROID_DETOX: ${{ steps.source.outputs.build-android-detox }}
-          BUILD_ANDROID_MAESTRO: ${{ steps.source.outputs.build-android-maestro }}
-          CONTEXTS: ${{ steps.lanes.outputs.contexts }}
-          LABELS: ${{ steps.lanes.outputs.labels }}
-          BUILDS: ${{ steps.lanes.outputs.builds }}
-        run: |
-          set -euo pipefail
-          for lane in $(jq -r '.[]' <<< "$LANES"); do
-            context=$(jq -er --arg lane "$lane" '.[$lane]' <<< "$CONTEXTS")
-            label=$(jq -er --arg lane "$lane" '.[$lane]' <<< "$LABELS")
-            # The lane's Test System IO report, the same URL dispatch-begin will post. Not the Actions run.
-            report=$(
-              LANE="$lane" REPORTED="" \
-                node --experimental-strip-types .github/actions/e2e-test-dispatch/src/report-url-cli.ts
-            )
-            gh api --method POST "repos/${REPO}/statuses/${COMMIT_SHA}" \
-              -f state=pending \
-              -f context="$context" \
-              -f description="Mobile E2E on e2e-test-stack (${label}): running" \
-              -f target_url="$report" > /dev/null
-            echo "pending: ${context}"
-          done
-          # One status per build this run makes, whichever lanes share it. A build run or the dispatcher posts it
-          # for an app this run is handed.
-          for build in "ios:${BUILD_IOS}" "android-detox:${BUILD_ANDROID_DETOX}" "android-maestro:${BUILD_ANDROID_MAESTRO}"; do
-            IFS=: read -r target wanted <<< "$build"
-            [ "$wanted" = true ] || continue
-            context=$(jq -er --arg t "$target" '.[$t].context' <<< "$BUILDS")
-            name=$(jq -er --arg t "$target" '.[$t].name' <<< "$BUILDS")
-            gh api --method POST "repos/${REPO}/statuses/${COMMIT_SHA}" \
-              -f state=pending \
-              -f context="$context" \
-              -f description="${name}: building" \
-              -f target_url="$TARGET_URL" > /dev/null
-            echo "pending: ${context}"
-          done
-
       - name: e2e-tests/summary
         env:
           SHA: ${{ steps.inputs.outputs.commit-sha }}
@@ -458,3 +409,113 @@ jobs:
             echo "|---|---|---|"
             jq -r --argjson contexts "$CONTEXTS" 'to_entries[] | "| \(.key) | `\(.value)` | `\($contexts[.key])` |"' <<< "$BATCHES"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Lane and build statuses, after setup has the commit and the device labels. Held only for these
+  # writes, not for the build-source wait: same group as the label manager, and each lane re-reads
+  # E2E/Override immediately before its post. A waiver stays success. A build status stays pending.
+  pending:
+    name: Pending statuses
+    needs: setup
+    if: needs.setup.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: e2e-status-write-${{ needs.setup.outputs.commit-sha }}
+      cancel-in-progress: false
+      queue: max
+    steps:
+      # Workflow ref, not the commit under test. The status rule and the report URL must not come from that commit.
+      - name: e2e-tests/checkout-action
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            detox/utils/resolve-e2e-policy.js
+            .github/actions/e2e-test-dispatch/src/report-url.ts
+            .github/actions/e2e-test-dispatch/src/report-url-cli.ts
+            .github/actions/e2e-test-dispatch/package.json
+          sparse-checkout-cone-mode: false
+
+      - name: e2e-tests/setup-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+
+      - name: e2e-tests/pending-statuses
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LANES: ${{ needs.setup.outputs.lanes }}
+          COMMIT_SHA: ${{ needs.setup.outputs.commit-sha }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          REF_NAME: ${{ github.ref_name }}
+          USE_STAGING: ${{ vars.E2E_USE_STAGING_TEST_IO_URL }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BUILD_IOS: ${{ needs.setup.outputs.build-ios }}
+          BUILD_ANDROID_DETOX: ${{ needs.setup.outputs.build-android-detox }}
+          BUILD_ANDROID_MAESTRO: ${{ needs.setup.outputs.build-android-maestro }}
+          CONTEXTS: ${{ needs.setup.outputs.contexts }}
+          LABELS: ${{ needs.setup.outputs.labels }}
+          BUILDS: ${{ needs.setup.outputs.builds }}
+        run: |
+          set -euo pipefail
+          # Unreadable labels fail closed: that lane stays pending. The job shares
+          # e2e-status-write-<sha> with the label manager, so a removal cannot land
+          # between this read and this post.
+          override_now() {
+            override=false
+            if printf '%s' "$PR_NUMBER" | grep -Eq '^[1-9][0-9]{0,6}$'; then
+              if names=$(gh api --paginate "repos/${REPO}/issues/${PR_NUMBER}/labels" --jq '.[].name'); then
+                if printf '%s\n' "$names" | grep -qx 'E2E/Override'; then
+                  override=true
+                fi
+              else
+                echo "::warning::Could not read labels for PR #${PR_NUMBER}; posting the real lane result"
+              fi
+            fi
+          }
+          for lane in $(jq -r '.[]' <<< "$LANES"); do
+            context=$(jq -er --arg lane "$lane" '.[$lane]' <<< "$CONTEXTS")
+            label=$(jq -er --arg lane "$lane" '.[$lane]' <<< "$LABELS")
+            # The lane's Test System IO report, the same URL the results job will post. Not the Actions run.
+            report=$(
+              LANE="$lane" REPORTED="" \
+                node --experimental-strip-types .github/actions/e2e-test-dispatch/src/report-url-cli.ts
+            )
+            description="Mobile E2E on e2e-test-stack (${label}): running"
+            override_now
+            adjusted=$(STATE=pending DESCRIPTION="$description" OVERRIDE="$override" node -e '
+              const {laneStatusUnderOverride} = require("./detox/utils/resolve-e2e-policy.js");
+              const result = laneStatusUnderOverride(
+                process.env.STATE,
+                process.env.DESCRIPTION,
+                process.env.OVERRIDE === "true",
+              );
+              process.stdout.write(JSON.stringify(result));
+            ')
+            state=$(jq -er '.state' <<< "$adjusted")
+            description=$(jq -er '.description' <<< "$adjusted")
+            gh api --method POST "repos/${REPO}/statuses/${COMMIT_SHA}" \
+              -f state="$state" \
+              -f context="$context" \
+              -f description="$description" \
+              -f target_url="$report" > /dev/null
+            echo "${state}: ${context}"
+          done
+          # One status per build this run makes, whichever lanes share it. These are not required checks.
+          # A build run or the dispatcher posts the same context for an app this run is handed.
+          for build in "ios:${BUILD_IOS}" "android-detox:${BUILD_ANDROID_DETOX}" "android-maestro:${BUILD_ANDROID_MAESTRO}"; do
+            IFS=: read -r target wanted <<< "$build"
+            [ "$wanted" = true ] || continue
+            context=$(jq -er --arg t "$target" '.[$t].context' <<< "$BUILDS")
+            name=$(jq -er --arg t "$target" '.[$t].name' <<< "$BUILDS")
+            gh api --method POST "repos/${REPO}/statuses/${COMMIT_SHA}" \
+              -f state=pending \
+              -f context="$context" \
+              -f description="${name}: building" \
+              -f target_url="$TARGET_URL" > /dev/null
+            echo "pending: ${context}"
+          done
