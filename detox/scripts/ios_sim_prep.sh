@@ -3,9 +3,10 @@
 #
 # What it guarantees when it exits 0:
 #   1. The device exists (named device on the requested runtime, created when missing) and is booted.
-#   2. Password AutoFill is restricted in the simulator's settings, and stayed restricted after the boot. Without it
-#      iOS shows a "Save Password?" sheet over the app after login and every Detox tap fails with "View is not
-#      hittable".
+#   2. Password AutoFill is restricted in the simulator's settings, and stayed restricted after the boot. That turns
+#      off the AutoFill keyboard bar, which otherwise covers the app and makes taps fail with "View is not hittable".
+#      The separate "Save Password?" sheet is only seeded best-effort (Passwords.app defaults); the login flow
+#      dismisses it when it still appears.
 #   3. Keyboard onboarding ("Slide to Type") is dismissed.
 #   4. The app in mobile-artifacts/ (or APP_PATH) is installed.
 #   5. The notification permission is granted to the app, so the system "Would Like to Send You Notifications" alert
@@ -111,13 +112,14 @@ autofill_restricted() {
 }
 
 set_restriction() {
-    local key="$1"
+    local plist="$1"
+    local key="$2"
     local path="restrictedBool.${key}.value"
-    plutil -extract "restrictedBool" xml1 -o /dev/null "$SETTINGS_PLIST" 2> /dev/null ||
-        plutil -insert restrictedBool -dictionary "$SETTINGS_PLIST"
-    plutil -extract "restrictedBool.${key}" xml1 -o /dev/null "$SETTINGS_PLIST" 2> /dev/null ||
-        plutil -insert "restrictedBool.${key}" -dictionary "$SETTINGS_PLIST"
-    plutil -replace "$path" -bool NO "$SETTINGS_PLIST" 2> /dev/null || plutil -insert "$path" -bool NO "$SETTINGS_PLIST"
+    plutil -extract "restrictedBool" xml1 -o /dev/null "$plist" 2> /dev/null ||
+        plutil -insert restrictedBool -dictionary "$plist"
+    plutil -extract "restrictedBool.${key}" xml1 -o /dev/null "$plist" 2> /dev/null ||
+        plutil -insert "restrictedBool.${key}" -dictionary "$plist"
+    plutil -replace "$path" -bool NO "$plist" 2> /dev/null || plutil -insert "$path" -bool NO "$plist"
 }
 
 restrict_autofill() {
@@ -130,14 +132,20 @@ restrict_autofill() {
     log "Restricting Password AutoFill (simulator is shut down)"
     mkdir -p "$SETTINGS_DIR"
     [ -f "$SETTINGS_PLIST" ] || plutil -create xml1 "$SETTINGS_PLIST"
-    set_restriction allowPasswordAutoFill
-    set_restriction allowCloudKeychainSync
+    set_restriction "$SETTINGS_PLIST" allowPasswordAutoFill
+    set_restriction "$SETTINGS_PLIST" allowCloudKeychainSync
     autofill_restricted || die "could not write the AutoFill restriction to $SETTINGS_PLIST"
+    # iOS reads EffectiveUserSettings at runtime when that file already exists. Mirror while shut down;
+    # a missing file is filled from UserSettings on boot. A mirror failure is not fatal: UserSettings is the gate.
+    if [ -f "$EFFECTIVE_PLIST" ]; then
+        set_restriction "$EFFECTIVE_PLIST" allowPasswordAutoFill || log "Warning: could not mirror allowPasswordAutoFill"
+        set_restriction "$EFFECTIVE_PLIST" allowCloudKeychainSync || log "Warning: could not mirror allowCloudKeychainSync"
+    fi
     boot
 }
 
 verify_autofill() {
-    autofill_restricted || die "allowPasswordAutoFill is not false $1; the Save Password sheet would cover the app"
+    autofill_restricted || die "allowPasswordAutoFill is not false $1; the AutoFill bar would cover the app"
     log "AutoFill restriction in effect $1"
 }
 
@@ -148,6 +156,16 @@ dismiss_keyboard_onboarding() {
     xcrun simctl spawn "$SIMULATOR_ID" defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool YES
 }
 
+# Best-effort. The "Save Password?" sheet is shown by SharedWebCredentialViewService, not by the AutoFill
+# keyboard bar the plist restriction turns off. Unknown keys are ignored, and the login flow still dismisses the sheet.
+seed_password_defaults() {
+    log "Seeding Passwords defaults (best-effort)"
+    xcrun simctl spawn "$SIMULATOR_ID" defaults write com.apple.Passwords AutoFill -bool NO 2> /dev/null || true
+    xcrun simctl spawn "$SIMULATOR_ID" defaults write com.apple.Passwords AutoSave -bool NO 2> /dev/null || true
+    xcrun simctl spawn "$SIMULATOR_ID" defaults write com.apple.Passwords credentialSaveNotificationsEnabled -bool NO 2> /dev/null || true
+    xcrun simctl spawn "$SIMULATOR_ID" defaults write com.apple.springboard AutoFillPasswords -bool NO 2> /dev/null || true
+}
+
 install_app() {
     local app="${APP_PATH:-}"
     [ -n "$app" ] || app=$(find "$REPO_ROOT/mobile-artifacts" -maxdepth 1 -name '*.app' -print -quit 2> /dev/null)
@@ -156,14 +174,14 @@ install_app() {
     xcrun simctl install "$SIMULATOR_ID" "$app"
 }
 
-# Needs the app installed. applesimutils ships on the macOS runners; without it the grant is skipped, as Detox grants it at launch.
+# Needs the app installed. simctl is on every Xcode runner; Maestro's runners do not install applesimutils.
+# Bound the call: simctl privacy can stall on a busy iOS 26.x host the same way launch and terminate do.
 grant_notification_permission() {
-    if ! command -v applesimutils > /dev/null; then
-        log "Warning: applesimutils is not installed; not granting the notification permission"
+    log "Granting the notification permission"
+    if run_bounded 60 xcrun simctl privacy "$SIMULATOR_ID" grant notifications "$BUNDLE_ID"; then
         return 0
     fi
-    log "Granting the notification permission"
-    applesimutils --byId "$SIMULATOR_ID" --bundle "$BUNDLE_ID" --setPermissions notifications=YES
+    log "Warning: notification grant failed or did not return within 60s; Maestro may meet the system alert"
 }
 
 # Run a command for at most $1 seconds. Returns 124 when it had to be killed. macOS has no timeout(1), and simctl launch
@@ -210,6 +228,7 @@ resolve_device
 
 SETTINGS_DIR="$HOME/Library/Developer/CoreSimulator/Devices/$SIMULATOR_ID/data/Containers/Shared/SystemGroup/systemgroup.com.apple.configurationprofiles/Library/ConfigurationProfiles"
 SETTINGS_PLIST="$SETTINGS_DIR/UserSettings.plist"
+EFFECTIVE_PLIST="$SETTINGS_DIR/EffectiveUserSettings.plist"
 
 if [ "$(sim_state)" = "Booted" ] && autofill_restricted; then
     log "Already booted with the AutoFill restriction in effect"
@@ -222,11 +241,14 @@ sleep 5
 verify_autofill "after boot"
 
 dismiss_keyboard_onboarding
+seed_password_defaults
 install_app
 grant_notification_permission
 if [ "$PREWARM" = "1" ]; then
     prewarm_app
 fi
+# Maestro and Detox drive the booted device through Simulator.app. Headless simctl boot is not enough for that.
+open -a Simulator --args -CurrentDeviceUDID "$SIMULATOR_ID" || log "Warning: Simulator.app did not open"
 verify_autofill "after install and pre-warm"
 
 # Host tuning, CI only: keep Spotlight from indexing the simulator's files. -n: never prompt for a password.

@@ -123,8 +123,9 @@ To get your values run `xcrun simctl list devices` to find both the device and i
 
 ### Prepare the simulator
 
-CI starts every iOS run from a fresh simulator and prepares it with `scripts/ios_sim_prep.sh`. Run the same script
-locally to get the CI starting state, so problems such as a system alert covering the app show up before CI:
+Maestro CI prepares its simulator with `scripts/ios_sim_prep.sh`. Detox CI still prepares the simulator in its own
+workflow. Run the script locally to get that Maestro starting state, so a system alert covering the app shows up
+before CI:
 
 ```sh
 # Needs the app in ../mobile-artifacts/*.app
@@ -132,11 +133,12 @@ DEVICE_OS_VERSION="iOS 26.5" npm run e2e:ios-sim-prep   # DEVICE_NAME defaults t
 ```
 
 It owns the state of the simulator itself: it finds (or creates) the device, restricts Password AutoFill while the
-device is shut down (otherwise a "Save Password?" sheet covers the app after login), boots it, dismisses the keyboard
-onboarding, installs the app, grants it the notification permission and launches it once so Detox's first launch is not
-the slow one. It fails if the AutoFill restriction did not hold. Everything else is Detox's: `npm run detox:config-gen`
-pins the config to the printed `SIMULATOR_ID`, and Detox grants the notification permission again at every launch. It reuses a matching
-simulator you already have, so it shuts that one down and reboots it.
+device is shut down (otherwise the AutoFill keyboard bar covers the app), boots it, dismisses the keyboard
+onboarding, seeds Passwords defaults, installs the app, grants it the notification permission and launches it once so
+the first launch is not the slow one. It fails if the AutoFill restriction did not hold. The "Save Password?" sheet is
+a separate prompt; the login flow dismisses it when the defaults do not. Everything else is Detox's:
+`npm run detox:config-gen` pins the config to the printed `SIMULATOR_ID`, and Detox grants the notification permission
+again at every launch. It reuses a matching simulator you already have, so it shuts that one down and reboots it.
 
 ### Run iOS Tests
 
