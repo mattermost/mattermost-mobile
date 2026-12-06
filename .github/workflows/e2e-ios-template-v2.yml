@@ -72,7 +72,7 @@ on:
       ios_device_os_name:
         description: "Simulator OS version"
         type: string
-        default: "iOS 26.2"
+        default: "iOS 26.5"
     outputs:
       report-url:
         description: "Test System IO report for this lane"
@@ -280,7 +280,7 @@ jobs:
       !cancelled() &&
       needs.e2e-test-stack-create.result == 'success' &&
       needs.begin.result == 'success'
-    runs-on: macos-15
+    runs-on: macos-26
     # Setup and simulator boot (up to ~16 min), Start Metro (25), dispatch-run (150), and margin; the 4h batch TTL
     # still leaves time for the macOS runner queue.
     timeout-minutes: 210

@@ -30,7 +30,7 @@ export function firstBadLane(raw: string): string | undefined {
 export type Device =
     { platform: "ios"; name: string; os: string } | { platform: "android"; avd: string; apiLevel: string };
 
-const IPHONE: Device = { platform: "ios", name: "iPhone 17 Pro", os: "iOS 26.2" };
+const IPHONE: Device = { platform: "ios", name: "iPhone 17 Pro", os: "iOS 26.5" };
 const PIXEL: Device = { platform: "android", avd: "detox_pixel_8", apiLevel: "35" };
 
 /**
@@ -40,7 +40,7 @@ const PIXEL: Device = { platform: "android", avd: "detox_pixel_8", apiLevel: "35
  */
 export const LANE_DEVICE: Record<Lane, Device> = {
     "detox-ios": IPHONE,
-    "detox-ipad": { platform: "ios", name: "iPad Pro 13-inch (M5)", os: "iOS 26.2" },
+    "detox-ipad": { platform: "ios", name: "iPad Pro 13-inch (M5)", os: "iOS 26.5" },
     "detox-android": PIXEL,
     "maestro-ios": IPHONE,
     "maestro-android": PIXEL,
