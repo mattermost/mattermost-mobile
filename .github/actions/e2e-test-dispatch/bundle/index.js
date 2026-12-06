@@ -1626,7 +1626,7 @@ async function macosWatch(env, gh, io, deps = {}) {
 
 // src/coderabbit_gate.ts
 var DEFAULT_REVIEWER = "coderabbitai[bot]";
-var DEFAULT_CONTEXT = "e2e-test/coderabbit-approval";
+var DEFAULT_CONTEXT = "e2e-test/ai-approval-gate";
 var DEFAULT_POLL_SECONDS2 = 60;
 var DEFAULT_MAX_WAIT_MINUTES2 = 30;
 var SHA2 = /^[0-9a-f]{40}$/;

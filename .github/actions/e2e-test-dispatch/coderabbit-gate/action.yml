@@ -14,7 +14,7 @@ inputs:
   context:
     description: The commit status context
     required: false
-    default: e2e-test/coderabbit-approval
+    default: e2e-test/ai-approval-gate
   reviewer:
     description: The login whose approval is waited for
     required: false

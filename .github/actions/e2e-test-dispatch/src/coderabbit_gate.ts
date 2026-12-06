@@ -12,7 +12,7 @@ import { clampDescription } from "./macos_queue.ts";
  */
 
 const DEFAULT_REVIEWER = "coderabbitai[bot]";
-const DEFAULT_CONTEXT = "e2e-test/coderabbit-approval";
+const DEFAULT_CONTEXT = "e2e-test/ai-approval-gate";
 const DEFAULT_POLL_SECONDS = 60;
 const DEFAULT_MAX_WAIT_MINUTES = 30;
 const SHA = /^[0-9a-f]{40}$/;

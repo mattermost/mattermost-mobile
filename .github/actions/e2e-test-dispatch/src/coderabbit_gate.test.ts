@@ -94,7 +94,7 @@ test("should pass at once, without waiting, when the commit is already approved"
     assert.equal(slept, 0);
     assert.deepEqual(
         posted.map((p) => [p.state, p.context]),
-        [["success", "e2e-test/coderabbit-approval"]],
+        [["success", "e2e-test/ai-approval-gate"]],
     );
 });
 
