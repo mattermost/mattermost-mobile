@@ -410,3 +410,13 @@ test("no composite action reads vars or secrets, which only a workflow can: it t
     assert.deepEqual(manifests.filter((path) => UNAVAILABLE_IN_ACTIONS.test(read(path))).map(name), []);
     assert.match("X: ${{ vars['E2E_X'] }}", UNAVAILABLE_IN_ACTIONS);
 });
+
+test("lane status jobs pass staging under the env name report-url-cli reads", () => {
+    const cli = read(join(ACTION, "src", "report-url-cli.ts"));
+    assert.match(cli, /process\.env\.USE_STAGING_TEST_SYSTEM_IO === "true"/);
+    for (const workflow of ["e2e-test-ci.yml", "e2e-test-setup.yml"]) {
+        const text = read(join(WORKFLOWS, workflow));
+        assert.match(text, /USE_STAGING_TEST_SYSTEM_IO:\s+\$\{\{\s*vars\.E2E_USE_STAGING_TEST_SYSTEM_IO\s*\}\}/);
+        assert.doesNotMatch(text, /USE_STAGING:/);
+    }
+});

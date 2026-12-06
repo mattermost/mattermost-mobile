@@ -825,7 +825,7 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
           PR_NUMBER: ${{ inputs.pr_number }}
           REF_NAME: ${{ github.ref_name }}
-          USE_STAGING: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO }}
+          USE_STAGING_TEST_SYSTEM_IO: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO }}
           REPORTS: >-
             {"detox-ios": "${{ needs.detox-ios.outputs.report-url }}",
             "detox-ipad": "${{ needs.detox-ipad.outputs.report-url }}",
