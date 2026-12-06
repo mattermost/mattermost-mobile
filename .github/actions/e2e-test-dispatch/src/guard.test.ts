@@ -392,3 +392,21 @@ test("the guard fails a Detox verify step that names other files", () => {
         /checks/,
     );
 });
+
+/** An expression of a composite action that reads a context the runner does not give it. */
+const UNAVAILABLE_IN_ACTIONS = /\$\{\{[^}]*\b(?:vars|secrets)\s*[.[]/;
+
+function actionManifests(dir: string): string[] {
+    return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) return entry.name === "node_modules" ? [] : actionManifests(path);
+        return entry.name === "action.yml" ? [path] : [];
+    });
+}
+
+test("no composite action reads vars or secrets, which only a workflow can: it takes them as inputs", () => {
+    const manifests = actionManifests(join(ACTION, ".."));
+    assert.ok(manifests.length > 10);
+    assert.deepEqual(manifests.filter((path) => UNAVAILABLE_IN_ACTIONS.test(read(path))).map(name), []);
+    assert.match("X: ${{ vars['E2E_X'] }}", UNAVAILABLE_IN_ACTIONS);
+});

@@ -387,7 +387,7 @@ async function hasE2EOverride(gh: Gh, c: Common, io: Io): Promise<boolean> {
 /** The Test System IO report for a lane check. Build checks keep the Actions URL they are given. */
 function laneStatusUrl(env: Env, c: Common, lane: Lane): string {
     return laneReportURL({
-        useStaging: envValue(env, "USE_STAGING") === "true",
+        useStaging: envValue(env, "USE_STAGING_TEST_SYSTEM_IO") === "true",
         repository: c.repo,
         commitSha: c.sha,
         runId: envValue(env, "RUN_ID"),

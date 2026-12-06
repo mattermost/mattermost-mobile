@@ -447,7 +447,7 @@ async function hasE2EOverride(gh, c, io) {
 }
 function laneStatusUrl(env, c, lane) {
   return laneReportURL({
-    useStaging: envValue(env, "USE_STAGING") === "true",
+    useStaging: envValue(env, "USE_STAGING_TEST_SYSTEM_IO") === "true",
     repository: c.repo,
     commitSha: c.sha,
     runId: envValue(env, "RUN_ID"),
