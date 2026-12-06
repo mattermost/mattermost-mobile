@@ -80,6 +80,9 @@ on:
     secrets:
       E2E_TEST_STACK_CREDENTIALS_KEY:
         required: true
+      E2E_MACOS_COUNT_TOKEN:
+        description: "Optional: a token that can read the actions of the other repositories sharing the macOS runners"
+        required: false
 
 permissions: {}
 
@@ -202,10 +205,46 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "${PARALLELISM} workers, ${count} servers, webhook=${webhook}"
 
+  # Holds the lane back, with its commit status as the report, while GitHub's macOS runners are all taken, so the
+  # servers below are not created and their TTL not spent waiting in the runner queue. An estimate that only delays:
+  # it gives up after 30 minutes and goes on after any error.
+  macos-capacity:
+    name: macos-capacity
+    needs: prepare
+    if: needs.prepare.result == 'success' && inputs.fork != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - name: e2e-tests/checkout-actions
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/actions/e2e-test-dispatch
+
+      - name: e2e-tests/setup-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+
+      - name: ci/macos-capacity
+        uses: ./.github/actions/e2e-test-dispatch/macos-capacity
+        with:
+          sha: ${{ inputs.commit_sha }}
+          context: ${{ inputs.status_context }}
+          need: ${{ inputs.parallelism }}
+          limit: ${{ vars.E2E_MACOS_LIMIT || '50' }}
+          count-token: ${{ secrets.E2E_MACOS_COUNT_TOKEN }}
+
   e2e-test-stack-create:
     name: e2e-test-stack-create
-    needs: prepare
-    if: needs.prepare.result == 'success'
+    needs: [prepare, macos-capacity]
+    # !cancelled(): macos-capacity is skipped for a fork and for a lane that is not on macOS, and a skipped need
+    # would skip this job.
+    if: "!cancelled() && needs.prepare.result == 'success'"
     permissions:
       contents: read
       id-token: write
@@ -272,6 +311,40 @@ jobs:
           detox-config: ${{ inputs.detox_config }}
           detox-sort-first: "@multi_server"
           detox-sort-last: "@server_mutation"
+
+  # While the lane's macOS jobs wait for a runner, reports on the lane's commit status how many have started.
+  macos-watch:
+    name: macos-watch
+    needs: [prepare, e2e-test-stack-create, begin]
+    if: >-
+      !cancelled() && inputs.fork != true &&
+      needs.e2e-test-stack-create.result == 'success' &&
+      needs.begin.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 190
+    permissions:
+      actions: read
+      contents: read
+      statuses: write
+    steps:
+      - name: e2e-tests/checkout-actions
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/actions/e2e-test-dispatch
+
+      - name: e2e-tests/setup-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+
+      - name: ci/macos-watch
+        uses: ./.github/actions/e2e-test-dispatch/macos-watch
+        with:
+          sha: ${{ inputs.commit_sha }}
+          context: ${{ inputs.status_context }}
+          job-prefix: dispatch-run-${{ inputs.lane }}-
 
   dispatch-run:
     name: dispatch-run-${{ inputs.lane }}-${{ matrix.worker }}

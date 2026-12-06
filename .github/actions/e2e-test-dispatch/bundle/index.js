@@ -1427,6 +1427,196 @@ function cleanLanes(raw) {
   return { lanes: lanes2.join(",") };
 }
 
+// src/macos_queue.ts
+var STATUS_DESCRIPTION_MAX = 140;
+var DEFAULT_LIMIT = 50;
+var DEFAULT_POLL_SECONDS = 60;
+var DEFAULT_MAX_WAIT_MINUTES = 30;
+var RUNS_PER_PAGE = 100;
+var MAX_RUN_PAGES = 3;
+var JOB_FETCH_BATCH = 10;
+var REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+function isMacosJob(job) {
+  return job.labels.some((label) => label.startsWith("macos-"));
+}
+function clampDescription(text) {
+  return text.length <= STATUS_DESCRIPTION_MAX ? text : `${text.slice(0, STATUS_DESCRIPTION_MAX - 1)}\u2026`;
+}
+function asObject(value) {
+  return typeof value === "object" && value !== null ? value : {};
+}
+function parseJobs(body) {
+  const jobs = asObject(body).jobs;
+  if (!Array.isArray(jobs)) return [];
+  return jobs.map((raw) => {
+    const job = asObject(raw);
+    const labels = Array.isArray(job.labels) ? job.labels.filter((l) => typeof l === "string") : [];
+    return {
+      name: typeof job.name === "string" ? job.name : "",
+      status: typeof job.status === "string" ? job.status : "",
+      labels
+    };
+  });
+}
+async function runJobs(gh, repo, runId) {
+  return parseJobs(await gh.json(`/repos/${repo}/actions/runs/${runId}/jobs?filter=latest&per_page=100`));
+}
+async function activeRunIds(gh, repo, status) {
+  const ids = [];
+  for (let page = 1; page <= MAX_RUN_PAGES; page++) {
+    const body = asObject(
+      await gh.json(`/repos/${repo}/actions/runs?status=${status}&per_page=${RUNS_PER_PAGE}&page=${page}`)
+    );
+    const runs = Array.isArray(body.workflow_runs) ? body.workflow_runs : [];
+    for (const run3 of runs) {
+      const id = asObject(run3).id;
+      if (typeof id === "number") ids.push(id);
+    }
+    if (runs.length < RUNS_PER_PAGE) break;
+  }
+  return ids;
+}
+async function countMacosUse(gh, repo) {
+  const ids = [
+    .../* @__PURE__ */ new Set([...await activeRunIds(gh, repo, "in_progress"), ...await activeRunIds(gh, repo, "queued")])
+  ];
+  const use = { running: 0, queued: 0 };
+  for (let i = 0; i < ids.length; i += JOB_FETCH_BATCH) {
+    const batch = await Promise.all(ids.slice(i, i + JOB_FETCH_BATCH).map((id) => runJobs(gh, repo, id)));
+    for (const job of batch.flat()) {
+      if (!isMacosJob(job)) continue;
+      if (job.status === "in_progress") use.running++;
+      else if (job.status === "queued" || job.status === "waiting" || job.status === "pending") use.queued++;
+    }
+  }
+  return use;
+}
+function decideCapacity(use, need, limit, scope) {
+  const inUse = use.running + use.queued;
+  if (inUse + need <= limit) {
+    return {
+      proceed: true,
+      description: clampDescription(`macOS runners available: ${inUse} of ${limit} in use, ${scope}`)
+    };
+  }
+  const queued = use.queued > 0 ? `, ${use.queued} queued` : "";
+  return {
+    proceed: false,
+    description: clampDescription(
+      `Waiting for macOS runners: ${inUse} of ${limit} in use${queued}; this lane needs ${need} (${scope})`
+    )
+  };
+}
+function watchState(jobs, prefix) {
+  const mine = jobs.filter((job) => job.name.includes(prefix) && isMacosJob(job));
+  const queued = mine.filter((job) => job.status !== "in_progress" && job.status !== "completed").length;
+  return { total: mine.length, queued, started: mine.length - queued };
+}
+function watchDescription(state, waitedMinutes) {
+  if (state.queued === 0) {
+    return clampDescription(`Running on macOS: ${state.started} of ${state.total} workers started`);
+  }
+  return clampDescription(
+    `Waiting for macOS runners: ${state.started} of ${state.total} workers started, ${state.queued} queued (${waitedMinutes} min)`
+  );
+}
+function positiveInt(value, fallback) {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+function parseRepos(list) {
+  return list.split(",").map((repo) => repo.trim()).filter((repo) => REPO.test(repo));
+}
+async function postPending(gh, repo, sha, context, description, url) {
+  await gh.post(`/repos/${repo}/statuses/${sha}`, { state: "pending", context, description, target_url: url });
+}
+var realSleep = (ms) => new Promise((resolve2) => setTimeout(resolve2, ms));
+async function macosCapacity(env, gh, io, deps) {
+  const repo = envValue(env, "REPO");
+  const sha = envValue(env, "SHA");
+  const context = envValue(env, "CONTEXT");
+  const url = envValue(env, "URL");
+  const need = positiveInt(envValue(env, "NEED"), 1);
+  const limit = positiveInt(envValue(env, "LIMIT"), DEFAULT_LIMIT);
+  const pollMs = positiveInt(envValue(env, "POLL_SECONDS"), DEFAULT_POLL_SECONDS) * 1e3;
+  const maxWaitMs = positiveInt(envValue(env, "MAX_WAIT_MINUTES"), DEFAULT_MAX_WAIT_MINUTES) * 6e4;
+  const sleep2 = deps.sleep ?? realSleep;
+  const now = deps.now ?? Date.now;
+  const scope = deps.countRepos.map(({ repo: name }) => name.split("/")[1]).join(" + ");
+  const started = now();
+  let lastPosted = "";
+  const post = async (description) => {
+    if (description === lastPosted) return;
+    lastPosted = description;
+    if (context) await postPending(gh, repo, sha, context, description, url);
+  };
+  for (; ; ) {
+    let decision;
+    try {
+      const total = { running: 0, queued: 0 };
+      for (const { repo: name, gh: client } of deps.countRepos) {
+        const use = await countMacosUse(client, name);
+        total.running += use.running;
+        total.queued += use.queued;
+      }
+      decision = decideCapacity(total, need, limit, scope);
+    } catch (error) {
+      io.notice(`could not count macOS jobs, continuing without waiting: ${String(error)}`);
+      return;
+    }
+    io.log(decision.description);
+    if (decision.proceed) return;
+    try {
+      await post(decision.description);
+    } catch (error) {
+      io.notice(`could not post the waiting status: ${String(error)}`);
+    }
+    if (now() - started >= maxWaitMs) {
+      io.notice(`still no room for ${need} macOS jobs after ${maxWaitMs / 6e4} min; continuing`);
+      try {
+        await post(
+          clampDescription(`Continuing without waiting any longer; macOS runners may queue (${scope})`)
+        );
+      } catch {
+      }
+      return;
+    }
+    await sleep2(pollMs);
+  }
+}
+async function macosWatch(env, gh, io, deps = {}) {
+  const repo = envValue(env, "REPO");
+  const runId = envValue(env, "RUN_ID");
+  const sha = envValue(env, "SHA");
+  const context = envValue(env, "CONTEXT");
+  const url = envValue(env, "URL");
+  const prefix = envValue(env, "JOB_PREFIX");
+  const pollMs = positiveInt(envValue(env, "POLL_SECONDS"), 30) * 1e3;
+  const maxWaitMs = positiveInt(envValue(env, "MAX_WAIT_MINUTES"), 180) * 6e4;
+  const sleep2 = deps.sleep ?? realSleep;
+  const now = deps.now ?? Date.now;
+  const started = now();
+  let lastPosted = "";
+  while (now() - started < maxWaitMs) {
+    try {
+      const state = watchState(await runJobs(gh, repo, runId), prefix);
+      if (state.total > 0) {
+        const description = watchDescription(state, Math.floor((now() - started) / 6e4));
+        if (description !== lastPosted && context) {
+          lastPosted = description;
+          await postPending(gh, repo, sha, context, description, url);
+        }
+        io.log(description);
+        if (state.queued === 0) return;
+      }
+    } catch (error) {
+      io.notice(`macOS queue watch: ${String(error)}`);
+    }
+    await sleep2(pollMs);
+  }
+  io.notice("macOS queue watch stopped: time limit reached");
+}
+
 // src/stage.ts
 import { copyFile, lstat, mkdir as mkdir2, readdir, rm as rm2 } from "fs/promises";
 import { basename, dirname as dirname2, isAbsolute, join as join2, relative, resolve, sep } from "path";
@@ -1519,9 +1709,23 @@ async function run2(name, env) {
       return restoreFallback(env, gh, io);
     case "stage":
       return stage(env, io);
+    case "macos-capacity": {
+      const own = envValue(env, "REPO");
+      const countToken = envValue(env, "COUNT_TOKEN");
+      const countRepos = parseRepos(envValue(env, "COUNT_REPOS")).flatMap((repo) => {
+        if (repo === own) return [{ repo, gh }];
+        if (countToken) return [{ repo, gh: github(countToken) }];
+        io.notice(`not counting macOS jobs in ${repo}: no token that can read it was given`);
+        return [];
+      });
+      if (!countRepos.some(({ repo }) => repo === own)) countRepos.unshift({ repo: own, gh });
+      return macosCapacity(env, gh, io, { countRepos });
+    }
+    case "macos-watch":
+      return macosWatch(env, gh, io);
     default:
       throw new ActionError(
-        `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, fingerprints, fingerprint, build-start, finalize, build-refused, lanes, build-source, restore-fallback, stage`
+        `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, fingerprints, fingerprint, build-start, finalize, build-refused, lanes, build-source, restore-fallback, stage, macos-capacity, macos-watch`
       );
   }
 }

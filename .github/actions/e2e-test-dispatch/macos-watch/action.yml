@@ -1,0 +1,35 @@
+---
+name: E2E macOS queue watch
+description: >-
+  While a lane's macOS jobs of this run wait for a runner, report on the lane's commit status how many have started and
+  how many are queued. Node 26 must be set up first.
+author: Mattermost
+inputs:
+  sha:
+    description: The commit whose status is posted
+    required: true
+  context:
+    description: The lane's commit status context; empty posts nothing
+    required: true
+  job-prefix:
+    description: Text in the name of each of the lane's macOS jobs, for example dispatch-run-detox-ios-
+    required: true
+  max-wait-minutes:
+    description: How long to keep watching
+    required: false
+    default: "180"
+runs:
+  using: composite
+  steps:
+    - id: watch
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        RUN_ID: ${{ github.run_id }}
+        URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        SHA: ${{ inputs.sha }}
+        CONTEXT: ${{ inputs.context }}
+        JOB_PREFIX: ${{ inputs.job-prefix }}
+        MAX_WAIT_MINUTES: ${{ inputs.max-wait-minutes }}
+      run: bash "${{ github.action_path }}/../run.sh" macos-watch

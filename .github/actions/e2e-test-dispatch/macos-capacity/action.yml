@@ -1,0 +1,49 @@
+---
+name: E2E macOS capacity
+description: >-
+  Hold a lane back, with its commit status as the report, until its macOS jobs fit under the account's macOS runner
+  limit. It never fails: it gives up after a time limit and goes on after any error. Node 26 must be set up first.
+author: Mattermost
+inputs:
+  sha:
+    description: The commit whose status is posted
+    required: true
+  context:
+    description: The lane's commit status context; empty posts nothing
+    required: true
+  need:
+    description: How many macOS jobs the lane runs at once
+    required: true
+  limit:
+    description: The account's concurrent macOS job limit
+    required: false
+    default: "50"
+  repos:
+    description: Comma-separated owner/name repositories whose macOS jobs count
+    required: false
+    default: "mattermost/mattermost-mobile,mattermost/desktop"
+  count-token:
+    description: A token that can read the actions of the repositories other than this one; without it only this one counts
+    required: false
+    default: ""
+  max-wait-minutes:
+    description: How long to wait before going on
+    required: false
+    default: "30"
+runs:
+  using: composite
+  steps:
+    - id: capacity
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        COUNT_TOKEN: ${{ inputs.count-token }}
+        COUNT_REPOS: ${{ inputs.repos }}
+        REPO: ${{ github.repository }}
+        URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        SHA: ${{ inputs.sha }}
+        CONTEXT: ${{ inputs.context }}
+        NEED: ${{ inputs.need }}
+        LIMIT: ${{ inputs.limit }}
+        MAX_WAIT_MINUTES: ${{ inputs.max-wait-minutes }}
+      run: bash "${{ github.action_path }}/../run.sh" macos-capacity

@@ -10,6 +10,7 @@ import {
 } from "./build.ts";
 import { decide, start, statuses } from "./dispatch.ts";
 import { github } from "./github.ts";
+import { macosCapacity, macosWatch, parseRepos } from "./macos_queue.ts";
 import { stage } from "./stage.ts";
 import type { Env } from "./io.ts";
 import { envValue, runnerIo } from "./io.ts";
@@ -47,9 +48,24 @@ export async function run(name: string | undefined, env: Env): Promise<void> {
             return restoreFallback(env, gh, io);
         case "stage":
             return stage(env, io);
+        case "macos-capacity": {
+            // The own repository is read with the workflow's token; each other one needs COUNT_TOKEN, which can read it.
+            const own = envValue(env, "REPO");
+            const countToken = envValue(env, "COUNT_TOKEN");
+            const countRepos = parseRepos(envValue(env, "COUNT_REPOS")).flatMap((repo) => {
+                if (repo === own) return [{ repo, gh }];
+                if (countToken) return [{ repo, gh: github(countToken) }];
+                io.notice(`not counting macOS jobs in ${repo}: no token that can read it was given`);
+                return [];
+            });
+            if (!countRepos.some(({ repo }) => repo === own)) countRepos.unshift({ repo: own, gh });
+            return macosCapacity(env, gh, io, { countRepos });
+        }
+        case "macos-watch":
+            return macosWatch(env, gh, io);
         default:
             throw new ActionError(
-                `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, fingerprints, fingerprint, build-start, finalize, build-refused, lanes, build-source, restore-fallback, stage`,
+                `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, fingerprints, fingerprint, build-start, finalize, build-refused, lanes, build-source, restore-fallback, stage, macos-capacity, macos-watch`,
             );
     }
 }
