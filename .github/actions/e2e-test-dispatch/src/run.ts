@@ -9,6 +9,7 @@ import {
     restoreFallback,
 } from "./build.ts";
 import { decide, start, statuses } from "./dispatch.ts";
+import { coderabbitGate } from "./coderabbit_gate.ts";
 import { github } from "./github.ts";
 import { macosCapacity, macosWatch, parseRepos } from "./macos_queue.ts";
 import { stage } from "./stage.ts";
@@ -61,11 +62,13 @@ export async function run(name: string | undefined, env: Env): Promise<void> {
             if (!countRepos.some(({ repo }) => repo === own)) countRepos.unshift({ repo: own, gh });
             return macosCapacity(env, gh, io, { countRepos });
         }
+        case "coderabbit-gate":
+            return coderabbitGate(env, gh, io);
         case "macos-watch":
             return macosWatch(env, gh, io);
         default:
             throw new ActionError(
-                `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, fingerprints, fingerprint, build-start, finalize, build-refused, lanes, build-source, restore-fallback, stage, macos-capacity, macos-watch`,
+                `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, fingerprints, fingerprint, build-start, finalize, build-refused, lanes, build-source, restore-fallback, stage, macos-capacity, macos-watch, coderabbit-gate`,
             );
     }
 }

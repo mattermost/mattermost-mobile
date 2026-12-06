@@ -1,0 +1,41 @@
+---
+name: E2E CodeRabbit gate
+description: >-
+  Wait, with a commit status as the report, until CodeRabbit has approved the commit under test, and fail after a time
+  limit. Re-running the job decides again. Node 26 must be set up first.
+author: Mattermost
+inputs:
+  sha:
+    description: The commit under test, a full 40-character SHA
+    required: true
+  pr:
+    description: The pull request the commit belongs to; empty passes at once
+    required: false
+    default: ""
+  context:
+    description: The commit status context
+    required: false
+    default: e2e-test/coderabbit-approval
+  reviewer:
+    description: The login whose approval is waited for
+    required: false
+    default: coderabbitai[bot]
+  max-wait-minutes:
+    description: How long to wait for the approval before failing
+    required: false
+    default: "30"
+runs:
+  using: composite
+  steps:
+    - id: gate
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        SHA: ${{ inputs.sha }}
+        PR: ${{ inputs.pr }}
+        CONTEXT: ${{ inputs.context }}
+        REVIEWER: ${{ inputs.reviewer }}
+        MAX_WAIT_MINUTES: ${{ inputs.max-wait-minutes }}
+      run: bash "${{ github.action_path }}/../run.sh" coderabbit-gate

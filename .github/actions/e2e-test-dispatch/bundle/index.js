@@ -1617,6 +1617,117 @@ async function macosWatch(env, gh, io, deps = {}) {
   io.notice("macOS queue watch stopped: time limit reached");
 }
 
+// src/coderabbit_gate.ts
+var DEFAULT_REVIEWER = "coderabbitai[bot]";
+var DEFAULT_CONTEXT = "e2e-test/coderabbit-approval";
+var DEFAULT_POLL_SECONDS2 = 60;
+var DEFAULT_MAX_WAIT_MINUTES2 = 30;
+var SHA2 = /^[0-9a-f]{40}$/;
+function asObject2(value) {
+  return typeof value === "object" && value !== null ? value : {};
+}
+function parseReviews(items) {
+  return items.map((raw) => {
+    const review = asObject2(raw);
+    const text = (value) => typeof value === "string" ? value : "";
+    return {
+      login: text(asObject2(review.user).login),
+      commit: text(review.commit_id),
+      state: text(review.state),
+      submittedAt: text(review.submitted_at)
+    };
+  });
+}
+function verdictFor(items, reviewer, sha) {
+  const mine = parseReviews(items).filter((r) => r.login === reviewer && r.commit === sha && r.submittedAt !== "").sort((a, b) => a.submittedAt.localeCompare(b.submittedAt));
+  const latest = mine.at(-1);
+  switch (latest?.state) {
+    case "APPROVED":
+      return "approved";
+    case "CHANGES_REQUESTED":
+      return "changes_requested";
+    case "COMMENTED":
+      return "commented";
+    case "DISMISSED":
+      return "dismissed";
+    default:
+      return "none";
+  }
+}
+var WAITING_ON = {
+  none: "has not reviewed this commit yet",
+  commented: "has only commented on this commit",
+  changes_requested: "requested changes on this commit",
+  dismissed: "review of this commit was dismissed"
+};
+function waitingDescription(verdict, waitedMinutes) {
+  return clampDescription(`Waiting for CodeRabbit approval: it ${WAITING_ON[verdict]} (${waitedMinutes} min)`);
+}
+function failedDescription(verdict, limitMinutes) {
+  const last = verdict === "approved" ? "approved" : WAITING_ON[verdict];
+  return clampDescription(`CodeRabbit did not approve this commit within ${limitMinutes} min: it ${last}`);
+}
+function positiveInt2(value, fallback) {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+var realSleep2 = (ms) => new Promise((resolve2) => setTimeout(resolve2, ms));
+async function coderabbitGate(env, gh, io, deps = {}) {
+  const repo = envValue(env, "REPO");
+  const pr = envValue(env, "PR");
+  const sha = envValue(env, "SHA");
+  const url = envValue(env, "URL");
+  const reviewer = envValue(env, "REVIEWER") || DEFAULT_REVIEWER;
+  const context = envValue(env, "CONTEXT") || DEFAULT_CONTEXT;
+  const limitMinutes = positiveInt2(envValue(env, "MAX_WAIT_MINUTES"), DEFAULT_MAX_WAIT_MINUTES2);
+  const pollMs = positiveInt2(envValue(env, "POLL_SECONDS"), DEFAULT_POLL_SECONDS2) * 1e3;
+  const sleep2 = deps.sleep ?? realSleep2;
+  const now = deps.now ?? Date.now;
+  if (!pr) {
+    io.log("no pull request, so no CodeRabbit approval to wait for");
+    return;
+  }
+  if (!SHA2.test(sha) || !/^[0-9]+$/.test(pr)) {
+    io.error(`refusing to gate pull request '${pr}' at '${sha}'`);
+    throw new Halt(1);
+  }
+  const post = async (state, description) => {
+    try {
+      await gh.post(`/repos/${repo}/statuses/${sha}`, { state, context, description, target_url: url });
+    } catch (error) {
+      io.notice(`could not post the ${state} status: ${String(error)}`);
+    }
+  };
+  const started = now();
+  let lastPosted = "";
+  let verdict = "none";
+  for (; ; ) {
+    try {
+      verdict = verdictFor(await gh.pages(`/repos/${repo}/pulls/${pr}/reviews?per_page=100`), reviewer, sha);
+    } catch (error) {
+      io.notice(`could not read the reviews of #${pr}: ${String(error)}`);
+    }
+    if (verdict === "approved") {
+      io.log(`${reviewer} approved ${sha}`);
+      await post("success", "CodeRabbit approved this commit");
+      return;
+    }
+    const waited = Math.floor((now() - started) / 6e4);
+    const description = waitingDescription(verdict, waited);
+    io.log(description);
+    if (description !== lastPosted) {
+      lastPosted = description;
+      await post("pending", description);
+    }
+    if (now() - started >= limitMinutes * 6e4) break;
+    await sleep2(pollMs);
+  }
+  const failed = failedDescription(verdict, limitMinutes);
+  await post("failure", failed);
+  io.error(`${failed}. Re-run the workflow once CodeRabbit has approved ${sha}.`);
+  throw new Halt(1);
+}
+
 // src/stage.ts
 import { copyFile, lstat, mkdir as mkdir2, readdir, rm as rm2 } from "fs/promises";
 import { basename, dirname as dirname2, isAbsolute, join as join2, relative, resolve, sep } from "path";
@@ -1721,11 +1832,13 @@ async function run2(name, env) {
       if (!countRepos.some(({ repo }) => repo === own)) countRepos.unshift({ repo: own, gh });
       return macosCapacity(env, gh, io, { countRepos });
     }
+    case "coderabbit-gate":
+      return coderabbitGate(env, gh, io);
     case "macos-watch":
       return macosWatch(env, gh, io);
     default:
       throw new ActionError(
-        `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, fingerprints, fingerprint, build-start, finalize, build-refused, lanes, build-source, restore-fallback, stage, macos-capacity, macos-watch`
+        `no action ${JSON.stringify(name ?? "")}; the bundle runs decide, start, statuses, fingerprints, fingerprint, build-start, finalize, build-refused, lanes, build-source, restore-fallback, stage, macos-capacity, macos-watch, coderabbit-gate`
       );
   }
 }
