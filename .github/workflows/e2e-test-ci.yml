@@ -360,6 +360,7 @@ jobs:
         if: needs.restore-build.result == 'success'
         uses: ./.github/actions/e2e-test-dispatch/finalize
         with:
+          use-staging-test-system-io: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
           mode: restore
           target: ${{ needs.setup.outputs.build-target }}
           result: success
@@ -389,6 +390,7 @@ jobs:
         if: needs.restore-build.result != 'success' && !cancelled()
         uses: ./.github/actions/e2e-test-dispatch/restore-fallback
         with:
+          use-staging-test-system-io: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
           sha: ${{ needs.setup.outputs.commit-sha }}
           pr: ${{ inputs.pr_number }}
           target: ${{ needs.setup.outputs.build-target }}
@@ -433,6 +435,7 @@ jobs:
         if: needs.setup.outputs.build-ios == 'true'
         uses: ./.github/actions/e2e-test-dispatch/finalize
         with:
+          use-staging-test-system-io: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
           mode: inline
           target: ios
           result: ${{ needs.build-ios.result }}
@@ -447,6 +450,7 @@ jobs:
         if: needs.setup.outputs.build-android-detox == 'true'
         uses: ./.github/actions/e2e-test-dispatch/finalize
         with:
+          use-staging-test-system-io: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
           mode: inline
           target: android-detox
           result: ${{ needs.build-android-detox.result }}
@@ -461,6 +465,7 @@ jobs:
         if: needs.setup.outputs.build-android-maestro == 'true'
         uses: ./.github/actions/e2e-test-dispatch/finalize
         with:
+          use-staging-test-system-io: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
           mode: inline
           target: android-maestro
           result: ${{ needs.build-android-maestro.result }}
@@ -820,7 +825,7 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
           PR_NUMBER: ${{ inputs.pr_number }}
           REF_NAME: ${{ github.ref_name }}
-          USE_STAGING: ${{ vars.E2E_USE_STAGING_TEST_IO_URL }}
+          USE_STAGING_TEST_SYSTEM_IO: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO }}
           REPORTS: >-
             {"detox-ios": "${{ needs.detox-ios.outputs.report-url }}",
             "detox-ipad": "${{ needs.detox-ipad.outputs.report-url }}",

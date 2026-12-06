@@ -133,6 +133,7 @@ jobs:
         if: failure()
         uses: ./.github/actions/e2e-test-dispatch/build-refused
         with:
+          use-staging-test-system-io: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
           sha: ${{ inputs.commit_sha }}
           pr: ${{ inputs.pr_number }}
           target: ${{ inputs.target }}
@@ -291,6 +292,7 @@ jobs:
       - name: e2e-build/finalize
         uses: ./.github/actions/e2e-test-dispatch/finalize
         with:
+          use-staging-test-system-io: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
           mode: dispatch
           target: ${{ inputs.target }}
           result: ${{ needs.build.result }}

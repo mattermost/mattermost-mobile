@@ -345,6 +345,7 @@ jobs:
       - name: e2e-dispatch/start
         uses: ./.github/actions/e2e-test-dispatch/start
         with:
+          use-staging-test-system-io: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
           ref: ${{ needs.gate.outputs.ref }}
           sha: ${{ needs.gate.outputs.sha }}
           pr: ${{ needs.gate.outputs.pr }}

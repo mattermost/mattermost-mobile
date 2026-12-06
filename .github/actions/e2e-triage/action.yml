@@ -53,7 +53,7 @@ inputs:
     required: false
     default: ""
   use-staging:
-    description: Read Test System IO staging instead of production (vars.E2E_USE_STAGING_TEST_IO_URL == 'true')
+    description: Read Test System IO staging instead of production (vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true')
     required: false
     default: "false"
 
