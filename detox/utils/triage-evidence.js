@@ -21,6 +21,7 @@ const path = require('path');
 const {sanitize} = require('../e2e/path_builder');
 
 const {parseArgs} = require('./cli-args');
+const {failureImageName} = require('./evidence-image');
 const {specKey} = require('./failed-jest-specs');
 
 const TIMEOUT_RE = /Exceeded timeout of \d+ ms for a test/;
@@ -216,7 +217,7 @@ function summarize(reports, errors = [], answer = null) {
  * @returns {object[]} entries in the e2e-triage evidence-dir format
  */
 function buildEvidence({results, logText, evidenceDir, artifactsDir, tag}) {
-    const failureImage = tag ? `failure-${tag}.png` : 'failure.png';
+    const failureImage = failureImageName(tag);
     const entries = [];
     for (const t of failedTests(results).slice(0, MAX_TESTS)) {
         const folder = sanitize(t.fullName);

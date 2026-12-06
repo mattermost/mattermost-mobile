@@ -607,14 +607,18 @@ jobs:
     outputs:
       published: ${{ steps.triage.outputs.published }}
     steps:
-      # From this run's ref, never the commit under test: this job holds the API key.
+      # This run's SHA, never the commit under test and never a branch tip that moved
+      # after the run started: this job holds the API key.
       - name: Checkout triage action
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: .github/actions/e2e-triage/
           sparse-checkout-cone-mode: false
 
+      # Failure, owned by this run, so triage is allowed to replace the pending
+      # status. A newer run's status is left alone.
       - name: ci/lane-failed-status
         continue-on-error: true
         env:
@@ -624,12 +628,7 @@ jobs:
           CONTEXT: ${{ inputs.status_context }}
           LANE: ${{ inputs.lane }}
           TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          gh api --method POST "repos/${REPO}/statuses/${COMMIT_SHA}" \
-            -f state=failure \
-            -f context="$CONTEXT" \
-            -f description="Mobile E2E on e2e-test-stack (${LANE}): failed" \
-            -f target_url="$TARGET_URL" > /dev/null
+        run: node .github/actions/e2e-triage/prime-failure-status.js
 
       - name: ci/triage
         id: triage

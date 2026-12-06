@@ -704,10 +704,23 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      contents: read
       statuses: write
     outputs:
       destroy: ${{ steps.pick.outputs.destroy }}
     steps:
+      # This run's SHA. The status guard below is what stops an older run from
+      # replacing a newer run's lane status. A checkout that fails leaves the
+      # guard absent, and the post below then writes as it did before.
+      - name: Checkout status owner guard
+        continue-on-error: true
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/actions/e2e-triage/
+          sparse-checkout-cone-mode: false
+
       - name: e2e-tests/pick
         id: pick
         env:
@@ -823,6 +836,14 @@ jobs:
             target="$TARGET_URL"
             if [ -n "$report" ] && [ "$report" != "null" ]; then
               target="$report"
+            fi
+            # Exit 2: a newer run owns the status, so this run must not replace it.
+            # Any other exit, including a missing guard, still posts.
+            may=0
+            CONTEXT="$lane_context" LANE="$lane" node .github/actions/e2e-triage/prime-failure-status.js --may-write || may=$?
+            if [ "$may" -eq 2 ]; then
+              echo "${lane_context}: left, a newer run owns it"
+              continue
             fi
             gh api --method POST "repos/${REPO}/statuses/${COMMIT_SHA}" \
               -f state="$state" \
