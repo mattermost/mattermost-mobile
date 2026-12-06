@@ -947,6 +947,18 @@ test("no v2 lane or build status is one of Matterwick's required e2e-test/* cont
     );
 });
 
+test("the v2 lane contexts the E2E/Override and E2E/Verified waivers cover are the ones the lanes post", async () => {
+    const { createRequire } = await import("node:module");
+    const require = createRequire(import.meta.url);
+    const { E2E_V2_STATUS_CONTEXTS } = require("../../../../detox/utils/build-tsio-job-config.js") as {
+        E2E_V2_STATUS_CONTEXTS: string[];
+    };
+    const out = io();
+    lanes(out);
+    const laneContexts = Object.values(JSON.parse(out.outputs.contexts) as Record<string, string>);
+    assert.deepEqual([...E2E_V2_STATUS_CONTEXTS].sort(), [...laneContexts].sort());
+});
+
 test("build-refused marks the build and only its own lanes, and posts nothing without a commit", async () => {
     const gh = client({});
     await buildRefused(

@@ -33,6 +33,18 @@ function statusContextFor(name) {
 // from the workspace checkout.
 const E2E_STATUS_CONTEXTS = Object.values(PR_MAIN_JOBS).map((job) => statusContextFor(job.statusName));
 
+// The v2 pipeline (e2e-test-ci.yml) posts each lane's result as e2e-test/<detox|maestro>-<ios|android>-<device>, named
+// after the lane's device (LANE_DEVICE in .github/actions/e2e-test-dispatch/src/common.ts, which a test compares this
+// list with). They are separate from the required contexts above, but the E2E/Override and E2E/Verified waivers
+// cover them too, so a PR that waives E2E is not blocked by whichever pipeline ran.
+const E2E_V2_STATUS_CONTEXTS = [
+    'e2e-test/detox-ios-iphone-17-pro',
+    'e2e-test/detox-ios-ipad-pro-13-inch-m5',
+    'e2e-test/detox-android-pixel-8-api-35',
+    'e2e-test/maestro-ios-iphone-17-pro',
+    'e2e-test/maestro-android-pixel-8-api-35',
+];
+
 /**
  * CMT shard keys (detox-ios-Server_11.9.0, maestro-android-Server_11.9.0) are not in
  * PR_MAIN_JOBS, so infer the framework from the key. Without this a Maestro shard
@@ -169,6 +181,7 @@ function webhookBucketForReportName(reportName) {
 module.exports = {
     PR_MAIN_JOBS,
     E2E_STATUS_CONTEXTS,
+    E2E_V2_STATUS_CONTEXTS,
     frameworkFromJobKey,
     buildTsioJobConfig,
     buildTsioJobConfigMap,

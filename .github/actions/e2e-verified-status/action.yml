@@ -34,6 +34,12 @@ inputs:
     description: Link shown on the check
     required: false
     default: ''
+  include_v2:
+    description: >-
+      'true' also covers the v2 pipeline's e2e-test/<lane>-<device> contexts (E2E_V2_STATUS_CONTEXTS), 'false' only the
+      required Matterwick contexts (E2E_STATUS_CONTEXTS). Leave it true unless the v2 pipeline is the one running E2E.
+    required: false
+    default: 'true'
 
 runs:
   using: composite
@@ -44,6 +50,7 @@ runs:
         MODE: ${{ inputs.mode }}
         ACTOR: ${{ inputs.actor }}
         TARGET_URL: ${{ inputs.target_url }}
+        INCLUDE_V2: ${{ inputs.include_v2 }}
       with:
         script: |
           const owner = context.repo.owner;
@@ -62,7 +69,10 @@ runs:
 
           // Relative requires resolve against the workspace, so the repo must be
           // checked out before this action runs.
-          const {E2E_STATUS_CONTEXTS} = require('./detox/utils/build-tsio-job-config.js');
+          const {E2E_STATUS_CONTEXTS, E2E_V2_STATUS_CONTEXTS} = require('./detox/utils/build-tsio-job-config.js');
+          const contexts = process.env.INCLUDE_V2 === 'false' ?
+            E2E_STATUS_CONTEXTS :
+            [...E2E_STATUS_CONTEXTS, ...E2E_V2_STATUS_CONTEXTS];
 
           // Embedded in every description this action writes, so reset can find
           // (and only touch) the contexts apply actually changed — never a
@@ -92,7 +102,7 @@ runs:
 
           const failures = [];
           let touched = 0;
-          for (const statusContext of E2E_STATUS_CONTEXTS) {
+          for (const statusContext of contexts) {
             const latest = latestByContext.get(statusContext);
             if (!latest) {
               continue;
