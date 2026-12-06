@@ -128,17 +128,27 @@ workflow. Run the script locally to get that Maestro starting state, so a system
 before CI:
 
 ```sh
-# Needs the app in ../mobile-artifacts/*.app
+# Needs the app in ../mobile-artifacts/*.app, and applesimutils on PATH
+# (brew tap wix/brew && brew install applesimutils).
 DEVICE_OS_VERSION="iOS 26.5" npm run e2e:ios-sim-prep   # DEVICE_NAME defaults to "iPhone 17 Pro"
 ```
 
 It owns the state of the simulator itself: it finds (or creates) the device, restricts Password AutoFill while the
 device is shut down (otherwise the AutoFill keyboard bar covers the app), boots it, dismisses the keyboard
 onboarding, seeds Passwords defaults, installs the app, grants it the notification permission and launches it once so
-the first launch is not the slow one. It fails if the AutoFill restriction did not hold. The "Save Password?" sheet is
-a separate prompt; the login flow dismisses it when the defaults do not. Everything else is Detox's:
-`npm run detox:config-gen` pins the config to the printed `SIMULATOR_ID`, and Detox grants the notification permission
-again at every launch. It reuses a matching simulator you already have, so it shuts that one down and reboots it.
+the first launch is not the slow one. It fails if the AutoFill restriction did not hold or the notification grant
+failed. The "Save Password?" sheet is a separate prompt; the login flow dismisses it when the defaults do not.
+The script prints `SIMULATOR_ID` and, outside GitHub Actions, does not export it. Pass that value and the same OS
+version into config generation, or Detox picks a device by name and can land on a different runtime:
+
+```sh
+export DEVICE_OS_VERSION="iOS 26.5"
+export SIMULATOR_ID=<udid printed by ios_sim_prep>
+npm run detox:config-gen
+```
+
+Detox grants the notification permission again at every launch. The script reuses a matching simulator you already
+have, so it shuts that one down and reboots it.
 
 ### Run iOS Tests
 

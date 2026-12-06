@@ -9,8 +9,8 @@
 #      dismisses it when it still appears.
 #   3. Keyboard onboarding ("Slide to Type") is dismissed.
 #   4. The app in mobile-artifacts/ (or APP_PATH) is installed.
-#   5. The notification permission is granted to the app, so the system "Would Like to Send You Notifications" alert
-#      never covers it. Detox also passes it at every launch; Maestro does not, and the pre-warm below would meet the alert.
+#   5. The notification permission is granted, via applesimutils (simctl privacy has no notifications service).
+#      The script exits if that grant fails. Detox also passes it at every launch; Maestro does not.
 #   6. The app has been launched once, so the first launch Detox makes is not the slow one (IOS_SIM_PREWARM=0 skips).
 #
 # Not done here, because Detox does it: config generation and launching the app.
@@ -18,6 +18,7 @@
 # Usage:  DEVICE_OS_VERSION="iOS 26.5" bash scripts/ios_sim_prep.sh        (npm run e2e:ios-sim-prep)
 # Env:    DEVICE_OS_VERSION   required, e.g. "iOS 26.5"
 #         DEVICE_NAME         default "iPhone 17 Pro"
+#         applesimutils       required (brew tap wix/brew && brew install applesimutils)
 #         APP_PATH            default: the first .app in ../mobile-artifacts
 #         IOS_SIM_PREWARM     default 1; IOS_SIM_PREWARM_SECS default 15
 # Output: the last line is SIMULATOR_ID=<udid>, also appended to $GITHUB_ENV when set.
@@ -87,7 +88,8 @@ resolve_device() {
     device_type=$(xcrun simctl list devicetypes | grep "${DEVICE_NAME} (" | head -1 | awk -F'[()]' '{print $(NF-1)}')
     [ -n "$device_type" ] || die "no device type named \"$DEVICE_NAME\""
     xcrun simctl list runtimes | grep -q "$RUNTIME_ID" || die "runtime $RUNTIME_ID is not installed"
-    SIMULATOR_ID=$(xcrun simctl create "CI-${DEVICE_NAME}" "$device_type" "$RUNTIME_ID")
+    # Same name find_device looks up, so the next run reuses this simulator instead of creating another.
+    SIMULATOR_ID=$(xcrun simctl create "$DEVICE_NAME" "$device_type" "$RUNTIME_ID")
     log "Created $DEVICE_NAME ($DEVICE_OS_VERSION): $SIMULATOR_ID"
 }
 
@@ -174,14 +176,16 @@ install_app() {
     xcrun simctl install "$SIMULATOR_ID" "$app"
 }
 
-# Needs the app installed. simctl is on every Xcode runner; Maestro's runners do not install applesimutils.
-# Bound the call: simctl privacy can stall on a busy iOS 26.x host the same way launch and terminate do.
+# Needs the app installed. simctl privacy does not list a notifications service, so the grant goes through
+# applesimutils, which is what Detox uses at launch. A missing tool or a failed grant is a failed prep:
+# Maestro never grants this itself, and the system alert would cover the app.
 grant_notification_permission() {
+    command -v applesimutils > /dev/null || die "applesimutils is not installed (brew tap wix/brew && brew install applesimutils)"
     log "Granting the notification permission"
-    if run_bounded 60 xcrun simctl privacy "$SIMULATOR_ID" grant notifications "$BUNDLE_ID"; then
+    if run_bounded 60 applesimutils --byId "$SIMULATOR_ID" --bundle "$BUNDLE_ID" --setPermissions notifications=YES; then
         return 0
     fi
-    log "Warning: notification grant failed or did not return within 60s; Maestro may meet the system alert"
+    die "notification grant failed or did not return within 60s"
 }
 
 # Run a command for at most $1 seconds. Returns 124 when it had to be killed. macOS has no timeout(1), and simctl launch
@@ -194,6 +198,8 @@ run_bounded() {
     pid=$!
     while kill -0 "$pid" 2> /dev/null; do
         if [ "$ticks" -ge $((seconds * 2)) ]; then
+            # Children first. Killing only the parent leaves a simctl child holding stdout.
+            pkill -9 -P "$pid" 2> /dev/null || true
             kill -9 "$pid" 2> /dev/null || true
             wait "$pid" 2> /dev/null || true
             return 124
@@ -205,10 +211,22 @@ run_bounded() {
 }
 
 # Kill the app through the simulator's launchd, which works when simctl terminate does not.
+# Best-effort and bounded: pre-warm is optional, so a hung simctl must not hold the prep.
+# The launchctl list is written to a file. Reading it through a pipe would wait until every
+# child closed stdout, which is the hang this is trying to escape.
 kill_app_via_launchd() {
-    local pid
-    pid=$(xcrun simctl spawn "$SIMULATOR_ID" launchctl list 2> /dev/null | grep "$BUNDLE_ID" | awk '{print $1}' | grep -E '^[0-9]+$' || true)
-    [ -z "$pid" ] || xcrun simctl spawn "$SIMULATOR_ID" kill -9 "$pid" 2> /dev/null || true
+    local list_file pid
+    list_file=$(mktemp)
+    if ! run_bounded 15 xcrun simctl spawn "$SIMULATOR_ID" launchctl list > "$list_file" 2> /dev/null; then
+        log "Warning: launchctl list did not return; leaving the pre-warmed app"
+        rm -f "$list_file"
+        return 0
+    fi
+    pid=$(grep "$BUNDLE_ID" "$list_file" | awk '{print $1}' | grep -E '^[0-9]+$' || true)
+    rm -f "$list_file"
+    if [ -n "$pid" ]; then
+        run_bounded 15 xcrun simctl spawn "$SIMULATOR_ID" kill -9 "$pid" > /dev/null 2>&1 || log "Warning: could not kill the pre-warmed app"
+    fi
 }
 
 # An optimization, so a launch that fails or hangs is logged and does not fail the prep.
