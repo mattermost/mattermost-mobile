@@ -5,15 +5,20 @@
 #                  true. Unset, Matterwick's pipeline is unchanged. A fork pull request whose ci
 #                  succeeded starts the Detox lanes. The fork's own ci file is only the trigger.
 #   workflow_dispatch  the same gates, by hand, whether or not the variable is set. A hand run
-#                  dispatches E2E Tests, which posts each lane's e2e-test/<detox|maestro>-<ios|android>-<device>
-#                  status (e2e-test/detox-ios-iphone-17-pro, ...). It writes the required
-#                  e2e-test/* contexts only when the variable is true and the gates skip the run.
+#                  dispatches E2E Tests, which posts each lane on its required check
+#                  (e2e-test/detox-ios, e2e-test/detox-android, e2e-test/detox-ipad, e2e-test/maestro-ios,
+#                  e2e-test/maestro-android). It also writes those contexts when the variable is true and the gates skip the run.
 #
 # Gate 1: ci succeeded for this commit. A run whose pull request has since moved on is skipped.
 # Gate 2: a same-repo pull request into main or release-<major>.<minor> whose files match the path
 # list in this workflow, and which has no E2E/Override label. A push to those branches is always run.
 # A fork pull request into those branches runs the Detox lanes after its ci succeeds. The Maestro
 # lanes run the existing template, which is not fork-safe, so a fork never gets them.
+#
+# Control plane a ci run calls. vars.E2E_TEST_STACK_ACCOUNT is prod or dev, and
+# vars.E2E_TEST_STACK_CHANNEL is v1 or edge. Unset, the run calls the prod account on
+# the v1 channel. Set the account to dev and leave the channel unset to call the dev
+# account on the v1 channel. A hand run uses the account and channel it was given.
 #
 # The gate job checks out the workflow's own commit, sparse to .github/actions/e2e-test-dispatch, and runs
 # no pull-request code. It does not assume the CI role.
@@ -147,8 +152,8 @@ jobs:
           commit-sha: ${{ inputs.commit_sha }}
           pr-number: ${{ inputs.pr_number }}
           lanes: ${{ inputs.lanes }}
-          account: ${{ inputs.e2e_test_stack_account }}
-          channel: ${{ inputs.e2e_test_stack_channel }}
+          account: ${{ github.event_name == 'workflow_dispatch' && inputs.e2e_test_stack_account || vars.E2E_TEST_STACK_ACCOUNT || 'prod' }}
+          channel: ${{ github.event_name == 'workflow_dispatch' && inputs.e2e_test_stack_channel || vars.E2E_TEST_STACK_CHANNEL || 'v1' }}
           server: ${{ inputs.e2e_test_stack_server }}
           server-image: ${{ inputs.e2e_test_stack_server_image }}
           run-sha: ${{ github.event.workflow_run.head_sha }}
@@ -311,9 +316,17 @@ jobs:
     if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.start == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # A failed dispatch posts lane errors. Same group as the label manager, and
+    # each lane re-reads E2E/Override immediately before that write. The build
+    # status stays the real error.
+    concurrency:
+      group: e2e-status-write-${{ needs.gate.outputs.sha }}
+      cancel-in-progress: false
+      queue: max
     permissions:
       actions: write
       contents: read
+      issues: read
       pull-requests: read
       statuses: write
     steps:
@@ -332,6 +345,7 @@ jobs:
       - name: e2e-dispatch/start
         uses: ./.github/actions/e2e-test-dispatch/start
         with:
+          use-staging-test-system-io: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
           ref: ${{ needs.gate.outputs.ref }}
           sha: ${{ needs.gate.outputs.sha }}
           pr: ${{ needs.gate.outputs.pr }}

@@ -34,7 +34,6 @@ inputs:
     description: Link shown on the check
     required: false
     default: ''
-
 runs:
   using: composite
   steps:

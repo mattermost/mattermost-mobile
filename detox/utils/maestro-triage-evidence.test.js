@@ -143,6 +143,36 @@ describe('maestro triage evidence', () => {
         assert.deepEqual(buildEvidence({xml: XML, buildDir: build, deviceLog: IOS_LOG, evidenceDir}), entries);
     });
 
+    it('should keep the failure screenshots of two runs sharing an evidence directory apart', () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maestro-evidence-'));
+        const evidenceDir = path.join(root, 'triage-evidence');
+        try {
+            const entries = ['iter-1', 'iter-2'].map((tag) => {
+                const build = path.join(root, tag);
+                const dir = path.join(build, 'debug');
+                fs.mkdirSync(dir, {recursive: true});
+                fs.writeFileSync(path.join(dir, `screenshot-❌-1791001177254-(${FLOW}).png`), tag);
+                fs.writeFileSync(path.join(dir, `commands-(${FLOW}).json`), JSON.stringify(COMMANDS));
+                return buildEvidence({xml: XML, buildDir: build, deviceLog: '', evidenceDir, tag})[0];
+            });
+            assert.deepEqual(entries.map((e) => e.images), [
+                [path.join(FLOW, 'failure-iter-1.png')],
+                [path.join(FLOW, 'failure-iter-2.png')],
+            ]);
+            assert.deepEqual(entries.map((e) => fs.readFileSync(path.join(evidenceDir, e.images[0]), 'utf8')), ['iter-1', 'iter-2']);
+            const escaped = buildEvidence({
+                xml: XML,
+                buildDir: path.join(root, 'iter-1'),
+                deviceLog: '',
+                evidenceDir,
+                tag: '../../outside',
+            })[0];
+            assert.equal(path.resolve(evidenceDir, escaped.images[0]).startsWith(path.resolve(evidenceDir) + path.sep), true);
+        } finally {
+            fs.rmSync(root, {recursive: true, force: true});
+        }
+    });
+
     it('writes nothing for a flow with no debug output and no log', () => {
         const build = fs.mkdtempSync(path.join(os.tmpdir(), 'maestro-evidence-'));
         assert.deepEqual(buildEvidence({xml: XML, buildDir: build, deviceLog: '', evidenceDir: path.join(build, 'triage-evidence')}), []);

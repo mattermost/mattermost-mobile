@@ -42,6 +42,10 @@ inputs:
       which start decides which builds are cached. Empty or unreadable means none is.
     required: false
     default: "{}"
+  use-staging-test-system-io:
+    description: true to report to the staging Test System IO
+    required: false
+    default: "false"
 runs:
   using: composite
   steps:
@@ -61,4 +65,7 @@ runs:
         BUILD_DISPATCH: ${{ inputs.build-dispatch }}
         NEEDS: ${{ inputs.needs }}
         URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        RUN_ID: ${{ github.run_id }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+        USE_STAGING_TEST_SYSTEM_IO: ${{ inputs.use-staging-test-system-io }}
       run: bash "${{ github.action_path }}/../run.sh" start

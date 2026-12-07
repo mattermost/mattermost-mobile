@@ -56,23 +56,26 @@ function firstBadLane(raw) {
   }
   return void 0;
 }
-var IPHONE = { platform: "ios", name: "iPhone 17 Pro", os: "iOS 26.2" };
+var IPHONE = { platform: "ios", name: "iPhone 17 Pro", os: "iOS 26.5" };
 var PIXEL = { platform: "android", avd: "detox_pixel_8", apiLevel: "35" };
 var LANE_DEVICE = {
   "detox-ios": IPHONE,
-  "detox-ipad": { platform: "ios", name: "iPad Pro 13-inch (M5)", os: "iOS 26.2" },
+  "detox-ipad": { platform: "ios", name: "iPad Pro 13-inch (M5)", os: "iOS 26.5" },
   "detox-android": PIXEL,
   "maestro-ios": IPHONE,
   "maestro-android": PIXEL
 };
-var slug = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-function deviceSlug(device) {
-  if (device.platform === "ios") return slug(device.name);
-  return `${slug(device.avd.replace(/^detox_/, ""))}-api-${device.apiLevel}`;
+function deviceName(lane) {
+  const device = LANE_DEVICE[lane];
+  if (device.platform === "ios") return device.name;
+  const model = device.avd.replace(/^detox_/, "").replace(/_/g, " ");
+  return `${model.replace(/\b[a-z]/g, (letter) => letter.toUpperCase())} (API ${device.apiLevel})`;
+}
+function laneLabel(lane) {
+  return `${lane}, ${deviceName(lane)}`;
 }
 function laneContext(lane) {
-  const device = LANE_DEVICE[lane];
-  return `e2e-test/${lane.split("-")[0]}-${device.platform}-${deviceSlug(device)}`;
+  return `e2e-test/${lane}`;
 }
 function deviceInputs(lane) {
   const device = LANE_DEVICE[lane];
@@ -154,6 +157,22 @@ function github(token, fetchImpl = fetch) {
       await send(path, { method: "POST", body: JSON.stringify(body) }, "application/vnd.github+json");
     }
   };
+}
+
+// src/report-url.ts
+var PRODUCTION_REPORT_URL = "https://test-io.test.mattermost.com";
+var STAGING_REPORT_URL = "https://staging-test-io.test.mattermost.com";
+function encodeBranchPathSegment(branch) {
+  return (branch || "main").replace(/^refs\/heads\//, "").replace(/^refs\/tags\//, "").replace(/\//g, "~");
+}
+function laneReportURL(c) {
+  const base = c.useStaging ? STAGING_REPORT_URL : PRODUCTION_REPORT_URL;
+  const repo = encodeURIComponent((c.repository || "").split("/").pop() || c.repository);
+  const branch = encodeURIComponent(encodeBranchPathSegment(c.prNumber ? `pr-${c.prNumber}` : c.refName));
+  const shortSha = (c.commitSha || "").slice(0, 7);
+  const name = encodeURIComponent(c.lane);
+  const attempt = encodeURIComponent(c.runAttempt || "1");
+  return `${base}/reports/${repo}/${branch}/${shortSha}/${name}?gh_run_id=${encodeURIComponent(c.runId)}&gh_run_attempt=${attempt}`;
 }
 
 // builds-manifest.json
@@ -385,6 +404,12 @@ function laneInputs(c, lanes2) {
   if (c.image) inputs.e2e_test_stack_server_image = c.image;
   return inputs;
 }
+function ownedStatusUrl(url, runId, attempt) {
+  const parsed = new URL(url);
+  parsed.searchParams.set("status_run_id", runId);
+  parsed.searchParams.set("status_run_attempt", attempt);
+  return parsed.href;
+}
 async function postStatus(gh, c, context, state, description, url) {
   await gh.post(`/repos/${repoPath(c.repo)}/statuses/${c.sha}`, {
     state,
@@ -400,7 +425,38 @@ async function tryPostStatus(gh, c, context, state, description, url, io) {
     io.error(`${context}: could not post ${state}: ${messageOf(e)}`);
   }
 }
-var laneDescription = (lane, text) => `Mobile E2E on e2e-test-stack (${lane}): ${text}`;
+var laneDescription = (lane, text) => `Mobile E2E on e2e-test-stack (${laneLabel(lane)}): ${text}`;
+var OVERRIDE_MARKER = "e2e overridden";
+var DISPATCH_SILENT = "dispatch got no response, not retried";
+function laneStatusUnderOverride(state, description, override) {
+  if (!override || state === "success") return { state, description };
+  const suffix = ` - ${OVERRIDE_MARKER}`;
+  const base = description.slice(0, Math.max(0, 140 - suffix.length));
+  return { state: "success", description: `${base}${suffix}`.slice(0, 140) };
+}
+async function hasE2EOverride(gh, c, io) {
+  if (!c.pr || !PR_NUMBER.test(c.pr)) return false;
+  try {
+    const labels = await gh.pages(`/repos/${repoPath(c.repo)}/issues/${c.pr}/labels?per_page=100`);
+    if (!Array.isArray(labels)) throw new TypeError("labels response was not a list");
+    return labels.some((label) => label?.name === "E2E/Override");
+  } catch {
+    io.log(`could not read labels for PR #${c.pr}; posting the real lane result`);
+    return false;
+  }
+}
+function laneStatusUrl(env, c, lane) {
+  return laneReportURL({
+    useStaging: envValue(env, "USE_STAGING_TEST_SYSTEM_IO") === "true",
+    repository: c.repo,
+    commitSha: c.sha,
+    runId: envValue(env, "RUN_ID"),
+    runAttempt: envValue(env, "RUN_ATTEMPT") || "1",
+    lane,
+    refName: c.ref,
+    prNumber: c.pr
+  });
+}
 async function pullMoved(gh, c) {
   let pull;
   try {
@@ -462,8 +518,10 @@ async function startBuilds(env, gh, io, c, lanes2) {
   }
   const failed = [];
   const write = async (context, state, description) => {
+    const lane = LANES.find((name) => laneContext(name) === context);
+    const target = lane ? laneStatusUrl(env, c, lane) : url;
     try {
-      await postStatus(gh, c, context, state, description, url);
+      await postStatus(gh, c, context, state, description, target);
     } catch (e) {
       io.error(`${context}: could not post ${state}: ${messageOf(e)}`);
       failed.push(`${context} (${state} status)`);
@@ -478,12 +536,19 @@ async function startBuilds(env, gh, io, c, lanes2) {
       });
       return true;
     } catch (e) {
-      const why = e instanceof GitHubError ? "could not be dispatched" : "dispatch got no response and was not retried";
+      const why = e instanceof GitHubError ? "could not be dispatched" : DISPATCH_SILENT;
       io.error(`${context}: ${workflow} ${why}: ${messageOf(e)}`);
       failed.push(context);
       await write(context, "error", `${BUILD_NAME[target]}: ${workflow} ${why}`);
-      for (const lane of buildLanes)
-        await write(laneContext(lane), "error", laneDescription(lane, `not run: ${workflow} ${why}`));
+      for (const lane of buildLanes) {
+        const override = await hasE2EOverride(gh, c, io);
+        const adjusted = laneStatusUnderOverride(
+          "error",
+          laneDescription(lane, `not run: ${workflow} ${why}`),
+          override
+        );
+        await write(laneContext(lane), adjusted.state, adjusted.description);
+      }
       return false;
     }
   };
@@ -507,8 +572,15 @@ async function startBuilds(env, gh, io, c, lanes2) {
     }
     const why = { miss: ", not in the build cache", failed: ", build cache lookup failed", none: "" }[lookup.state];
     await write(context, "pending", `${BUILD_NAME[build.target]}: queued${why}`);
-    for (const lane of build.lanes)
-      await write(laneContext(lane), "pending", laneDescription(lane, `waiting for ${context}`));
+    for (const lane of build.lanes) {
+      const override = await hasE2EOverride(gh, c, io);
+      const adjusted = laneStatusUnderOverride(
+        "pending",
+        laneDescription(lane, `waiting for ${context}`),
+        override
+      );
+      await write(laneContext(lane), adjusted.state, adjusted.description);
+    }
     if (await dispatchOrSettle(build.target, build.lanes, BUILD_WORKFLOW, {
       ...laneInputs(c, subset),
       target: build.target
@@ -646,7 +718,8 @@ async function finalize(env, gh, io) {
   const raw = envValue(env, "FINGERPRINT");
   const fp = FINGERPRINT.test(raw) ? raw : "";
   const cacheHit = envValue(env, "CACHE_HIT") === "true";
-  const runUrl = `${envValue(env, "SERVER_URL") || "https://github.com"}/${c.repo}/actions/runs/${runId}`;
+  const plainRunUrl = `${envValue(env, "SERVER_URL") || "https://github.com"}/${c.repo}/actions/runs/${runId}`;
+  const runUrl = ownedStatusUrl(plainRunUrl, runId, attempt);
   let job;
   let failed;
   if (mode !== "restore") {
@@ -665,7 +738,7 @@ async function finalize(env, gh, io) {
   const duration = seconds(job?.started_at, job?.completed_at);
   const queue = seconds(job?.created_at, job?.started_at);
   const step = failed?.steps?.find((s) => s.conclusion === "failure")?.name;
-  const jobUrl = (failed ?? job)?.html_url || runUrl;
+  const jobUrl = ownedStatusUrl((failed ?? job)?.html_url || plainRunUrl, runId, attempt);
   const context = BUILD_CONTEXT[target];
   const manifestPath = envValue(env, "MANIFEST");
   if (manifestPath) {
@@ -740,21 +813,31 @@ async function finalize(env, gh, io) {
   const chosen = lanes2.split(",").filter(isLane);
   if (firstBadLane(lanes2) !== void 0 || buildsFor(lanes2).some((build) => build.target !== target))
     refuse(io, `lanes ${lanes2} are not all served by the ${target} build`);
-  const notRun = async (text, url) => {
-    for (const lane of chosen)
-      await tryPostStatus(gh, c, laneContext(lane), "error", laneDescription(lane, text), url, io);
+  const notRun = async (text) => {
+    for (const lane of chosen) {
+      const override = await hasE2EOverride(gh, c, io);
+      const adjusted = laneStatusUnderOverride("error", laneDescription(lane, text), override);
+      await tryPostStatus(
+        gh,
+        c,
+        laneContext(lane),
+        adjusted.state,
+        adjusted.description,
+        laneStatusUrl(env, c, lane),
+        io
+      );
+    }
   };
   if (result !== "success") {
     await notRun(
-      `not run: ${context} ${result === "failure" ? "failed" : result === "cancelled" ? "was cancelled" : "did not run"}`,
-      jobUrl
+      `not run: ${context} ${result === "failure" ? "failed" : result === "cancelled" ? "was cancelled" : "did not run"}`
     );
     return;
   }
   if (c.pr) {
     const why = await pullMoved(gh, c);
     if (why) {
-      await notRun(`not run: PR #${c.pr} ${why}`, runUrl);
+      await notRun(`not run: PR #${c.pr} ${why}`);
       io.log(`not dispatching lanes: pull request ${c.pr} ${why}`);
       return;
     }
@@ -770,8 +853,8 @@ async function finalize(env, gh, io) {
       inputs: { ...laneInputs(c, lanes2), build_run_id: runId }
     });
   } catch (e) {
-    const why = e instanceof GitHubError ? "could not be dispatched" : "dispatch got no response and was not retried";
-    await notRun(`not run: ${LANE_WORKFLOW} ${why}`, jobUrl);
+    const why = e instanceof GitHubError ? "could not be dispatched" : DISPATCH_SILENT;
+    await notRun(`not run: ${LANE_WORKFLOW} ${why}`);
     refuse(io, `${LANE_WORKFLOW} ${why} for ${lanes2} with build run ${runId}: ${messageOf(e)}`);
   }
   io.log(`dispatched E2E Tests for ${lanes2} with build run ${runId}`);
@@ -897,23 +980,26 @@ async function restoreFallback(env, gh, io) {
     url,
     io
   );
-  for (const lane of lanes2.split(",").filter(isLane))
+  for (const lane of lanes2.split(",").filter(isLane)) {
+    const override = await hasE2EOverride(gh, c, io);
+    const adjusted = laneStatusUnderOverride("pending", laneDescription(lane, `waiting for ${context}`), override);
     await tryPostStatus(
       gh,
       c,
       laneContext(lane),
-      "pending",
-      laneDescription(lane, `waiting for ${context}`),
-      url,
+      adjusted.state,
+      adjusted.description,
+      laneStatusUrl(env, c, lane),
       io
     );
+  }
   try {
     await gh.post(`/repos/${repoPath(c.repo)}/actions/workflows/${BUILD_WORKFLOW}/dispatches`, {
       ref: c.ref,
       inputs: { ...laneInputs(c, lanes2), target }
     });
   } catch (e) {
-    const why2 = e instanceof GitHubError ? "could not be dispatched" : "dispatch got no response and was not retried";
+    const why2 = e instanceof GitHubError ? "could not be dispatched" : DISPATCH_SILENT;
     io.error(`could not dispatch ${BUILD_WORKFLOW}: ${why2}: ${messageOf(e)}`);
     await postStatus(
       gh,
@@ -931,9 +1017,9 @@ async function restoreFallback(env, gh, io) {
 async function buildRefused(env, gh, io) {
   const c = {
     repo: envValue(env, "REPO"),
-    ref: "",
+    ref: envValue(env, "REF"),
     sha: envValue(env, "SHA").toLowerCase(),
-    pr: "",
+    pr: envValue(env, "PR"),
     account: "",
     channel: "",
     server: "",
@@ -956,21 +1042,29 @@ async function buildRefused(env, gh, io) {
     io
   );
   const lanes2 = envValue(env, "LANES").replace(/\s/g, "").split(",").filter(isLane);
-  for (const lane of lanes2.filter((lane2) => LANE_TARGET[lane2] === target))
+  for (const lane of lanes2.filter((lane2) => LANE_TARGET[lane2] === target)) {
+    const override = await hasE2EOverride(gh, c, io);
+    const adjusted = laneStatusUnderOverride(
+      "error",
+      laneDescription(lane, `not run: ${context} did not start`),
+      override
+    );
     await tryPostStatus(
       gh,
       c,
       laneContext(lane),
-      "error",
-      laneDescription(lane, `not run: ${context} did not start`),
-      url,
+      adjusted.state,
+      adjusted.description,
+      laneStatusUrl(env, c, lane),
       io
     );
+  }
   io.log(`${context}: error; ${lanes2.length} lane(s) not run`);
 }
 function lanes(io) {
   io.output("contexts", JSON.stringify(Object.fromEntries(LANES.map((lane) => [lane, laneContext(lane)]))));
   io.output("devices", JSON.stringify(Object.fromEntries(LANES.map((lane) => [lane, deviceInputs(lane)]))));
+  io.output("labels", JSON.stringify(Object.fromEntries(LANES.map((lane) => [lane, laneLabel(lane)]))));
   io.output(
     "builds",
     JSON.stringify(
@@ -1068,16 +1162,16 @@ async function decide(env, gh, io) {
     sha = envValue(env, "INPUT_SHA").toLowerCase();
     pr = envValue(env, "INPUT_PR").replace(/\s/g, "");
     lanes2 = envValue(env, "INPUT_LANES").replace(/\s/g, "");
-    account = envValue(env, "INPUT_ACCOUNT") || "prod";
-    channel = envValue(env, "INPUT_CHANNEL") || "v1";
+    account = (envValue(env, "INPUT_ACCOUNT") || "prod").toLowerCase();
+    channel = (envValue(env, "INPUT_CHANNEL") || "v1").toLowerCase();
     server = envValue(env, "INPUT_SERVER") || "master";
     image = envValue(env, "INPUT_IMAGE");
   } else {
     sha = envValue(env, "RUN_SHA").toLowerCase();
     pr = "";
     lanes2 = DEFAULT_LANES;
-    account = "prod";
-    channel = "v1";
+    account = (envValue(env, "INPUT_ACCOUNT") || "prod").toLowerCase();
+    channel = (envValue(env, "INPUT_CHANNEL") || "v1").toLowerCase();
     server = "master";
     image = "";
   }
@@ -1121,7 +1215,7 @@ async function decide(env, gh, io) {
   } else if (!hand && runRepo !== repo) {
     if (runEvent !== "pull_request")
       return finish(io, event, dryRun, "refuse", `ci in ${runRepo} was not a pull request`, false);
-    pr = pick(await pullsFor(gh, repo, sha, io, event, dryRun), runRepo, sha, runBranch);
+    pr = pick(await forkPullsFor(gh, repo, runRepo, runBranch, io, event, dryRun), runRepo, sha, runBranch);
     if (!pr)
       return finish(
         io,
@@ -1341,6 +1435,20 @@ async function pullsFor(gh, repo, sha, io, event, dryRun) {
   } catch (e) {
     if (!(e instanceof GitHubError)) throw e;
     finish(io, event, dryRun, "refuse", `could not list pull requests for ${sha}`, false);
+  }
+}
+var REPO_FULL_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+async function forkPullsFor(gh, repo, runRepo, runBranch, io, event, dryRun) {
+  if (!REPO_FULL_NAME.test(runRepo) || !runBranch) return [];
+  const owner = runRepo.split("/")[0];
+  try {
+    const head = encodeURIComponent(`${owner}:${runBranch}`);
+    const pulls = await gh.json(`/repos/${repoPath(repo)}/pulls?state=open&head=${head}&per_page=100`);
+    if (!Array.isArray(pulls)) throw new GitHubError(0, "pulls response was not a list");
+    return pulls;
+  } catch (e) {
+    if (!(e instanceof GitHubError)) throw e;
+    finish(io, event, dryRun, "refuse", `could not list pull requests of ${runRepo} ${runBranch}`, false);
   }
 }
 function pick(pulls, repo, sha, branch) {

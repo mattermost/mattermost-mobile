@@ -1,15 +1,16 @@
 # yaml-language-server: $schema=https://json.schemastore.org/github-action.json
 name: E2E triage for one lane
 description: >-
-  One lane of the e2e-detox-pr.yml tsio-triage job: download the lane's triage
-  evidence, restore the answers cache, run the toolkit e2e/triage action, and
-  save the answers cache. Every run step here is a pinned action, so the code
-  that runs with the API key is the toolkit at its pin. The caller checks this
-  action out from the dispatch ref, not the branch under test.
+  One lane of the e2e-detox-pr.yml tsio-triage job, or a v2 lane template's
+  triage job: download the lane's triage evidence, restore the answers cache,
+  run the toolkit e2e/triage action, and save the answers cache. Every run step
+  here is a pinned action, so the code that runs with the API key is the
+  toolkit at its pin. The caller checks this action out from the dispatch ref,
+  not the branch under test.
 
 inputs:
   job-key:
-    description: Lane key from calculate-tsio-identity (matrix.job-key)
+    description: Lane key from calculate-tsio-identity (matrix.job-key), or the v2 lane name
     required: true
   composite-identity:
     description: Lane composite identity as JSON (job-configs[key].composite_identity)
@@ -51,6 +52,15 @@ inputs:
     description: Optional TSIO report_name prefix whose history is queried (defaults to report_name)
     required: false
     default: ""
+  use-staging:
+    description: Read Test System IO staging instead of production (vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true')
+    required: false
+    default: "false"
+
+outputs:
+  published:
+    description: Whether triage wrote its verdict to status-context (enforce mode)
+    value: ${{ steps.triage.outputs.published }}
 
 runs:
   using: composite
@@ -79,6 +89,7 @@ runs:
         restore-keys: e2e-triage-answers-${{ inputs.job-key }}-${{ fromJSON(inputs.composite-identity).gh_pr_number && format('pr{0}', fromJSON(inputs.composite-identity).gh_pr_number) || fromJSON(inputs.composite-identity).commit_sha }}-
     # A triage failure must never change the outcome of the E2E run itself.
     - name: e2e/triage
+      id: triage
       continue-on-error: true
       uses: mattermost/mattermost-test-automation-toolkit/actions/e2e-test-triage@main # actions/e2e-test-triage
       with:
@@ -100,6 +111,7 @@ runs:
         infra-clears: "true"
         anthropic-api-key: ${{ inputs.anthropic-api-key }}
         mode: ${{ inputs.mode }}
+        use-staging: ${{ inputs.use-staging }}
         answers-cache: e2e-triage-answers.json
         rerun-attempts: ${{ inputs.rerun-attempts }}
         findings-file: e2e-triage-findings.json

@@ -172,17 +172,9 @@ E2E results are uploaded to Test System IO (TSIO) and surfaced as GitHub commit 
 | PR E2E | `e2e-test/detox-ios`, `e2e-test/detox-android`, `e2e-test/detox-ipad`, `e2e-test/maestro-ios`, `e2e-test/maestro-android` | `mobile-pr-<job>` (e.g. `mobile-pr-detox-ios`) |
 | Main E2E (`run_type=MAIN` or Matterwick `MASTER`) | same per-job contexts | `mobile-main-<job>` |
 | Compatibility matrix | per shard `e2e-test/<tsio-shard-name>` + umbrella `e2e-test/compatibility-matrix-testing` | `mobile-release-<tsio-shard-name>` |
-| E2E Tests on e2e-test-stack (`e2e-test-ci.yml`) | `e2e-test/<detox\|maestro>-<ios\|android>-<device>` per lane (listed below), not required | one dispatched run per lane, named after it: `detox-ios`, `detox-ipad`, `detox-android`, `maestro-ios`, `maestro-android` |
+| E2E Tests on e2e-test-stack (`e2e-test-ci.yml`) | the same five required contexts as PR E2E | one dispatched run per lane, named after it: `detox-ios`, `detox-ipad`, `detox-android`, `maestro-ios`, `maestro-android` |
 
-E2E Tests (`e2e-test-ci.yml`), the v2 lanes on e2e-test-stack, posts one status per lane from its setup and results jobs, named after the lane's device: `e2e-test/<detox|maestro>-<ios|android>-<device>`. The device mapping lives in `.github/actions/e2e-test-dispatch/src/common.ts` (`LANE_DEVICE`); setup passes each device to its lane's template too, so changing a device renames its status. These contexts are not required checks, and none equals a Matterwick context above (a test checks this). Each lane's run has `parallelism` workers with a server each; Detox leases spec files and Maestro leases flow files (`detox/maestro/scripts/tsio_maestro.sh`). Every lane reports to Test System IO, and results links the report from the lane's status. The report is named after the lane (`detox-ios`), not the context:
-
-| Lane | Context |
-|------|---------|
-| detox-ios | `e2e-test/detox-ios-iphone-17-pro` |
-| detox-ipad | `e2e-test/detox-ios-ipad-pro-13-inch-m5` |
-| detox-android | `e2e-test/detox-android-pixel-8-api-35` |
-| maestro-ios | `e2e-test/maestro-ios-iphone-17-pro` |
-| maestro-android | `e2e-test/maestro-android-pixel-8-api-35` |
+E2E Tests (`e2e-test-ci.yml`) posts one status per lane from its setup and results jobs, on the required check for that lane (`e2e-test/detox-ios`, `e2e-test/detox-ipad`, `e2e-test/detox-android`, `e2e-test/maestro-ios`, `e2e-test/maestro-android`). The device mapping lives in `.github/actions/e2e-test-dispatch/src/common.ts` (`LANE_DEVICE`); setup passes each device to its lane's template. A device change does not rename the check. Each lane's run has `parallelism` workers with a server each; Detox leases spec files and Maestro leases flow files (`detox/maestro/scripts/tsio_maestro.sh`). Every lane reports to Test System IO, and results links the report from the lane's status. The report is named after the lane (`detox-ios`).
 
 The v2 E2E app builds post one status per build, not per lane, from the workflows themselves (not TSIO), named `e2e-test/<ios|android>-<release|debug|simulator>-build`. They are not required checks and are not in the dispatch skip, E2E/Override or E2E/Verified lists:
 

@@ -36,16 +36,17 @@ export async function decide(env: Env, gh: Gh, io: Io): Promise<void> {
         sha = envValue(env, "INPUT_SHA").toLowerCase();
         pr = envValue(env, "INPUT_PR").replace(/\s/g, "");
         lanes = envValue(env, "INPUT_LANES").replace(/\s/g, "");
-        account = envValue(env, "INPUT_ACCOUNT") || "prod";
-        channel = envValue(env, "INPUT_CHANNEL") || "v1";
+        account = (envValue(env, "INPUT_ACCOUNT") || "prod").toLowerCase();
+        channel = (envValue(env, "INPUT_CHANNEL") || "v1").toLowerCase();
         server = envValue(env, "INPUT_SERVER") || "master";
         image = envValue(env, "INPUT_IMAGE");
     } else {
         sha = envValue(env, "RUN_SHA").toLowerCase();
         pr = "";
         lanes = DEFAULT_LANES;
-        account = "prod";
-        channel = "v1";
+        // E2E_TEST_STACK_ACCOUNT and E2E_TEST_STACK_CHANNEL from the workflow. Unset is prod on the v1 channel.
+        account = (envValue(env, "INPUT_ACCOUNT") || "prod").toLowerCase();
+        channel = (envValue(env, "INPUT_CHANNEL") || "v1").toLowerCase();
         server = "master";
         image = "";
     }
@@ -91,7 +92,7 @@ export async function decide(env: Env, gh: Gh, io: Io): Promise<void> {
     } else if (!hand && runRepo !== repo) {
         if (runEvent !== "pull_request")
             return finish(io, event, dryRun, "refuse", `ci in ${runRepo} was not a pull request`, false);
-        pr = pick(await pullsFor(gh, repo, sha, io, event, dryRun), runRepo, sha, runBranch);
+        pr = pick(await forkPullsFor(gh, repo, runRepo, runBranch, io, event, dryRun), runRepo, sha, runBranch);
         if (!pr)
             return finish(
                 io,
@@ -332,6 +333,36 @@ async function pullsFor(gh: Gh, repo: string, sha: string, io: Io, event: string
     } catch (e) {
         if (!(e instanceof GitHubError)) throw e;
         finish(io, event, dryRun, "refuse", `could not list pull requests for ${sha}`, false);
+    }
+}
+
+const REPO_FULL_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+/**
+ * Open pull requests in repo whose head branch is runBranch of the fork runRepo. GET /commits/{sha}/pulls returns
+ * nothing for a commit that exists only in a fork, so the fork's pull requests are listed by head instead.
+ * runRepo and runBranch come from the ci run and are only a search key: pick() still checks the sha, branch,
+ * head repository, state and base on what the API returns, and the sha must still be the pull request's head.
+ */
+async function forkPullsFor(
+    gh: Gh,
+    repo: string,
+    runRepo: string,
+    runBranch: string,
+    io: Io,
+    event: string,
+    dryRun: boolean,
+): Promise<Pull[]> {
+    if (!REPO_FULL_NAME.test(runRepo) || !runBranch) return [];
+    const owner = runRepo.split("/")[0];
+    try {
+        const head = encodeURIComponent(`${owner}:${runBranch}`);
+        const pulls = await gh.json(`/repos/${repoPath(repo)}/pulls?state=open&head=${head}&per_page=100`);
+        if (!Array.isArray(pulls)) throw new GitHubError(0, "pulls response was not a list");
+        return pulls as Pull[];
+    } catch (e) {
+        if (!(e instanceof GitHubError)) throw e;
+        finish(io, event, dryRun, "refuse", `could not list pull requests of ${runRepo} ${runBranch}`, false);
     }
 }
 

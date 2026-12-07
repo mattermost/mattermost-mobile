@@ -81,6 +81,21 @@ test("a hand run with a bad sha is refused and fails the job", async () => {
     assert.deepEqual(out.notices, []);
 });
 
+const isHalt = (e: unknown) => e instanceof Halt && e.code === 0;
+
+const forkRun = (over: Env = {}): Env => ({
+    EVENT: "workflow_run",
+    DRY_RUN: "false",
+    ENABLED: "false",
+    REPO: "mattermost/mattermost-mobile",
+    RUN_SHA: SHA,
+    RUN_BRANCH: "fork-branch",
+    RUN_REPO: "someone/mattermost-mobile",
+    RUN_EVENT: "pull_request",
+    RUN_PRS: "[]",
+    ...over,
+});
+
 test("a fork pull request dispatches only the Detox lanes and skips the path filter", async () => {
     const out = io();
     const pull = {
@@ -91,29 +106,48 @@ test("a fork pull request dispatches only the Detox lanes and skips the path fil
         base: { ref: "main" },
     };
     const gh = client({
-        json: (path) => (path.includes("/commits/") ? [pull] : pull),
+        json: (path) => (path.includes("state=open") ? [pull] : pull),
     });
-    await decide(
-        {
-            EVENT: "workflow_run",
-            DRY_RUN: "false",
-            ENABLED: "false",
-            REPO: "mattermost/mattermost-mobile",
-            RUN_SHA: SHA,
-            RUN_BRANCH: "fork-branch",
-            RUN_REPO: "someone/mattermost-mobile",
-            RUN_EVENT: "pull_request",
-            RUN_PRS: JSON.stringify([{ number: 9, head: { sha: SHA, ref: "fork-branch" } }]),
-        },
-        gh,
-        out,
-    );
+    await decide(forkRun(), gh, out);
     assert.equal(out.outputs.decision, "dispatch");
     assert.equal(out.outputs.pr, "9");
     assert.equal(out.outputs.start, "true");
     assert.equal(out.outputs.lanes, "detox-ios,detox-ipad,detox-android");
     assert.equal(out.outputs.fork, "true");
+    assert.equal(out.outputs.account, "prod");
+    assert.equal(out.outputs.channel, "v1");
     assert.match(out.outputs.reason, /from a fork/);
+});
+
+test("a ci run calls prod on the v1 channel unless the account and channel inputs say otherwise", async () => {
+    const base = {
+        EVENT: "workflow_run",
+        DRY_RUN: "false",
+        ENABLED: "true",
+        REPO: "mattermost/mattermost-mobile",
+        RUN_SHA: SHA,
+        RUN_BRANCH: "main",
+        RUN_REPO: "mattermost/mattermost-mobile",
+        RUN_EVENT: "push",
+    };
+    const unset = io();
+    await decide(base, client({}), unset);
+    assert.equal(unset.outputs.decision, "dispatch");
+    assert.equal(unset.outputs.account, "prod");
+    assert.equal(unset.outputs.channel, "v1");
+
+    const dev = io();
+    await decide({ ...base, INPUT_ACCOUNT: "Dev", INPUT_CHANNEL: "" }, client({}), dev);
+    assert.equal(dev.outputs.account, "dev");
+    assert.equal(dev.outputs.channel, "v1");
+
+    const refused = io();
+    await assert.rejects(
+        () => decide({ ...base, INPUT_ACCOUNT: "staging" }, client({}), refused),
+        (e: unknown) => e instanceof Halt && e.code === 0,
+    );
+    assert.equal(refused.outputs.decision, "refuse");
+    assert.match(refused.outputs.reason, /prod or dev/);
 });
 
 test("a hand run of only Maestro lanes for a fork pull request is refused", async () => {
@@ -338,4 +372,55 @@ test("an empty path list still dispatches", async () => {
     assert.equal(out.outputs.decision, "dispatch");
     assert.equal(out.outputs.start, "false");
     assert.match(out.outputs.reason, /path list is empty/);
+});
+
+test("a fork pull request is looked up by its head, with the branch encoded", async () => {
+    const out = io();
+    const paths: string[] = [];
+    const pull = {
+        number: 9,
+        state: "open",
+        changed_files: 1,
+        head: { sha: SHA, ref: "fix/a&b", repo: { full_name: "someone/mattermost-mobile" } },
+        base: { ref: "main" },
+    };
+    const gh = client({
+        json: (path) => {
+            paths.push(path);
+            return path.includes("state=open") ? [pull] : pull;
+        },
+    });
+    await decide(forkRun({ RUN_BRANCH: "fix/a&b" }), gh, out);
+    assert.equal(out.outputs.pr, "9");
+    assert.equal(
+        paths[0],
+        "/repos/mattermost/mattermost-mobile/pulls?state=open&head=someone%3Afix%2Fa%26b&per_page=100",
+    );
+});
+
+test("a fork pull request whose head is not the ci commit, repo or base is refused", async () => {
+    const base = {
+        number: 9,
+        state: "open",
+        head: { sha: SHA, ref: "fork-branch", repo: { full_name: "someone/mattermost-mobile" } },
+        base: { ref: "main" },
+    };
+    const cases: Record<string, unknown> = {
+        "a newer head": { ...base, head: { ...base.head, sha: "b".repeat(40) } },
+        "another head repository": { ...base, head: { ...base.head, repo: { full_name: "other/mattermost-mobile" } } },
+        "an untrusted base": { ...base, base: { ref: "feature" } },
+        "a closed pull request": { ...base, state: "closed" },
+    };
+    for (const [name, pull] of Object.entries(cases)) {
+        const out = io();
+        await assert.rejects(decide(forkRun(), client({ json: () => [pull] }), out), isHalt);
+        assert.equal(out.outputs.decision, "refuse", name);
+        assert.match(out.outputs.reason, /no open fork pull request/, name);
+    }
+});
+
+test("a fork whose ci run names a malformed repository is refused without a lookup", async () => {
+    const out = io();
+    await assert.rejects(decide(forkRun({ RUN_REPO: "someone/x?head=y" }), client({}), out), isHalt);
+    assert.equal(out.outputs.decision, "refuse");
 });
