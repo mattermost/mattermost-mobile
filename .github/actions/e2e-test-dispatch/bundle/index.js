@@ -1215,7 +1215,7 @@ async function decide(env, gh, io) {
   } else if (!hand && runRepo !== repo) {
     if (runEvent !== "pull_request")
       return finish(io, event, dryRun, "refuse", `ci in ${runRepo} was not a pull request`, false);
-    pr = pick(await pullsFor(gh, repo, sha, io, event, dryRun), runRepo, sha, runBranch);
+    pr = pick(await forkPullsFor(gh, repo, runRepo, runBranch, io, event, dryRun), runRepo, sha, runBranch);
     if (!pr)
       return finish(
         io,
@@ -1435,6 +1435,20 @@ async function pullsFor(gh, repo, sha, io, event, dryRun) {
   } catch (e) {
     if (!(e instanceof GitHubError)) throw e;
     finish(io, event, dryRun, "refuse", `could not list pull requests for ${sha}`, false);
+  }
+}
+var REPO_FULL_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+async function forkPullsFor(gh, repo, runRepo, runBranch, io, event, dryRun) {
+  if (!REPO_FULL_NAME.test(runRepo) || !runBranch) return [];
+  const owner = runRepo.split("/")[0];
+  try {
+    const head = encodeURIComponent(`${owner}:${runBranch}`);
+    const pulls = await gh.json(`/repos/${repoPath(repo)}/pulls?state=open&head=${head}&per_page=100`);
+    if (!Array.isArray(pulls)) throw new GitHubError(0, "pulls response was not a list");
+    return pulls;
+  } catch (e) {
+    if (!(e instanceof GitHubError)) throw e;
+    finish(io, event, dryRun, "refuse", `could not list pull requests of ${runRepo} ${runBranch}`, false);
   }
 }
 function pick(pulls, repo, sha, branch) {
