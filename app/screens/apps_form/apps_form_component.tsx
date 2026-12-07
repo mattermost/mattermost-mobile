@@ -676,12 +676,13 @@ function AppsFormComponent({
 
     // Inside a row the corner close would discard the whole table, so it goes
     // back to the table instead, as any screen pushed inside a modal does, and
-    // the header names the row. The dialog itself has no header title.
+    // the header names the row. Leaving the row hands the header back to the
+    // dialog's own title.
     const backToTableLabel = intl.formatMessage({id: 'interactive_dialog.grid.back_to_table_label', defaultMessage: 'Back to table'});
     const openRowTitle = openRow ? rowTitle(openRow) : '';
     useDidUpdate(() => {
         navigation.setOptions({
-            headerTitle: openRowTitle,
+            headerTitle: openRow ? openRowTitle : undefined,
             headerLeft: openRow ? () => (
                 <View testID='apps_form_row_detail.back'>
                     <NavigationButton
