@@ -65,7 +65,7 @@ on:
         description: "Comma-separated lanes: detox-ios, detox-ipad, detox-android, maestro-ios, maestro-android"
         required: false
         type: string
-        default: "detox-ios,detox-ipad,detox-android,maestro-ios,maestro-android"
+        default: "detox-ios,detox-ipad,detox-android"
       e2e_test_stack_account:
         description: "The AWS account of the e2e-test-stack control plane"
         required: false
