@@ -14,6 +14,7 @@ import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 interface ReadOnlyProps {
     testID?: string;
     writeDenied?: boolean;
+    canOnlyReply?: boolean;
 }
 
 const getStyle = makeStyleSheetFromTheme((theme: Theme) => ({
@@ -47,9 +48,34 @@ const getStyle = makeStyleSheetFromTheme((theme: Theme) => ({
 
 const edges: Edge[] = ['bottom'];
 
-const ReadOnlyChannnel = ({testID, writeDenied}: ReadOnlyProps) => {
+const ReadOnlyChannnel = ({testID, writeDenied, canOnlyReply}: ReadOnlyProps) => {
     const theme = useTheme();
     const style = getStyle(theme);
+
+    let message = (
+        <FormattedText
+            id='mobile.create_post.read_only'
+            defaultMessage='This channel is read-only.'
+            style={style.text}
+        />
+    );
+    if (writeDenied) {
+        message = (
+            <FormattedText
+                {...writeDeniedMessage}
+                style={style.text}
+            />
+        );
+    } else if (canOnlyReply) {
+        message = (
+            <FormattedText
+                id='mobile.create_post.reply_only'
+                defaultMessage='You can reply in threads in this channel'
+                style={style.text}
+            />
+        );
+    }
+
     return (
         <View style={style.wrapper}>
             <SafeAreaView
@@ -65,18 +91,7 @@ const ReadOnlyChannnel = ({testID, writeDenied}: ReadOnlyProps) => {
                         style={style.icon}
                         color={theme.centerChannelColor}
                     />
-                    {writeDenied ? (
-                        <FormattedText
-                            {...writeDeniedMessage}
-                            style={style.text}
-                        />
-                    ) : (
-                        <FormattedText
-                            id='mobile.create_post.read_only'
-                            defaultMessage='This channel is read-only.'
-                            style={style.text}
-                        />
-                    )}
+                    {message}
                 </View>
             </SafeAreaView>
         </View>

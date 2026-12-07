@@ -5,9 +5,9 @@ import {withDatabase, withObservables} from '@nozbe/watermelondb/react';
 import {combineLatest, of as of$} from 'rxjs';
 import {switchMap} from 'rxjs/operators';
 
-import {General, Permissions} from '@constants';
+import {General} from '@constants';
 import {observeChannel} from '@queries/servers/channel';
-import {observePermissionForChannel} from '@queries/servers/role';
+import {observeCanPostInChannel} from '@queries/servers/role';
 import {observeConfigBooleanValue, observeCurrentChannelId} from '@queries/servers/system';
 import {observeCurrentUser, observeUser} from '@queries/servers/user';
 import {isSystemAdmin, getUserIdFromChannelName} from '@utils/user';
@@ -34,7 +34,7 @@ const enhanced = withObservables(['channelId', 'rootId'], (ownProps: WithDatabas
         switchMap((id) => observeChannel(database, id!)),
     );
 
-    const canPost = combineLatest([channel, currentUser]).pipe(switchMap(([c, u]) => (c && u ? observePermissionForChannel(database, c, u, Permissions.CREATE_POST, true) : of$(true))));
+    const canPost = combineLatest([channel, currentUser]).pipe(switchMap(([c, u]) => (c && u ? observeCanPostInChannel(database, c, u, Boolean(ownProps.rootId), true) : of$(true))));
     const channelIsArchived = channel.pipe(switchMap((c) => (of$(c?.deleteAt !== 0))));
 
     const experimentalTownSquareIsReadOnly = observeConfigBooleanValue(database, 'ExperimentalTownSquareIsReadOnly');

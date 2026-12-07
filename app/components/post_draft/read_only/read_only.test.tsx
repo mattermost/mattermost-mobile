@@ -8,6 +8,7 @@ import {renderWithIntlAndTheme} from '@test/intl-test-helper';
 import ReadOnly from './index';
 
 const READ_ONLY_TEXT = 'This channel is read-only.';
+const REPLY_ONLY_TEXT = 'You can reply in threads in this channel';
 const WRITE_DENIED_TEXT = 'You do not have permission to post in this channel.';
 
 describe('components/post_draft/read_only', () => {
@@ -23,5 +24,24 @@ describe('components/post_draft/read_only', () => {
 
         expect(getByText(WRITE_DENIED_TEXT)).toBeTruthy();
         expect(queryByText(READ_ONLY_TEXT)).toBeNull();
+    });
+
+    it('should explain that only replies are allowed to a member who can only reply', () => {
+        const {getByText, queryByText} = renderWithIntlAndTheme(<ReadOnly canOnlyReply={true}/>);
+
+        expect(getByText(REPLY_ONLY_TEXT)).toBeTruthy();
+        expect(queryByText(READ_ONLY_TEXT)).toBeNull();
+    });
+
+    it('should give the policy denial precedence over the reply-only explanation', () => {
+        const {getByText, queryByText} = renderWithIntlAndTheme(
+            <ReadOnly
+                canOnlyReply={true}
+                writeDenied={true}
+            />,
+        );
+
+        expect(getByText(WRITE_DENIED_TEXT)).toBeTruthy();
+        expect(queryByText(REPLY_ONLY_TEXT)).toBeNull();
     });
 });

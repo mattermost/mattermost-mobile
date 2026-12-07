@@ -83,6 +83,10 @@ const enhanced = withObservables(['channelId', 'rootId', 'draftType'], (ownProps
         }),
     );
 
+    const canRunSlashCommands = combineLatest([channel, currentUser]).pipe(
+        switchMap(([c, u]) => (c && u ? observePermissionForChannel(database, c, u, Permissions.CREATE_POST, true) : of$(true))),
+    );
+
     const channelInfo = channel.pipe(switchMap((c) => (c ? observeChannelInfo(database, c.id) : of$(undefined))));
     const channelType = channel.pipe(switchMap((c) => of$(c?.type)));
     const channelName = channel.pipe(switchMap((c) => of$(c?.name)));
@@ -94,6 +98,7 @@ const enhanced = withObservables(['channelId', 'rootId', 'draftType'], (ownProps
     const customEmojis = queryAllCustomEmojis(database).observe();
 
     return {
+        canRunSlashCommands,
         channelType,
         channelName,
         currentUserId,

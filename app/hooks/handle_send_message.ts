@@ -17,6 +17,7 @@ import {NOTIFY_ALL_MEMBERS} from '@constants/post_draft';
 import {MESSAGE_TYPE, SNACK_BAR_TYPE} from '@constants/snack_bar';
 import {useServerUrl} from '@context/server';
 import DraftUploadManager from '@managers/draft_upload_manager';
+import {writeDeniedMessage} from '@utils/channel_policy';
 import * as DraftUtils from '@utils/draft';
 import {isReactionMatch} from '@utils/emoji/helpers';
 import {getErrorMessage, getFullErrorMessage} from '@utils/errors';
@@ -50,6 +51,7 @@ type Props = {
     isFromDraftView?: boolean;
     clearDraft: () => void;
     canPost?: boolean;
+    canRunSlashCommands?: boolean;
     channelIsArchived?: boolean;
     channelIsReadOnly?: boolean;
     deactivatedChannel?: boolean;
@@ -73,6 +75,7 @@ export const useHandleSendMessage = ({
     postPriority,
     isFromDraftView,
     canPost,
+    canRunSlashCommands = true,
     channelIsArchived,
     channelIsReadOnly,
     deactivatedChannel,
@@ -253,6 +256,11 @@ export const useHandleSendMessage = ({
 
         if (value.indexOf('/') === 0 && !schedulingInfo) {
             // Don't execute slash command when scheduling message
+            if (!canRunSlashCommands) {
+                setSendingMessage(false);
+                DraftUtils.alertSlashCommandFailed(intl, intl.formatMessage(writeDeniedMessage));
+                return Promise.resolve();
+            }
             sendCommand();
         } else if (notificationsToChannel && membersCount > NOTIFY_ALL_MEMBERS && (toAllOrChannel || toHere)) {
             showSendToAllOrChannelOrHereAlert(membersCount, toHere && !toAllOrChannel, schedulingInfo);
@@ -261,7 +269,7 @@ export const useHandleSendMessage = ({
         }
 
         return Promise.resolve();
-    }, [enableConfirmNotificationsToChannel, useChannelMentions, value, membersCount, sendCommand, showSendToAllOrChannelOrHereAlert, doSubmitMessage]);
+    }, [enableConfirmNotificationsToChannel, useChannelMentions, value, membersCount, canRunSlashCommands, intl, sendCommand, showSendToAllOrChannelOrHereAlert, doSubmitMessage]);
 
     const handleSendMessage = useCallback(async (schedulingInfo?: SchedulingInfo) => {
         if (!canSend) {

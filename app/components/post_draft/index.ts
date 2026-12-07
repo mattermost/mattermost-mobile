@@ -12,7 +12,7 @@ import {withServerUrl} from '@context/server';
 import {observeChannel, observeIsReadOnlyChannel} from '@queries/servers/channel';
 import {queryDraft, observeFirstDraft} from '@queries/servers/drafts';
 import {observeChannelActionDenied} from '@queries/servers/render_permissions';
-import {observePermissionForChannel} from '@queries/servers/role';
+import {observeCanOnlyReplyInChannel, observeCanPostInChannel, observePermissionForChannel} from '@queries/servers/role';
 import {observeCurrentChannelId} from '@queries/servers/system';
 import {observeCurrentUser, observeUser} from '@queries/servers/user';
 import {getUserIdFromChannelName} from '@utils/user';
@@ -50,7 +50,10 @@ const enhanced = withObservables(['channelId', 'rootId', 'channelIsArchived'], (
         switchMap((id) => observeChannel(database, id!)),
     );
 
-    const canPost = combineLatest([channel, currentUser]).pipe(switchMap(([c, u]) => (c && u ? observePermissionForChannel(database, c, u, Permissions.CREATE_POST, true) : of$(true))));
+    const isReply = Boolean(rootId);
+    const canPost = combineLatest([channel, currentUser]).pipe(switchMap(([c, u]) => (c && u ? observeCanPostInChannel(database, c, u, isReply, true) : of$(true))));
+    const canOnlyReply = isReply ? of$(false) : combineLatest([channel, currentUser]).pipe(switchMap(([c, u]) => observeCanOnlyReplyInChannel(database, c, u)));
+    const canRunSlashCommands = combineLatest([channel, currentUser]).pipe(switchMap(([c, u]) => (c && u ? observePermissionForChannel(database, c, u, Permissions.CREATE_POST, true) : of$(true))));
     const writeDenied = channelId.pipe(
         switchMap((id) => observeChannelActionDenied(database, serverUrl, id, RenderPermissionAction.ChannelWriteAccess)),
     );
@@ -83,7 +86,9 @@ const enhanced = withObservables(['channelId', 'rootId', 'channelIsArchived'], (
     );
 
     return {
+        canOnlyReply,
         canPost,
+        canRunSlashCommands,
         channelIsArchived,
         channelIsReadOnly,
         deactivatedChannel,
