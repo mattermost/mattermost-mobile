@@ -23,6 +23,9 @@ import {
     observeCanManageChannelAutotranslations,
     observeCanManageSharedChannel,
     observeCanManageSystem,
+    observeCanPostInChannel,
+    observeCanOnlyReplyInChannel,
+    observeIsChannelRestricted,
 } from './role';
 
 import type ServerDataOperator from '@database/operator/server_data_operator';
@@ -264,6 +267,123 @@ describe('Role Queries', () => {
 
             expect(await firstValueFrom(observeCanManageChannelSettings(database, channel.id, user))).toBe(false);
             expect(await firstValueFrom(observeCanManageChannelSettings(database, channel.id, user, true))).toBe(true);
+        });
+    });
+
+    describe('reply rule', () => {
+        const user = TestHelper.fakeUserModel({id: 'user1', roles: 'system_user'});
+        const channel = TestHelper.fakeChannelModel({id: 'channel1', type: General.OPEN_CHANNEL, teamId: 'team1'});
+        const writeDenied = {[RenderPermissionAction.ChannelWriteAccess]: {allowed: false, evaluated: true}};
+
+        const setChannelRoles = async (roles: string) => {
+            const rawChannel = TestHelper.fakeChannel({id: channel.id, team_id: 'team1'});
+            await operator.handleChannel({channels: [rawChannel], prepareRecordsOnly: false});
+            await operator.handleMyChannel({
+                channels: [rawChannel],
+                myChannels: [TestHelper.fakeMyChannel({id: channel.id, channel_id: channel.id, user_id: user.id, roles})],
+                prepareRecordsOnly: false,
+            });
+        };
+
+        beforeEach(async () => {
+            await operator.handleRole({
+                roles: [
+                    {id: 'system_user', name: 'system_user', permissions: [Permissions.READ_CHANNEL]},
+                    {id: 'channel_user', name: 'channel_user', permissions: [Permissions.READ_CHANNEL, Permissions.CREATE_POST, Permissions.CREATE_POST_REPLY]},
+                    {id: 'channel_commenter', name: 'channel_commenter', permissions: [Permissions.READ_CHANNEL, Permissions.CREATE_POST_REPLY]},
+                    {id: 'channel_read_only', name: 'channel_read_only', permissions: [Permissions.READ_CHANNEL]},
+                ],
+                prepareRecordsOnly: false,
+            });
+        });
+
+        describe('observeCanPostInChannel', () => {
+            it('should allow a regular member to post a root post and a reply', async () => {
+                await setChannelRoles('channel_user');
+
+                expect(await firstValueFrom(observeCanPostInChannel(database, channel, user, false, false))).toBe(true);
+                expect(await firstValueFrom(observeCanPostInChannel(database, channel, user, true, false))).toBe(true);
+            });
+
+            it('should only allow a commenter to reply', async () => {
+                await setChannelRoles('channel_commenter');
+
+                expect(await firstValueFrom(observeCanPostInChannel(database, channel, user, false, false))).toBe(false);
+                expect(await firstValueFrom(observeCanPostInChannel(database, channel, user, true, false))).toBe(true);
+            });
+
+            it('should not allow a read-only member to post or reply', async () => {
+                await setChannelRoles('channel_read_only');
+
+                expect(await firstValueFrom(observeCanPostInChannel(database, channel, user, false, false))).toBe(false);
+                expect(await firstValueFrom(observeCanPostInChannel(database, channel, user, true, false))).toBe(false);
+            });
+
+            it('should return the default value without a channel or user', async () => {
+                expect(await firstValueFrom(observeCanPostInChannel(database, undefined, user, true, true))).toBe(true);
+                expect(await firstValueFrom(observeCanPostInChannel(database, channel, undefined, false, false))).toBe(false);
+            });
+
+            describe('with a write access policy', () => {
+                beforeEach(async () => {
+                    await operator.handleConfigs({
+                        configs: [
+                            {id: 'FeatureFlagPermissionPolicies', value: 'true'},
+                            {id: 'EnableAttributeBasedAccessControl', value: 'true'},
+                            {id: 'FeatureFlagChannelPermissionActions', value: 'true'},
+                        ],
+                        configsToDelete: [],
+                        prepareRecordsOnly: false,
+                    });
+                    await operator.handleSystem({
+                        systems: [{id: SYSTEM_IDENTIFIERS.LICENSE, value: {IsLicensed: 'true', SkuShortName: License.SKU_SHORT_NAME.EnterpriseAdvanced}}],
+                        prepareRecordsOnly: false,
+                    });
+                    RenderPermissionsStore.setEntry(serverUrl, channel.id, {epoch: 1, decisions: writeDenied}, RENDER_PERMISSIONS_TTL_MS);
+                });
+
+                afterEach(() => {
+                    RenderPermissionsStore.removeServer(serverUrl);
+                });
+
+                it('should deny a commenter reply when the policy denies the channel', async () => {
+                    await setChannelRoles('channel_commenter');
+
+                    expect(await firstValueFrom(observeCanPostInChannel(database, channel, user, true, false))).toBe(false);
+                });
+            });
+        });
+
+        describe('observeCanOnlyReplyInChannel', () => {
+            it('should be true for a commenter', async () => {
+                await setChannelRoles('channel_commenter');
+
+                expect(await firstValueFrom(observeCanOnlyReplyInChannel(database, channel, user))).toBe(true);
+            });
+
+            it('should be false for a regular and a read-only member', async () => {
+                await setChannelRoles('channel_user');
+                expect(await firstValueFrom(observeCanOnlyReplyInChannel(database, channel, user))).toBe(false);
+
+                await setChannelRoles('channel_read_only');
+                expect(await firstValueFrom(observeCanOnlyReplyInChannel(database, channel, user))).toBe(false);
+            });
+        });
+
+        describe('observeIsChannelRestricted', () => {
+            it.each([
+                ['channel_commenter', true],
+                ['channel_read_only', true],
+                ['channel_user', false],
+            ])('should resolve %s to %s', async (roles, expected) => {
+                await setChannelRoles(roles);
+
+                expect(await firstValueFrom(observeIsChannelRestricted(database, channel.id))).toBe(expected);
+            });
+
+            it('should be false without a membership', async () => {
+                expect(await firstValueFrom(observeIsChannelRestricted(database, 'unknown'))).toBe(false);
+            });
         });
     });
 
