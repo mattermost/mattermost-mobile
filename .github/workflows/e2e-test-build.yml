@@ -1,0 +1,316 @@
+---
+name: E2E Tests - Build
+
+# One app build for e2e-test-ci.yml, as e2e-detox-pr.yml builds them: its content fingerprint and the build, always,
+# with no build cache. The artifact keeps e2e-detox-pr.yml's name, so the templates download it from this run:
+#   ios              ios-build-simulator-<run id>          the iOS simulator app (detox-ios, detox-ipad, maestro-ios)
+#   android-detox    android-build-files-<run id>          the Android Detox APKs (detox-android)
+#   android-maestro  android-maestro-build-files-<run id>  the Android Maestro APK (maestro-android)
+# Each artifact holds only the files builds-manifest.json lists for the build, which guard.test.ts of
+# .github/actions/e2e-test-dispatch checks.
+# Android signs with android/app/debug.keystore. The artifacts are kept 30 days, GitHub's own re-run window.
+# Outputs the fingerprint, for the caller's e2e-test/*-build status and e2e-build-manifest.json; this workflow posts no status. Callers: e2e-test-app-build.yml, one build per run, and
+# e2e-test-ci.yml's inline builds.
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        description: "The build: ios, android-detox or android-maestro"
+        type: string
+        required: true
+      commit_sha:
+        description: "The commit under test"
+        type: string
+        required: true
+      fork:
+        description: "The commit is from a fork. Its build runs the trusted actions of this run's commit."
+        type: boolean
+        default: false
+    outputs:
+      fingerprint:
+        description: "The build's content fingerprint"
+        value: ${{ jobs.compute-build-fingerprint.outputs.fingerprint }}
+permissions:
+  contents: read
+
+env:
+  # Changing this switches the iOS build path. Bump CACHE_VERSION in
+  # .github/actions/compute-e2e-build-fingerprint/action.yml or cached
+  # binaries built under the previous INTUNE setting will be served.
+  INTUNE_ENABLED: 'false'
+
+jobs:
+  compute-build-fingerprint:
+    name: Compute build fingerprint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      fingerprint: ${{ steps.fingerprint.outputs.fingerprint }}
+    steps:
+      - name: Check target
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          case "$TARGET" in
+            ios | android-detox | android-maestro) ;;
+            *) echo "::error::target must be ios, android-detox or android-maestro"; exit 1 ;;
+          esac
+
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ inputs.commit_sha }}
+          persist-credentials: false
+
+      # A fork run loads every local action, nested ones too, from this run's commit, not the commit under test.
+      - name: Check out trusted actions
+        if: inputs.fork == true
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          path: .trusted-actions
+          sparse-checkout: .github/actions
+          persist-credentials: false
+
+      - name: Use trusted actions
+        if: inputs.fork == true
+        run: |
+          set -euo pipefail
+          if [ -L .github ]; then rm .github; fi
+          rm -rf .github/actions
+          mkdir -p .github
+          cp -R .trusted-actions/.github/actions .github/actions
+          rm -rf .trusted-actions
+
+      - name: Compute fingerprint
+        id: fingerprint
+        uses: ./.github/actions/compute-e2e-build-fingerprint
+        with:
+          platform: ${{ inputs.target }}
+
+  build-ios-simulator:
+    if: inputs.target == 'ios'
+    # Runner / Xcode image is not in the git tree. Changing this label (or the
+    # Xcode on it) without bumping CACHE_VERSION in
+    # compute-e2e-build-fingerprint/action.yml serves stale cached binaries.
+    runs-on: xcode-27
+    needs: compute-build-fingerprint
+    # The slowest of the last 80 Matterwick builds took 73 minutes.
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.commit_sha }}
+
+      # A fork run loads every local action, nested ones too, from this run's commit, not the commit under test.
+      - name: Check out trusted actions
+        if: inputs.fork == true
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          path: .trusted-actions
+          sparse-checkout: .github/actions
+          persist-credentials: false
+
+      - name: Use trusted actions
+        if: inputs.fork == true
+        run: |
+          set -euo pipefail
+          if [ -L .github ]; then rm .github; fi
+          rm -rf .github/actions
+          mkdir -p .github
+          cp -R .trusted-actions/.github/actions .github/actions
+          rm -rf .trusted-actions
+
+      - name: Prepare iOS Build
+        uses: ./.github/actions/prepare-ios-build
+        with:
+          intune-enabled: ${{ env.INTUNE_ENABLED }}
+          save-cache: ${{ inputs.fork != true }}
+
+      - name: Set .env with RUNNING_E2E=true
+        run: echo "RUNNING_E2E=true" > .env
+
+      - name: Build iOS Simulator
+        env:
+          TAG: ${{ inputs.commit_sha }}
+          # The test runners are the same architecture as this host. Skip the other simulator slice.
+          SIMULATOR_HOST_ARCH_ONLY: "1"
+        run: bundle exec fastlane ios simulator --env ios.simulator
+        working-directory: ./fastlane
+
+      # For the lanes to download: only the files builds-manifest.json lists. if-no-files-found fails the step when none of the
+      # patterns matches; a build with several files has its own check of each one before this step.
+      - name: Upload iOS Simulator Build
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ios-build-simulator-${{ github.run_id }}
+          path: Mattermost-simulator-*.app.zip
+          if-no-files-found: error
+          # A "Re-run all jobs" builds again under the same run id.
+          overwrite: true
+          retention-days: 30
+
+  build-android-apk:
+    if: inputs.target == 'android-detox'
+    # Runner image is not in the git tree: bump CACHE_VERSION in
+    # compute-e2e-build-fingerprint/action.yml when changing this label.
+    runs-on: ubuntu-latest-8-cores
+    needs: compute-build-fingerprint
+    # The slowest of the last 80 Matterwick builds took 31 minutes.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      ORG_GRADLE_PROJECT_jvmargs: -Xmx8g
+    steps:
+      - name: Prune Docker to free up space
+        run: docker system prune -af
+
+      - name: Checkout Repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.commit_sha }}
+
+      # A fork run loads every local action, nested ones too, from this run's commit, not the commit under test.
+      - name: Check out trusted actions
+        if: inputs.fork == true
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          path: .trusted-actions
+          sparse-checkout: .github/actions
+          persist-credentials: false
+
+      - name: Use trusted actions
+        if: inputs.fork == true
+        run: |
+          set -euo pipefail
+          if [ -L .github ]; then rm .github; fi
+          rm -rf .github/actions
+          mkdir -p .github
+          cp -R .trusted-actions/.github/actions .github/actions
+          rm -rf .trusted-actions
+
+      - name: Prepare Android Build
+        uses: ./.github/actions/prepare-android-build
+        with:
+          sign: 'false'
+          save-cache: ${{ inputs.fork != true }}
+
+      # Same key as e2e-detox-pr.yml's build-android-apk, so the workflows share the cache. A fork build restores it
+      # and never saves it: a save would put the fork's files in the branch's shared cache.
+      - name: Cache Gradle dependencies
+        if: inputs.fork != true
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: /home/runner/.gradle/caches/modules-2/
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: ${{ runner.os }}-gradle-
+
+      - name: Restore Gradle dependencies
+        if: inputs.fork == true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: /home/runner/.gradle/caches/modules-2/
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: ${{ runner.os }}-gradle-
+
+      - name: Detox build
+        run: |
+          cd detox
+          npm ci --prefer-offline --no-audit --no-fund
+          npm run e2e:android-build
+
+      - name: Verify Detox APKs
+        run: |
+          for apk in android/app/build/outputs/apk/debug/app-debug.apk \
+                     android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk; do
+            [ -f "$apk" ] || { echo "::error::Missing $apk"; exit 1; }
+          done
+
+      # For the lanes to download: only the files builds-manifest.json lists. if-no-files-found fails the step when none of the
+      # patterns matches; a build with several files has its own check of each one before this step.
+      - name: Upload Android Build
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: android-build-files-${{ github.run_id }}
+          # The leading ** keeps outputs/apk/... in the artifact, the layout
+          # e2e-android-template.yml downloads into android/app/build.
+          path: |
+            android/app/build/**/outputs/apk/debug/app-debug.apk
+            android/app/build/**/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+          # A "Re-run all jobs" builds again under the same run id.
+          overwrite: true
+          retention-days: 30
+
+  build-android-apk-maestro:
+    if: inputs.target == 'android-maestro'
+    # Runner image is not in the git tree: bump CACHE_VERSION in
+    # compute-e2e-build-fingerprint/action.yml when changing this label.
+    runs-on: ubuntu-latest-8-cores
+    needs: compute-build-fingerprint
+    # The slowest of the last 80 Matterwick builds took 31 minutes.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      ORG_GRADLE_PROJECT_jvmargs: -Xmx8g
+    steps:
+      - name: Prune Docker to free up space
+        run: docker system prune -af
+
+      - name: Checkout Repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.commit_sha }}
+
+      # A fork run loads every local action, nested ones too, from this run's commit, not the commit under test.
+      - name: Check out trusted actions
+        if: inputs.fork == true
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          path: .trusted-actions
+          sparse-checkout: .github/actions
+          persist-credentials: false
+
+      - name: Use trusted actions
+        if: inputs.fork == true
+        run: |
+          set -euo pipefail
+          if [ -L .github ]; then rm .github; fi
+          rm -rf .github/actions
+          mkdir -p .github
+          cp -R .trusted-actions/.github/actions .github/actions
+          rm -rf .trusted-actions
+
+      - name: Prepare Android Build
+        uses: ./.github/actions/prepare-android-build
+        with:
+          sign: 'false'
+          save-cache: ${{ inputs.fork != true }}
+
+      - name: Build Maestro Android APK
+        uses: ./.github/actions/build-android-maestro-apk
+
+      # For the lanes to download: only the files builds-manifest.json lists. if-no-files-found fails the step when none of the
+      # patterns matches; a build with several files has its own check of each one before this step.
+      - name: Upload Maestro Android Build
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: android-maestro-build-files-${{ github.run_id }}
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          # A "Re-run all jobs" builds again under the same run id.
+          overwrite: true
+          retention-days: 30

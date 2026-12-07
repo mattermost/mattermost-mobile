@@ -1,0 +1,71 @@
+---
+name: E2E Tests dispatch start
+description: >-
+  Start e2e-test-ci.yml on the ref decide chose, for the commit decide chose. With build-dispatch, start each build's
+  E2E Tests - App Build run instead, or for a build the lookup jobs found in the shared cache, post its status and start its lanes. Node 26
+  must be set up first.
+author: Mattermost
+inputs:
+  ref:
+    description: The ref to dispatch onto, main or release-<major>.<minor>
+    required: true
+  sha:
+    description: The commit under test
+    required: true
+  pr:
+    description: The pull request, or empty
+    required: false
+    default: ""
+  lanes:
+    description: Comma-separated lanes to run
+    required: true
+  account:
+    description: prod or dev
+    required: true
+  channel:
+    description: v1 or edge
+    required: true
+  server:
+    description: master, latest or esr
+    required: true
+  server-image:
+    description: A server image tag, or empty
+    required: false
+    default: ""
+  build-dispatch:
+    description: true to dispatch each build as its own run before its lanes
+    required: false
+    default: "false"
+  needs:
+    description: >-
+      The needs context as JSON, toJSON(needs): the gate's fingerprints and each lookup job's result and outputs, from
+      which start decides which builds are cached. Empty or unreadable means none is.
+    required: false
+    default: "{}"
+  use-staging-test-system-io:
+    description: true to report to the staging Test System IO
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - id: start
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        REF: ${{ inputs.ref }}
+        SHA: ${{ inputs.sha }}
+        PR: ${{ inputs.pr }}
+        LANES: ${{ inputs.lanes }}
+        ACCOUNT: ${{ inputs.account }}
+        CHANNEL: ${{ inputs.channel }}
+        SERVER: ${{ inputs.server }}
+        IMAGE: ${{ inputs.server-image }}
+        BUILD_DISPATCH: ${{ inputs.build-dispatch }}
+        NEEDS: ${{ inputs.needs }}
+        URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        RUN_ID: ${{ github.run_id }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+        USE_STAGING_TEST_SYSTEM_IO: ${{ inputs.use-staging-test-system-io }}
+      run: bash "${{ github.action_path }}/../run.sh" start

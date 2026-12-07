@@ -1,0 +1,543 @@
+---
+name: E2E Tests - Setup
+
+# Setup for e2e-test-ci.yml: validates its inputs, resolves the e2e-test-stack account, channel and server image,
+# and names each chosen lane's batch. The pending job then posts each lane's status. A lane's status is the
+# required check for that lane (e2e-test/detox-ios, e2e-test/detox-ipad, e2e-test/detox-android,
+# e2e-test/maestro-ios, e2e-test/maestro-android). The lane-to-device mapping in
+# .github/actions/e2e-test-dispatch still gives e2e-test-ci.yml each lane's device inputs.
+#
+# The lanes' app comes from one of three places (build-source):
+#   inline  e2e-test-ci.yml builds it, and this posts each build's pending status: e2e-test/ios-simulator-build,
+#           e2e-test/android-debug-build or e2e-test/android-release-build
+#   run     build_run_id: a successful E2E Tests - App Build run of this commit for the lanes' build
+#   cache   build_fingerprint: e2e-test-ci.yml looks the cached build the dispatcher found up again in the shared
+#           build cache, downloads it, and its restore-build job checks the fingerprint against the commit and
+#           unpacks it with no credentials; restore-status posts the build's status, or starts the build when the
+#           lookup, the download or the restore fails
+# run and cache need every chosen lane to share one build.
+
+on:
+  workflow_call:
+    inputs:
+      commit_sha:
+        description: "The commit under test, a full 40-character SHA"
+        type: string
+        required: true
+      pr_number:
+        description: "The pull request the commit belongs to; empty for none"
+        type: string
+        default: ""
+      lanes:
+        description: "Comma-separated lanes: detox-ios, detox-ipad, detox-android, maestro-ios, maestro-android"
+        type: string
+        required: true
+      account:
+        description: "AWS account of the e2e-test-stack control plane: prod or dev"
+        type: string
+        default: "prod"
+      channel:
+        description: "Control plane channel: v1 or edge"
+        type: string
+        required: true
+      server:
+        description: "The server under test: master, latest or esr"
+        type: string
+        default: "master"
+      server_image:
+        description: "A server image tag that replaces server; empty for none"
+        type: string
+        default: ""
+      build_run_id:
+        description: "An E2E Tests - App Build run whose artifact the lanes use; empty for none"
+        type: string
+        default: ""
+      build_fingerprint:
+        description: "The fingerprint of a cached build to restore for the lanes; empty for none"
+        type: string
+        default: ""
+    outputs:
+      commit-sha:
+        description: "The commit under test, lowercase"
+        value: ${{ jobs.setup.outputs.commit-sha }}
+      lanes:
+        description: "JSON array of the chosen lanes"
+        value: ${{ jobs.setup.outputs.lanes }}
+      build-ios:
+        description: "Whether a chosen lane needs the iOS simulator app"
+        value: ${{ jobs.setup.outputs.build-ios }}
+      build-android-detox:
+        description: "Whether a chosen lane needs the Android Detox APKs"
+        value: ${{ jobs.setup.outputs.build-android-detox }}
+      build-android-maestro:
+        description: "Whether a chosen lane needs the Android Maestro APK"
+        value: ${{ jobs.setup.outputs.build-android-maestro }}
+      account:
+        description: "The e2e-test-stack account"
+        value: ${{ jobs.setup.outputs.account }}
+      channel:
+        description: "The e2e-test-stack channel"
+        value: ${{ jobs.setup.outputs.channel }}
+      server-image:
+        description: "master, latest, esr or an image by tag, which create resolves"
+        value: ${{ jobs.setup.outputs.server-image }}
+      batches:
+        description: "JSON object of each chosen lane's batch name"
+        value: ${{ jobs.setup.outputs.batches }}
+      fork:
+        description: "true when the pull request head is not this repository"
+        value: ${{ jobs.setup.outputs.fork }}
+      build-source:
+        description: "inline, run or cache"
+        value: ${{ jobs.setup.outputs.build-source }}
+      build-target:
+        description: "The one build the lanes share, for run and cache"
+        value: ${{ jobs.setup.outputs.build-target }}
+      artifact-run-id:
+        description: "The run the lanes download the app from"
+        value: ${{ jobs.setup.outputs.artifact-run-id }}
+      build-name:
+        description: "The one build's name, ios-simulator-build, android-debug-build or android-release-build, for run and cache"
+        value: ${{ jobs.setup.outputs.build-name }}
+      contexts:
+        description: "JSON object of every lane's commit status context, by lane"
+        value: ${{ jobs.setup.outputs.contexts }}
+      devices:
+        description: "JSON object of every lane's template device inputs, by lane"
+        value: ${{ jobs.setup.outputs.devices }}
+      labels:
+        description: "JSON object of every lane's status description label, lane and device, by lane"
+        value: ${{ jobs.setup.outputs.labels }}
+      builds:
+        description: "JSON object of every build's commit status context and name, by target"
+        value: ${{ jobs.setup.outputs.builds }}
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  setup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      commit-sha: ${{ steps.inputs.outputs.commit-sha }}
+      lanes: ${{ steps.inputs.outputs.lanes }}
+      build-ios: ${{ steps.source.outputs.build-ios }}
+      build-android-detox: ${{ steps.source.outputs.build-android-detox }}
+      build-android-maestro: ${{ steps.source.outputs.build-android-maestro }}
+      build-source: ${{ steps.source.outputs.build-source }}
+      build-target: ${{ steps.source.outputs.build-target }}
+      artifact-run-id: ${{ steps.source.outputs.artifact-run-id }}
+      build-name: ${{ steps.source.outputs.build-name }}
+      account: ${{ steps.inputs.outputs.account }}
+      channel: ${{ steps.inputs.outputs.channel }}
+      server-image: ${{ steps.inputs.outputs.server-image }}
+      batches: ${{ steps.batch.outputs.batches }}
+      fork: ${{ steps.branch.outputs.fork }}
+      contexts: ${{ steps.lanes.outputs.contexts }}
+      devices: ${{ steps.lanes.outputs.devices }}
+      labels: ${{ steps.lanes.outputs.labels }}
+      builds: ${{ steps.lanes.outputs.builds }}
+    steps:
+      # This workflow's own commit, never the one under test: only the bundle runs, and it reads nothing.
+      - name: e2e-tests/checkout-action
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/actions/e2e-test-dispatch
+
+      - name: e2e-tests/setup-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+
+      - name: e2e-tests/lanes
+        id: lanes
+        uses: ./.github/actions/e2e-test-dispatch/lanes
+
+      - name: e2e-tests/inputs
+        id: inputs
+        env:
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          LANES: ${{ inputs.lanes }}
+          ACCOUNT: ${{ inputs.account }}
+          CHANNEL: ${{ inputs.channel }}
+          SERVER: ${{ inputs.server }}
+          IMAGE: ${{ inputs.server_image }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          BUILD_FINGERPRINT: ${{ inputs.build_fingerprint }}
+        run: |
+          set -euo pipefail
+          sha=$(printf '%s' "$COMMIT_SHA" | tr '[:upper:]' '[:lower:]')
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::commit_sha must be a full 40-character commit SHA"
+            exit 1
+          fi
+          if [ -n "$PR_NUMBER" ] && ! [[ "$PR_NUMBER" =~ ^[1-9][0-9]{0,6}$ ]]; then
+            echo "::error::pr_number must be a pull request number, or empty"
+            exit 1
+          fi
+
+          # The chosen lanes, in the order given, each once.
+          lanes='[]'
+          IFS=, read -ra names <<< "$LANES"
+          for name in "${names[@]}"; do
+            name=$(printf '%s' "$name" | tr -d '[:space:]')
+            [ -n "$name" ] || continue
+            case "$name" in
+              detox-ios | detox-ipad | detox-android | maestro-ios | maestro-android) ;;
+              *) echo "::error::unknown lane '${name}': lanes are detox-ios, detox-ipad, detox-android, maestro-ios and maestro-android"; exit 1 ;;
+            esac
+            lanes=$(jq -c --arg l "$name" 'if index($l) then . else . + [$l] end' <<< "$lanes")
+          done
+          if [ "$lanes" = '[]' ]; then
+            echo "::error::lanes names no lane: give one or more of detox-ios, detox-ipad, detox-android, maestro-ios and maestro-android"
+            exit 1
+          fi
+          has() { jq -e --arg l "$1" 'index($l) != null' <<< "$lanes" > /dev/null; }
+          build_ios=false
+          if has detox-ios || has detox-ipad || has maestro-ios; then build_ios=true; fi
+          build_android_detox=false
+          if has detox-android; then build_android_detox=true; fi
+          build_android_maestro=false
+          if has maestro-android; then build_android_maestro=true; fi
+          if [ -n "$BUILD_RUN_ID" ] && [ -n "$BUILD_FINGERPRINT" ]; then
+            echo "::error::give build_run_id or build_fingerprint, not both"
+            exit 1
+          fi
+          if [ -n "$BUILD_RUN_ID" ] && ! [[ "$BUILD_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]; then
+            echo "::error::build_run_id must be a run id"
+            exit 1
+          fi
+          if [ -n "$BUILD_FINGERPRINT" ] && ! [[ "$BUILD_FINGERPRINT" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::build_fingerprint must be a 64-character fingerprint"
+            exit 1
+          fi
+
+          case "$ACCOUNT" in
+            prod | dev) ;;
+            *) echo "::error::e2e_test_stack_account must be prod or dev"; exit 1 ;;
+          esac
+          case "$CHANNEL" in
+            v1 | edge) ;;
+            *) echo "::error::e2e_test_stack_channel must be v1 or edge"; exit 1 ;;
+          esac
+
+          # e2e_test_stack_server_image when given, only Mattermost's enterprise builds, released or development, by
+          # tag; else e2e_test_stack_server, which create resolves.
+          if [ -z "$IMAGE" ]; then
+            case "$SERVER" in
+              master | latest | esr) ;;
+              *) echo "::error::e2e_test_stack_server must be master, latest or esr"; exit 1 ;;
+            esac
+            image=$SERVER
+          else
+            repos='(mattermost|mattermostdevelopment)/mattermost-enterprise(-fips)?-edition'
+            if ! [[ "$IMAGE" =~ ^((docker\.io|index\.docker\.io)/)?${repos}:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+              echo "::error::the server image must be a tag of mattermost/ or mattermostdevelopment/ mattermost-enterprise-edition or mattermost-enterprise-fips-edition, e.g. mattermost/mattermost-enterprise-edition:10.11.3"
+              exit 1
+            fi
+            image=$IMAGE
+          fi
+
+          {
+            echo "commit-sha=${sha}"
+            echo "lanes=${lanes}"
+            echo "build-ios=${build_ios}"
+            echo "build-android-detox=${build_android_detox}"
+            echo "build-android-maestro=${build_android_maestro}"
+            echo "account=${ACCOUNT}"
+            echo "channel=${CHANNEL}"
+            echo "server-image=${image}"
+          } >> "$GITHUB_OUTPUT"
+
+      # Each lane's batch name, <dt|ms>-<ios|ipad|andr>-<run type>, which create, provision, the test jobs and destroy
+      # use; the run id in the instance key tells runs apart. The run type is pr with pr_number, else main on main and
+      # rel on release-<major>.<minor>, the only refs e2e-test-ci.yml runs on.
+      - name: e2e-tests/batch
+        id: batch
+        env:
+          PR_NUMBER: ${{ inputs.pr_number }}
+          REF_NAME: ${{ github.ref_name }}
+          LANES: ${{ steps.inputs.outputs.lanes }}
+        run: |
+          set -euo pipefail
+          if [ -n "$PR_NUMBER" ]; then
+            type="pr"
+          elif [ "$REF_NAME" = main ]; then
+            type="main"
+          elif [[ "$REF_NAME" =~ ^release-[0-9]+\.[0-9]+$ ]]; then
+            type="rel"
+          else
+            echo "::error::no run type for ref '${REF_NAME}' without a pr_number"
+            exit 1
+          fi
+          batches=$(jq -c --arg t "$type" '
+            {"detox-ios": "dt-ios", "detox-ipad": "dt-ipad", "detox-android": "dt-andr",
+             "maestro-ios": "ms-ios", "maestro-android": "ms-andr"} as $prefix
+            | map({key: ., value: "\($prefix[.])-\($t)"}) | from_entries' <<< "$LANES")
+          echo "batches=${batches}" >> "$GITHUB_OUTPUT"
+
+      - name: e2e-tests/branch
+        id: branch
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ inputs.pr_number }}
+          COMMIT_SHA: ${{ steps.inputs.outputs.commit-sha }}
+          LANES: ${{ steps.inputs.outputs.lanes }}
+          REF_NAME: ${{ github.ref_name }}
+        with:
+          script: |
+            const sha = process.env.COMMIT_SHA;
+            const prInput = parseInt(process.env.PR_NUMBER, 10);
+            if (Number.isFinite(prInput)) {
+              // The commit under test must be one of the PR's, so its results and cache scope name that PR.
+              // The API lists at most 250 commits of a PR.
+              let pr, commits;
+              try {
+                [{data: pr}, commits] = await Promise.all([
+                  github.rest.pulls.get({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    pull_number: prInput,
+                  }),
+                  github.paginate(github.rest.pulls.listCommits, {
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    pull_number: prInput,
+                    per_page: 100,
+                  }),
+                ]);
+              } catch (e) {
+                if (e.status !== 404) throw e;
+                core.setFailed(`PR #${prInput} not found`);
+                return;
+              }
+              if (!commits.some((c) => c.sha === sha)) {
+                const more = commits.length >= 250 ? ` (only its first 250 commits can be checked)` : '';
+                core.setFailed(`commit ${sha} is not a commit of PR #${prInput}${more}`);
+                return;
+              }
+              const headRepo = pr.head?.repo?.full_name || '';
+              const fork = headRepo !== `${context.repo.owner}/${context.repo.repo}`;
+              if (fork) {
+                const base = pr.base?.ref || '';
+                if (base !== 'main' && !/^release-[0-9]+\.[0-9]+$/.test(base)) {
+                  core.setFailed(`fork pull request #${pr.number} targets ${base}, not main or a release-<major>.<minor> branch`);
+                  return;
+                }
+                if (pr.state !== 'open') {
+                  core.setFailed(`fork pull request #${pr.number} is ${pr.state}`);
+                  return;
+                }
+                if (pr.head?.sha !== sha) {
+                  core.setFailed(`fork pull request #${pr.number} head is ${pr.head?.sha}, not ${sha}`);
+                  return;
+                }
+                // The Maestro lanes load local actions and scripts from the commit under test, with the batch's admin.
+                const maestro = JSON.parse(process.env.LANES).filter((l) => l.startsWith('maestro-'));
+                if (maestro.length > 0) {
+                  core.setFailed(`fork pull request #${pr.number}: ${maestro.join(', ')} do not run a fork pull request`);
+                  return;
+                }
+              }
+              core.setOutput('fork', fork ? 'true' : 'false');
+              core.setOutput('branch', pr.head.ref);
+              return;
+            }
+            core.setOutput('fork', 'false');
+            // Without a PR, the commit must be on the ref the run reports under: its tip or an ancestor of it.
+            let onRef = false;
+            try {
+              const {data} = await github.rest.repos.compareCommitsWithBasehead({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                basehead: `${sha}...${context.sha}`,
+                per_page: 1,
+              });
+              onRef = ['ahead', 'identical'].includes(data.status);
+            } catch (e) {
+              if (e.status !== 404 && e.status !== 422) throw e;
+            }
+            if (!onRef) {
+              core.setFailed(`commit ${sha} is not on ${context.ref}; set pr_number for a PR's commit`);
+              return;
+            }
+            core.setOutput('branch', process.env.REF_NAME);
+
+      # Where the lanes' app comes from. A build run must be E2E Tests - App Build's, successful, for this commit
+      # and the lanes' build: its run-name is set from its inputs at dispatch and cannot change after.
+      # A build run's finalize starts these lanes before its own run completes, so this waits for it (up to 15
+      # minutes) rather than refusing it.
+      - name: e2e-tests/build-source
+        id: source
+        uses: ./.github/actions/e2e-test-dispatch/build-source
+        with:
+          lanes: ${{ steps.inputs.outputs.lanes }}
+          sha: ${{ steps.inputs.outputs.commit-sha }}
+          pr: ${{ inputs.pr_number }}
+          fork: ${{ steps.branch.outputs.fork }}
+          build-run-id: ${{ inputs.build_run_id }}
+          build-fingerprint: ${{ inputs.build_fingerprint }}
+
+      - name: e2e-tests/pending-statuses
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ steps.inputs.outputs.commit-sha }}
+          REPO: ${{ github.repository }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BUILD_IOS: ${{ steps.source.outputs.build-ios }}
+          BUILD_ANDROID_DETOX: ${{ steps.source.outputs.build-android-detox }}
+          BUILD_ANDROID_MAESTRO: ${{ steps.source.outputs.build-android-maestro }}
+          BUILDS: ${{ steps.lanes.outputs.builds }}
+        run: |
+          set -euo pipefail
+          # Lane statuses are posted by the pending job, which keeps an E2E/Override
+          # waiver. One status per build this run makes, whichever lanes share it.
+          for build in "ios:${BUILD_IOS}" "android-detox:${BUILD_ANDROID_DETOX}" "android-maestro:${BUILD_ANDROID_MAESTRO}"; do
+            IFS=: read -r target wanted <<< "$build"
+            [ "$wanted" = true ] || continue
+            context=$(jq -er --arg t "$target" '.[$t].context' <<< "$BUILDS")
+            name=$(jq -er --arg t "$target" '.[$t].name' <<< "$BUILDS")
+            gh api --method POST "repos/${REPO}/statuses/${COMMIT_SHA}" \
+              -f state=pending \
+              -f context="$context" \
+              -f description="${name}: building" \
+              -f target_url="$TARGET_URL" > /dev/null
+            echo "pending: ${context}"
+          done
+
+      - name: e2e-tests/summary
+        env:
+          SHA: ${{ steps.inputs.outputs.commit-sha }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          ACCOUNT: ${{ steps.inputs.outputs.account }}
+          CHANNEL: ${{ steps.inputs.outputs.channel }}
+          IMAGE: ${{ steps.inputs.outputs.server-image }}
+          BATCHES: ${{ steps.batch.outputs.batches }}
+          SOURCE: ${{ steps.source.outputs.build-source }}
+          ARTIFACT_RUN_ID: ${{ steps.source.outputs.artifact-run-id }}
+          CONTEXTS: ${{ steps.lanes.outputs.contexts }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### E2E on e2e-test-stack"
+            echo
+            echo "Commit \`${SHA}\`${PR_NUMBER:+ of PR #${PR_NUMBER}}, account \`${ACCOUNT}\`, channel \`${CHANNEL}\`, server \`${IMAGE}\` (each lane's create summary names the image it resolved)."
+            echo
+            echo "App: ${SOURCE} build, downloaded from run ${ARTIFACT_RUN_ID}."
+            echo
+            echo "| Lane | Batch | Status context |"
+            echo "|---|---|---|"
+            jq -r --argjson contexts "$CONTEXTS" 'to_entries[] | "| \(.key) | `\(.value)` | `\($contexts[.key])` |"' <<< "$BATCHES"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Lane statuses, after setup has the commit and the device labels. Held only for these
+  # writes, not for the build-source wait. Same group as the label manager. Each lane
+  # re-reads E2E/Override immediately before its post, and --may-write leaves a status
+  # a newer run already owns. A waiver stays success. Build statuses are posted above.
+  pending:
+    name: Pending statuses
+    needs: setup
+    if: needs.setup.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: e2e-status-write-${{ needs.setup.outputs.commit-sha }}
+      cancel-in-progress: false
+      queue: max
+    steps:
+      # Workflow ref, not the commit under test. The status rule, the report URL,
+      # and the owner check must not come from that commit.
+      - name: e2e-tests/checkout-action
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            detox/utils/resolve-e2e-policy.js
+            .github/actions/e2e-test-dispatch/src/report-url.ts
+            .github/actions/e2e-test-dispatch/src/report-url-cli.ts
+            .github/actions/e2e-test-dispatch/package.json
+            .github/actions/e2e-triage/prime-failure-status.js
+          sparse-checkout-cone-mode: false
+
+      - name: e2e-tests/setup-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+
+      - name: e2e-tests/pending-statuses
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LANES: ${{ needs.setup.outputs.lanes }}
+          COMMIT_SHA: ${{ needs.setup.outputs.commit-sha }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          REF_NAME: ${{ github.ref_name }}
+          USE_STAGING_TEST_SYSTEM_IO: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO }}
+          CONTEXTS: ${{ needs.setup.outputs.contexts }}
+          LABELS: ${{ needs.setup.outputs.labels }}
+        run: |
+          set -euo pipefail
+          # Unreadable labels fail closed: that lane stays pending. The job shares
+          # e2e-status-write-<sha> with the label manager, so a removal cannot land
+          # between this read and this post.
+          override_now() {
+            override=false
+            if printf '%s' "$PR_NUMBER" | grep -Eq '^[1-9][0-9]{0,6}$'; then
+              if names=$(gh api --paginate "repos/${REPO}/issues/${PR_NUMBER}/labels" --jq '.[].name'); then
+                if printf '%s\n' "$names" | grep -qx 'E2E/Override'; then
+                  override=true
+                fi
+              else
+                echo "::warning::Could not read labels for PR #${PR_NUMBER}; posting the real lane result"
+              fi
+            fi
+          }
+          for lane in $(jq -r '.[]' <<< "$LANES"); do
+            context=$(jq -er --arg lane "$lane" '.[$lane]' <<< "$CONTEXTS")
+            label=$(jq -er --arg lane "$lane" '.[$lane]' <<< "$LABELS")
+            # The lane's Test System IO report. status_run_id is what a later writer
+            # reads to see which run owns the status.
+            report=$(
+              LANE="$lane" REPORTED="" \
+                node --experimental-strip-types .github/actions/e2e-test-dispatch/src/report-url-cli.ts
+            )
+            case "$report" in
+              *\?*) report="${report}&status_run_id=${GITHUB_RUN_ID}&status_run_attempt=${GITHUB_RUN_ATTEMPT}" ;;
+              *) report="${report}?status_run_id=${GITHUB_RUN_ID}&status_run_attempt=${GITHUB_RUN_ATTEMPT}" ;;
+            esac
+            description="Mobile E2E on e2e-test-stack (${label}): running"
+            override_now
+            adjusted=$(STATE=pending DESCRIPTION="$description" OVERRIDE="$override" node -e '
+              const {laneStatusUnderOverride} = require("./detox/utils/resolve-e2e-policy.js");
+              const result = laneStatusUnderOverride(
+                process.env.STATE,
+                process.env.DESCRIPTION,
+                process.env.OVERRIDE === "true",
+              );
+              process.stdout.write(JSON.stringify(result));
+            ')
+            state=$(jq -er '.state' <<< "$adjusted")
+            description=$(jq -er '.description' <<< "$adjusted")
+            may=0
+            CONTEXT="$context" LANE="$lane" node .github/actions/e2e-triage/prime-failure-status.js --may-write || may=$?
+            if [ "$may" -ne 0 ]; then
+              echo "${context}: left, this run is not the status owner"
+              continue
+            fi
+            gh api --method POST "repos/${REPO}/statuses/${COMMIT_SHA}" \
+              -f state="$state" \
+              -f context="$context" \
+              -f description="$description" \
+              -f target_url="$report" > /dev/null
+            echo "${state}: ${context}"
+          done
