@@ -2,7 +2,7 @@
 // See LICENSE.txt for license information.
 
 // *******************************************************************
-// - [#] indicates a test step (e.g. # Go to a screen)
+// - [#] indicates a test step (e.g. # Go to a screen), used to trace the flow
 // - [*] indicates an assertion (e.g. * Check the title)
 // - Use element testID when selecting an element. Create one if none.
 // *******************************************************************
