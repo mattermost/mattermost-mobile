@@ -171,7 +171,7 @@ describe('cmt-channel-notify', () => {
             });
 
             assert.equal(text, [
-                ':yellow_circle: **Mobile CMT** on `release-2.40`: no product bugs confirmed · 1 failure needs a look',
+                '🟡 **Mobile CMT** on `release-2.40`: no product bugs confirmed · 1 failure needs a look',
                 '🔎 **Needs a look** (1)',
                 '• [🤖 detox-android (11.9.0)](https://test-io.test.mattermost.com/reports/r/rid-android) 1',
                 '461 passed · 1 failed · 40 skipped · [Report](https://test-io.test.mattermost.com/reports/mattermost-mobile/release-2.40/55afc0b/mobile-release)',
@@ -681,6 +681,12 @@ describe('cmt-channel-notify', () => {
             ];
             const counts = {'detox-android': {passed: 614, failed: 2, skipped: 0, flaky: 4}, 'maestro-android-e2e': {passed: 10, failed: 1, skipped: 0}};
             assert.equal(message({triage: cleared, perJobCounts: counts, detail: {...detail, test_stats: {passed: 624, failed: 3, skipped: 0}}}), null);
+
+            const exoneratedInfra = [
+                {lane: 'detox-ios', counts: {flaky: 3}, findings: [{...row('d', 'INFRA_ERROR', 'flaky'), blocking: false}]},
+            ];
+            const iosCounts = {'detox-ios': {passed: 647, failed: 1, skipped: 46, flaky: 3}};
+            assert.equal(message({triage: exoneratedInfra, perJobCounts: iosCounts, detail: {...detail, test_stats: {passed: 647, failed: 1, skipped: 46, flaky: 3}}}), null);
         });
 
         it('names which change most likely broke a test new on main', () => {
@@ -739,6 +745,7 @@ describe('cmt-channel-notify', () => {
             assert.equal(judge('Error: [beforeAll] Failed to create regular bot: {"id":"api.context.invalid_param.app_error","message":"Invalid post.channel_id"}'), 'setup');
             assert.equal(judge('AllowDownloadLogs=false never reached the client config; the flow\'s pre-condition was not in force'), 'setup');
             assert.equal(judge('maestro.android.DeviceServerDiedException: Device server died during \'viewHierarchy\' on emulator-5554'), 'setup');
+            assert.equal(judge('Error: Demo plugin (com.mattermost.demo-plugin) is not active. Provision this server with --demo-plugin.'), 'setup');
             assert.equal(judge('TypeError: Cannot read properties of undefined (reading \'id\')'), 'test');
         });
 
@@ -824,7 +831,7 @@ describe('cmt-channel-notify', () => {
                 runUrl,
             });
             assert.equal(clean, [
-                ':green_circle: **Mobile CMT** on `build-release-838`: all tests passed',
+                '🟢 **Mobile CMT** on `build-release-838`: all tests passed',
                 `1406 passed · 0 failed · 94 skipped · [Run](${runUrl})`,
                 '',
             ].join('\n'));
@@ -846,7 +853,7 @@ describe('cmt-channel-notify', () => {
                 runUrl,
             });
             assert.equal(cleared, [
-                ':green_circle: **Mobile CMT** on `build-release-838`: no product bugs found',
+                '🟢 **Mobile CMT** on `build-release-838`: no product bugs found',
                 '🔁 **Flaky / Infra:** 2 passed on a fresh device · 1 flaky',
                 `1403 passed · 3 failed · 94 skipped · [Run](${runUrl})`,
                 '',
@@ -889,7 +896,7 @@ describe('cmt-channel-notify', () => {
             };
 
             const text = formatCmtChannelMessage({compositeIdentity: cmtId, detail, perJobCounts, triage, rerun, runUrl});
-            assert.match(text, /^:red_circle: \*\*Mobile CMT\*\* on `build-release-838`: 1 product bug found · 3 test bugs$/m);
+            assert.match(text, /^🔴 \*\*Mobile CMT\*\* on `build-release-838`: 1 product bug found · 3 test bugs$/m);
             assert.match(text, /^🐞 \*\*Product bugs\*\* \(1\)$/m);
             assert.match(text, /`MM-T5000_4` survive preauth edit — Edit Server screen crashes on pre-auth save\. · 📱 detox-ios \(12\.1\.0\)/);
             assert.match(text, /^🧪 \*\*Test bugs\*\* \(3\)$/m);
@@ -942,7 +949,7 @@ describe('cmt-channel-notify', () => {
                 perJobCounts: {'detox-ios-Server_12.1.0': {passed: 600, failed: 0, skipped: 0, flaky: 0}},
                 triage: [],
             });
-            assert.match(pending, /^:yellow_circle: \*\*Mobile CMT\*\* on `build-release-838`: setup problem$/m);
+            assert.match(pending, /^🟡 \*\*Mobile CMT\*\* on `build-release-838`: setup problem$/m);
             assert.match(pending, /Incomplete results/);
 
             // Also verify CMT workflow passes per-server lane-job-filter to e2e/triage.
@@ -975,7 +982,7 @@ describe('cmt-channel-notify', () => {
                 },
             };
             const text = formatCmtChannelMessage({compositeIdentity: cmtId, detail, perJobCounts, triage, rerun});
-            assert.match(text, /^:red_circle: \*\*Mobile CMT\*\* on `build-release-838`: 1 product bug found$/m);
+            assert.match(text, /^🔴 \*\*Mobile CMT\*\* on `build-release-838`: 1 product bug found$/m);
             assert.match(text, /🐞 \*\*Product bugs\*\* \(1\)/);
             assert.match(text, /🔁 \*\*Flaky \/ Infra:\*\* 1 passed on a fresh device/);
         });

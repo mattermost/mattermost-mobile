@@ -442,6 +442,7 @@ const SETUP_ERRORS = [
     /No response from server|socket hang up|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|\{"(id|message)":"/,
     /never (became|reached)|could not (confirm|enable)|did not attach file|seed failed|server baseline|apiCheckSystemHealth/,
     /DeviceServerDied|"reactNativeReload"/,
+    /Demo plugin \([^)]+\) is not active/,
 ];
 const TEST_CODE_ERRORS = /^(TypeError|ReferenceError|SyntaxError):/;
 
@@ -533,6 +534,7 @@ function evaluateMainVerdicts({legs, failures, triage, rerun}) {
             }
             verdicts.push({
                 key,
+                blocking: row.blocking !== false,
                 leg,
                 lane: lane.lane,
                 title: row.title,
@@ -557,6 +559,7 @@ function evaluateMainVerdicts({legs, failures, triage, rerun}) {
         const fallback = causeOfError(failure.error);
         verdicts.push({
             key: fallback || 'look',
+            blocking: true,
             leg: legKeyOf(failure.job),
             lane: failure.job || '',
             title: failure.title || '',
@@ -669,19 +672,19 @@ function formatMobileCmtMessage({title, on, legs, verdicts, confirmed, unconfirm
     const testTag = testGroups.length ? ` · ${countWord(testGroups.length, 'test bug', 'test bugs')}` : '';
     let headline;
     if (confirmed.length) {
-        headline = `:red_circle: **${title}**${on}: ${countWord(productGroups.length || confirmed.length, 'product bug', 'product bugs')} found${testTag}`;
+        headline = `🔴 **${title}**${on}: ${countWord(productGroups.length || confirmed.length, 'product bug', 'product bugs')} found${testTag}`;
     } else if (unconfirmed.length || unexplained) {
         const n = unconfirmedGroups.length + unnamedUnconfirmed.length;
         const heldText = n ? ` · ${n} ${n === 1 ? 'failure needs' : 'failures need'} a look` : '';
-        headline = `:yellow_circle: **${title}**${on}: no product bugs confirmed${heldText}${testTag}`;
+        headline = `🟡 **${title}**${on}: no product bugs confirmed${heldText}${testTag}`;
     } else if (setupLines.length || verdicts.some((v) => v.key === 'setup')) {
-        headline = `:yellow_circle: **${title}**${on}: setup problem${testTag}`;
+        headline = `🟡 **${title}**${on}: setup problem${testTag}`;
     } else if (testGroups.length) {
-        headline = `:green_circle: **${title}**${on}: no product bugs found${testTag}`;
+        headline = `🟢 **${title}**${on}: no product bugs found${testTag}`;
     } else if (failed > 0 || flakyParts.length) {
-        headline = `:green_circle: **${title}**${on}: no product bugs found`;
+        headline = `🟢 **${title}**${on}: no product bugs found`;
     } else {
-        headline = `:green_circle: **${title}**${on}: all tests passed`;
+        headline = `🟢 **${title}**${on}: all tests passed`;
     }
 
     const lines = [headline];
@@ -817,12 +820,15 @@ function formatMainChannelMessage({
         });
     }
 
+    const hasRunSetupProblem = setupLines.length > 0 ||
+        verdicts.some((v) => v.key === 'setup' && v.blocking !== false);
+
     let header;
     if (confirmed.length) {
         header = `🔴 **${title} — product bug**${on}`;
     } else if (unconfirmed.length || stale.length || unexplained) {
         header = `🟡 **${title} — no product bug confirmed**${on}`;
-    } else if (setupLines.length || verdicts.some((v) => v.key === 'setup')) {
+    } else if (hasRunSetupProblem) {
         header = `🟡 **${title} — setup problem**${on}`;
     } else {
         return null;
