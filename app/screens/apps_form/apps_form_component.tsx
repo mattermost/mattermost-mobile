@@ -676,12 +676,14 @@ function AppsFormComponent({
 
     // Inside a row the corner close would discard the whole table, so it goes
     // back to the table instead, as any screen pushed inside a modal does, and
-    // the header names the row. The dialog itself has no header title.
+    // the header names the row. Leaving the row restores the form's title; an
+    // undefined headerTitle would fall back to the route name.
     const backToTableLabel = intl.formatMessage({id: 'interactive_dialog.grid.back_to_table_label', defaultMessage: 'Back to table'});
     const openRowTitle = openRow ? rowTitle(openRow) : '';
+    const formTitle = form.title || '';
     useDidUpdate(() => {
         navigation.setOptions({
-            headerTitle: openRowTitle,
+            headerTitle: openRow ? openRowTitle : formTitle,
             headerLeft: openRow ? () => (
                 <View testID='apps_form_row_detail.back'>
                     <NavigationButton
@@ -693,7 +695,7 @@ function AppsFormComponent({
                 </View>
             ) : getModalHeaderOptions(theme, close, 'close.apps_form.button').headerLeft,
         });
-    }, [Boolean(openRow), openRowTitle]);
+    }, [Boolean(openRow), openRowTitle, formTitle]);
 
     const performLookup = useCallback(async (name: string, userInput: string): Promise<AppSelectOption[]> => {
         const field = flattenAppFields(form.fields || []).find((f) => f.name === name);

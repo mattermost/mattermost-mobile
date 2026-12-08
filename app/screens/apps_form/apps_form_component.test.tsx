@@ -764,7 +764,7 @@ describe('AppsFormComponent grid layout', () => {
 
         expect(queryByTestId('apps_form_row_detail.row1')).toBeNull();
         expect(getByTestId('apps_form_grid.orders')).toBeTruthy();
-        expect(getLastHeaderOption('headerTitle')).toBe('');
+        expect(getLastHeaderOption('headerTitle')).toBe('Test');
         expect(submitMock).not.toHaveBeenCalled();
     });
 
