@@ -29,6 +29,20 @@ export const hasThreeDistinctServers = hasSecondServer &&
 
 /** The app's SSO redirect scheme; the E2E builds register mmauthbeta:// (their app id contains rnbeta). */
 export const ssoCallbackScheme = process.env.SSO_CALLBACK_SCHEME || 'mmauthbeta://';
+
+/**
+ * Keycloak facts for the SSO specs that sign in through a real identity provider. They are empty unless
+ * the E2E stack was created with the keycloak service; the specs skip when they are unset.
+ */
+export const keycloakUrl = process.env.KEYCLOAK_URL || '';
+export const keycloakRealm = process.env.KEYCLOAK_REALM || '';
+export const keycloakUsername = process.env.KEYCLOAK_USERNAME || '';
+export const keycloakPassword = process.env.KEYCLOAK_PASSWORD || '';
+export const keycloakSamlClientId = process.env.KEYCLOAK_SAML_CLIENT_ID || '';
+export const keycloakSamlIdpCertificateFile = process.env.KEYCLOAK_SAML_IDP_CERT_FILE || '';
+export const keycloakOidcClientId = process.env.KEYCLOAK_OIDC_CLIENT_ID || '';
+export const keycloakOidcClientSecret = process.env.KEYCLOAK_OIDC_CLIENT_SECRET || '';
+export const hasKeycloak = Boolean(keycloakUrl && keycloakRealm && keycloakUsername && keycloakPassword);
 export const smtpUrl = process.env.SMTP_URL || 'http://127.0.0.1:9001';
 export const adminEmail = process.env.ADMIN_EMAIL || 'sysadmin@sample.mattermost.com';
 export const adminUsername = process.env.ADMIN_USERNAME || 'sysadmin';
