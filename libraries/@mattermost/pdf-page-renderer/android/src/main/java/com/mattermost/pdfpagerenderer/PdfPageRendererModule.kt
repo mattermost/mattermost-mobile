@@ -57,7 +57,15 @@ class PdfPageRendererModule(private val reactContext: ReactApplicationContext) :
                 // pdfium draws only the page's content, so start from a white page.
                 bitmap.eraseColor(Color.WHITE)
                 check(pdf.renderPageToBitmap(0, bitmap, scale)) { "The page could not be drawn." }
-                FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+
+                // Written aside and renamed, so a preview showing this file never reads a partial PNG.
+                val temp = File(file.parentFile, "${file.name}.tmp")
+                try {
+                    val written = FileOutputStream(temp).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    check(written && temp.renameTo(file)) { "The page could not be saved." }
+                } finally {
+                    temp.delete()
+                }
             } finally {
                 bitmap.recycle()
             }

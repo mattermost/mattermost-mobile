@@ -43,36 +43,56 @@ const FRAME_BORDER_WIDTH = 1;
 
 const noop = () => undefined;
 
-type SharedDownload = {promise: Promise<unknown>; cancel: () => void; users: number};
+type SharedDownload = {promise: Promise<unknown>; cancel: () => void; cancelled: boolean; users: number};
 
 // Previews of the same file share one download, so none reads or deletes a file another is writing.
 const downloads = new Map<string, SharedDownload>();
+
+// Starts once `previous`, a cancelled download of the same path, has finished cleaning up.
+const startDownload = (serverUrl: string, fileId: string, path: string, previous?: SharedDownload) => {
+    let request: ReturnType<typeof downloadFile> | undefined;
+    const created: SharedDownload = {
+        promise: Promise.resolve(previous?.promise.catch(noop)).then(() => {
+            if (created.cancelled) {
+                throw new Error('The download was cancelled.');
+            }
+            if (fileExists(path)) {
+                return undefined;
+            }
+            request = downloadFile(serverUrl, fileId, path);
+            return request;
+        }).catch((error) => {
+            // A partial file would later be opened as if it were complete.
+            if (request) {
+                deleteFile(path);
+            }
+            throw error;
+        }).finally(() => {
+            if (downloads.get(path) === created) {
+                downloads.delete(path);
+            }
+        }),
+        cancel: () => {
+            created.cancelled = true;
+            request?.cancel?.();
+        },
+        cancelled: false,
+        users: 0,
+    };
+
+    // Handled by each preview that waits; this only stops an unhandled rejection after a cancel.
+    created.promise.catch(noop);
+    downloads.set(path, created);
+    return created;
+};
 
 const joinDownload = (serverUrl: string, fileId: string, path: string) => {
     let entry = downloads.get(path);
     if (!entry && fileExists(path)) {
         return {promise: Promise.resolve(), leave: noop};
     }
-    if (!entry) {
-        const request = downloadFile(serverUrl, fileId, path);
-        const created: SharedDownload = {
-            promise: Promise.resolve(request).catch((error) => {
-                // A partial file would later be opened as if it were complete.
-                deleteFile(path);
-                throw error;
-            }).finally(() => {
-                if (downloads.get(path) === created) {
-                    downloads.delete(path);
-                }
-            }),
-            cancel: () => request.cancel?.(),
-            users: 0,
-        };
-
-        // Handled by each preview that waits; this only stops an unhandled rejection after a cancel.
-        created.promise.catch(noop);
-        downloads.set(path, created);
-        entry = created;
+    if (!entry || entry.cancelled) {
+        entry = startDownload(serverUrl, fileId, path, entry);
     }
 
     const joined = entry;
@@ -124,7 +144,7 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
 type Content =
     | {kind: 'loading'}
     | {kind: 'unavailable'}
-    | {kind: 'card'; file: FileInfo}
+    | {kind: 'card'; file: FileInfo; iconOnly?: boolean}
     | {kind: 'image'; file: FileInfo}
     | {kind: 'pdf'; file: FileInfo; page: RenderedPage};
 
@@ -169,8 +189,10 @@ const AppsFormPreview = ({field, testID, canDownloadFiles, enableSecureFilePrevi
             }
 
             const tooLarge = file.size > MAX_INLINE_FILE_SIZE;
-            if (field.subtype !== 'file' && isImage(file) && !(tooLarge && !file.has_preview_image)) {
-                show({kind: 'image', file});
+            if (field.subtype !== 'file' && isImage(file)) {
+                // Its card would otherwise load the full image as a thumbnail.
+                const onlyOriginal = tooLarge && !file.has_preview_image;
+                show(onlyOriginal ? {kind: 'card', file, iconOnly: true} : {kind: 'image', file});
                 return;
             }
 
@@ -258,6 +280,7 @@ const AppsFormPreview = ({field, testID, canDownloadFiles, enableSecureFilePrevi
                         enableSecureFilePreview={enableSecureFilePreview}
                         file={content.file}
                         galleryIdentifier={galleryIdentifier}
+                        iconOnly={content.iconOnly}
                         index={0}
                         inViewPort={true}
                         nonVisibleImagesCount={0}

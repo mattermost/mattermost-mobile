@@ -47,8 +47,8 @@ jest.mock('@utils/gallery', () => ({
 
 jest.mock('@components/files/file', () => {
     const {Text} = require('react-native');
-    return function MockFile(props: {file: FileInfo; asCard: boolean; onOptionsPress?: unknown}) {
-        return <Text testID='file-card'>{`${props.file.name} card=${props.asCard} options=${Boolean(props.onOptionsPress)}`}</Text>;
+    return function MockFile(props: {file: FileInfo; asCard: boolean; iconOnly?: boolean; onOptionsPress?: unknown}) {
+        return <Text testID='file-card'>{`${props.file.name} card=${props.asCard} iconOnly=${Boolean(props.iconOnly)} options=${Boolean(props.onOptionsPress)}`}</Text>;
     };
 });
 
@@ -160,7 +160,7 @@ describe('AppsFormPreview', () => {
         jest.mocked(fetchFilesInfo).mockResolvedValue({files: [pdf]});
         renderPreview({field: field({subtype: 'file'})});
 
-        expect(await screen.findByText('load-plan.pdf card=true options=false')).toBeTruthy();
+        expect(await screen.findByText('load-plan.pdf card=true iconOnly=false options=false')).toBeTruthy();
         expect(downloadFile).not.toHaveBeenCalled();
     });
 
@@ -302,6 +302,29 @@ describe('AppsFormPreview', () => {
             expect(deleteFile).not.toHaveBeenCalled();
         });
 
+        it('starts a new download, instead of joining the cancelled one, when the width changes mid-download', async () => {
+            jest.mocked(fetchFilesInfo).mockResolvedValue({files: [pdf]});
+            let rejectFirst: (error: Error) => void = () => undefined;
+            const first = Object.assign(new Promise((_, reject) => {
+                rejectFirst = reject;
+            }), {cancel: jest.fn()});
+            jest.mocked(downloadFile).
+                mockReturnValueOnce(first as unknown as ReturnType<typeof downloadFile>).
+                mockReturnValueOnce(Promise.resolve({ok: true}) as ReturnType<typeof downloadFile>);
+            renderPreview();
+            await waitFor(() => expect(downloadFile).toHaveBeenCalledTimes(1));
+
+            // The cancelled request settles only after the replacement preview has asked for the file.
+            fireEvent(screen.getByTestId('preview'), 'layout', {nativeEvent: {layout: {width: 320, height: 0, x: 0, y: 0}}});
+            await waitFor(() => expect(fetchFilesInfo).toHaveBeenCalledTimes(2));
+            expect(first.cancel).toHaveBeenCalled();
+            rejectFirst(new Error('cancelled'));
+
+            expect(await screen.findByTestId('preview.page')).toBeTruthy();
+            expect(downloadFile).toHaveBeenCalledTimes(2);
+            expect(renderFirstPage).toHaveBeenLastCalledWith(expect.any(String), 318);
+        });
+
         it('cancels the download and deletes the partial file when the preview closes', async () => {
             jest.mocked(fetchFilesInfo).mockResolvedValue({files: [pdf]});
             let rejectDownload: (error: Error) => void = () => undefined;
@@ -335,11 +358,11 @@ describe('AppsFormPreview', () => {
             expect(hideActions).toBe(true);
         });
 
-        it('shows a file card for an image over 10 MB with no preview image', async () => {
+        it('shows an icon-only file card for an image over 10 MB with no preview image, so the image isn\'t loaded', async () => {
             jest.mocked(fetchFilesInfo).mockResolvedValue({files: [{...png, size: (10 * MB) + 1, has_preview_image: false}]});
             renderPreview();
 
-            expect(await screen.findByTestId('preview.card')).toBeTruthy();
+            expect(await screen.findByText('chart.png card=true iconOnly=true options=false')).toBeTruthy();
         });
 
         it('scales a wide image down to fit inside the frame\'s border', async () => {
