@@ -94,6 +94,7 @@ const SsoOptions = ({goToSso, intuneAuthService, isIntuneEnabled, ssoOnly, ssoOp
                             cachePolicy='memory'
                         />
                     ) : undefined}
+                    testID={`login.sso_button.${ssoType}`}
                     text={text}
                 />
             </View>,
