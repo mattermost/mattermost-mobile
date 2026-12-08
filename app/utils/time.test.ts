@@ -19,6 +19,10 @@ describe('getFormattedTime', () => {
         expect(result).toBe('08:00');
     });
 
+    it.each(['00:01', '09:59', '10:01', '23:59'])('returns %s in 24-hour format', (time) => {
+        expect(getFormattedTime(true, 'UTC', `2025-03-31T${time}:00Z`)).toBe(time);
+    });
+
     it.each([
         {region: 'Alberta', timezone: 'America/Edmonton', value: '2026-11-15T12:00:00Z', expected: '06:00'},
         {region: 'Northwest Territories', timezone: 'America/Inuvik', value: '2026-11-15T12:00:00Z', expected: '06:00'},
