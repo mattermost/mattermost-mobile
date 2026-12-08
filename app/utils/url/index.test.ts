@@ -534,6 +534,7 @@ describe('hasUrlScheme and isValidAutoLink', () => {
     it('rejects unknown schemes and urls without a scheme', () => {
         expect(isValidAutoLink('sha256:abc123')).toBe(false);
         expect(isValidAutoLink('data:text/html,hi')).toBe(false);
+        expect(isValidAutoLink('javascript:alert(1)')).toBe(false); // eslint-disable-line no-script-url
         expect(isValidAutoLink('/team/channels/town-square?filter=kind:bug')).toBe(false);
     });
 
