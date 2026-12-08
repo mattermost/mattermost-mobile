@@ -11,6 +11,10 @@ import Markdown from './markdown';
 
 import type {WithDatabaseArgs} from '@typings/database/database';
 
+function parseCustomUrlSchemes(schemes: string | null): string[] {
+    return schemes ? schemes.split(',').map((s) => s.trim()).filter(Boolean) : [];
+}
+
 const enhanced = withObservables([], ({database}: WithDatabaseArgs) => {
     const enableLatex = observeConfigBooleanValue(database, 'EnableLatex');
     const enableInlineLatex = observeConfigBooleanValue(database, 'EnableInlineLatex');
@@ -24,7 +28,7 @@ const enhanced = withObservables([], ({database}: WithDatabaseArgs) => {
         maxNodes,
         minimumHashtagLength,
         customUrlSchemes: customUrlSchemesValue.pipe(
-            map((schemes) => (schemes ? schemes.split(',').map((s) => s.trim()).filter(Boolean) : [])),
+            map(parseCustomUrlSchemes),
         ),
     };
 });
