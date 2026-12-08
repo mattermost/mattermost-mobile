@@ -47,6 +47,11 @@ const getStyleSheet = makeStyleSheetFromTheme((theme) => {
         compact: {
             paddingHorizontal: 8,
         },
+        compactContainer: {
+            borderTopWidth: 0,
+            borderBottomWidth: 0,
+            backgroundColor: 'transparent',
+        },
     };
 });
 
@@ -72,8 +77,11 @@ type Props = {
     testID: string;
     location: AvailableScreens;
 
-    // Narrower side padding for tight spaces such as a grid cell.
+    // Borderless with narrower side padding, for a container that draws the
+    // field's bounds itself, such as a grid cell.
     compact?: boolean;
+    onFocus?: () => void;
+    onBlur?: () => void;
 }
 function TextSetting({
     label,
@@ -94,11 +102,17 @@ function TextSetting({
     testID,
     location,
     compact,
+    onFocus,
+    onBlur,
 }: Props) {
     const theme = useTheme();
     const style = getStyleSheet(theme);
 
-    const inputContainerStyle = useMemo(() => (disabled ? [style.inputContainer, style.disabled] : style.inputContainer), [style, disabled]);
+    const inputContainerStyle = useMemo(() => [
+        style.inputContainer,
+        compact && style.compactContainer,
+        disabled && style.disabled,
+    ], [style, compact, disabled]);
     const inputStyle = useMemo(() => {
         const base = multiline ? style.multiline : style.input;
         return compact ? [base, style.compact] : base;
@@ -124,6 +138,8 @@ function TextSetting({
                         placeholder={placeholder}
                         placeholderTextColor={changeOpacity(theme.centerChannelColor, 0.5)}
                         onChangeText={onChange}
+                        onFocus={onFocus}
+                        onBlur={onBlur}
                         style={inputStyle}
                         autoCapitalize='none'
                         autoCorrect={false}

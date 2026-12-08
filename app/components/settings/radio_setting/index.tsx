@@ -34,6 +34,10 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
             borderTopColor: changeOpacity(theme.centerChannelColor, 0.1),
             borderBottomColor: changeOpacity(theme.centerChannelColor, 0.1),
         },
+        plainItems: {
+            borderTopWidth: 0,
+            borderBottomWidth: 0,
+        },
         clearButton: {
             paddingHorizontal: 15,
             paddingVertical: 8,
@@ -63,6 +67,10 @@ type Props = {
     testID: string;
     location: AvailableScreens;
     labelPosition?: 'before' | 'after';
+
+    // No rules around or between the options, for a sheet that holds only
+    // this field.
+    plain?: boolean;
 }
 function RadioSetting({
     label,
@@ -76,6 +84,7 @@ function RadioSetting({
     value,
     location,
     labelPosition,
+    plain = false,
 }: Props) {
     const theme = useTheme();
     const style = getStyleSheet(theme);
@@ -92,7 +101,7 @@ function RadioSetting({
             elements.push(
                 <RadioEntry
                     handleChange={onChange}
-                    isLast={i === options.length - 1}
+                    showSeparator={!plain && i < options.length - 1}
                     isSelected={value === entryValue}
                     text={text}
                     value={entryValue}
@@ -103,17 +112,19 @@ function RadioSetting({
             );
         }
         return elements;
-    }, [value, onChange, options, testID, labelPosition]);
+    }, [value, onChange, options, testID, labelPosition, plain]);
 
     return (
         <View accessibilityLabel={accessibilityLabel}>
-            <Label
-                label={label}
-                optional={optional}
-                testID={testID}
-            />
+            {Boolean(label) && (
+                <Label
+                    label={label}
+                    optional={optional}
+                    testID={testID}
+                />
+            )}
 
-            <View style={style.items}>
+            <View style={[style.items, plain && style.plainItems]}>
                 {optionsRender}
             </View>
             {optional && value ? (

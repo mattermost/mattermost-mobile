@@ -113,7 +113,7 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
         compactInput: {
             height: 40,
             justifyContent: 'center',
-            paddingLeft: 10,
+            paddingLeft: 8,
             paddingRight: 30,
         },
         compactText: {

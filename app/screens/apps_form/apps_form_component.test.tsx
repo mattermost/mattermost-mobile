@@ -107,7 +107,7 @@ jest.mock('@actions/remote/command', () => ({
     handleGotoLocation: jest.fn(),
 }));
 
-type MockFieldProps = {name: string; value: AppFormValue; onChange: (name: string, value: AppFormValue) => void; field: AppField; accessibilityLabel?: string; compact?: boolean};
+type MockFieldProps = {name: string; value: AppFormValue; onChange: (name: string, value: AppFormValue) => void; field: AppField; accessibilityLabel?: string; compact?: boolean; inSheet?: boolean; onFocusChange?: (name: string, focused: boolean) => void};
 
 // Latest props each field rendered with, keyed by field name.
 const mockFieldProps: Record<string, MockFieldProps> = {};
@@ -416,7 +416,7 @@ describe('AppsFormComponent grid layout', () => {
             } as AppField],
         };
 
-        const {getByTestId, queryByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
+        const {getByTestId, queryByTestId, getByText} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
 
         // The radio's cell shows its value; the control is not in the row.
         expect(mockFieldProps.cell_order).toBeTruthy();
@@ -427,9 +427,12 @@ describe('AppsFormComponent grid layout', () => {
             fireEvent.press(getByTestId('apps_form_grid.cell.cell_status.edit'));
         });
 
-        // The sheet renders the full radio, label included, and Done closes it.
+        // The sheet's header names the field and the row, so the radio renders
+        // in its sheet form, without its own label. Done closes it.
         expect(getByTestId('apps_form_cell_editor')).toBeTruthy();
-        expect(mockFieldProps.cell_status.field.label).toBe('Status');
+        expect(getByText('Edit Status')).toBeTruthy();
+        expect(within(getByTestId('apps_form_cell_editor')).getByText('Row 1')).toBeTruthy();
+        expect(mockFieldProps.cell_status.inSheet).toBe(true);
 
         act(() => {
             fireEvent.press(getByTestId('apps_form_cell_editor.done'));
@@ -631,6 +634,29 @@ describe('AppsFormComponent grid layout', () => {
             expect(mockFieldProps.r2_details).toBeTruthy();
             expect(queryByTestId('apps_form_grid.row.row1.actions')).toBeNull();
         });
+
+        it('lists an opened row\'s actions in their own section, apart from its fields', async () => {
+            const form = actionsForm([
+                row('row1', [action('r1_details', 'Details'), action('r1_track', 'Track')]),
+            ]);
+            const {getByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
+
+            act(() => {
+                fireEvent.press(getByTestId('apps_form_grid.row.row1.open'));
+            });
+
+            expect(mockFieldProps.row1_order).toBeTruthy();
+            expect(mockFieldProps.r1_details).toBeUndefined();
+            const section = getByTestId('apps_form_row_actions');
+            expect(within(section).getByText('Details')).toBeTruthy();
+
+            jest.mocked(executeDialogAction).mockResolvedValueOnce({error: new Error('failed')});
+            await act(async () => {
+                fireEvent.press(within(section).getByText('Track'));
+            });
+            expect(executeDialogAction).toHaveBeenCalledWith(serverUrl, '/r1_track', undefined);
+            expect(showSnackBar).toHaveBeenCalledWith({barType: SNACK_BAR_TYPE.DIALOG_ACTION_ERROR});
+        });
     });
 
     it('counts files in a file cell rather than showing their ids', () => {
@@ -668,14 +694,15 @@ describe('AppsFormComponent grid layout', () => {
         expect(mockFieldProps.cell_order).toBeTruthy();
         expect(mockFieldProps.cell_weight).toBeTruthy();
 
-        // The text box is inset by its margins. A 100% width on top of those
-        // margins would stick out of the cell and get clipped.
+        // The cell's rules bound the input, which draws no box of its own. The
+        // last row leaves its rule to the table's border.
         const orderCell = getByTestId('apps_form_grid.cell.cell_order');
         const boxed = orderCell.findAllByType(View).
             map((node) => StyleSheet.flatten(node.props.style)).
-            find((style) => style?.borderWidth === 1);
-        expect(boxed?.marginHorizontal).toBe(6);
-        expect(boxed?.width).toBeUndefined();
+            filter((style) => style?.borderWidth === 1);
+        expect(boxed).toHaveLength(0);
+        expect(StyleSheet.flatten(orderCell.props.style).borderBottomWidth).toBe(1);
+        expect(StyleSheet.flatten(getByTestId('apps_form_grid.cell.cell_order2').props.style).borderBottomWidth).toBeUndefined();
 
         // Each row also has its own expand control to open the single-row view.
         expect(getByTestId('apps_form_grid.row.row1.open')).toBeTruthy();
@@ -1006,11 +1033,15 @@ describe('AppsFormComponent grid layout', () => {
         const orderCell = getByTestId('apps_form_grid.cell.cell_order');
         expect(StyleSheet.flatten(orderCell.props.style).backgroundColor).toBe(theme.centerChannelBg);
 
-        const textBox = orderCell.findAllByType(View).
-            map((node) => StyleSheet.flatten(node.props.style)).
-            find((style) => style?.borderWidth === 1);
-        expect(textBox?.borderColor).toBe(changeOpacity(theme.centerChannelColor, 0.16));
-        expect(textBox?.backgroundColor).toBe(changeOpacity(theme.centerChannelColor, 0.03));
+        // The cell being typed in is highlighted, and drops it on blur.
+        act(() => {
+            mockFieldProps.cell_order.onFocusChange?.('cell_order', true);
+        });
+        expect(StyleSheet.flatten(getByTestId('apps_form_grid.cell.cell_order').props.style).backgroundColor).toBe(changeOpacity(theme.buttonBg, 0.08));
+        act(() => {
+            mockFieldProps.cell_order.onFocusChange?.('cell_order', false);
+        });
+        expect(StyleSheet.flatten(getByTestId('apps_form_grid.cell.cell_order').props.style).backgroundColor).toBe(theme.centerChannelBg);
 
         expect(StyleSheet.flatten(getByText('Shipped').props.style).color).toBe(theme.centerChannelColor);
 

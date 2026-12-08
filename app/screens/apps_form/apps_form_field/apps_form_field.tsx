@@ -48,6 +48,11 @@ export type Props = {
     // text input gives its value more of the width, and a select drops its own
     // border so the cell can box it.
     compact?: boolean;
+
+    // The field is alone in a sheet whose header names it, so a text input or
+    // radio leaves its own label out and a radio drops its dividers.
+    inSheet?: boolean;
+    onFocusChange?: (name: string, focused: boolean) => void;
     errorText?: string;
     value: AppFormValue;
     onChange: (name: string, value: AppFormValue) => void;
@@ -116,6 +121,8 @@ const AppsFormFieldComponent = React.memo(({
     name,
     accessibilityLabel,
     compact,
+    inSheet,
+    onFocusChange,
     errorText,
     value,
     onChange,
@@ -157,6 +164,9 @@ const AppsFormFieldComponent = React.memo(({
     const handleChange = useCallback((newValue: string | boolean) => {
         onChange(name, newValue);
     }, [name, onChange]);
+
+    const handleFocus = useCallback(() => onFocusChange?.(name, true), [name, onFocusChange]);
+    const handleBlur = useCallback(() => onFocusChange?.(name, false), [name, onFocusChange]);
 
     const handleArrayChange = useCallback((newValue: string[]) => {
         onChange(name, newValue);
@@ -248,7 +258,7 @@ const AppsFormFieldComponent = React.memo(({
         case AppFieldTypes.TEXT: {
             return (
                 <TextSetting
-                    label={displayName}
+                    label={inSheet ? '' : displayName}
                     accessibilityLabel={accessibilityLabel}
                     maxLength={field.max_length || (field.subtype === 'textarea' ? TEXTAREA_DEFAULT_MAX_LENGTH : TEXT_DEFAULT_MAX_LENGTH)}
                     value={value as string}
@@ -270,6 +280,8 @@ const AppsFormFieldComponent = React.memo(({
                     testID={testID}
                     location={Screens.APPS_FORM}
                     compact={compact}
+                    onFocus={handleFocus}
+                    onBlur={handleBlur}
                 />
             );
         }
@@ -321,7 +333,7 @@ const AppsFormFieldComponent = React.memo(({
         case AppFieldTypes.RADIO: {
             return (
                 <RadioSetting
-                    label={displayName}
+                    label={inSheet ? '' : displayName}
                     accessibilityLabel={accessibilityLabel}
                     helpText={field.description}
                     errorText={errorText}
@@ -332,6 +344,7 @@ const AppsFormFieldComponent = React.memo(({
                     value={value as string}
                     location={Screens.APPS_FORM}
                     labelPosition={field.label_position}
+                    plain={inSheet}
                 />
             );
         }

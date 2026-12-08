@@ -763,7 +763,7 @@ function AppsFormComponent({
     // A grid cell is an input stripped of its label, help text and error: the
     // column header carries the name and the grid draws the error itself. See
     // AppsFormGrid's renderCell.
-    const renderGridCell = useCallback((field: AppField): React.ReactNode => {
+    const renderGridCell = useCallback((field: AppField, onFocusChange?: (name: string, focused: boolean) => void): React.ReactNode => {
         if (!field.name) {
             return null;
         }
@@ -792,6 +792,7 @@ function AppsFormComponent({
                 name={field.name}
                 accessibilityLabel={cellAccessibilityLabel}
                 compact={true}
+                onFocusChange={onFocusChange}
                 errorText={undefined}
                 value={value || ''}
                 performLookup={performLookup}
@@ -805,7 +806,7 @@ function AppsFormComponent({
 
     // `path` indexes the unfiltered field tree (same as computeExpandBumps) so
     // force-expand keys line up; filtered-out children just render as null.
-    const renderField = useCallback((field: AppField, path: string, depth = 0): React.ReactNode => {
+    const renderField = useCallback((field: AppField, path: string, depth = 0, inSheet = false): React.ReactNode => {
         if (field.type === AppFieldTypes.COLLAPSIBLE) {
             // A grid container lays its child sections out as an editable table:
             // cells edit in place, and a row can be opened into its own single-
@@ -820,7 +821,7 @@ function AppsFormComponent({
                         errors={errors}
                         excludeName={form.submit_buttons}
                         renderCell={renderGridCell}
-                        renderField={(f) => renderField(f, f.name || '')}
+                        renderField={(f, cellInSheet) => renderField(f, f.name || '', 0, cellInSheet)}
                         onOpenRow={setOpenRowName}
                     />
                 );
@@ -859,6 +860,7 @@ function AppsFormComponent({
                 field={field}
                 key={field.name}
                 name={field.name}
+                inSheet={inSheet}
                 errorText={secureGetFromRecord(errors, field.name)}
                 value={fieldValue}
                 performLookup={performLookup}

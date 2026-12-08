@@ -34,6 +34,7 @@ import {gridRowKey} from './use_grid_row';
 const messages = defineMessages({
     openRow: {id: 'interactive_dialog.grid.open_named_row', defaultMessage: 'Open {title}'},
     editCell: {id: 'interactive_dialog.grid.edit_cell', defaultMessage: 'Edit'},
+    editField: {id: 'interactive_dialog.grid.edit_field', defaultMessage: 'Edit {label}'},
     fileCount: {id: 'interactive_dialog.grid.file_count', defaultMessage: '{count, plural, one {# file} other {# files}}'},
     selectedCount: {id: 'interactive_dialog.grid.selected_count', defaultMessage: '{count} selected'},
     actions: {id: 'interactive_dialog.grid.actions', defaultMessage: 'Actions'},
@@ -56,12 +57,14 @@ type Props = {
     // error itself because it has to know the row's height before it lays out
     // either pane. The label survives as the cell's accessibilityLabel, the
     // way the webapp keeps a visually hidden label in the DOM.
-    renderCell: (field: AppField) => React.ReactNode;
+    // onFocusChange reports a text cell gaining and losing focus, so the grid
+    // can highlight the cell being edited.
+    renderCell: (field: AppField, onFocusChange?: (name: string, focused: boolean) => void) => React.ReactNode;
 
     // Renders a field in full — label, help text and its own error. Used for
-    // fields outside the table (a stray leaf, a container with no rows) and
-    // in the sheet that edits a cell too tall for a row.
-    renderField: (field: AppField) => React.ReactNode;
+    // fields outside the table (a stray leaf, a container with no rows) and,
+    // with inSheet, in the sheet that edits a cell too tall for a row.
+    renderField: (field: AppField, inSheet?: boolean) => React.ReactNode;
 
     // Read here because the table sizes a row around its error strip, and a
     // tall cell shows its value in the row and edits it in a sheet.
@@ -97,12 +100,12 @@ function useAccountTimezone(): string {
 // column is narrower because it is always on screen and so is the one paying
 // for the others' width.
 const COLUMN_WIDTH = 150;
-const STICKY_COLUMN_WIDTH = 108;
+const STICKY_COLUMN_WIDTH = 100;
 
-// The open-row chevron trails the first cell. It is narrow so the frozen side
-// leaves most of a phone's width to the scrolling columns; the whole cell
-// height is still the tap target.
-const EXPAND_COLUMN_WIDTH = 32;
+// The open-row chevron trails the first cell. Its column is a full 44pt tap
+// target, since the borderless input beside it would otherwise take a tap
+// that lands just short of the chevron.
+const EXPAND_COLUMN_WIDTH = 44;
 
 // The Actions column when its rows' actions sit behind a menu: just the
 // menu button.
@@ -136,14 +139,6 @@ const INLINE_CELL_TYPES = new Set<AppFieldType>([
     AppFieldTypes.BOOL,
     AppFieldTypes.ACTION_BUTTON,
     AppFieldTypes.MARKDOWN,
-]);
-
-const BOXED_CELL_TYPES = new Set<AppFieldType>([
-    AppFieldTypes.TEXT,
-    AppFieldTypes.STATIC_SELECT,
-    AppFieldTypes.DYNAMIC_SELECT,
-    AppFieldTypes.USER,
-    AppFieldTypes.CHANNEL,
 ]);
 
 const rendersInlineInCell = (field: AppField): boolean =>
@@ -213,23 +208,12 @@ const getStyleFromTheme = makeStyleSheetFromTheme((theme: Theme) => {
             ...typography('Heading', 25),
         },
 
-        // The cell is filled, not transparent: an unfilled cell lets the
-        // screen behind show through in the gap between one row's input and
-        // the next, and a strip of page background between two rows reads as
-        // an empty row rather than as the space inside one.
-        //
-        // It draws no rule of its own either. Every settings component already
-        // outlines its own input, so a cell border too would put three lines
-        // between one row and the next — the input's underside, the cell's,
-        // and the next input's top. The inputs' own edges are the table's
-        // rules, which is why the cell is only a few points taller than one.
+        // The cell's own rules are the field's bounds: inputs render
+        // borderless in a cell, so there is one line between two fields
+        // rather than an input outline inside a cell outline.
         cell: {
             backgroundColor: theme.centerChannelBg,
             justifyContent: 'center',
-
-            // A vertical divider separates one column from the next. (Still no
-            // horizontal rule: the inputs supply their own, and a cell border
-            // too would stack three lines between one row and the next.)
             borderRightColor: changeOpacity(theme.centerChannelColor, 0.12),
             borderRightWidth: 1,
 
@@ -241,40 +225,29 @@ const getStyleFromTheme = makeStyleSheetFromTheme((theme: Theme) => {
             overflow: 'hidden',
         },
 
+        // The table's outer border closes the last row.
+        rowRule: {
+            borderBottomColor: changeOpacity(theme.centerChannelColor, 0.12),
+            borderBottomWidth: 1,
+        },
+
+        cellActive: {
+            backgroundColor: changeOpacity(theme.buttonBg, 0.08),
+        },
+
         cellInput: {
             width: '100%',
         },
 
-        // Text inputs and selects render without a border in a cell, so box
-        // them like the summary cells to read as tappable. Switches already
-        // carry their own affordance.
-        //
-        // No width here. A 100% width plus these horizontal margins is wider
-        // than the cell, and the cell clips the border.
-        cellTextInput: {
-            marginVertical: 3,
-            marginHorizontal: 6,
-            borderRadius: 4,
-            borderWidth: 1,
-            borderColor: changeOpacity(theme.centerChannelColor, 0.16),
-            backgroundColor: changeOpacity(theme.centerChannelColor, 0.03),
-            overflow: 'hidden',
-            justifyContent: 'center',
-        },
-
-        // A tall control's cell: its value on one line in the same box as a
-        // text input, with a chevron, so it reads as tappable. A tap opens the
-        // control in a sheet.
+        // A tall control's cell: its value on one line with a chevron, the
+        // whole cell the tap target. A tap opens the control in a sheet.
         summaryBox: {
             alignItems: 'center',
+            flex: 1,
             flexDirection: 'row',
             gap: 4,
-            minHeight: 40,
-            paddingLeft: 10,
+            paddingLeft: 8,
             paddingRight: 6,
-        },
-        summaryBoxPressed: {
-            backgroundColor: changeOpacity(theme.centerChannelColor, 0.08),
         },
         summaryText: {
             color: theme.centerChannelColor,
@@ -409,6 +382,17 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
     const serverUrl = useServerUrl();
     const [editing, setEditing] = useState<{name: string; title: string}>();
     const closeEditor = useCallback(() => setEditing(undefined), []);
+    const renderSheetField = (f: AppField) => renderField(f, true);
+
+    const [focusedCell, setFocusedCell] = useState<string>();
+    const onCellFocusChange = useCallback((name: string, focused: boolean) => {
+        setFocusedCell((current) => {
+            if (focused) {
+                return name;
+            }
+            return current === name ? undefined : current;
+        });
+    }, []);
 
     // The table usually extends past the screen. Flash the scrollbar once so
     // the columns out of sight are discoverable.
@@ -491,6 +475,7 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
 
     // A row with an error reserves room below its inputs for the message.
     const rowHeights = rowHasError.map((hasError) => CELL_HEIGHT + (hasError ? ERROR_HEIGHT : 0));
+    const rowRuleStyle = (rowIndex: number) => (rowIndex < rows.length - 1 ? style.rowRule : undefined);
 
     // The row's first cell names it, as in the sticky column.
     const rowTitle = (rowIndex: number) => {
@@ -527,6 +512,19 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
         const error = cell?.name ? secureGetFromRecord(errors, cell.name) : undefined;
         const isSticky = columnIndex === 0;
         const testID = cell?.name ? `apps_form_grid.cell.${cell.name}` : undefined;
+        const isActive = Boolean(cell?.name) && (cell?.name === focusedCell || cell?.name === editing?.name);
+        const cellStyle = [
+            style.cell,
+            rowRuleStyle(rowIndex),
+            {
+                width,
+                height: rowHeights[rowIndex],
+                paddingBottom: rowHasError[rowIndex] ? ERROR_HEIGHT : 0,
+            },
+            isSticky && style.joinedToExpand,
+            isSticky && rowHasError[rowIndex] && style.errorMark,
+            isActive && style.cellActive,
+        ];
 
         const errorNode = Boolean(error) && (
             <Text
@@ -547,16 +545,7 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
             return (
                 <View
                     key={key}
-                    style={[
-                        style.cell,
-                        {
-                            width,
-                            height: rowHeights[rowIndex],
-                            paddingBottom: rowHasError[rowIndex] ? ERROR_HEIGHT : 0,
-                        },
-                        isSticky && style.joinedToExpand,
-                        isSticky && rowHasError[rowIndex] && style.errorMark,
-                    ]}
+                    style={cellStyle}
                     testID={testID}
                 >
                     <Pressable
@@ -565,9 +554,8 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
                         accessibilityLabel={label}
                         accessibilityValue={{text: text || intl.formatMessage(messages.editCell)}}
                         style={({pressed}: PressableStateCallbackType) => [
-                            style.cellTextInput,
                             style.summaryBox,
-                            pressed && style.summaryBoxPressed,
+                            pressed && style.cellActive,
                         ]}
                         testID={`${testID}.edit`}
                     >
@@ -591,22 +579,13 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
         return (
             <View
                 key={key}
-                style={[
-                    style.cell,
-                    {
-                        width,
-                        height: rowHeights[rowIndex],
-                        paddingBottom: rowHasError[rowIndex] ? ERROR_HEIGHT : 0,
-                    },
-                    isSticky && style.joinedToExpand,
-                    isSticky && rowHasError[rowIndex] && style.errorMark,
-                ]}
+                style={cellStyle}
                 accessibilityLabel={cell?.label}
                 testID={testID}
             >
                 {Boolean(cell) && (
-                    <View style={cell.type && BOXED_CELL_TYPES.has(cell.type) ? style.cellTextInput : style.cellInput}>
-                        {renderCell(cell)}
+                    <View style={style.cellInput}>
+                        {renderCell(cell, onCellFocusChange)}
                     </View>
                 )}
                 {errorNode}
@@ -624,6 +603,7 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
             accessibilityLabel={intl.formatMessage(messages.openRow, {title: rowTitle(rowIndex) || rowIndex + 1})}
             style={({pressed}: PressableStateCallbackType) => [
                 style.cell,
+                rowRuleStyle(rowIndex),
                 style.expandCell,
                 {width: EXPAND_COLUMN_WIDTH, height: rowHeights[rowIndex], paddingBottom: rowHasError[rowIndex] ? ERROR_HEIGHT : 0},
                 pressed && style.expandCellPressed,
@@ -700,6 +680,7 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
         const actions = rowActions[rowIndex];
         const cellStyle = [
             style.cell,
+            rowRuleStyle(rowIndex),
             style.actionsCell,
             {width: actionsWidth, height: rowHeights[rowIndex], paddingBottom: rowHasError[rowIndex] ? ERROR_HEIGHT : 0},
         ];
@@ -794,8 +775,9 @@ const AppsFormGrid = ({field, gridPath, renderCell, renderField, values, errors,
             {strays.map((child) => renderField(child))}
             <AppsFormCellEditor
                 field={editingCell}
-                title={editing?.title ?? ''}
-                renderField={renderField}
+                title={editingCell ? intl.formatMessage(messages.editField, {label: editingCell.modal_label || editingCell.label || editingCell.name}) : ''}
+                subtitle={editing?.title ?? ''}
+                renderField={renderSheetField}
                 onClose={closeEditor}
             />
         </View>

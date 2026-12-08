@@ -6,6 +6,8 @@ import {View} from 'react-native';
 
 import {AppFieldTypes} from '@constants/apps';
 
+import AppsFormRowActions from './apps_form_row_actions';
+
 type Props = {
 
     // The row being edited: a collapsible whose children are its cells.
@@ -33,19 +35,23 @@ type Props = {
 const AppsFormRowDetail = ({row, renderField, excludeName}: Props) => {
     // An unnamed section is kept: its own fields are named, and this view is
     // the only place they can be edited.
-    const fields = useMemo(
-        () => (row.collapsible_config?.fields || []).filter((f) => {
+    const {fields, actions} = useMemo(() => {
+        const visible = (row.collapsible_config?.fields || []).filter((f) => {
             if (!f.name) {
                 return f.type === AppFieldTypes.COLLAPSIBLE;
             }
             return f.name !== excludeName;
-        }),
-        [row, excludeName],
-    );
+        });
+        return {
+            fields: visible.filter((f) => f.type !== AppFieldTypes.ACTION_BUTTON),
+            actions: visible.filter((f) => f.type === AppFieldTypes.ACTION_BUTTON),
+        };
+    }, [row, excludeName]);
 
     return (
         <View testID={`apps_form_row_detail.${row.name}`}>
             {fields.map((f, index) => renderField(f, index))}
+            {actions.length > 0 && <AppsFormRowActions actions={actions}/>}
         </View>
     );
 };
