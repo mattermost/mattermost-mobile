@@ -57,6 +57,7 @@ import SelectTimezoneScreen from './select_timezone';
 import ServerScreen from './server';
 import ServerListScreen from './server_list';
 import SettingsScreen from './settings';
+import SsoScreen from './sso';
 import TableScreen from './table';
 import TeamDropdownMenuScreen from './team_dropdown_menu';
 import TermsOfServiceScreen from './terms_of_service';
@@ -115,6 +116,7 @@ export {
     ServerScreen,
     ServerListScreen,
     SettingsScreen,
+    SsoScreen,
     TableScreen,
     TeamDropdownMenuScreen,
     TermsOfServiceScreen,

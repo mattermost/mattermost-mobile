@@ -26,6 +26,9 @@ export const hasThreeDistinctServers = hasSecondServer &&
     Boolean(configuredSiteThreeUrl) &&
     siteThreeUrl !== siteOneUrl &&
     siteThreeUrl !== siteTwoUrl;
+
+/** The app's SSO redirect scheme; the E2E builds register mmauthbeta:// (their app id contains rnbeta). */
+export const ssoCallbackScheme = process.env.SSO_CALLBACK_SCHEME || 'mmauthbeta://';
 export const smtpUrl = process.env.SMTP_URL || 'http://127.0.0.1:9001';
 export const adminEmail = process.env.ADMIN_EMAIL || 'sysadmin@sample.mattermost.com';
 export const adminUsername = process.env.ADMIN_USERNAME || 'sysadmin';

@@ -6,6 +6,8 @@ import {ChannelListScreen, ServerScreen} from '@support/ui/screen';
 import {isAndroid, isIos, reloadApp, retryWithReload, tapNativeBackButton, timeouts, wait, waitForElementToExist, waitForFirstPresent} from '@support/utils';
 import {waitFor} from 'detox';
 
+export type SsoType = 'SAML' | 'GITLAB' | 'GOOGLE' | 'OFFICE365' | 'OPENID';
+
 // Android CI emulators can be slow after app launch — use a longer timeout.
 const loginScreenTimeout = () => (isAndroid() ? timeouts.HALF_MIN : timeouts.TEN_SEC);
 
@@ -26,6 +28,7 @@ class LoginScreen {
         signinButton: 'login_form.signin.button',
         signinButtonDisabled: 'login_form.signin.button.disabled',
         loginFormInfoText: 'login_options.description.enter_credentials',
+        ssoButtonPrefix: 'login.sso_button.',
     };
 
     loginFormInfoText = element(by.id(this.testID.loginFormInfoText));
@@ -54,6 +57,18 @@ class LoginScreen {
     forgotPasswordButton = element(by.id(this.testID.forgotPasswordButton));
     signinButton = element(by.id(this.testID.signinButton));
     signinButtonDisabled = element(by.id(this.testID.signinButtonDisabled));
+
+    /**
+     * @param type - the SSO type, as the app names it (the value of its Sso constants)
+     * @returns the button for that SSO type
+     */
+    getSsoButton = (type: SsoType) => element(by.id(`${this.testID.ssoButtonPrefix}${type}`));
+
+    /**
+     * @param type - the SSO type, as the app names it
+     * @returns the text of the button for that SSO type
+     */
+    getSsoButtonLabel = (type: SsoType) => element(by.id(`${this.testID.ssoButtonPrefix}${type}-label`));
 
     toBeVisible = async () => {
         const timeout = loginScreenTimeout();
