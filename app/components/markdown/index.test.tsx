@@ -2,7 +2,7 @@
 // See LICENSE.txt for license information.
 
 import {type Database} from '@nozbe/watermelondb';
-import {screen, waitFor} from '@testing-library/react-native';
+import {screen} from '@testing-library/react-native';
 import React from 'react';
 
 import {Preferences} from '@constants';
@@ -57,8 +57,8 @@ describe('Markdown (enhanced) - CustomUrlSchemes wiring', () => {
             {database, serverUrl},
         );
 
-        await waitFor(() => {
-            expect(screen.queryAllByTestId('markdown_link')).toHaveLength(0);
-        });
+        // Label should still render even though the link is not clickable
+        await screen.findByText('link');
+        expect(screen.queryAllByTestId('markdown_link')).toHaveLength(0);
     });
 });
