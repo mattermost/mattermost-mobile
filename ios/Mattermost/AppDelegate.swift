@@ -36,6 +36,8 @@ class AppDelegate: ExpoAppDelegate, OrientationLockable {
     var reactNativeFactory: RCTReactNativeFactory?
 
     private var databaseLockProtectionToken: String?
+    private var rootView: UIView?
+    private var pendingLaunchOptions: [UIApplication.LaunchOptionsKey: Any]?
 
     override func application(
         _ application: UIApplication,
@@ -118,22 +120,14 @@ class AppDelegate: ExpoAppDelegate, OrientationLockable {
         reactNativeDelegate = delegate
         reactNativeFactory = factory
 
-        #if os(iOS) || os(tvOS)
-        window = UIWindow(frame: UIScreen.main.bounds)
-        factory.startReactNative(
-            withModuleName: "Mattermost",
-            in: window,
-            launchOptions: launchOptions
-        )
-        #endif
+        pendingLaunchOptions = launchOptions
+        if application.applicationState == .background {
+            startReactNative(launchOptions: launchOptions)
+        }
 
         let result = super.application(application, didFinishLaunchingWithOptions: launchOptions)
 
         os_log("Mattermost started!!")
-
-        if let factory = reactNativeFactory {
-            PasteInputModule.setup(factory.rootViewFactory)
-        }
 
         #if canImport(mattermost_intune)
         // Restore enrollments if needed (silent, non-blocking)
@@ -141,6 +135,57 @@ class AppDelegate: ExpoAppDelegate, OrientationLockable {
         #endif
 
         return result
+    }
+
+    @discardableResult
+    private func startReactNative(launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> UIView? {
+        if let rootView {
+            return rootView
+        }
+        guard let factory = reactNativeFactory else {
+            return nil
+        }
+        let view = factory.rootViewFactory.view(
+            withModuleName: "Mattermost",
+            initialProperties: nil,
+            launchOptions: launchOptions,
+            devMenuConfiguration: factory.devMenuConfiguration
+        )
+        PasteInputModule.setup(factory.rootViewFactory)
+        rootView = view
+        return view
+    }
+
+    func attachReactNative(to window: UIWindow, connectionOptions: UIScene.ConnectionOptions) {
+        let alreadyStarted = rootView != nil
+        var launchOptions = pendingLaunchOptions ?? [:]
+        if !alreadyStarted {
+            if let urlContext = connectionOptions.urlContexts.first {
+                launchOptions[.url] = urlContext.url
+                launchOptions[.sourceApplication] = urlContext.options.sourceApplication
+            } else if let activity = connectionOptions.userActivities.first {
+                launchOptions[.userActivityDictionary] = [
+                    "UIApplicationLaunchOptionsUserActivityTypeKey": activity.activityType,
+                    "UIApplicationLaunchOptionsUserActivityKey": activity
+                ]
+            }
+        }
+
+        guard let rootView = startReactNative(launchOptions: launchOptions),
+              let delegate = reactNativeDelegate else {
+            return
+        }
+        let rootViewController = delegate.createRootViewController()
+        delegate.setRootView(rootView, toRootViewController: rootViewController)
+        window.rootViewController = rootViewController
+        window.makeKeyAndVisible()
+        self.window = window
+        pendingLaunchOptions = nil
+
+        if alreadyStarted {
+            connectionOptions.urlContexts.forEach { openURL($0.url, options: $0.options) }
+            connectionOptions.userActivities.forEach { continueUserActivity($0) }
+        }
     }
 
     // MARK: - Remote Notifications
@@ -227,6 +272,21 @@ class AppDelegate: ExpoAppDelegate, OrientationLockable {
             return true
         }
         return RCTLinkingManager.application(app, open: url, options: options)
+    }
+
+    func openURL(_ url: URL, options: UIScene.OpenURLOptions) {
+        var openOptions: [UIApplication.OpenURLOptionsKey: Any] = [.openInPlace: options.openInPlace]
+        if let sourceApplication = options.sourceApplication {
+            openOptions[.sourceApplication] = sourceApplication
+        }
+        if let annotation = options.annotation {
+            openOptions[.annotation] = annotation
+        }
+        _ = application(UIApplication.shared, open: url, options: openOptions)
+    }
+
+    func continueUserActivity(_ userActivity: NSUserActivity) {
+        _ = application(UIApplication.shared, continue: userActivity) { _ in }
     }
 
     func application(
