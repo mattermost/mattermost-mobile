@@ -402,6 +402,61 @@ export async function ensureAgentsPlugin(client: MattermostClient, token: string
     return false;
 }
 
+type PluginUploadConfig = {
+    PluginSettings?: {
+        Enable?: boolean;
+        EnableUploads?: boolean;
+        RequirePluginSignature?: boolean;
+    };
+};
+
+/**
+ * Ensures the server accepts unsigned plugin tarball uploads (`POST /api/v4/plugins`).
+ * Patches non-pinned `PluginSettings` keys when needed and warns when any required key is env-pinned.
+ */
+export async function ensurePluginUploadsEnabled(client: MattermostClient, token: string): Promise<void> {
+    const configRes = await client.request<PluginUploadConfig>('GET', '/api/v4/config', undefined, token);
+    if (configRes.status >= 400 || !configRes.data?.PluginSettings) {
+        return;
+    }
+    const ps = configRes.data.PluginSettings;
+    const envRes = await client.request<PluginUploadConfig>('GET', '/api/v4/config/environment', undefined, token);
+    const envPs = envRes.status < 400 ? envRes.data?.PluginSettings : undefined;
+
+    const desired: Array<['Enable' | 'EnableUploads' | 'RequirePluginSignature', boolean]> = [
+        ['Enable', true],
+        ['EnableUploads', true],
+        ['RequirePluginSignature', false],
+    ];
+    const patch: Record<string, boolean> = {};
+    const pinned: string[] = [];
+
+    for (const [key, expected] of desired) {
+        if (ps[key] === expected) {
+            continue;
+        }
+        if (envPs?.[key] === true) {
+            pinned.push(`PluginSettings.${key}=${String(ps[key])}`);
+        } else {
+            patch[key] = expected;
+        }
+    }
+
+    if (pinned.length > 0) {
+        logWarn(`Plugin upload settings are env-pinned on this server (${pinned.join(', ')}); plugin fixture upload may be rejected.`);
+    }
+    if (Object.keys(patch).length === 0) {
+        return;
+    }
+
+    const patchRes = await client.request<ApiErrorBody>('PUT', '/api/v4/config/patch', {PluginSettings: patch}, token);
+    if (patchRes.status >= 400) {
+        logWarn(`Could not enable plugin uploads (HTTP ${patchRes.status}): ${patchRes.data?.message || JSON.stringify(patchRes.data)}`);
+        return;
+    }
+    logInfo(`Updated PluginSettings for plugin fixture upload: ${Object.keys(patch).join(', ')}.`);
+}
+
 async function installPluginFromFile(
     client: MattermostClient,
     token: string,
@@ -418,6 +473,8 @@ async function installPluginFromFile(
             message: `Plugin fixture not found: ${filePath}`,
         };
     }
+
+    await ensurePluginUploadsEnabled(client, token);
 
     let res: Awaited<ReturnType<typeof uploadMultipartFile<ApiErrorBody>>>;
     try {
