@@ -21,7 +21,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>2.47.0</string>
 	<key>CFBundleVersion</key>
-	<string>842</string>
+	<string>845</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>
