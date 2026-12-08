@@ -5,7 +5,7 @@ import {type Database} from '@nozbe/watermelondb';
 import {screen} from '@testing-library/react-native';
 import React from 'react';
 
-import {Preferences} from '@constants';
+import {Preferences, Screens} from '@constants';
 import DatabaseManager from '@database/manager';
 import {renderWithEverything} from '@test/intl-test-helper';
 
@@ -30,7 +30,7 @@ describe('Markdown (enhanced) - CustomUrlSchemes wiring', () => {
         textStyles: {},
         blockStyles: {},
         theme: Preferences.THEMES.denim,
-        location: 'Channel',
+        location: Screens.CHANNEL,
         value: '[link](server-custom:action)',
     } as const;
 
