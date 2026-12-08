@@ -11,7 +11,7 @@ import Markdown from './markdown';
 
 import type {WithDatabaseArgs} from '@typings/database/database';
 
-function parseCustomUrlSchemes(schemes: string | null): string[] {
+function parseCustomUrlSchemes(schemes: string | undefined): string[] {
     return schemes ? schemes.split(',').map((s) => s.trim()).filter(Boolean) : [];
 }
 
