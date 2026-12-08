@@ -164,3 +164,9 @@ type GetUsersOptions = {
 };
 
 type LoginType = '' | 'magic_link';
+
+type MobileQrLoginPreview = {
+    username: string;
+    display_name: string;
+    site_name: string;
+};
