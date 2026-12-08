@@ -5,6 +5,7 @@ import {act, fireEvent} from '@testing-library/react-native';
 import moment from 'moment-timezone';
 import React from 'react';
 
+import * as fileActions from '@actions/remote/file';
 import * as integrationActions from '@actions/remote/integrations';
 import {AppFieldTypes} from '@constants/apps';
 import DatabaseManager from '@database/manager';
@@ -194,5 +195,39 @@ describe('AppsFormField manual time entry', () => {
         const {queryByTestId} = renderAndOpenTimeEntry();
 
         expect(queryByTestId('AppFormElement.dt.manual_time.input')).toBeNull();
+    });
+});
+
+describe('AppsFormField preview', () => {
+    let database: Database;
+
+    beforeEach(async () => {
+        await DatabaseManager.init([serverUrl]);
+        database = DatabaseManager.getServerDatabaseAndOperator(serverUrl).database;
+        jest.spyOn(fileActions, 'fetchFilesInfo').mockResolvedValue({files: []});
+    });
+
+    afterEach(async () => {
+        await DatabaseManager.destroyServerDatabase(serverUrl);
+        jest.restoreAllMocks();
+    });
+
+    it('renders the preview, not a text input holding the file ID', async () => {
+        const {getByTestId, getByText, findByText, queryByDisplayValue} = renderWithEverything(
+            <AppsFormField
+                {...getProps({
+                    type: AppFieldTypes.PREVIEW,
+                    label: 'Load plan',
+                    preview_file_id: 'abcdefghijklmnopqrstuvwxyz',
+                })}
+            />,
+            {database, serverUrl},
+        );
+
+        fireEvent(getByTestId('AppFormElement.dt'), 'layout', {nativeEvent: {layout: {width: 300, height: 0, x: 0, y: 0}}});
+
+        expect(getByText('Load plan')).toBeTruthy();
+        expect(await findByText('Preview unavailable')).toBeTruthy();
+        expect(queryByDisplayValue('abcdefghijklmnopqrstuvwxyz')).toBeNull();
     });
 });
