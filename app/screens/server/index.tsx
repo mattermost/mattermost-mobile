@@ -323,7 +323,7 @@ const Server = ({
 
             // Don't downgrade to HTTP when the user explicitly typed https://,
             // otherwise the real HTTPS error is replaced by a misleading port 80 one.
-            if (retryWithHttp && !pingUrl.toLowerCase().startsWith('https:')) {
+            if (retryWithHttp && !pingUrl.trim().toLowerCase().startsWith('https:')) {
                 const nurl = pingUrl.replace('https:', 'http:');
                 pingServer(nurl, false);
             } else {

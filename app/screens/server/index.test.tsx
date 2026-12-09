@@ -40,16 +40,33 @@ describe('Server screen', () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+
+        // clearAllMocks keeps queued mockResolvedValueOnce values; drop any the previous test left unused
+        jest.mocked(getServerUrlAfterRedirect).mockReset();
     });
 
     it('should not fall back to HTTP when the user typed https://', async () => {
-        jest.mocked(getServerUrlAfterRedirect).mockResolvedValueOnce({error: 'https failure'});
+        jest.mocked(getServerUrlAfterRedirect).
+            mockResolvedValueOnce({error: 'https failure'}).
+            mockResolvedValueOnce({error: 'http failure'});
 
         const screen = await connect('https://example.com');
 
         await waitFor(() => expect(screen.getByText('https failure')).toBeVisible());
+        expect(screen.queryByText('http failure')).toBeNull();
         expect(getServerUrlAfterRedirect).toHaveBeenCalledTimes(1);
         expect(jest.mocked(getServerUrlAfterRedirect).mock.calls[0][0]).toBe('https://example.com');
+    });
+
+    it('should not fall back to HTTP when the https:// URL has leading whitespace', async () => {
+        jest.mocked(getServerUrlAfterRedirect).
+            mockResolvedValueOnce({error: 'https failure'}).
+            mockResolvedValueOnce({error: 'http failure'});
+
+        const screen = await connect('  https://example.com');
+
+        await waitFor(() => expect(screen.getByText('https failure')).toBeVisible());
+        expect(getServerUrlAfterRedirect).toHaveBeenCalledTimes(1);
     });
 
     it('should still fall back to HTTP when no scheme was typed', async () => {
