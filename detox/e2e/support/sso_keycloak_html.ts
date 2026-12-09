@@ -7,7 +7,9 @@ export type HtmlForm = {
     fields: Record<string, string>;
 };
 
-const namedEntities: Record<string, string> = {amp: '&', lt: '<', gt: '>', quot: '"', apos: '\'', '#39': '\''};
+const MAX_CODE_POINT = 0x10FFFF;
+
+const namedEntities: Record<string, string> = {amp: '&', lt: '<', gt: '>', quot: '"', apos: '\''};
 
 /**
  * Decodes the HTML entities that appear in attribute values of the pages these helpers read.
@@ -17,11 +19,11 @@ const namedEntities: Record<string, string> = {amp: '&', lt: '<', gt: '>', quot:
 export const decodeHtmlEntities = (value: string): string => {
     return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity: string) => {
         const lower = entity.toLowerCase();
-        if (lower.startsWith('#x')) {
-            return String.fromCodePoint(parseInt(lower.slice(2), 16));
-        }
-        if (lower.startsWith('#') && lower !== '#39') {
-            return String.fromCodePoint(parseInt(lower.slice(1), 10));
+        if (lower.startsWith('#')) {
+            const codePoint = lower.startsWith('#x') ? parseInt(lower.slice(2), 16) : parseInt(lower.slice(1), 10);
+
+            // A numeric entity outside Unicode is left as written; String.fromCodePoint would throw.
+            return codePoint <= MAX_CODE_POINT ? String.fromCodePoint(codePoint) : match;
         }
         return namedEntities[lower] ?? match;
     });
@@ -59,7 +61,7 @@ export const findMetaRefreshUrl = (html: string): string | undefined => {
 };
 
 /**
- * Reads a form with its action and every named input, hidden ones included.
+ * Reads a form with its action and every named input, hidden ones included. Checkboxes and radio buttons count only when checked.
  * @param html - the page source
  * @param options - id picks the form with that id; without it the first form is read
  * @returns the form, or undefined when there is none
@@ -73,7 +75,8 @@ export const parseForm = (html: string, options: {id?: string} = {}): HtmlForm |
             const fields: Record<string, string> = {};
             for (const input of (match[2] ?? '').match(/<input\b[^>]*>/gi) ?? []) {
                 const inputAttributes = parseAttributes(input);
-                if (inputAttributes.name) {
+                const unchecked = ['checkbox', 'radio'].includes(inputAttributes.type?.toLowerCase() ?? '') && !(/\schecked\b/i).test(input.replace(/"[^"]*"|'[^']*'/g, ''));
+                if (inputAttributes.name && !unchecked) {
                     fields[inputAttributes.name] = inputAttributes.value ?? '';
                 }
             }

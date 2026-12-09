@@ -16,9 +16,12 @@ const facts: KeycloakFacts = {
 };
 
 describe('keycloak settings patches', () => {
-    it('should build the SAML settings from the realm url and the site url', () => {
+    it('should build the SAML settings from the facts and the site url, leaving the IdP urls to the server', () => {
         const {SamlSettings} = keycloakSamlPatch(facts, 'https://mm.example.com/');
-        assert.equal(SamlSettings.IdpURL, 'https://kc.example.com/realms/test/protocol/saml');
+        assert.equal('IdpURL' in SamlSettings, false);
+        assert.equal('IdpDescriptorURL' in SamlSettings, false);
+        assert.equal(SamlSettings.EmailAttribute, 'urn:oid:1.2.840.113549.1.9.1');
+        assert.equal(SamlSettings.UsernameAttribute, 'username');
         assert.equal(SamlSettings.ServiceProviderIdentifier, 'mm-saml');
         assert.equal(SamlSettings.AssertionConsumerServiceURL, 'https://mm.example.com/login/sso/saml');
         assert.equal(SamlSettings.IdpCertificateFile, 'idp.crt');
@@ -81,5 +84,21 @@ describe('getSamlMobileCallback', () => {
             getSamlMobileCallback('https://mm.example.com', {username: 'u', password: 'p'}, 'mmauthbeta://', fetchImpl),
             (error: Error) => error.message.includes('neither a form') && !error.message.includes('secret page'),
         );
+    });
+
+    it('should stop at the first login form shown again after posting credentials', async () => {
+        let posts = 0;
+        const form = '<form id="kc-form-login" action="https://kc.example.com/post" method="post"><input name="username"><input name="password"></form>';
+        const fetchImpl: FetchLike = async (url, init) => {
+            if (init.method === 'POST') {
+                posts++;
+            }
+            return url.startsWith('https://mm.example.com/') ? reply(302, {location: 'https://kc.example.com/login'}) : reply(200, {}, form);
+        };
+        await assert.rejects(
+            getSamlMobileCallback('https://mm.example.com', {username: 'u', password: 'hunter2'}, 'mmauthbeta://', fetchImpl),
+            (error: Error) => error.message === 'followLogin: Keycloak rejected the login for the test user',
+        );
+        assert.equal(posts, 1);
     });
 });

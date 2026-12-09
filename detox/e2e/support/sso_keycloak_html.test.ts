@@ -7,6 +7,10 @@ import {describe, it} from 'node:test';
 import {decodeHtmlEntities, findMetaRefreshUrl, parseForm} from './sso_keycloak_html';
 
 describe('decodeHtmlEntities', () => {
+    it('should leave numeric entities outside the Unicode range as written', () => {
+        assert.equal(decodeHtmlEntities('a&#99999999999;b&#x110000;c&#39;'), 'a&#99999999999;b&#x110000;c\'');
+    });
+
     it('should decode named and numeric entities and keep unknown ones', () => {
         assert.equal(decodeHtmlEntities('a&amp;b&#61;c&#x3d;d&quot;&bogus;'), 'a&b=c=d"&bogus;');
     });
@@ -49,6 +53,11 @@ describe('parseForm', () => {
     it('should read the auto-post form of a SAML response', () => {
         const form = parseForm('<form method="POST" action="https://mm.example.com/login/sso/saml"><input type="hidden" name="SAMLResponse" value="PHNhbWw+=="/><input type="hidden" name="RelayState" value="r&amp;s"/></form>');
         assert.deepEqual(form?.fields, {SAMLResponse: 'PHNhbWw+==', RelayState: 'r&s'});
+    });
+
+    it('should skip unchecked checkboxes and radios and inputs without a name', () => {
+        const form = parseForm('<form action="/a"><input type="checkbox" name="off" value="1"><input type="checkbox" name="on" value="2" checked><input type="radio" name="pick" value="a" checked="checked"><input type="radio" name="pick2" value="b" data-x="checked"><input value="nameless"><input name="text" value="t"></form>');
+        assert.deepEqual(form?.fields, {on: '2', pick: 'a', text: 't'});
     });
 
     it('should return undefined when the form is missing', () => {

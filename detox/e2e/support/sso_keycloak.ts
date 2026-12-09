@@ -54,27 +54,32 @@ class CookieJar {
 
 const realmUrlOf = (facts: KeycloakFacts) => `${facts.baseUrl.replace(/\/$/, '')}/realms/${facts.realm}`;
 
+// The realm export maps the user's email to the attribute "urn:oid:1.2.840.113549.1.9.1" (friendly
+// name "email") and the username to "username" on the SAML client.
+const KEYCLOAK_SAML_EMAIL_ATTRIBUTE = 'urn:oid:1.2.840.113549.1.9.1';
+const KEYCLOAK_SAML_USERNAME_ATTRIBUTE = 'username';
+
 /**
- * Settings patch that points the server's SAML login at Keycloak.
- * @param facts - where Keycloak is and how the server is registered there
+ * Settings patch that turns on the server's SAML login against the stack's Keycloak. It leaves
+ * IdpURL and IdpDescriptorURL alone: the E2E stack sets both on the server itself
+ * (MM_SAMLSETTINGS_IDPURL and MM_SAMLSETTINGS_IDPDESCRIPTORURL) when Keycloak is routed, and the
+ * certificate file is uploaded by the CI action.
+ * @param facts - how the server is registered at Keycloak
  * @param serverUrl - the Mattermost site url, used for the SAML assertion consumer service
- * @returns a config patch for SamlSettings or OpenIdSettings
+ * @returns a config patch for SamlSettings
  */
 export const keycloakSamlPatch = (facts: KeycloakFacts, serverUrl: string) => {
-    const realmUrl = realmUrlOf(facts);
     return {
         SamlSettings: {
             Enable: true,
             Verify: false,
             Encrypt: false,
             SignRequest: false,
-            IdpURL: `${realmUrl}/protocol/saml`,
-            IdpDescriptorURL: realmUrl,
             IdpCertificateFile: facts.samlIdpCertificateFile,
             ServiceProviderIdentifier: facts.samlClientId,
             AssertionConsumerServiceURL: `${serverUrl.replace(/\/$/, '')}/login/sso/saml`,
-            EmailAttribute: 'email',
-            UsernameAttribute: 'username',
+            EmailAttribute: KEYCLOAK_SAML_EMAIL_ATTRIBUTE,
+            UsernameAttribute: KEYCLOAK_SAML_USERNAME_ATTRIBUTE,
             LoginButtonText: 'SAML',
         },
     };
@@ -114,6 +119,7 @@ const followLogin = async (startUrl: string, credentials: KeycloakCredentials, s
     let method = 'GET';
     let url = startUrl;
     let body: string | undefined;
+    let postedCredentials = false;
 
     /* eslint-disable no-await-in-loop -- each step depends on the previous response */
     for (let step = 0; step < MAX_STEPS; step++) {
@@ -151,6 +157,10 @@ const followLogin = async (startUrl: string, credentials: KeycloakCredentials, s
         if (!form) {
             throw new Error(`followLogin: step ${step} (status ${response.status}, host ${new URL(url).host}) is neither a form nor the login complete page`);
         }
+        if (loginForm && postedCredentials) {
+            throw new Error('followLogin: Keycloak rejected the login for the test user');
+        }
+        postedCredentials ||= Boolean(loginForm);
         const fields = loginForm ? {...form.fields, username: credentials.username, password: credentials.password} : form.fields;
         method = form.method.toUpperCase();
         url = new URL(form.action || url, url).toString();

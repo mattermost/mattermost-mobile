@@ -39,6 +39,14 @@ describe('SSO - Callback handling', () => {
             ...ssoProviderPatch('SAML'),
             NativeAppSettings: {MobileExternalBrowser: true},
         });
+
+        // # Prove the build registers the callback scheme before any case runs: deliverCallback fails
+        // with a scheme error when the app does not react, so no case can mistake that for its own result
+        await connectForSso(serverOneUrl, LoginScreen.getSsoButton('SAML'));
+        await LoginScreen.getSsoButton('SAML').tap();
+        await bringAppBack();
+        await SsoScreen.toBeVisible();
+        await SsoScreen.deliverCallback('srv=https://scheme-check.invalid');
     });
 
     beforeEach(async () => {
@@ -56,7 +64,6 @@ describe('SSO - Callback handling', () => {
         await patchSsoConfig(siteOneUrl, pickSsoConfigSections(originalConfig));
     });
 
-    // This must stay the first case: it also proves the build registers the callback scheme.
     it('SSO-7 - should reject a callback for a different server', async () => {
         // # Send a login result that names another server
         await SsoScreen.deliverCallback('MMAUTHTOKEN=abc&MMCSRF=def&srv=https://wrong.example.com');

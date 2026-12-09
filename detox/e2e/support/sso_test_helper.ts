@@ -5,78 +5,7 @@ import {System} from '@support/server_api';
 import {LoginScreen, ServerScreen, SsoScreen} from '@support/ui/screen';
 import {isAndroid, tapNativeBackButton, timeouts, waitForFirstPresent} from '@support/utils';
 
-import type {SsoType} from '@support/ui/screen/login';
-
-/**
- * Settings sections the SSO specs change; afterAll restores each from the config read in beforeAll.
- */
-export const ssoConfigSections = [
-    'SamlSettings',
-    'OpenIdSettings',
-    'GitLabSettings',
-    'GoogleSettings',
-    'Office365Settings',
-    'EmailSettings',
-    'NativeAppSettings',
-    'GuestAccountsSettings',
-] as const;
-
-/**
- * Picks the sections the SSO specs change out of a saved server config, to patch back in afterAll.
- * @param config - the config read with apiGetConfig before the spec changed anything
- * @returns a patch that restores those sections
- */
-export const pickSsoConfigSections = (config: Record<string, unknown>) => {
-    return Object.fromEntries(ssoConfigSections.filter((name) => name in config).map((name) => [name, config[name]]));
-};
-
-// The server accepts these without an identity provider: SamlSettings.isValid only needs non-empty
-// values (it does not read the certificate file) and demands more only when Verify or Encrypt is on,
-// and the OAuth providers are only checked for a valid additional-scopes list.
-const samlPlaceholder = {
-    Enable: true,
-    Verify: false,
-    Encrypt: false,
-    SignRequest: false,
-    IdpURL: 'https://idp.example.com/sso',
-    IdpDescriptorURL: 'https://idp.example.com/metadata',
-    IdpCertificateFile: 'saml-idp.crt',
-    ServiceProviderIdentifier: 'https://sp.example.com/saml',
-    AssertionConsumerServiceURL: 'https://sp.example.com/login/sso/saml',
-    EmailAttribute: 'Email',
-    UsernameAttribute: 'Username',
-    LoginButtonText: 'SAML',
-};
-
-const oauthPlaceholder = {
-    Enable: true,
-    Id: 'placeholder-id',
-    Secret: 'placeholder-secret',
-    AuthEndpoint: 'https://idp.example.com/oauth/authorize',
-    TokenEndpoint: 'https://idp.example.com/oauth/token',
-    UserAPIEndpoint: 'https://idp.example.com/api/user',
-};
-
-/**
- * Config patch that enables one SSO provider with placeholder values.
- * @param type - the provider to enable
- * @param overrides - settings to apply on top of the placeholders, e.g. a button text
- * @returns a patch per SSO type
- */
-export const ssoProviderPatch = (type: SsoType, overrides: Record<string, unknown> = {}) => {
-    switch (type) {
-        case 'SAML':
-            return {SamlSettings: {...samlPlaceholder, ...overrides}};
-        case 'OPENID':
-            return {OpenIdSettings: {...oauthPlaceholder, DiscoveryEndpoint: 'https://idp.example.com/.well-known/openid-configuration', ButtonText: 'Open ID', ...overrides}};
-        case 'GITLAB':
-            return {GitLabSettings: {...oauthPlaceholder, ...overrides}};
-        case 'GOOGLE':
-            return {GoogleSettings: {...oauthPlaceholder, ...overrides}};
-        default:
-            return {Office365Settings: {...oauthPlaceholder, DiscoveryEndpoint: '', ...overrides}};
-    }
-};
+export {pickSsoConfigSections, ssoProviderPatch} from '@support/sso_config';
 
 /**
  * Brings the app back to the foreground, as returning from the system browser does.

@@ -35,12 +35,8 @@ import {timeouts} from '@support/utils';
 import {waitFor} from 'detox';
 
 // SAML settings and the login options are server-wide, so this runs on its own server and only in the
-// SSO Detox configurations (detox/.detoxrc.json). It needs the Keycloak service of the E2E stack.
+// SSO Detox configurations (detox/.detoxrc.json). It needs the Keycloak service of the E2E stack and is skipped (describe.skip) unless the KEYCLOAK_* variables are set.
 const describeWithKeycloak = hasKeycloak ? describe : describe.skip;
-if (!hasKeycloak) {
-    // eslint-disable-next-line no-console
-    console.warn('SSO - SAML login skipped: KEYCLOAK_URL, KEYCLOAK_REALM, KEYCLOAK_USERNAME and KEYCLOAK_PASSWORD are not all set');
-}
 
 describeWithKeycloak('SSO - SAML login', () => {
     let originalConfig: Record<string, unknown>;
