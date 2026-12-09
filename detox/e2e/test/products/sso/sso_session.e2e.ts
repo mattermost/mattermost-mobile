@@ -1,0 +1,135 @@
+// Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
+// See LICENSE.txt for license information.
+
+// Tags: @server_mutation
+
+// *******************************************************************
+// - [#] indicates a test step (e.g. # Go to a screen)
+// - [*] indicates an assertion (e.g. * Check the title)
+// - Use element testID when selecting an element. Create one if none.
+// *******************************************************************
+
+import {Team, User} from '@support/server_api';
+import {
+    enableKeycloakSaml,
+    logoutFromApp,
+    restoreSsoConfig,
+    saveSsoConfig,
+    signInWithKeycloak,
+    startSsoLogin,
+    deliverKeycloakCallback,
+    trackKeycloakUsers,
+    waitForSsoLanding,
+} from '@support/sso_test_helper';
+import {hasKeycloakAdmin, siteOneUrl} from '@support/test_config';
+import {ChannelListScreen, ChannelScreen, LoginScreen, ServerScreen} from '@support/ui/screen';
+import {timeouts, waitForFirstPresent} from '@support/utils';
+import {expect, waitFor} from 'detox';
+import jestExpect from 'expect';
+
+// SAML settings and the sessions of the users they create are server-wide, so this runs on its own
+// server and only in the SSO Detox configurations (detox/.detoxrc.json). It makes its own Keycloak
+// users with the realm's admin API and is skipped (describe.skip) unless the KEYCLOAK_* variables,
+// with the admin account, are set.
+const describeWithKeycloak = hasKeycloakAdmin ? describe : describe.skip;
+
+describeWithKeycloak('SSO - SAML session', () => {
+    const keycloakUsers = trackKeycloakUsers();
+    let originalConfig: Record<string, unknown>;
+    let team: any;
+
+    const getUserId = async (username: string): Promise<string> => {
+        const {user} = await User.apiGetUserByUsername(siteOneUrl, username);
+
+        return user.id;
+    };
+
+    beforeAll(async () => {
+        originalConfig = await saveSsoConfig();
+        ({team} = await Team.apiCreateTeam(siteOneUrl, {type: 'O'}));
+
+        // The login screen reads the SSO options when the app connects, so set them first.
+        await enableKeycloakSaml();
+    });
+
+    afterAll(async () => {
+        await keycloakUsers.removeAll();
+        await restoreSsoConfig(originalConfig);
+        await Team.apiDeleteTeam(siteOneUrl, team.id);
+    });
+
+    it('SSO-12 - should reuse the account when the same user signs in with SAML again', async () => {
+        // # Sign in with SAML as a new user, join the team and log out
+        const {user} = await keycloakUsers.create('samlagain');
+        await signInWithKeycloak('SAML', user, team.id);
+        const userId = await getUserId(user.username);
+        await logoutFromApp();
+
+        // # Sign in with the same Keycloak user again
+        const {landed} = await signInWithKeycloak('SAML', user);
+
+        // * Verify the login goes straight to the channel list of the team, on the same account
+        jestExpect(landed).toBe('channelList');
+        await expect(ChannelListScreen.channelListScreen).toBeVisible();
+        jestExpect(await getUserId(user.username)).toBe(userId);
+
+        // # Log out
+        await logoutFromApp();
+    });
+
+    it('SSO-17 - should mark the session as mobile and SAML and end it on logout', async () => {
+        // # Sign in with SAML as a new user and join the team
+        const {user} = await keycloakUsers.create('samlsession');
+        await signInWithKeycloak('SAML', user, team.id);
+        const userId = await getUserId(user.username);
+
+        // * Verify the user has exactly one session, marked as a mobile SAML session
+        const {sessions} = await User.apiGetUserSessions(siteOneUrl, userId);
+        jestExpect(sessions).toHaveLength(1);
+        jestExpect(sessions[0].props.isMobile).toBe('true');
+        jestExpect(sessions[0].props.isSaml).toBe('true');
+
+        // # Log out in the app
+        await logoutFromApp();
+
+        // * Verify the server ended the session
+        const {sessions: remaining} = await User.apiGetUserSessions(siteOneUrl, userId);
+        jestExpect(remaining).toHaveLength(0);
+    });
+
+    it('SSO-21 - should return to the login screen when an admin revokes the session, and allow a new login', async () => {
+        // # Sign in with SAML as a new user and join the team
+        const {user} = await keycloakUsers.create('samlrevoke');
+        await signInWithKeycloak('SAML', user, team.id);
+        const userId = await getUserId(user.username);
+        await expect(ChannelListScreen.channelListScreen).toBeVisible();
+
+        // # Revoke every session of the user, as an admin does in the System Console
+        const {error} = await User.apiRevokeAllUserSessions(siteOneUrl, userId);
+        jestExpect(error).toBeUndefined();
+
+        // # Make the app send a request when it has not noticed the revoked session yet
+        const loggedOutScreens = [['server', ServerScreen.serverScreen], ['login', LoginScreen.loginScreen]] as const;
+        let landed = await waitForFirstPresent(loggedOutScreens, timeouts.TEN_SEC);
+        if (!landed) {
+            await ChannelScreen.open('channels', 'town-square');
+            landed = await waitForFirstPresent(loggedOutScreens, timeouts.ONE_MIN);
+        }
+
+        // * Verify the app left the session and shows a logged-out screen
+        jestExpect(landed).toBeDefined();
+
+        // # Sign in with the same Keycloak user again
+        await startSsoLogin('SAML');
+        await deliverKeycloakCallback('SAML', user);
+
+        // * Verify the login works and the user has exactly one session, the new one
+        jestExpect(await waitForSsoLanding()).toBe('channelList');
+        await waitFor(ChannelListScreen.channelListScreen).toBeVisible().withTimeout(timeouts.ONE_MIN);
+        const {sessions} = await User.apiGetUserSessions(siteOneUrl, userId);
+        jestExpect(sessions).toHaveLength(1);
+
+        // # Log out
+        await logoutFromApp();
+    });
+});
