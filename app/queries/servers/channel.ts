@@ -254,6 +254,19 @@ export const queryAllMyChannelsForTeam = (database: Database, teamId: string) =>
     );
 };
 
+export const queryUnreadDMsAndGMsWithPostsSince = (database: Database, since: number) => {
+    return database.get<ChannelModel>(CHANNEL).query(
+        Q.on(MY_CHANNEL, Q.and(
+            Q.where('last_post_at', Q.gt(since)),
+            Q.or(
+                Q.where('mentions_count', Q.gt(0)),
+                Q.where('message_count', Q.gt(0)),
+            ),
+        )),
+        Q.where('type', Q.oneOf([General.GM_CHANNEL, General.DM_CHANNEL])),
+    );
+};
+
 export const getMyChannel = async (database: Database, channelId: string) => {
     try {
         const member = await database.get<MyChannelModel>(MY_CHANNEL).find(channelId);

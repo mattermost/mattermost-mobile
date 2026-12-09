@@ -9,7 +9,7 @@ import {Events, General, Preferences} from '@constants';
 import DatabaseManager from '@database/manager';
 import {getPreferenceAsBool} from '@helpers/api/preference';
 import NetworkManager from '@managers/network_manager';
-import {getChannelById} from '@queries/servers/channel';
+import {getChannelById, queryUnreadDMsAndGMsWithPostsSince} from '@queries/servers/channel';
 import {truncateCrtRelatedTables} from '@queries/servers/entry';
 import {queryPreferencesByCategoryAndName, querySavedPostsPreferences} from '@queries/servers/preference';
 import {getCurrentUserId} from '@queries/servers/system';
@@ -21,6 +21,7 @@ import {getUserIdFromChannelName} from '@utils/user';
 
 import {forceLogoutIfNecessary} from './session';
 
+import type {Database} from '@nozbe/watermelondb';
 import type ChannelModel from '@typings/database/models/servers/channel';
 
 export type MyPreferencesRequest = {
@@ -163,6 +164,40 @@ export const openChannelIfNeeded = async (serverUrl: string, channelId: string, 
         }
         const res = await openChannels(serverUrl, [channel], groupLabel);
         return res;
+    } catch (error) {
+        forceLogoutIfNecessary(serverUrl, error);
+        return {error};
+    }
+};
+
+export const getDMAndGMShowPreferences = async (database: Database) => {
+    const {DIRECT_CHANNEL_SHOW, GROUP_CHANNEL_SHOW} = Preferences.CATEGORIES;
+    const prefs = await Promise.all([
+        queryPreferencesByCategoryAndName(database, DIRECT_CHANNEL_SHOW).fetch(),
+        queryPreferencesByCategoryAndName(database, GROUP_CHANNEL_SHOW).fetch(),
+    ]);
+    return new Map(prefs.flat().map((p) => [`${p.category}:${p.name}`, p.value]));
+};
+
+// Reopens DMs and GMs that received posts while disconnected, since no client may have been
+// connected to reopen them when the posts arrived. A conversation whose show preference changed
+// during the sync was closed elsewhere while disconnected, so it stays closed.
+export const openChannelsWithPostsSince = async (serverUrl: string, since: number, showPreferencesBeforeSync: Map<string, string>, groupLabel?: RequestGroupLabel) => {
+    try {
+        if (!since) {
+            return {};
+        }
+
+        const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+        const userId = await getCurrentUserId(database);
+        const showPreferences = await getDMAndGMShowPreferences(database);
+        const channels = await queryUnreadDMsAndGMsWithPostsSince(database, since).fetch();
+        const untouched = channels.filter((channel) => {
+            const key = channel.type === General.DM_CHANNEL ? `${Preferences.CATEGORIES.DIRECT_CHANNEL_SHOW}:${getUserIdFromChannelName(userId, channel.name)}` : `${Preferences.CATEGORIES.GROUP_CHANNEL_SHOW}:${channel.id}`;
+            return showPreferences.get(key) === showPreferencesBeforeSync.get(key);
+        });
+
+        return openChannels(serverUrl, untouched, groupLabel);
     } catch (error) {
         forceLogoutIfNecessary(serverUrl, error);
         return {error};
