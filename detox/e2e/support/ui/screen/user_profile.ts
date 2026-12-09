@@ -9,6 +9,7 @@ class UserProfileScreen {
     testID = {
         userProfileScreen: 'user_profile.screen',
         userProfileAvatarPrefix: 'user_profile_avatar.',
+        guestTag: 'user_profile.guest.tag',
         systemAdminTag: 'user_profile.system_admin.tag',
         teamAdminTag: 'user_profile.team_admin.tag',
         channelAdminTag: 'user_profile.channel_admin.tag',
@@ -26,6 +27,7 @@ class UserProfileScreen {
     };
 
     userProfileScreen = element(by.id(this.testID.userProfileScreen));
+    guestTag = element(by.id(this.testID.guestTag));
     userDisplayName = element(by.id(this.testID.userDisplayName));
     username = element(by.id(this.testID.username));
     sendMessageProfileOption = element(by.id(this.testID.sendMessageProfileOption));

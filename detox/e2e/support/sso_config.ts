@@ -9,13 +9,15 @@ import type {SsoType} from './ui/screen/login';
  * store the mask or leave the placeholder in place. A secret the specs overwrite cannot be recovered.
  */
 export const ssoRestoreFields: Record<string, readonly string[]> = {
-    SamlSettings: ['Enable', 'Verify', 'Encrypt', 'SignRequest', 'IdpURL', 'IdpDescriptorURL', 'IdpCertificateFile', 'ServiceProviderIdentifier', 'AssertionConsumerServiceURL', 'EmailAttribute', 'UsernameAttribute', 'LoginButtonText'],
-    OpenIdSettings: ['Enable', 'Id', 'DiscoveryEndpoint', 'AuthEndpoint', 'TokenEndpoint', 'UserAPIEndpoint', 'ButtonText'],
+    SamlSettings: ['Enable', 'Verify', 'Encrypt', 'SignRequest', 'IdpURL', 'IdpDescriptorURL', 'IdpCertificateFile', 'ServiceProviderIdentifier', 'AssertionConsumerServiceURL', 'EmailAttribute', 'UsernameAttribute', 'LoginButtonText', 'GuestAttribute', 'EnableAdminAttribute', 'AdminAttribute'],
+    OpenIdSettings: ['Enable', 'Id', 'DiscoveryEndpoint', 'AuthEndpoint', 'TokenEndpoint', 'UserAPIEndpoint', 'ButtonText', 'Scope', 'UsePreferredUsername'],
     GitLabSettings: ['Enable', 'Id', 'AuthEndpoint', 'TokenEndpoint', 'UserAPIEndpoint'],
     GoogleSettings: ['Enable', 'Id', 'AuthEndpoint', 'TokenEndpoint', 'UserAPIEndpoint'],
     Office365Settings: ['Enable', 'Id', 'DiscoveryEndpoint', 'AuthEndpoint', 'TokenEndpoint', 'UserAPIEndpoint'],
     EmailSettings: ['EnableSignInWithEmail', 'EnableSignInWithUsername'],
     NativeAppSettings: ['MobileExternalBrowser'],
+    GuestAccountsSettings: ['Enable'],
+    LdapSettings: ['Enable', 'BaseDN', 'BindUsername', 'UserFilter', 'GuestFilter', 'EnableAdminFilter', 'AdminFilter', 'IdAttribute', 'LoginIdAttribute', 'UsernameAttribute', 'EmailAttribute', 'FirstNameAttribute', 'LastNameAttribute'],
 };
 
 /**

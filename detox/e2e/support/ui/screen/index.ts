@@ -53,6 +53,7 @@ import ReportProblemScreen from './report_problem';
 import SavedMessagesScreen from './saved_messages';
 import ScheduleMessageScreen from './scheduled_message_screen';
 import SearchMessagesScreen from './search_messages';
+import SelectTeamScreen from './select_team';
 import SelectTimezoneScreen from './select_timezone';
 import ServerScreen from './server';
 import ServerListScreen from './server_list';
@@ -112,6 +113,7 @@ export {
     ReportProblemScreen,
     SavedMessagesScreen,
     SearchMessagesScreen,
+    SelectTeamScreen,
     SelectTimezoneScreen,
     ServerScreen,
     ServerListScreen,

@@ -1,11 +1,41 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {System} from '@support/server_api';
-import {LoginScreen, ServerScreen, SsoScreen} from '@support/ui/screen';
+import {System, User} from '@support/server_api';
+import {pickSsoConfigSections, ssoProviderPatch} from '@support/sso_config';
+import {
+    getOpenIdMobileCallback,
+    getSamlMobileCallback,
+    keycloakOpenIdPatch,
+    keycloakSamlPatch,
+    type KeycloakCredentials,
+    type KeycloakFacts,
+    type SamlStartOptions,
+} from '@support/sso_keycloak';
+import {
+    createKeycloakUser,
+    deleteKeycloakUser,
+    generateKeycloakUser,
+    type KeycloakAdminConfig,
+    type KeycloakUser,
+} from '@support/sso_keycloak_admin';
+import {
+    keycloakAdminPassword,
+    keycloakAdminUsername,
+    keycloakOidcClientId,
+    keycloakOidcClientSecret,
+    keycloakRealm,
+    keycloakSamlClientId,
+    keycloakSamlIdpCertificateFile,
+    keycloakUrl,
+    serverOneUrl,
+    siteOneUrl,
+    ssoCallbackScheme,
+} from '@support/test_config';
+import {AccountScreen, ChannelListScreen, ChannelScreen, LoginScreen, SelectTeamScreen, ServerScreen, SsoScreen} from '@support/ui/screen';
 import {isAndroid, tapNativeBackButton, timeouts, waitForFirstPresent} from '@support/utils';
 
-export {pickSsoConfigSections, ssoProviderPatch} from '@support/sso_config';
+export {pickSsoConfigSections, ssoProviderPatch};
 
 /**
  * Brings the app back to the foreground, as returning from the system browser does.
@@ -74,5 +104,203 @@ export const patchSsoConfig = async (baseUrl: string, patch: Record<string, unkn
     const {error} = await System.apiPatchConfig(baseUrl, patch);
     if (error) {
         throw new Error(`patchSsoConfig: the server refused the config patch: ${error.message ?? error.id ?? 'unknown error'}`);
+    }
+};
+
+/** How the server is registered at Keycloak, from the variables the E2E stack exports. */
+export const keycloakFacts: KeycloakFacts = {
+    baseUrl: keycloakUrl,
+    realm: keycloakRealm,
+    samlClientId: keycloakSamlClientId,
+    samlIdpCertificateFile: keycloakSamlIdpCertificateFile,
+    oidcClientId: keycloakOidcClientId,
+    oidcClientSecret: keycloakOidcClientSecret,
+};
+
+const keycloakAdmin: KeycloakAdminConfig = {
+    baseUrl: keycloakUrl,
+    realm: keycloakRealm,
+    adminUsername: keycloakAdminUsername,
+    adminPassword: keycloakAdminPassword,
+};
+
+/**
+ * Turns on SAML against Keycloak, in external-browser mode so the specs can deliver the callback.
+ * @param overrides - SamlSettings to apply on top, e.g. a GuestAttribute
+ * @param otherSettings - other config sections to patch in the same request, e.g. GuestAccountsSettings
+ */
+export const enableKeycloakSaml = async (overrides: Record<string, unknown> = {}, otherSettings: Record<string, unknown> = {}) => {
+    await patchSsoConfig(siteOneUrl, {
+        ...keycloakSamlPatch(keycloakFacts, siteOneUrl, overrides),
+        NativeAppSettings: {MobileExternalBrowser: true},
+        ...otherSettings,
+    });
+};
+
+/**
+ * Turns on OpenID against Keycloak, in external-browser mode so the specs can deliver the callback.
+ */
+export const enableKeycloakOpenId = async () => {
+    await patchSsoConfig(siteOneUrl, {
+        ...keycloakOpenIdPatch(keycloakFacts),
+        NativeAppSettings: {MobileExternalBrowser: true},
+    });
+};
+
+/**
+ * Reads the config the spec is about to change, as admin, so afterAll can put it back.
+ * @returns the saved config, to give to restoreSsoConfig
+ */
+export const saveSsoConfig = async (): Promise<Record<string, unknown>> => {
+    await User.apiAdminLogin(siteOneUrl);
+    await System.apiRequireLicense(siteOneUrl);
+    const {config} = await System.apiGetConfig(siteOneUrl);
+
+    return config;
+};
+
+/**
+ * Puts back the settings the SSO specs patch, as admin.
+ * @param originalConfig - the config saveSsoConfig returned
+ */
+export const restoreSsoConfig = async (originalConfig: Record<string, unknown>) => {
+    await User.apiAdminLogin(siteOneUrl);
+    await patchSsoConfig(siteOneUrl, pickSsoConfigSections(originalConfig));
+};
+
+/**
+ * Keeps track of the Keycloak users a spec creates so afterAll can remove them.
+ * @returns create and removeAll
+ */
+export const trackKeycloakUsers = () => {
+    const ids: string[] = [];
+
+    return {
+        create: async (prefix: string, overrides: Partial<KeycloakUser> = {}) => {
+            const user = {...generateKeycloakUser(prefix), ...overrides};
+            const id = await createKeycloakUser(keycloakAdmin, user);
+            ids.push(id);
+
+            return {user, id};
+        },
+        removeAll: async () => {
+            for (const id of ids.splice(0)) {
+                // eslint-disable-next-line no-await-in-loop -- one request at a time keeps a failure attributable to its user
+                await deleteKeycloakUser(keycloakAdmin, id);
+            }
+        },
+    };
+};
+
+/**
+ * The Keycloak admin account, for specs that change a user after creating it.
+ */
+export const getKeycloakAdmin = (): KeycloakAdminConfig => keycloakAdmin;
+
+/**
+ * Connects to the server, taps the SSO button and returns from the browser, so the app waits for the callback.
+ * @param type - the SSO type to sign in with
+ */
+export const startSsoLogin = async (type: 'SAML' | 'OPENID') => {
+    const button = LoginScreen.getSsoButton(type);
+    await connectForSso(serverOneUrl, button);
+    await button.tap();
+    await bringAppBack();
+    await SsoScreen.toBeVisible();
+};
+
+/**
+ * Does the browser's part of an SSO login at Keycloak and opens the callback in the app. Call it after
+ * startSsoLogin, so the app is already listening.
+ * @param type - the SSO type
+ * @param credentials - the Keycloak user
+ * @param samlOptions - what the app would add to the SAML start url
+ * @returns the callback link, which holds a session token: do not log it
+ */
+export const deliverKeycloakCallback = async (type: 'SAML' | 'OPENID', credentials: KeycloakCredentials, samlOptions?: SamlStartOptions) => {
+    const callbackUrl = type === 'SAML' ?
+        await getSamlMobileCallback(siteOneUrl, credentials, ssoCallbackScheme, undefined, samlOptions) :
+        await getOpenIdMobileCallback(siteOneUrl, credentials, ssoCallbackScheme);
+    await device.openURL({url: callbackUrl});
+
+    return callbackUrl;
+};
+
+/**
+ * Waits for the screen a successful login ends on: the channel list, or the team selection of a user
+ * without a team.
+ * @returns which of the two showed
+ */
+export const waitForSsoLanding = async (): Promise<'selectTeam' | 'channelList'> => {
+    const landed = await waitForFirstPresent([
+        ['channelList', ChannelListScreen.channelListScreen],
+        ['selectTeam', SelectTeamScreen.serverDisplayName],
+    ], timeouts.ONE_MIN);
+    if (!landed) {
+        throw new Error('waitForSsoLanding: neither the channel list nor the team selection showed after the login');
+    }
+
+    return landed;
+};
+
+/**
+ * Signs in through Keycloak from the server screen to the first screen of a logged-in user.
+ * @param type - the SSO type
+ * @param credentials - the Keycloak user
+ * @param teamId - the team to join when the app asks the user to pick one
+ * @returns where the login landed, and the callback link (do not log it)
+ */
+export const signInWithKeycloak = async (type: 'SAML' | 'OPENID', credentials: KeycloakCredentials, teamId?: string) => {
+    await startSsoLogin(type);
+    const callbackUrl = await deliverKeycloakCallback(type, credentials);
+    const landed = await waitForSsoLanding();
+    if (landed === 'selectTeam' && teamId) {
+        await SelectTeamScreen.joinTeam(teamId);
+    }
+
+    return {landed, callbackUrl};
+};
+
+/**
+ * Connects to the server and signs in with the email or username form, without waiting for the result.
+ * @param loginId - the email, username or LDAP username to type
+ * @param password - the password to type
+ */
+export const submitLoginForm = async (loginId: string, password: string) => {
+    await connectForSso(serverOneUrl, LoginScreen.usernameInput);
+    await LoginScreen.usernameInput.tap({x: 150, y: 10});
+    await LoginScreen.usernameInput.replaceText(loginId);
+    await LoginScreen.passwordInput.tap();
+    await LoginScreen.passwordInput.replaceText(password);
+    await LoginScreen.loginFormInfoText.tap();
+    await LoginScreen.signinButton.tap();
+};
+
+/**
+ * Logs out from wherever a logged-in user is: a channel, the channel list, or the team selection.
+ */
+export const logoutFromApp = async () => {
+    const inChannel = await waitForFirstPresent([['channel', ChannelScreen.channelScreen]], timeouts.TWO_SEC);
+    if (inChannel) {
+        await ChannelScreen.back();
+    }
+    const landed = await waitForSsoLanding();
+    if (landed === 'channelList') {
+        await AccountScreen.open();
+        await AccountScreen.logout();
+    } else {
+        await SelectTeamScreen.logout();
+    }
+};
+
+/**
+ * Turns feature flags on or off and fails the spec when the server refuses.
+ * @param baseUrl - the server to change
+ * @param flags - the flags to set, by name
+ */
+export const patchSsoFeatureFlags = async (baseUrl: string, flags: Record<string, boolean>) => {
+    const {error} = await System.apiPatchFeatureFlags(baseUrl, flags);
+    if (error) {
+        throw new Error(`patchSsoFeatureFlags: the server refused the feature flags: ${error.message ?? error.id ?? 'unknown error'}`);
     }
 };

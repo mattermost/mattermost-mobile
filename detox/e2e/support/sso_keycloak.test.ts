@@ -27,11 +27,19 @@ describe('keycloak settings patches', () => {
         assert.equal(SamlSettings.IdpCertificateFile, 'idp.crt');
     });
 
+    it('should apply SAML overrides on top of the Keycloak settings', () => {
+        const {SamlSettings} = keycloakSamlPatch(facts, 'https://mm.example.com', {GuestAttribute: 'username=guest1'});
+        assert.equal(SamlSettings.GuestAttribute, 'username=guest1');
+        assert.equal(SamlSettings.ServiceProviderIdentifier, 'mm-saml');
+    });
+
     it('should build the OpenID settings from the realm url', () => {
         const {OpenIdSettings} = keycloakOpenIdPatch(facts);
         assert.equal(OpenIdSettings.DiscoveryEndpoint, 'https://kc.example.com/realms/test/.well-known/openid-configuration');
         assert.equal(OpenIdSettings.Id, 'mm-oidc');
         assert.equal(OpenIdSettings.Enable, true);
+        assert.equal(OpenIdSettings.Scope, 'openid profile email');
+        assert.equal(OpenIdSettings.UsePreferredUsername, true);
     });
 });
 
@@ -76,6 +84,27 @@ describe('getSamlMobileCallback', () => {
         assert.equal(calls[2]?.body, 'username=u&password=p&h=v');
         assert.equal(calls[3]?.body, 'SAMLResponse=r&RelayState=s');
         assert.equal(calls[3]?.cookie, 'mmsess=1');
+    });
+
+    it('should send the code challenge and the invite token the app would add to the start url', async () => {
+        const urls: string[] = [];
+        const fetchImpl: FetchLike = async (url) => {
+            urls.push(url);
+            return reply(200, {}, '<meta http-equiv="refresh" content="0; url=mmauthbeta://callback?login_code=c">');
+        };
+
+        const callback = await getSamlMobileCallback('https://mm.example.com', {username: 'u', password: 'p'}, 'mmauthbeta://', fetchImpl, {codeChallenge: 'chal', state: 'st', inviteToken: 'tok'});
+
+        assert.equal(callback, 'mmauthbeta://callback?login_code=c');
+        const query = new URL(urls[0] ?? '').searchParams;
+        assert.deepEqual(Object.fromEntries(query), {
+            action: 'mobile',
+            redirect_to: 'mmauthbeta://callback',
+            state: 'st',
+            code_challenge: 'chal',
+            code_challenge_method: 'S256',
+            t: 'tok',
+        });
     });
 
     it('should fail without echoing page content when a step is not a form', async () => {

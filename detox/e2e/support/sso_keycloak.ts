@@ -24,6 +24,16 @@ export type KeycloakFacts = {
 
 export type FetchLike = (url: string, init: {method: string; headers: Record<string, string>; body?: string; redirect: 'manual'}) => Promise<Pick<Response, 'status' | 'headers' | 'text'>>;
 
+export type SamlStartOptions = {
+
+    /** S256 challenge of a code verifier, with the state the app would send along. */
+    codeChallenge?: string;
+    state?: string;
+
+    /** Token of a team invite, which the server links to the account the login creates. */
+    inviteToken?: string;
+};
+
 const MAX_STEPS = 15;
 
 /**
@@ -66,9 +76,10 @@ const KEYCLOAK_SAML_USERNAME_ATTRIBUTE = 'username';
  * certificate file is uploaded by the CI action.
  * @param facts - how the server is registered at Keycloak
  * @param serverUrl - the Mattermost site url, used for the SAML assertion consumer service
+ * @param overrides - SamlSettings to apply on top, e.g. a GuestAttribute
  * @returns a config patch for SamlSettings
  */
-export const keycloakSamlPatch = (facts: KeycloakFacts, serverUrl: string) => {
+export const keycloakSamlPatch = (facts: KeycloakFacts, serverUrl: string, overrides: Record<string, unknown> = {}): {SamlSettings: Record<string, unknown>} => {
     return {
         SamlSettings: {
             Enable: true,
@@ -81,6 +92,7 @@ export const keycloakSamlPatch = (facts: KeycloakFacts, serverUrl: string) => {
             EmailAttribute: KEYCLOAK_SAML_EMAIL_ATTRIBUTE,
             UsernameAttribute: KEYCLOAK_SAML_USERNAME_ATTRIBUTE,
             LoginButtonText: 'SAML',
+            ...overrides,
         },
     };
 };
@@ -101,6 +113,8 @@ export const keycloakOpenIdPatch = (facts: KeycloakFacts) => {
             AuthEndpoint: `${realmUrl}/protocol/openid-connect/auth`,
             TokenEndpoint: `${realmUrl}/protocol/openid-connect/token`,
             UserAPIEndpoint: `${realmUrl}/protocol/openid-connect/userinfo`,
+            Scope: 'openid profile email',
+            UsePreferredUsername: true,
             ButtonText: 'Open ID',
         },
     };
@@ -182,10 +196,21 @@ const defaultFetch: FetchLike = (url, init) => fetch(url, init);
  * @param credentials - the Keycloak user to sign in
  * @param scheme - the app scheme, e.g. "mmauthbeta://"
  * @param fetchImpl - the HTTP client, replaceable in unit tests
+ * @param options - what the app would add to the start url: its code challenge, or an invite token
  * @returns the callback link to open in the app
  */
-export const getSamlMobileCallback = (serverUrl: string, credentials: KeycloakCredentials, scheme: string, fetchImpl: FetchLike = defaultFetch) => {
-    const start = `${serverUrl.replace(/\/$/, '')}/login/sso/saml?action=mobile&redirect_to=${encodeURIComponent(`${scheme}callback`)}`;
+export const getSamlMobileCallback = (serverUrl: string, credentials: KeycloakCredentials, scheme: string, fetchImpl: FetchLike = defaultFetch, options: SamlStartOptions = {}) => {
+    const query = new URLSearchParams({action: 'mobile', redirect_to: `${scheme}callback`});
+    if (options.codeChallenge) {
+        // The server answers with a one-time login_code instead of a session token when it gets a challenge.
+        query.set('state', options.state ?? '');
+        query.set('code_challenge', options.codeChallenge);
+        query.set('code_challenge_method', 'S256');
+    }
+    if (options.inviteToken) {
+        query.set('t', options.inviteToken);
+    }
+    const start = `${serverUrl.replace(/\/$/, '')}/login/sso/saml?${query.toString()}`;
     return followLogin(start, credentials, scheme, fetchImpl);
 };
 

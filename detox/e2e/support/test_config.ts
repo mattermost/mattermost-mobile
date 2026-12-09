@@ -42,13 +42,31 @@ export const keycloakSamlClientId = process.env.KEYCLOAK_SAML_CLIENT_ID || '';
 export const keycloakSamlIdpCertificateFile = process.env.KEYCLOAK_SAML_IDP_CERT_FILE || '';
 export const keycloakOidcClientId = process.env.KEYCLOAK_OIDC_CLIENT_ID || '';
 export const keycloakOidcClientSecret = process.env.KEYCLOAK_OIDC_CLIENT_SECRET || '';
+export const keycloakAdminUsername = process.env.KEYCLOAK_ADMIN_USERNAME || '';
+export const keycloakAdminPassword = process.env.KEYCLOAK_ADMIN_PASSWORD || '';
 export const hasKeycloak = Boolean(keycloakUrl && keycloakRealm && keycloakUsername && keycloakPassword && keycloakSamlClientId && keycloakSamlIdpCertificateFile);
+
+/** The specs that create their own Keycloak users need the admin account of the realm as well. */
+export const hasKeycloakAdmin = hasKeycloak && Boolean(keycloakAdminUsername && keycloakAdminPassword);
+
+/** The specs that sign in through OpenID also need the client of the realm's OpenID registration. */
+export const hasKeycloakOpenId = hasKeycloakAdmin && Boolean(keycloakOidcClientId && keycloakOidcClientSecret);
 export const smtpUrl = process.env.SMTP_URL || 'http://127.0.0.1:9001';
 export const adminEmail = process.env.ADMIN_EMAIL || 'sysadmin@sample.mattermost.com';
 export const adminUsername = process.env.ADMIN_USERNAME || 'sysadmin';
 export const adminPassword = process.env.ADMIN_PASSWORD || 'Sys@dmin-sample1';
 export const ldapServer = process.env.LDAP_SERVER || '127.0.0.1';
 export const ldapPort = process.env.LDAP_PORT || 389;
+
+/**
+ * What the LDAP specs need to add directory users from the test runner: the bind password of the
+ * stack's OpenLDAP admin, and where the runner reaches that directory (LDAP_SERVER and LDAP_PORT above;
+ * the server itself is pointed at it by the stack). The bind DN and base DN default to the stack's.
+ */
+export const ldapBindDn = process.env.LDAP_BIND_DN || 'cn=admin,dc=mm,dc=test,dc=com';
+export const ldapBindPassword = process.env.LDAP_BIND_PASSWORD || '';
+export const ldapBaseDn = process.env.LDAP_BASE_DN || 'ou=e2etest,dc=mm,dc=test,dc=com';
+export const hasOpenLdap = Boolean(ldapBindPassword);
 export const webhookBaseUrl = (() => {
     // A soft-failed sidecar writes an empty WEBHOOK_BASE_URL. Do not fall back to localhost —
     // it looks healthy locally while Mattermost cloud cannot reach the tunnel.

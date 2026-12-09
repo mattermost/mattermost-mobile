@@ -4,6 +4,7 @@
 import {adminPassword, adminUsername} from '@support/test_config';
 import {getRandomId, timeouts} from '@support/utils';
 import {withTransportRetry} from '@support/utils/transport_retry';
+import axios from 'axios';
 
 import {logError} from '../../../provision/log';
 
@@ -343,6 +344,99 @@ export const waitForUserInAutocomplete = async (
     await poll();
 };
 
+/**
+ * Revoke every session of a user, as an admin does in the System Console.
+ * See https://api.mattermost.com/#operation/RevokeAllSessions
+ * @param {string} baseUrl - the base server URL
+ * @param {string} userId - the user ID
+ * @return {Object} returns {status} on success or {error, status} on error
+ */
+export const apiRevokeAllUserSessions = async (baseUrl: string, userId: string): Promise<any> => {
+    try {
+        const response = await client.post(`${baseUrl}/api/v4/users/${userId}/sessions/revoke/all`);
+
+        return {status: response.status};
+    } catch (err) {
+        return getResponseFromError(err);
+    }
+};
+
+/**
+ * Get the sessions of a user. Each has a props map; a mobile SAML login sets isMobile and isSaml to the
+ * string 'true' (the server's session props, not booleans).
+ * See https://api.mattermost.com/#operation/GetSessions
+ * @param {string} baseUrl - the base server URL
+ * @param {string} userId - the user ID
+ * @return {Object} returns {sessions} on success or {error, status} on error
+ */
+export const apiGetUserSessions = async (baseUrl: string, userId: string): Promise<any> => {
+    try {
+        const response = await client.get(`${baseUrl}/api/v4/users/${userId}/sessions`);
+
+        return {sessions: response.data};
+    } catch (err) {
+        return getResponseFromError(err);
+    }
+};
+
+/**
+ * Switch the sign-in method of an account, which also clears its password and revokes its sessions.
+ * The server accepts this for system admins only. "email" needs no auth data; every other service
+ * needs it: the id the provider sends for the user (the Keycloak id for OpenID, the uid for LDAP).
+ * See https://api.mattermost.com/#operation/UpdateUserAuth
+ * @param {string} baseUrl - the base server URL
+ * @param {string} userId - the user ID
+ * @param {Object} auth - {auth_service, auth_data}
+ * @return {Object} returns {auth} on success or {error, status} on error
+ */
+export const apiUpdateUserAuth = async (baseUrl: string, userId: string, auth: {auth_service: string; auth_data?: string}): Promise<any> => {
+    try {
+        const response = await client.put(`${baseUrl}/api/v4/users/${userId}/auth`, auth);
+
+        return {auth: response.data};
+    } catch (err) {
+        return getResponseFromError(err);
+    }
+};
+
+/**
+ * Set the password of another user without their current one, as an admin does in the System Console.
+ * See https://api.mattermost.com/#operation/UpdateUserPassword
+ * @param {string} baseUrl - the base server URL
+ * @param {string} userId - the user ID
+ * @param {string} newPassword - the new password
+ * @return {Object} returns {status} on success or {error, status} on error
+ */
+export const apiUpdateUserPassword = async (baseUrl: string, userId: string, newPassword: string): Promise<any> => {
+    try {
+        const response = await client.put(`${baseUrl}/api/v4/users/${userId}/password`, {new_password: newPassword});
+
+        return {status: response.status};
+    } catch (err) {
+        return getResponseFromError(err);
+    }
+};
+
+/**
+ * Ask the server who a session token belongs to, without the admin session the shared client carries.
+ * @param {string} baseUrl - the base server URL
+ * @param {string} token - a session token, e.g. the MMAUTHTOKEN of a login callback
+ * @return {Object} returns {status}: 200 while the session lives, 401 once it ended
+ */
+export const apiGetMeStatusWithToken = async (baseUrl: string, token: string): Promise<any> => {
+    try {
+        const response = await axios.get(`${baseUrl}/api/v4/users/me`, {
+            headers: {Authorization: `Bearer ${token}`},
+            validateStatus: () => true,
+            timeout: timeouts.HALF_MIN,
+        });
+
+        return {status: response.status};
+    } catch (err) {
+        return getResponseFromError(err);
+    }
+};
+
 export const generateRandomUser = ({prefix = 'user', randomIdLength = 6} = {}) => {
     const randomId = getRandomId(randomIdLength);
 
@@ -366,13 +460,18 @@ export const User = {
     apiDeactivateUser,
     apiDemoteUserToGuest,
     apiGetMe,
+    apiGetMeStatusWithToken,
     apiGetUserById,
     apiGetUserByUsername,
     apiLogin,
     apiLogout,
     apiPatchMe,
     apiPatchUser,
+    apiRevokeAllUserSessions,
+    apiGetUserSessions,
     apiUpdateUserActiveStatus,
+    apiUpdateUserAuth,
+    apiUpdateUserPassword,
     apiUpdateUserRoles,
     generateRandomUser,
     waitForUserInAutocomplete,
