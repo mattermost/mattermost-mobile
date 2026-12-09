@@ -689,6 +689,20 @@ describe('cmt-channel-notify', () => {
             assert.equal(message({triage: exoneratedInfra, perJobCounts: iosCounts, detail: {...detail, test_stats: {passed: 647, failed: 1, skipped: 46, flaky: 3}}}), null);
         });
 
+        it('still reports a setup problem on a mass non-blocking infrastructure failure', () => {
+            const massInfra = [
+                {
+                    lane: 'maestro-android-e2e',
+                    counts: {flaky: 0},
+                    findings: Array.from({length: 9}, (_, i) => ({...row(`flow ${i}`, 'INFRA_ERROR', 'flaky'), blocking: false})),
+                },
+            ];
+            const counts = {'maestro-android-e2e': {passed: 2, failed: 9, skipped: 0, flaky: 0}};
+            const text = message({triage: massInfra, perJobCounts: counts, detail: {...detail, test_stats: {passed: 2, failed: 9, skipped: 0}}});
+            assert.match(text, /^🟡 \*\*Mobile Main E2E — setup problem\*\* on `main`$/m);
+            assert.match(text, /^⚠️ \*\*🤖 maestro-android: 9 of 11 tests failed\.\*\*/m);
+        });
+
         it('names which change most likely broke a test new on main', () => {
             const second = (changed) => message({changes: changed, rerun: rerun()}).split('\n')[1];
             assert.equal(second(null), '`0ec1413` · most likely from a change merged since the last main run');

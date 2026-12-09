@@ -820,6 +820,13 @@ function formatMainChannelMessage({
         });
     }
 
+    const massSetupLegs = legs.filter((leg) => {
+        const key = legKey(leg);
+        const setupCount = verdicts.filter((v) => v.key === 'setup' && v.leg === key).length;
+        return isMassFailure({passed: leg.passed + (leg.failed - setupCount), failed: setupCount});
+    });
+    setupLines.push(...formatMassFailures(massSetupLegs));
+
     const hasRunSetupProblem = setupLines.length > 0 ||
         verdicts.some((v) => v.key === 'setup' && v.blocking !== false);
 

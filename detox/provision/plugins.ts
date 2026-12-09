@@ -412,7 +412,9 @@ type PluginUploadConfig = {
 
 /**
  * Ensures the server accepts unsigned plugin tarball uploads (`POST /api/v4/plugins`).
- * Patches non-pinned `PluginSettings` keys when needed and warns when any required key is env-pinned.
+ * Patches non-pinned REST-writable `PluginSettings` keys (`Enable`, `RequirePluginSignature`) when needed.
+ * `PluginSettings.EnableUploads` cannot be toggled over the REST config API (HTTP 403), so when it is
+ * disabled this helper logs an actionable warning rather than sending a doomed patch.
  */
 export async function ensurePluginUploadsEnabled(client: MattermostClient, token: string): Promise<void> {
     const configRes = await client.request<PluginUploadConfig>('GET', '/api/v4/config', undefined, token);
@@ -420,18 +422,21 @@ export async function ensurePluginUploadsEnabled(client: MattermostClient, token
         return;
     }
     const ps = configRes.data.PluginSettings;
+    if (ps.EnableUploads !== true) {
+        logWarn('PluginSettings.EnableUploads is false on this server; Mattermost forbids toggling it via REST (HTTP 403). Enable it in server startup configuration (e.g. MM_PLUGINSETTINGS_ENABLEUPLOADS=true); plugin fixture upload will be rejected.');
+    }
+
     const envRes = await client.request<PluginUploadConfig>('GET', '/api/v4/config/environment', undefined, token);
     const envPs = envRes.status < 400 ? envRes.data?.PluginSettings : undefined;
 
-    const desired: Array<['Enable' | 'EnableUploads' | 'RequirePluginSignature', boolean]> = [
+    const patchable: Array<['Enable' | 'RequirePluginSignature', boolean]> = [
         ['Enable', true],
-        ['EnableUploads', true],
         ['RequirePluginSignature', false],
     ];
     const patch: Record<string, boolean> = {};
     const pinned: string[] = [];
 
-    for (const [key, expected] of desired) {
+    for (const [key, expected] of patchable) {
         if (ps[key] === expected) {
             continue;
         }
@@ -457,7 +462,7 @@ export async function ensurePluginUploadsEnabled(client: MattermostClient, token
     logInfo(`Updated PluginSettings for plugin fixture upload: ${Object.keys(patch).join(', ')}.`);
 }
 
-async function installPluginFromFile(
+export async function installPluginFromFile(
     client: MattermostClient,
     token: string,
     pluginId: string,
@@ -474,10 +479,10 @@ async function installPluginFromFile(
         };
     }
 
-    await ensurePluginUploadsEnabled(client, token);
-
     let res: Awaited<ReturnType<typeof uploadMultipartFile<ApiErrorBody>>>;
     try {
+        await ensurePluginUploadsEnabled(client, token);
+
         // The upload endpoint reads `force` from the multipart form, not the query string
         // (api4.uploadPlugin), so a query param is silently dropped and the server answers
         // "A plugin with the same ID is already installed."

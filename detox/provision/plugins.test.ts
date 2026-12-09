@@ -6,7 +6,7 @@ import {describe, it} from 'node:test';
 
 import {DEMO_PLUGIN_REQUIREMENT, REQUIRED_PLUGINS} from './constants';
 import {isE2eTestStack} from './env';
-import {demoPluginSettingsPatch, demoPluginViolation, ensurePluginUploadsEnabled, ensurePrepackagedPlugin, strayPluginIds} from './plugins';
+import {demoPluginSettingsPatch, demoPluginViolation, ensurePluginUploadsEnabled, ensurePrepackagedPlugin, installPluginFromFile, strayPluginIds} from './plugins';
 
 import type {MattermostClient} from './types';
 
@@ -154,13 +154,13 @@ describe('ensurePrepackagedPlugin errors', () => {
 });
 
 describe('ensurePluginUploadsEnabled', () => {
-    it('should patch disabled upload settings when not env-pinned', async () => {
+    it('should patch REST-writable upload settings without sending EnableUploads', async () => {
         const patches: unknown[] = [];
         const client = {
             serverUrl: 'https://site.example.test',
             request: async (method: string, path: string, body?: unknown) => {
                 if (method === 'GET' && path === '/api/v4/config') {
-                    return {status: 200, data: {PluginSettings: {Enable: true, EnableUploads: false, RequirePluginSignature: true}}, headers: {}};
+                    return {status: 200, data: {PluginSettings: {Enable: false, EnableUploads: false, RequirePluginSignature: true}}, headers: {}};
                 }
                 if (method === 'GET' && path === '/api/v4/config/environment') {
                     return {status: 200, data: {PluginSettings: {}}, headers: {}};
@@ -174,19 +174,19 @@ describe('ensurePluginUploadsEnabled', () => {
         } as unknown as MattermostClient;
 
         await ensurePluginUploadsEnabled(client, 'token');
-        assert.deepEqual(patches, [{PluginSettings: {EnableUploads: true, RequirePluginSignature: false}}]);
+        assert.deepEqual(patches, [{PluginSettings: {Enable: true, RequirePluginSignature: false}}]);
     });
 
-    it('should skip patching env-pinned settings and no-op when uploads are already enabled', async () => {
+    it('should skip patching env-pinned settings and no-op when patchable settings already match', async () => {
         const patches: unknown[] = [];
         const client = {
             serverUrl: 'https://site.example.test',
             request: async (method: string, path: string, body?: unknown) => {
                 if (method === 'GET' && path === '/api/v4/config') {
-                    return {status: 200, data: {PluginSettings: {Enable: true, EnableUploads: false, RequirePluginSignature: false}}, headers: {}};
+                    return {status: 200, data: {PluginSettings: {Enable: true, EnableUploads: false, RequirePluginSignature: true}}, headers: {}};
                 }
                 if (method === 'GET' && path === '/api/v4/config/environment') {
-                    return {status: 200, data: {PluginSettings: {EnableUploads: true}}, headers: {}};
+                    return {status: 200, data: {PluginSettings: {RequirePluginSignature: true}}, headers: {}};
                 }
                 if (method === 'PUT' && path === '/api/v4/config/patch') {
                     patches.push(body);
@@ -197,6 +197,24 @@ describe('ensurePluginUploadsEnabled', () => {
 
         await ensurePluginUploadsEnabled(client, 'token');
         assert.deepEqual(patches, []);
+    });
+});
+
+describe('installPluginFromFile', () => {
+    it('should return a failed result instead of throwing on config transport errors', async () => {
+        const client = {
+            serverUrl: 'https://site.example.test',
+            request: async () => {
+                throw new Error('Request to https://site.example.test/api/v4/config timed out');
+            },
+        } as unknown as MattermostClient;
+
+        const result = await installPluginFromFile(client, 'token', 'com.mattermost.demo-plugin', __filename);
+        assert.deepEqual(result, {
+            ok: false,
+            status: 0,
+            message: 'Request to https://site.example.test/api/v4/config timed out',
+        });
     });
 });
 
