@@ -32,7 +32,7 @@ const style = StyleSheet.create({
 const EmojiFiltered = ({customEmojis, skinTone, searchTerm, onEmojiPress}: Props) => {
     const emojis = useMemo(() => getEmojis(skinTone, customEmojis), [skinTone, customEmojis]);
 
-    const BottomSheetScrollable = useBottomSheetScrollableCreator();
+    const BottomSheetScrollable = useBottomSheetScrollableCreator({enableFooterMarginAdjustment: true});
 
     const fuse = useMemo(() => {
         const options = {findAllMatches: true, ignoreLocation: true, includeMatches: true, shouldSort: false, includeScore: true};
