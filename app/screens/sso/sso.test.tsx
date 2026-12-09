@@ -175,6 +175,43 @@ describe('SSO sign-in failures after the callback', () => {
     });
 });
 
+describe('SSO when the auth session cannot be opened', () => {
+    const baseProps = {
+        doSSOLogin: jest.fn(),
+        doSSOCodeExchange: jest.fn(),
+        loginError: '',
+        loginUrl: 'https://example.mattermost.com/login/sso/saml?action=mobile',
+        serverUrl: 'https://example.mattermost.com',
+        setLoginError: jest.fn(),
+        theme: Preferences.THEMES.denim,
+    };
+
+    beforeEach(() => {
+        enableFakeTimers();
+    });
+
+    afterEach(() => {
+        disableFakeTimers();
+    });
+
+    test('should show the error and "try again" instead of staying on the redirect screen', async () => {
+        jest.mocked(openAuthSessionAsync).mockRejectedValueOnce(new Error('could not present'));
+
+        const {getByTestId, queryByTestId} = renderWithIntl(<SSOAuthentication {...baseProps}/>);
+        expect(getByTestId('mobile.oauth.switch_to_browser')).toBeDefined();
+
+        // The auth session is opened from a 1s timer on mount.
+        await act(async () => {
+            await advanceTimers(1000);
+        });
+
+        expect(getByTestId('mobile.oauth.try_again')).toBeDefined();
+
+        expect(openAuthSessionAsync).toHaveBeenCalledTimes(1);
+        expect(queryByTestId('mobile.oauth.switch_to_browser')).toBeNull();
+    });
+});
+
 describe('Server origin verification', () => {
     // Test the URL normalization logic used in server origin verification
     const {sanitizeUrl} = jest.requireMock('@utils/url');
