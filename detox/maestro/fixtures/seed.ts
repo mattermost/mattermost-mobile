@@ -6,12 +6,15 @@
 import http, {type IncomingMessage, type RequestOptions} from 'http';
 import https from 'https';
 
-import {required, testUserPassword, writeMaestroEnvFile} from '../lib/env';
+import {envBool, required, testUserPassword, writeMaestroEnvFile} from '../lib/env';
+
+import {ensureEnterpriseLicense} from './license';
 
 const SITE_1_URL = required('SITE_1_URL');
 const ADMIN_USERNAME = required('ADMIN_USERNAME');
 const ADMIN_PASSWORD = required('ADMIN_PASSWORD');
 const TWO_USERS = process.argv.includes('--two-users');
+const REQUIRE_PAID_LICENSE = envBool('MAESTRO_REQUIRE_PAID_LICENSE', false);
 
 // Generate a short random prefix to keep test entities unique across runs
 function randomPrefix(): string {
@@ -253,44 +256,11 @@ async function enableCallsInChannel(adminToken: string, channelId: string): Prom
     }
 }
 
-async function ensureEnterpriseLicense(adminToken: string): Promise<void> {
-    try {
-        const license = await request('GET', '/api/v4/license/client?format=old', null, adminToken);
-        const sku = String(license.SkuShortName || '').toLowerCase();
-        if (license.IsLicensed === 'true' && sku && sku !== 'entry') {
-            console.log('[seed] Server already has Enterprise license.');
-            return;
-        }
-        if (license.IsLicensed === 'true') {
-            console.log('[seed] Entry license detected — requesting trial upgrade for in-app Report a Problem flows...');
-        }
-    } catch (err: any) {
-        console.warn(`[seed] License check failed: ${err.message}. Will try requesting trial anyway.`);
-    }
-
-    console.log('[seed] Requesting trial Enterprise license...');
-    try {
-        await request('POST', '/api/v4/trial-license', {
-            users: 1000,
-            terms_accepted: true,
-            receive_emails_accepted: true,
-            contact_name: 'E2E Test',
-            contact_email: 'admin@example.mattermost.com',
-            company_name: 'Mattermost E2E',
-            company_country: 'US',
-            company_size: 'ONE_TO_50',
-        }, adminToken);
-        console.log('[seed] Trial Enterprise license activated.');
-    } catch (err: any) {
-        console.warn(`[seed] Failed to request trial license: ${err.message}`);
-    }
-}
-
 async function main(): Promise<void> {
     const {user: adminUser, token: adminToken} = await loginAndGetToken();
     console.log(`[seed] Admin session token obtained (admin id: ${adminUser.id})`);
 
-    await ensureEnterpriseLicense(adminToken);
+    await ensureEnterpriseLicense(request, adminToken, {requirePaid: REQUIRE_PAID_LICENSE});
 
     const prefix = randomPrefix();
     const team = await createTeam(adminToken, prefix);

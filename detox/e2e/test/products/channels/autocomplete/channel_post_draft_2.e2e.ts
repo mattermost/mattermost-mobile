@@ -1,0 +1,79 @@
+// Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
+// See LICENSE.txt for license information.
+
+// *******************************************************************
+// - [#] indicates a test step (e.g. # Go to a screen)
+// - [*] indicates an assertion (e.g. * Check the title)
+// - Use element testID when selecting an element. Create one if none.
+// *******************************************************************
+
+import {Setup} from '@support/server_api';
+import {
+    serverOneUrl,
+    siteOneUrl,
+} from '@support/test_config';
+import {Autocomplete} from '@support/ui/component';
+import {
+    ChannelListScreen,
+    ChannelScreen,
+    HomeScreen,
+    LoginScreen,
+    ServerScreen,
+} from '@support/ui/screen';
+import {expect} from 'detox';
+
+describe('Autocomplete - Channel Post Draft', () => {
+    const serverOneDisplayName = 'Server 1';
+    const channelsCategory = 'channels';
+    let testChannel: {name: string};
+
+    beforeAll(async () => {
+        // Force a clean app process. Without this, when a prior spec in the
+        // same shard leaves the app in a wedged state, the next
+        // `ServerScreen.connectToServer` can hang for the full hook timeout.
+        // launchApp({newInstance: true}) starts a fresh process.
+        await device.launchApp({newInstance: true});
+
+        const {channel, user} = await Setup.apiInit(siteOneUrl);
+        testChannel = channel;
+
+        // # Log in to server
+        await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
+        await LoginScreen.login(user);
+
+        // * Verify on channel list screen
+        await ChannelListScreen.toBeVisible();
+    });
+
+    beforeEach(async () => {
+        await ChannelListScreen.toBeVisible();
+        await ChannelScreen.open(channelsCategory, testChannel.name);
+
+        // # Clear post input
+        await ChannelScreen.postInput.clearText();
+
+        // * Verify autocomplete is not displayed
+        await Autocomplete.toBeVisible(false);
+    });
+
+    afterEach(async () => {
+        await ChannelScreen.back();
+        await ChannelListScreen.toBeVisible();
+    });
+
+    afterAll(async () => {
+        // # Log out
+        await HomeScreen.logout();
+    });
+
+    it('MM-T4882_3 - should render emoji suggestion autocomplete in post input', async () => {
+        // * Verify emoji suggestion list is not displayed
+        await expect(Autocomplete.flatEmojiSuggestionList).not.toExist();
+
+        // # Type in ":" followed by 2 characters to activate emoji suggestion autocomplete
+        await ChannelScreen.postInput.typeText(':sm');
+
+        // * Verify emoji suggestion list is displayed
+        await expect(Autocomplete.flatEmojiSuggestionList).toExist();
+    });
+});

@@ -1,0 +1,168 @@
+// Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
+// See LICENSE.txt for license information.
+
+// Tags: @server_mutation
+
+// *******************************************************************
+// - [#] indicates a test step (e.g. # Go to a screen)
+// - [*] indicates an assertion (e.g. * Check the title)
+// - Use element testID when selecting an element. Create one if none.
+// *******************************************************************
+
+import {
+    makeChannelAttributeFieldNames,
+    openChannel,
+    requireOption,
+    TEST_FIELD_OPTIONS,
+} from '@support/channel_attributes_fixtures';
+import {disableChannelAttributes, enableChannelAttributes} from '@support/channel_attributes_test_helper';
+import {enableClassificationMarkings} from '@support/classification_test_helper';
+import {Channel, Properties, Team, User} from '@support/server_api';
+import {canMutateServer, requireMutationServer} from '@support/server_role';
+import {hasChannelAttributes, serverOneUrl, siteOneUrl} from '@support/test_config';
+import {ChannelAttributeLabels, ChannelInfoAttributes} from '@support/ui/component';
+import {ChannelInfoScreen, ChannelListScreen, ChannelScreen, HomeScreen, LoginScreen, ServerScreen} from '@support/ui/screen';
+import {reloadApp, timeouts} from '@support/utils';
+
+jest.setTimeout(timeouts.ONE_MIN * 30);
+
+const {TEST_FIELD_NAME, ALL_TEST_FIELD_NAMES} = makeChannelAttributeFieldNames();
+
+// Turns ChannelAttributes off and creates a required attribute, both server-wide, so this runs
+// alone on the mutation server (detox/e2e/server_mutation_specs.json).
+(hasChannelAttributes ? describe : describe.skip)('Channel Attributes - Flag off and required attributes', () => {
+    const serverOneDisplayName = 'Server 1';
+
+    // False when the flag could not be confirmed off; the flag-off beforeAll then fails so its
+    // tests are not reported as passed.
+    let canControlFlag = false;
+
+    let testUser: any;
+    let testTeam: any;
+    let testChannel: any = null;
+
+    beforeAll(async () => {
+        requireMutationServer('channel_attributes_flag_off_2');
+
+        // A required field left by an interrupted run blocks channel creation, so clear first.
+        await Properties.apiCleanupChannelAttributeFields(siteOneUrl, [...ALL_TEST_FIELD_NAMES]);
+        await enableChannelAttributes(siteOneUrl);
+
+        const teamResult = await Team.apiCreateTeam(siteOneUrl, {prefix: 'team'});
+        testTeam = teamResult.team;
+        const userResult = await User.apiCreateUser(siteOneUrl, {prefix: 'user'});
+        testUser = userResult.user;
+        await Team.apiAddUserToTeam(siteOneUrl, testUser.id, testTeam.id);
+
+        await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
+        await LoginScreen.login(testUser);
+    });
+
+    afterAll(async () => {
+        if (!canMutateServer) {
+            await HomeScreen.logout();
+            return;
+        }
+
+        try {
+            await Properties.apiCleanupChannelAttributeFields(siteOneUrl, [...ALL_TEST_FIELD_NAMES]);
+
+            // Hand the server back at baseline for the next spec on it.
+            await enableChannelAttributes(siteOneUrl);
+        } finally {
+            await HomeScreen.logout();
+        }
+    });
+
+    beforeEach(async () => {
+        await ChannelListScreen.toBeVisible();
+    });
+
+    afterEach(async () => {
+        if (!canMutateServer) {
+            return;
+        }
+        if (testChannel) {
+            await Channel.apiDeleteChannel(siteOneUrl, testChannel.id);
+            testChannel = null;
+        }
+        await Properties.apiCleanupChannelAttributeFields(siteOneUrl, [...ALL_TEST_FIELD_NAMES]);
+    });
+
+    describe('with the flag off', () => {
+        beforeAll(async () => {
+            // Jest still runs this after the outer beforeAll throws on a pool shard; never touch the flag there.
+            if (!canMutateServer) {
+                return;
+            }
+            canControlFlag = await disableChannelAttributes(siteOneUrl);
+
+            // Fail here: tests that return early are recorded by Jest as passed.
+            if (!canControlFlag) {
+                throw new Error(
+                    'disableChannelAttributes could not confirm FeatureFlagChannelAttributes ' +
+                    'is off, so the flag-off tests below have no pre-condition to assert ' +
+                    'against and are not being reported as passed.',
+                );
+            }
+        });
+
+        it('MM-T6311_1 - should not show attribute chips when ChannelAttributes is off even if ClassificationMarkings is on', async () => {
+            // # Enable classification markings only; channel attributes flag stays off.
+            await enableClassificationMarkings(siteOneUrl);
+
+            const {channelFieldId, optionIdsByName} = await Properties.apiSetupChannelAttributeField(
+                siteOneUrl,
+                {
+                    fieldName: TEST_FIELD_NAME,
+                    options: TEST_FIELD_OPTIONS,
+                    actions: ['display_label_header'],
+                },
+            );
+
+            // # Create the channel and set the value via PATCH (ChannelAttributes flag is off so
+            // # property_values at creation are ignored by the server).
+            const {channel} = await Channel.apiCreateChannel(siteOneUrl, {teamId: testTeam.id, prefix: 'channel'});
+            testChannel = channel;
+            await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, channel.id);
+            await Properties.apiSetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId, requireOption(optionIdsByName, 'HIGH'));
+            await reloadApp();
+
+            await ChannelListScreen.toBeVisible();
+            await openChannel(channel.name);
+
+            // * No channel attribute chips because ChannelAttributes flag is off.
+            await ChannelAttributeLabels.toNotBeVisible();
+
+            await ChannelScreen.back();
+        });
+
+        it('MM-T6324_1 - should not offer editing when the ChannelAttributes flag is off', async () => {
+            const {channelFieldId, optionIdsByName} = await Properties.apiSetupChannelAttributeField(
+                siteOneUrl,
+                {
+                    fieldName: TEST_FIELD_NAME,
+                    options: TEST_FIELD_OPTIONS,
+                    actions: ['display_label_info', 'display_label_header'],
+                    permissionValues: 'member',
+                },
+            );
+
+            const {channel} = await Channel.apiCreateChannel(siteOneUrl, {teamId: testTeam.id, prefix: 'channel'});
+            testChannel = channel;
+            await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, channel.id);
+            await Properties.apiSetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId, requireOption(optionIdsByName, 'HIGH'));
+            await reloadApp();
+
+            await ChannelListScreen.toBeVisible();
+            await openChannel(channel.name);
+            await ChannelInfoScreen.open();
+
+            // * The whole section is absent, so there is nothing to edit.
+            await ChannelInfoAttributes.toNotBeVisible();
+
+            await ChannelInfoScreen.close();
+            await ChannelScreen.back();
+        });
+    });
+});

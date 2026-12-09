@@ -1,0 +1,244 @@
+// Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
+// See LICENSE.txt for license information.
+
+// *******************************************************************
+// - [#] indicates a test step (e.g. # Go to a screen)
+// - [*] indicates an assertion (e.g. * Check the title)
+// - Use element testID when selecting an element. Create one if none.
+// *******************************************************************
+
+import {
+    ChannelBookmark,
+    Channel,
+    Setup,
+} from '@support/server_api';
+import {serverOneUrl, siteOneUrl} from '@support/test_config';
+import {
+    ChannelBookmarkScreen,
+    ChannelInfoScreen,
+    ChannelListScreen,
+    ChannelScreen,
+    HomeScreen,
+    LoginScreen,
+    ServerScreen,
+} from '@support/ui/screen';
+import {isAndroid, isIos, reloadApp, timeouts, wait} from '@support/utils';
+import {withTransportRetry} from '@support/utils/transport_retry';
+import {expect, waitFor} from 'detox';
+
+describe('Channels - Channel Bookmarks', () => {
+    const serverOneDisplayName = 'Server 1';
+    let testTeam: any;
+    let testUser: any;
+    let channelT5609: any;
+
+    const waitForBookmarkInChannelInfo = async (
+        bookmarkMatcher: Detox.NativeMatcher,
+        options?: {textFallback?: string; bookmarkId?: string; onResync?: () => Promise<unknown>},
+    ) => {
+        await ChannelInfoScreen.waitForBookmarkInChannelInfo(bookmarkMatcher, options);
+    };
+
+    // apiCreateChannel owns no retry by design (apiInit's retryTransient is the single owner),
+    // but this bare call has nothing above it, so one dropped request would fail the test.
+    // Generating the payload once makes the replay idempotent rather than duplicate-tolerant: the
+    // server rejects a second channel with the same name, so a lost response is recovered by
+    // fetching that name instead of leaving an untracked channel behind.
+    const createChannel = async () => {
+        const payload = Channel.generateRandomChannel(testTeam.id, 'O', 'channel');
+        const {channel, error} = await withTransportRetry(
+            () => Channel.apiCreateChannel(siteOneUrl, {channel: payload}),
+            {
+                idempotent: false,
+                allowDuplicateWrites: true,
+                label: 'channel_bookmarks createChannel',
+                budgetMs: timeouts.HALF_MIN,
+            },
+        );
+
+        let created = channel;
+        if (!created?.id) {
+            // This read only runs because the network just failed, so it is the likeliest call to
+            // hit the same blip. It is a GET, so replaying it is free.
+            const {channel: existing} = await withTransportRetry(
+                () => Channel.apiGetChannelByName(siteOneUrl, testTeam.id, payload.name),
+                {idempotent: true, label: 'channel_bookmarks recover created channel', budgetMs: timeouts.HALF_MIN},
+            );
+            created = existing;
+        }
+        if (!created?.id) {
+            throw new Error(`channel_bookmarks: failed to create channel: ${JSON.stringify(error ?? 'no channel in response')}`);
+        }
+
+        // openChannel taps the sidebar row, which only exists for a member, so an ignored
+        // failure here resurfaces as a missing row several steps later. A lost response can
+        // still hide a committed write, so read the membership back rather than replaying the
+        // POST, which would report success without knowing the user was added.
+        const membership = await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, created.id);
+        if (membership.error || !membership.member) {
+            const {channels} = await withTransportRetry(
+                () => Channel.apiGetChannelsForUser(siteOneUrl, testUser.id, testTeam.id),
+                {idempotent: true, label: 'channel_bookmarks recover membership', budgetMs: timeouts.HALF_MIN},
+            );
+            const joined = Array.isArray(channels) && channels.some((c: {id: string}) => c.id === created.id);
+            if (!joined) {
+                throw new Error(`channel_bookmarks: failed to add the test user to ${payload.name}: ${JSON.stringify(membership.error ?? 'no member in response')}`);
+            }
+        }
+
+        return created;
+    };
+
+    // The last sidebar row sits under the tab bar, so it can never satisfy Detox's default 75%
+    // visibility threshold no matter how far the list scrolls. This suite used to pre-gate on
+    // exactly that (waitFor(...).toBeVisible().whileElement(...).scroll(...)) and threw
+    // "Unable to scroll down ... View is clipped by one or more of its superviews' bounds"
+    // before ever reaching the call below -- one Channel Bookmarks test failed that way in every
+    // sampled main run, rotating between sub-tests because the sidebar is name-sorted and
+    // whichever channel sorts last is the one that gets clipped.
+    //
+    // tapSidebarPublicChannelDisplayName already handles this: it scrolls the row into view,
+    // asserts at a 40% threshold, and taps the row's exposed top edge. Let it do its job.
+    const openChannel = async (channel: any) => {
+        await ChannelListScreen.toBeVisible();
+        await ChannelListScreen.tapSidebarPublicChannelDisplayName(channel.name);
+        await ChannelScreen.dismissScheduledPostTooltip();
+        const channelScreen = await ChannelScreen.toBeVisible();
+        if (isIos()) {
+            await wait(timeouts.TWO_SEC);
+        }
+        return channelScreen;
+    };
+
+    beforeAll(async () => {
+        const {team, user} = await Setup.apiInit(siteOneUrl);
+        testTeam = team;
+        testUser = user;
+
+        // ── Create the test channel ───────────────────────────────────────────
+        channelT5609 = await createChannel();
+
+        // Connect before creating bookmarks so the client receives the WebSocket events; these
+        // tests exercise bookmark UI, not the eventually-consistent channel-open fetch.
+        await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
+        await LoginScreen.login(testUser);
+
+        // ── Pre-create the bookmark ───────────────────────────────────────────
+        await ChannelBookmark.apiCreateChannelBookmarkLink(
+            siteOneUrl, channelT5609.id, 'Banner Test Bookmark', 'https://mattermost.com',
+        );
+
+        // Reload after the WebSocket-backed setup has settled.
+        await wait(timeouts.TWO_SEC);
+        await reloadApp();
+        await ChannelListScreen.toBeVisible();
+    });
+
+    beforeEach(async () => {
+        await ChannelListScreen.toBeVisible();
+    });
+
+    afterEach(async () => {
+        // Android safety net: Back up to 4x only if channel_list.screen not visible.
+        if (isAndroid()) {
+            try {
+                await waitFor(ChannelBookmarkScreen.addErrorTitle).toBeVisible().withTimeout(timeouts.TWO_SEC);
+                await ChannelBookmarkScreen.errorOkButton.tap();
+            } catch {
+                // No bookmark error alert is present.
+            }
+
+            // Back-press until the channel list is reached, then reload if it never is. TWO_SEC
+            // detection: a 1s probe missed the fresh channel_list.screen and minimized the app.
+            for (let i = 0; i < 4; i++) {
+                try {
+                    // eslint-disable-next-line no-await-in-loop
+                    await waitFor(element(by.id('channel_list.screen'))).
+                        toExist().
+                        withTimeout(timeouts.TWO_SEC);
+                    break; // Channel list is already showing — stop pressing back
+                } catch {
+                    // Not at channel list yet — dismiss the top-most layer
+                    // eslint-disable-next-line no-await-in-loop
+                    await device.pressBack();
+                    // eslint-disable-next-line no-await-in-loop
+                    await wait(timeouts.ONE_SEC);
+                }
+            }
+            try {
+                await waitFor(element(by.id('channel_list.screen'))).toExist().withTimeout(timeouts.TWO_SEC);
+            } catch {
+                await reloadApp();
+                await waitFor(element(by.id('channel_list.screen'))).toExist().withTimeout(timeouts.TEN_SEC);
+            }
+        }
+        try {
+            await HomeScreen.channelListTab.tap();
+        } catch {
+            // Best-effort
+        }
+        await wait(timeouts.ONE_SEC);
+    });
+
+    afterAll(async () => {
+        await HomeScreen.logout();
+    });
+
+    it('MM-T5609_1 - should display bookmark bar below channel header', async () => {
+        // # Navigate to the channel
+        await openChannel(channelT5609);
+
+        const channelHeaderBookmarksList = by.id('channel_header.bookmarks.list');
+        try {
+            await waitFor(element(channelHeaderBookmarksList)).
+                toExist().
+                withTimeout(timeouts.TEN_SEC);
+        } catch {
+            // API-created bookmarks can miss the initial channel-open fetch; opening Channel Info
+            // gives the in-flight fetch time to persist before the header assertion.
+            await ChannelInfoScreen.open();
+            await waitForBookmarkInChannelInfo(
+                by.text('Banner Test Bookmark').withAncestor(by.id('channel_info.bookmarks.list')),
+                {textFallback: 'Banner Test Bookmark'},
+            );
+            await ChannelInfoScreen.close();
+            await waitFor(element(channelHeaderBookmarksList)).
+                toExist().
+                withTimeout(timeouts.TEN_SEC);
+        }
+
+        // Scope to channel_header.bookmarks.list — same title also in channel_info when modal is open.
+        // Header bar may lag API-created bookmarks; open/close channel info once to force fetch.
+        try {
+            await waitFor(
+                element(
+                    by.text('Banner Test Bookmark').
+                        withAncestor(channelHeaderBookmarksList),
+                ),
+            ).toExist().withTimeout(timeouts.TEN_SEC);
+        } catch {
+            await ChannelInfoScreen.open();
+            await ChannelInfoScreen.waitForBookmarkInChannelInfo(
+                by.text('Banner Test Bookmark').withAncestor(by.id('channel_info.bookmarks.list')),
+                {textFallback: 'Banner Test Bookmark'},
+            );
+            await ChannelInfoScreen.close();
+            await waitFor(
+                element(
+                    by.text('Banner Test Bookmark').
+                        withAncestor(channelHeaderBookmarksList),
+                ),
+            ).toExist().withTimeout(timeouts.TEN_SEC);
+        }
+
+        await expect(
+            element(
+                by.text('Banner Test Bookmark').
+                    withAncestor(channelHeaderBookmarksList),
+            ),
+        ).toBeVisible();
+
+        // # Go back to channel list
+        await ChannelScreen.back();
+    });
+});

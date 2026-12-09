@@ -107,7 +107,7 @@ JS bundle at build time. See [Building the app for Maestro](#building-the-app-fo
 ### 5. Configure the simulator for stable test runs (iOS)
 
 These settings mirror what CI applies automatically. For CI-parity boot, install, and
-pre-warm, use [`detox/scripts/preboot_ios_simulator.sh`](../scripts/preboot_ios_simulator.sh)
+pre-warm, use [`detox/scripts/ios_sim_prep.sh`](../scripts/ios_sim_prep.sh)
 after placing the `.app` under `mobile-artifacts/`:
 
 ```bash
@@ -117,7 +117,7 @@ cd fastlane && bundle exec fastlane ios simulator --env ios.simulator && cd ..
 unzip -o Mattermost-simulator-*.app.zip -d mobile-artifacts/
 
 DEVICE_NAME="iPhone 17 Pro" DEVICE_OS_VERSION="iOS 26.2" \
-  bash detox/scripts/preboot_ios_simulator.sh
+  bash detox/scripts/ios_sim_prep.sh
 ```
 
 #### Stage the channel-bookmark fixture (required for `channel_bookmark_file.yml`)
@@ -194,7 +194,7 @@ echo "RUNNING_E2E=true" > .env
 cd fastlane && bundle exec fastlane ios simulator --env ios.simulator && cd ..
 unzip -o Mattermost-simulator-*.app.zip -d mobile-artifacts/
 DEVICE_NAME="iPhone 17 Pro" DEVICE_OS_VERSION="iOS 26.2" \
-  bash detox/scripts/preboot_ios_simulator.sh
+  bash detox/scripts/ios_sim_prep.sh
 
 # 2b. Stage the channel-bookmark fixture into the File Provider Storage dir
 #     (required by flows/channels/channel_bookmark_file.yml — see Setup step 5)
@@ -260,7 +260,7 @@ cd fastlane && bundle exec fastlane ios simulator --env ios.simulator
 # Produces Mattermost-simulator-*.app.zip in repo root; unzip to mobile-artifacts/
 unzip -o Mattermost-simulator-*.app.zip -d mobile-artifacts/
 DEVICE_NAME="iPhone 17 Pro" DEVICE_OS_VERSION="iOS 26.2" \
-  bash detox/scripts/preboot_ios_simulator.sh
+  bash detox/scripts/ios_sim_prep.sh
 ```
 
 **Quick debug build:** `npm run ios` after `echo "RUNNING_E2E=true" > .env` (Metro required).
@@ -314,7 +314,7 @@ DEVICE_A_UDID=<udid-a> DEVICE_B_UDID=<udid-b> \
 ```
 
 When multiple simulators are booted, pass `--device <UDID>` (same as CI). After
-`preboot_ios_simulator.sh`, use the printed `SIMULATOR_ID`.
+`ios_sim_prep.sh`, use the printed `SIMULATOR_ID`.
 
 ### Running on Android
 
@@ -400,9 +400,36 @@ Maestro run time). It is baked into the JS bundle via `@env` and suppresses LogB
 | `e2e-detox.yml` | Detox test runs (reusable; called from `e2e-detox-pr.yml`) |
 | `e2e-maestro-pr.yml` | Maestro orchestration + TSIO shard uploads (reusable) |
 | `e2e-maestro-template.yml` | Reusable runner: device bootstrap, seed, `maestro test`, reports |
+| `e2e-maestro-template-v2.yml` | `e2e-test-ci.yml`'s Maestro lanes on e2e-test-stack, dispatched by Test System IO: no provisioning job |
 
 Release, master, and CMT workflows call `e2e-maestro-template.yml` directly with
 `artifact_run_id: ${{ github.run_id }}` so they download artifacts from the same workflow run.
+
+### e2e-test-stack (`e2e-maestro-template-v2.yml`)
+
+Each lane is one Test System IO run with `parallelism` workers (default 3), and each worker gets its
+own licensed e2e-test-stack server; nothing is provisioned. Test System IO orchestrates and reports:
+begin finds the flows under `flows/` itself, less those with a tag that `config/tsio_exclude_tags.json`
+lists for the platform, so it queues `run_ci_batches.sh`'s flows plus the config-gated flows its batches
+leave out (`utils/tsio_exclude_tags.test.js` keeps the two in step). Each worker leases one flow at a
+time and runs `maestro test` on it with the seeded values (`tsio_maestro.sh env`) as `--env`; Test System
+IO reports Maestro's own JUnit and screenshots, and its summary is the lane's result. Test System IO has
+no per-flow hook, so the `maestro` the worker runs is `scripts/tsio_maestro.sh test`, which only resets
+the app, patches and then restores the config a gated flow needs, and redacts the seeded secrets from
+Maestro's output before it is reported or uploaded. A flow it does not run leaves no JUnit, which Test
+System IO reports as interrupted, with the reason in the worker's log.
+
+Each worker's Maestro suite sets up its server itself before seeding: `npm run maestro:server-setup` (from `detox/`, run
+by `detox/maestro/setup/index.ts`) checks the server has a paid licence (it never requests a trial),
+enables the prepackaged Calls plugin, and applies and verifies only the flows' keys of
+`detox/shared/server-baseline.ts` (`MAESTRO_BASELINE_KEYS`). `fixtures/seed.ts` then creates
+the run's team, channel and user as before, and settings a single flow flips stay with that flow
+(`onFlowStart`/`onFlowComplete`) or `tsio_maestro.sh`, which restores them.
+
+```bash
+cd detox
+SITE_1_URL=... ADMIN_USERNAME=... ADMIN_PASSWORD=... npm run maestro:server-setup
+```
 
 ### Phase 1 — builds (parallel)
 
@@ -429,7 +456,7 @@ No Detox dependency is installed (see `android/settings.gradle`).
 
 | Platform | Runner | Bootstrap |
 |---|---|---|
-| iOS | `macos-26`, iPhone 17 Pro / iOS 26.2 | `preboot_ios_simulator.sh` with `PREBOOT_SKIP_PREWARM=1`, then `listapps` readiness poll |
+| iOS | `macos-26`, iPhone 17 Pro / iOS 26.2 | `ios_sim_prep.sh` with `IOS_SIM_PREWARM=0`, then `listapps` readiness poll |
 | Android | `ubuntu-latest-8-cores`, `detox_pixel_8_api_35` | `detox/create_android_emulator.sh` with `BOOTSTRAP_ONLY=true` + `MAESTRO_ANDROID=true` (no Metro) |
 
 ### iOS CI runtime (optional parallelization)

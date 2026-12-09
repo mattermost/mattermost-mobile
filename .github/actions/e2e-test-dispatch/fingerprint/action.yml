@@ -1,0 +1,29 @@
+---
+name: E2E Tests build fingerprint
+description: >-
+  The fingerprint e2e-test-build.yml computes for one target at a commit, from a blobless fetch (git ls-tree only, no
+  checkout) and the commit's paths.json and CACHE_VERSION read as data. Empty when the commit has none. Node 26 must be
+  set up first.
+author: Mattermost
+inputs:
+  sha:
+    description: The commit
+    required: true
+  target:
+    description: ios, android-detox or android-maestro
+    required: true
+outputs:
+  fingerprint:
+    description: The fingerprint, or empty
+    value: ${{ steps.fingerprint.outputs.fingerprint }}
+runs:
+  using: composite
+  steps:
+    - id: fingerprint
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        SHA: ${{ inputs.sha }}
+        TARGET: ${{ inputs.target }}
+      run: bash "${{ github.action_path }}/../run.sh" fingerprint

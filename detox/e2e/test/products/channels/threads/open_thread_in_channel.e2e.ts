@@ -26,7 +26,7 @@ import {
     ThreadOptionsScreen,
     ThreadScreen,
 } from '@support/ui/screen';
-import {getRandomId, timeouts, wait} from '@support/utils';
+import {getRandomId, timeouts} from '@support/utils';
 import {expect, waitFor} from 'detox';
 
 describe('Threads - Open Thread in Channel', () => {
@@ -97,53 +97,5 @@ describe('Threads - Open Thread in Channel', () => {
         // # Go back to channel list screen
         await ChannelScreen.back();
         await GlobalThreadsScreen.back();
-    });
-
-    it('MM-T4810_2 - should be able to open a thread in channel by permalink', async () => {
-        // # Create a thread, go back to channel list screen, and then go to global threads screen
-        const parentMessage = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {post: parentPost} = await ChannelScreen.postMessageAndVerify(parentMessage, testChannel.id, siteOneUrl);
-        const {postListPostItem} = ChannelScreen.getPostListPostItem(parentPost.id, parentMessage);
-        await waitFor(postListPostItem).toBeVisible().withTimeout(timeouts.FOUR_SEC);
-
-        await ChannelScreen.openReplyThreadFor(parentPost.id, parentMessage);
-        const replyMessage = `${parentMessage} reply`;
-        await ThreadScreen.postMessage(replyMessage);
-        await ThreadScreen.back();
-        await ChannelScreen.back();
-        await GlobalThreadsScreen.open();
-
-        // * Verify thread is displayed
-        await waitFor(GlobalThreadsScreen.getThreadItem(parentPost.id)).toBeVisible().withTimeout(timeouts.HALF_MIN);
-
-        // # Open thread options for thread, tap on copy link option, go back to channel list screen, go to another channel, post the permalink, and tap on permalink
-        const permalinkLabel = `permalink-${getRandomId()}`;
-        const permalinkMessage = `[${permalinkLabel}](/_redirect/pl/${parentPost.id})`;
-        await GlobalThreadsScreen.back();
-        await ChannelScreen.open(channelsCategory, 'off-topic');
-        await ChannelScreen.postMessage(permalinkMessage);
-        await element(by.text(permalinkLabel)).tap({x: 5, y: 10});
-        await wait(timeouts.ONE_SEC);
-
-        // * Verify on permalink screen
-        await PermalinkScreen.toBeVisible();
-
-        // # Jump to recent messages
-        await PermalinkScreen.jumpToRecentMessages();
-
-        // * Verify on channel screen and thread is displayed
-        await ChannelScreen.toBeVisible();
-        await ChannelScreen.dismissScheduledPostTooltip();
-        const {postListPostItem: channelPostItem} = ChannelScreen.getPostListPostItem(parentPost.id, parentMessage);
-
-        // Use toExist() rather than toBeVisible(): after jumping from a permalink the
-        // post may be partially clipped by the message input bar or keyboard on iOS 26.x,
-        // failing any visibility-percent threshold. The post being in the view hierarchy
-        // is sufficient to confirm the permalink navigation landed correctly.
-        await expect(channelPostItem).toExist();
-
-        // # Go back to channel list screen
-        await ChannelScreen.back();
     });
 });

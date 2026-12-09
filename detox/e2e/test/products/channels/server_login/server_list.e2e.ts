@@ -1,6 +1,8 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+// Tags: @multi_server
+
 // *******************************************************************
 // - [#] indicates a test step (e.g. # Go to a screen)
 // - [*] indicates an assertion (e.g. * Check the title)
@@ -10,7 +12,6 @@
 import {
     User,
     Setup,
-    TermsOfService,
 } from '@support/server_api';
 import {
     serverOneUrl,
@@ -26,7 +27,6 @@ import {
 } from '@support/ui/component';
 import {
     ChannelListScreen,
-    EditServerScreen,
     HomeScreen,
     LoginScreen,
     ServerScreen,
@@ -51,6 +51,11 @@ describe('Server Login - Server List', () => {
         await waitForElementToBeVisible(ServerScreen.headerTitleConnectToServer, timeouts.HALF_MIN);
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
         await LoginScreen.login(serverOneUser);
+
+        // # Dismiss the swipe-left tutorial the server list shows on its first open
+        await ServerListScreen.open();
+        await ServerListScreen.closeTutorial();
+        await ServerListScreen.getServerItemActive(serverOneDisplayName).atIndex(0).tap();
     });
 
     beforeEach(async () => {
@@ -61,23 +66,6 @@ describe('Server Login - Server List', () => {
     afterAll(async () => {
         // # Log out
         await HomeScreen.logout();
-    });
-
-    it('MM-T4691_1 - should match elements on server list screen', async () => {
-        // # Open server list screen
-        await ServerListScreen.open();
-        await ServerListScreen.closeTutorial();
-
-        // * Verify basic elements on server list screen. Scroll the row into view first:
-        // on iOS the collapsed sheet clips the bottom rows and toBeVisible(75) fails
-        // even though the row is rendered
-        await expect(ServerListScreen.serverListTitle).toHaveText('Your servers');
-        await ServerListScreen.scrollServerItemIntoView(ServerListScreen.getServerItemActive(serverOneDisplayName));
-        await expect(ServerListScreen.getServerItemActive(serverOneDisplayName)).toBeVisible();
-        await expect(ServerListScreen.addServerButton).toBeVisible();
-
-        // # Go back to channel list screen
-        await ServerListScreen.getServerItemActive(serverOneDisplayName).atIndex(0).tap();
     });
 
     itWithThreeServers('MM-T4691_2 - should be able to add and log in to new servers', async () => {
@@ -113,9 +101,7 @@ describe('Server Login - Server List', () => {
         await waitForElementToExist(ServerListScreen.getServerItemInactive(serverOneDisplayName), timeouts.TEN_SEC);
 
         // # Add a third server and log in to the third server
-        // Read-only: provisioning keeps ToS off and only the mutation shard ever enables it.
         await User.apiAdminLogin(siteThreeUrl);
-        await TermsOfService.apiAssertCustomTermsOfServiceInactive(siteThreeUrl);
         ({user: serverThreeUser} = await Setup.apiInit(siteThreeUrl));
         await wait(timeouts.TWO_SEC);
         await ServerListScreen.tapAddServerButton();
@@ -160,54 +146,6 @@ describe('Server Login - Server List', () => {
         await ServerListScreen.scrollServerListIntoView();
         await waitForElementToExist(ServerListScreen.getServerItemInactive(serverOneDisplayName), timeouts.TEN_SEC);
         await ServerListScreen.getServerItemInactive(serverOneDisplayName).atIndex(0).tap();
-    });
-
-    itWithThreeServers('MM-T4691_4 - should be able to edit server display name of active and inactive servers', async () => {
-        // * Verify on channel list screen of the first server
-        await expect(ChannelListScreen.headerServerDisplayName).toHaveText(serverOneDisplayName);
-
-        // # Open server list screen, swipe left on first server and tap on edit option
-        await ServerListScreen.open();
-        await ServerListScreen.scrollServerListIntoView();
-        await waitForElementToExist(ServerListScreen.getServerItemActive(serverOneDisplayName), timeouts.TEN_SEC);
-        await ServerListScreen.getServerItemActive(serverOneDisplayName).atIndex(0).swipe('left', 'slow');
-        await wait(timeouts.ONE_SEC);
-        await ServerListScreen.getServerItemEditOption(serverOneDisplayName).atIndex(0).tap();
-
-        // * Verify on edit server screen
-        await EditServerScreen.toBeVisible();
-
-        // # Enter the same first server display name
-        await EditServerScreen.serverDisplayNameInput.replaceText(serverOneDisplayName);
-
-        // # Enter a new first server display name
-        const newServerOneDisplayName = `${serverOneDisplayName} new`;
-        await EditServerScreen.serverDisplayNameInput.replaceText(newServerOneDisplayName);
-
-        // * Verify save button is enabled
-        await expect(EditServerScreen.saveButton).toBeVisible();
-
-        // # Tap on save button
-        await EditServerScreen.saveButton.tap();
-
-        // * Verify the new first server display name. Scroll it into view first: the renamed
-        // row can sit below the collapsed sheet's fold, where a bare toBeVisible fails on a
-        // row that exists and is correct.
-        await ServerListScreen.scrollServerItemIntoView(ServerListScreen.getServerItemActive(newServerOneDisplayName).atIndex(0));
-
-        // # Revert back to original first server display name and go back to first server.
-        // The scroll above already left this row fully visible, which is what the swipe needs.
-        await ServerListScreen.getServerItemActive(newServerOneDisplayName).atIndex(0).swipe('left', 'slow');
-        await wait(timeouts.ONE_SEC);
-
-        // .atIndex(0) for the same reason as the first tap above.
-        await ServerListScreen.getServerItemEditOption(newServerOneDisplayName).atIndex(0).tap();
-        await EditServerScreen.toBeVisible();
-        await EditServerScreen.serverDisplayNameInput.replaceText(serverOneDisplayName);
-        await EditServerScreen.saveButton.tap();
-        await waitForElementToExist(ServerListScreen.getServerItemActive(serverOneDisplayName), timeouts.TWENTY_SEC);
-        await ServerListScreen.scrollServerItemIntoView(ServerListScreen.getServerItemActive(serverOneDisplayName).atIndex(0));
-        await ServerListScreen.getServerItemActive(serverOneDisplayName).atIndex(0).tap();
     });
 
     itWithThreeServers('MM-T4691_5 - should be able to remove a server from the list', async () => {

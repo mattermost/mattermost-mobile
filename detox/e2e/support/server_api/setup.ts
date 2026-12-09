@@ -5,6 +5,7 @@ import {isTransportFailure} from '@support/utils/transport_retry';
 
 import Channel from './channel';
 import {isHtmlInterstitialError, isTransientHttpStatus, MAX_RETRY_AFTER_SEC} from './client';
+import {ensureAgentsPlugin, ensureCallsPlugin, ensureCustomProfileAttributeFields, ensureDemoPlugin, ensurePluginEnabled} from './server_setup';
 import Team from './team';
 import User from './user';
 
@@ -146,6 +147,11 @@ export const apiInit = async (baseUrl: string, {
 
 export const Setup = {
     apiInit,
+    ensureAgentsPlugin,
+    ensureCallsPlugin,
+    ensureCustomProfileAttributeFields,
+    ensureDemoPlugin,
+    ensurePluginEnabled,
     retryTransient,
 };
 

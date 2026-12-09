@@ -493,37 +493,41 @@ Quick regression of core flows. Used when CMT runs against non-latest server ver
 
 | File | Key Coverage |
 |------|-------------|
-| `search_messages.e2e.ts` | Elements, from:, in:, exclude, phrases, modifiers, recent, cross-team, empty state, edit/reply/delete, save, pin |
+| `search_messages.e2e.ts` / `_from_user` | Elements, from: |
+| `search_messages_in_channel.e2e.ts` / `_exclude` / `_phrases` / `_combined` | in:, exclude, phrases, combined modifiers |
+| `search_messages_recent.e2e.ts` / `_other_team` / `_empty` | Recent searches, other joined team, empty state |
+| `search_message_post_actions.e2e.ts` / `_save` / `_pin` | Edit/reply/delete, save, pin from search results |
 | `cross_team_search.e2e.ts` | Team switching in search results |
-| `pinned_messages.e2e.ts` | View/manage pinned posts |
-| `recent_mentions.e2e.ts` | @mention results in search |
-| `saved_messages.e2e.ts` | Saved/bookmarked posts |
+| `pinned_messages.e2e.ts` / `_navigate` / `_edit` / `_unpin` / `_save` | View/manage pinned posts |
+| `recent_mentions.e2e.ts` / `_save` / `_edit` / `_pin` / `_empty` | @mention results in search |
+| `saved_messages.e2e.ts` / `_elements` / `_edit` / `_unsave` / `_pin` | Saved/bookmarked posts |
 
 ### Autocomplete (`e2e/test/products/channels/autocomplete/`)
 
 | File | Key Coverage |
 |------|-------------|
-| `at_mention.e2e.ts` | @ suggestions in post draft |
-| `channel_mention.e2e.ts` | ~ suggestions in post draft |
+| `at_mention.e2e.ts` / `_2` | @ suggestions in post draft |
+| `channel_mention.e2e.ts` / `_2` | ~ suggestions in post draft |
 | `emoji_suggestion.e2e.ts` | : emoji suggestions |
 | `slash_suggestion.e2e.ts` | / command suggestions |
-| `channel_post_draft.e2e.ts` | Combined autocomplete in channel draft |
+| `channel_post_draft.e2e.ts` / `_2` / `_slash` | Combined autocomplete in channel draft |
+| `channel_post_draft_typing.e2e.ts` / `channel_post_draft_3.e2e.ts` | Autocomplete triggered by typing :, @, ~, / in channel draft |
 | `edit_post.e2e.ts` | Autocomplete in edit mode |
 | `thread_post_draft.e2e.ts` | Autocomplete in thread reply draft |
 
 ### Other Areas
 
-- **messaging/** (24 files) — sending, editing, reactions, attachments, markdown
-- **channels/** (16 files) — create, archive, join, leave, DMs, group messages
-- **account/** (15 files) — profile, notifications, preferences, timezone
-- **threads/** (6 files) — thread replies, following, unread
+- **messaging/** (102 files) — sending, editing, reactions, attachments, markdown
+- **channels/** (74 files) — create, archive, join, leave, DMs, group messages
+- **account/** (38 files) — profile, notifications, preferences, timezone
+- **threads/** (19 files) — thread replies, following, unread
 
 ---
 
 ## ADDING NEW TESTS — CHECKLIST
 
 1. **Investigate first**: check existing page objects, helpers, and tests in the same area
-2. **Place file**: `e2e/test/products/channels/<area>/<name>.e2e.ts`
+2. **Place file**: `e2e/test/products/channels/<area>/<name>.e2e.ts`. CI workers lease whole spec files, so keep each file at 5 minutes or less on both iOS and Android (setup + teardown + tests); put more tests in a sibling `<name>_<topic>.e2e.ts` (one short topic word, or `<name>_2.e2e.ts` when none fits) with its own setup
 3. **Use `Setup.apiInit(siteOneUrl)`** for isolated test data (never reuse shared data across tests)
 4. **`beforeEach`**: assert `ChannelListScreen.toBeVisible()` as starting point
 5. **Each `it()`**: navigate back to channel list at the end (clean state for next test)

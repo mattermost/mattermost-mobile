@@ -1,0 +1,134 @@
+---
+name: E2E Tests build finalize
+description: >-
+  After a build: write its e2e-build-manifest.json and post the build's e2e-test/*-build status, except for a failed
+  restore, which restore-fallback settles instead.
+  In a build run (mode dispatch) the status also says whether the build was saved to the shared cache, and it then dispatches the lanes on success, or marks them not run. Reads only the run's
+  jobs and its own inputs, never the build's files. Node 26 must be set up first.
+author: Mattermost
+inputs:
+  mode:
+    description: dispatch (E2E Tests - App Build), inline (a lane run that built) or restore (a lane run that restored)
+    required: true
+  target:
+    description: ios, android-detox or android-maestro
+    required: true
+  result:
+    description: The build job's result
+    required: true
+  job-prefix:
+    description: The name of the job that called e2e-test-build.yml, which prefixes its jobs' names
+    required: false
+    default: ""
+  sha:
+    description: The commit built
+    required: true
+  pr:
+    description: The pull request, or empty
+    required: false
+    default: ""
+  fork:
+    description: true for a fork pull request
+    required: false
+    default: "false"
+  lanes:
+    description: The lanes the build serves
+    required: false
+    default: ""
+  account:
+    description: The lanes' e2e-test-stack account
+    required: false
+    default: ""
+  channel:
+    description: The lanes' control plane channel
+    required: false
+    default: ""
+  server:
+    description: The lanes' server
+    required: false
+    default: ""
+  server-image:
+    description: The lanes' server image, or empty
+    required: false
+    default: ""
+  fingerprint:
+    description: The build's fingerprint
+    required: false
+    default: ""
+  cache-hit:
+    description: true when the build was restored from the build cache
+    required: false
+    default: "false"
+  cache-scope:
+    description: The scope it was restored from, when known
+    required: false
+    default: ""
+  save-stage:
+    description: "dispatch: the result of the job that staged the build's files for the shared cache; empty when there was none"
+    required: false
+    default: ""
+  save-result:
+    description: "dispatch: the result of the job that saved them to the shared cache"
+    required: false
+    default: ""
+  save-outcome:
+    description: "dispatch: that job's outcome, success unless the save step could not run"
+    required: false
+    default: ""
+  saved:
+    description: "dispatch: true when the save wrote the object"
+    required: false
+    default: ""
+  save-reason:
+    description: "dispatch: why the save wrote nothing"
+    required: false
+    default: ""
+  save-scope:
+    description: "dispatch: the scope the save used"
+    required: false
+    default: ""
+  manifest:
+    description: Where to write e2e-build-manifest.json
+    required: false
+    default: ""
+  use-staging-test-system-io:
+    description: true to report to the staging Test System IO
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - id: finalize
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        REF: ${{ github.ref_name }}
+        RUN_ID: ${{ github.run_id }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+        USE_STAGING_TEST_SYSTEM_IO: ${{ inputs.use-staging-test-system-io }}
+        SERVER_URL: ${{ github.server_url }}
+        WORKFLOW_REF: ${{ github.workflow_ref }}
+        MODE: ${{ inputs.mode }}
+        TARGET: ${{ inputs.target }}
+        RESULT: ${{ inputs.result }}
+        JOB_PREFIX: ${{ inputs.job-prefix }}
+        SHA: ${{ inputs.sha }}
+        PR: ${{ inputs.pr }}
+        FORK: ${{ inputs.fork }}
+        LANES: ${{ inputs.lanes }}
+        ACCOUNT: ${{ inputs.account }}
+        CHANNEL: ${{ inputs.channel }}
+        SERVER: ${{ inputs.server }}
+        IMAGE: ${{ inputs.server-image }}
+        FINGERPRINT: ${{ inputs.fingerprint }}
+        CACHE_HIT: ${{ inputs.cache-hit }}
+        CACHE_SCOPE: ${{ inputs.cache-scope }}
+        SAVE_STAGE: ${{ inputs.save-stage }}
+        SAVE_RESULT: ${{ inputs.save-result }}
+        SAVE_OUTCOME: ${{ inputs.save-outcome }}
+        SAVED: ${{ inputs.saved }}
+        SAVE_REASON: ${{ inputs.save-reason }}
+        SAVE_SCOPE: ${{ inputs.save-scope }}
+        MANIFEST: ${{ inputs.manifest }}
+      run: bash "${{ github.action_path }}/../run.sh" finalize

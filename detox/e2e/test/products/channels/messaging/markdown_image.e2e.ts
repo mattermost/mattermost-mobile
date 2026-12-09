@@ -82,25 +82,6 @@ describe('Messaging - Markdown Image', () => {
         // # Go back to channel list screen
         await ChannelScreen.back();
     });
-
-    it('MM-T4896_2 - should be able to display markdown image with link', async () => {
-        // # Open a channel screen and post a markdown image with link
-        const markdownImage = `[![Mattermost](${markdownImageUrl})](https://github.com/mattermost/mattermost-server)`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        // * Verify markdown image with link is displayed
-        const {post} = await ChannelScreen.postMessageAndVerify(markdownImage, testChannel.id, siteOneUrl);
-        const {postListPostItem, postListPostItemImage} = ChannelScreen.getPostListPostItem(post.id);
-
-        // Scroll to the post first to ensure it's in view
-        await waitFor(postListPostItem).toBeVisible().withTimeout(timeouts.FOUR_SEC);
-
-        // Wait for image to load and have dimensions (not 0x0)
-        await waitFor(postListPostItemImage).toExist().withTimeout(timeouts.TEN_SEC);
-
-        // # Go back to channel list screen
-        await ChannelScreen.back();
-    });
 });
 
 // The server rejects a public link for a dangling upload, so attach the file to a post first.

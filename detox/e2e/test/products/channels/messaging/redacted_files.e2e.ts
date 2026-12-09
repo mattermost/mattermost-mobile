@@ -9,9 +9,10 @@
 
 import path from 'path';
 
-import {assertAbacBaseline, createAbacChannel, createChannelMember, getProvisionedDepartmentField, setDepartment} from '@support/abac_test_helper';
+import {assertAbacBaseline, createAbacChannel, createChannelMember, ensureDepartmentField, setDepartment} from '@support/abac_test_helper';
 import {
     AccessControl,
+    Channel,
     Post,
     Setup,
     System,
@@ -40,11 +41,13 @@ describe('Messaging - Redacted Files (ABAC)', () => {
     const channelsCategory = 'channels';
 
     let testChannel: any;
+    let controlChannel: any;
     let testTeam: any;
     let deniedUser: any;
     let allowedUser: any;
     let permissionPolicyId: string | null = null;
     let fileId: string;
+    let controlFileId: string;
 
     beforeAll(async () => {
         await User.apiAdminLogin(siteOneUrl);
@@ -52,17 +55,22 @@ describe('Messaging - Redacted Files (ABAC)', () => {
         // # Require Enterprise license
         await System.apiRequireLicense(siteOneUrl);
 
-        // # ABAC, user-managed attributes and the Department attribute come from provisioning
+        // # ABAC, user-managed attributes come from the server baseline; the Department attribute is created when missing
         await assertAbacBaseline(siteOneUrl);
-        const department = await getProvisionedDepartmentField(siteOneUrl);
+        const department = await ensureDepartmentField(siteOneUrl);
 
         const {team} = await Setup.apiInit(siteOneUrl);
         testTeam = team;
 
         testChannel = await createAbacChannel(siteOneUrl, team.id, 'abac-test');
+        controlChannel = await createAbacChannel(siteOneUrl, team.id, 'abac-test-control');
 
-        // # Create denied user (Department: "Sales") and add to team + channel
+        // # Create denied user (Department: "Sales") and add to team + channels
         deniedUser = await createChannelMember(siteOneUrl, team.id, testChannel.id, 'denied');
+        const controlMembership = await Channel.apiAddUserToChannel(siteOneUrl, deniedUser.id, controlChannel.id);
+        if (controlMembership.error) {
+            throw new Error(`Failed to add the denied user to the control channel: ${JSON.stringify(controlMembership.error)}`);
+        }
         await setDepartment(siteOneUrl, deniedUser.id, department.id, 'Sales');
 
         // # Create allowed user (Department: "Engineering") and add to team + channel
@@ -79,6 +87,18 @@ describe('Messaging - Redacted Files (ABAC)', () => {
             channelId: testChannel.id,
             message: 'Post with attached file',
             fileIds: [fileId],
+        });
+
+        const controlUpload = await Post.apiUploadFileToChannel(siteOneUrl, controlChannel.id, path.join(FIXTURES_DIR, 'sample.txt'));
+        if (controlUpload.error) {
+            throw new Error(`Control file upload failed: ${JSON.stringify(controlUpload.error)}`);
+        }
+        controlFileId = controlUpload.fileId;
+
+        await Post.apiCreatePost(siteOneUrl, {
+            channelId: controlChannel.id,
+            message: 'Post with attached file outside the policy channel',
+            fileIds: [controlFileId],
         });
 
         // # In this channel only, Engineering can download files and Sales cannot
@@ -139,23 +159,13 @@ describe('Messaging - Redacted Files (ABAC)', () => {
         // carry the `-file` testID
         await expect(PostComponent.getFileContainer(fileId)).not.toExist();
 
+        // * The same user's file remains available in a channel without the policy
         await ChannelScreen.back();
-        await HomeScreen.logout();
-    });
-
-    it('MM-68219_2 - should not show redacted placeholder when user attribute satisfies the policy', async () => {
-        // # Log in as the allowed user (Department: Engineering) and open the channel
-        await LoginScreen.login(allowedUser);
-        await ChannelListScreen.toBeVisible();
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        // * Wait for the attachment itself: absence of the placeholder alone would also hold before
-        // the list loads, or while the post is still unverified
-        await waitFor(PostComponent.getFileContainer(fileId)).
+        await ChannelScreen.open(channelsCategory, controlChannel.name);
+        await waitFor(PostComponent.getFileContainer(controlFileId)).
             toExist().
             withTimeout(timeouts.TEN_SEC);
         await expect(PostComponent.redactedFilesPlaceholder).not.toExist();
-        await expect(PostComponent.unverifiedFilesPlaceholder).not.toExist();
 
         await ChannelScreen.back();
         await HomeScreen.logout();

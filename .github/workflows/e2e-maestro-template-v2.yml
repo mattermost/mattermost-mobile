@@ -1,0 +1,1277 @@
+name: Maestro E2E Tests Template v2
+
+# Maestro on e2e-test-stack, dispatched by Test System IO, for e2e-test-ci.yml's maestro-ios and maestro-android lanes:
+# one run per lane and one worker matrix, each worker with its own server as SITE_1. The flows are the leased units, and
+# Test System IO both orchestrates and reports them. begin finds the flows itself under detox/maestro/flows, less those
+# tagged in detox/maestro/config/tsio_exclude_tags.json for the platform: run_ci_batches.sh's flows plus the
+# config-gated flows its batches leave out. Each worker sets up its server the way the v1 lane's single job did
+# (detox/maestro/setup, then fixtures/seed.ts), boots one device, then dispatch-run leases flows onto it one at a time,
+# runs `maestro test` on each with the seeded values as --env, and reports Maestro's JUnit and screenshots. Test System
+# IO has no per-flow hook, so the `maestro` dispatch-run finds first on PATH is tsio_maestro.sh: it resets the app,
+# patches the config a gated flow needs and confirms the restore after it, and redacts the seeded secrets from
+# Maestro's output before dispatch-run reads or uploads it. The summary job's Test System IO result is the lane's
+# result; a lane where no flow passed fails. e2e-test-ci.yml posts it as the lane's commit status, status_context
+# (e2e-test/maestro-<ios|android>-<device>), which the report also names, as the Detox v2 templates do. Matterwick's
+# template and the v1 lanes are unchanged.
+#
+# create is the existing workflow. begin runs after create, because the orchestrator idles a run out while it waits
+# for the first lease.
+
+on:
+  workflow_call:
+    inputs:
+      lane:
+        description: "Pool run name: maestro-ios or maestro-android"
+        type: string
+        required: true
+      status_context:
+        description: "The lane's commit status, which E2E Tests posts and the Test System IO report names"
+        type: string
+        required: true
+      platform:
+        description: "Platform to test on: ios or android"
+        type: string
+        required: true
+      commit_sha:
+        description: "The commit under test, a full 40-character SHA"
+        type: string
+        required: true
+      pr_number:
+        description: "The pull request the commit belongs to; empty for none"
+        type: string
+        default: ""
+      artifact_run_id:
+        description: "Run ID of the workflow that uploaded ios-build-simulator-* or android-maestro-build-files-*"
+        type: string
+        default: ""
+      e2e_test_stack_account:
+        description: "AWS account of the control plane, prod or dev"
+        type: string
+        default: "prod"
+      e2e_test_stack_channel:
+        description: "Control plane channel, v1 or edge"
+        type: string
+        default: "v1"
+      e2e_test_stack_server_image:
+        description: "Mattermost server image: master, latest, esr, or an image by tag"
+        type: string
+        default: "master"
+      e2e_test_stack_batch:
+        description: "This lane's batch name"
+        type: string
+        required: true
+      parallelism:
+        description: "Workers, each with its own server"
+        type: string
+        default: "3"
+      ios_device_name:
+        description: "iOS simulator name"
+        type: string
+        default: "iPhone 17 Pro"
+      ios_device_os_name:
+        description: "iOS simulator OS version"
+        type: string
+        default: "iOS 26.2"
+      android_avd_name:
+        description: "Android emulator name; the AVD is <name>_api_<level>"
+        type: string
+        default: "detox_pixel_8"
+      android_api_level:
+        description: "Android API level"
+        type: string
+        default: "35"
+    outputs:
+      report-url:
+        description: "Test System IO report for this lane"
+        value: ${{ jobs.summary.outputs.report-url || jobs.begin.outputs.report-url }}
+      triage-published:
+        description: "Whether triage wrote its verdict to the lane's status"
+        value: ${{ jobs.triage.outputs.published }}
+    secrets:
+      E2E_TEST_STACK_CREDENTIALS_KEY:
+        required: true
+      ANTHROPIC_API_KEY:
+        description: "Triage judge key; without it only the history rules run"
+        required: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id || github.run_id }}
+  # e2e-test-ci.yml passes the lane's device, which also names its commit status. Keep the defaults identical to
+  # detox/.detoxrc.json and e2e-*-template.yml.
+  E2E_IOS_DEVICE_NAME: ${{ inputs.ios_device_name }}
+  E2E_IOS_DEVICE_OS_VERSION: ${{ inputs.ios_device_os_name }}
+  E2E_ANDROID_AVD_NAME: ${{ inputs.android_avd_name }}
+  E2E_ANDROID_API_LEVEL: ${{ inputs.android_api_level }}
+  RUNNING_E2E: "true"
+
+jobs:
+  prepare:
+    name: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      branch: ${{ steps.plan.outputs.branch }}
+      identity: ${{ steps.plan.outputs.identity }}
+      workers: ${{ steps.plan.outputs.workers }}
+    steps:
+      - name: ci/check-inputs
+        env:
+          LANE: ${{ inputs.lane }}
+          PLATFORM: ${{ inputs.platform }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          PARALLELISM: ${{ inputs.parallelism }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::commit_sha must be a full 40-character SHA, got '${COMMIT_SHA}'"
+            exit 1
+          fi
+          case "$PLATFORM" in
+            ios | android) ;;
+            *) echo "::error::platform must be ios or android, got '${PLATFORM}'"; exit 1 ;;
+          esac
+          if ! [[ "$LANE" =~ ^[a-z0-9-]+$ ]]; then
+            echo "::error::lane must be lowercase letters, digits, and hyphens"
+            exit 1
+          fi
+          if ! [[ "$PARALLELISM" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::parallelism must be a positive integer, got '${PARALLELISM}'"
+            exit 1
+          fi
+          # The worker matrix is one job per worker, and a matrix has at most 256 jobs.
+          if [ "$PARALLELISM" -gt 256 ]; then
+            echo "::error::parallelism must be at most 256, got '${PARALLELISM}'"
+            exit 1
+          fi
+          if [ -n "$PR_NUMBER" ] && ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::pr_number must be a pull request number, or empty"
+            exit 1
+          fi
+
+      - name: Checkout Repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ inputs.commit_sha }}
+          sparse-checkout: detox/maestro
+          persist-credentials: false
+
+      # Before any server is created: code under test without it would run its flows on a server nothing set up, or
+      # could not run one leased flow at a time.
+      - name: ci/check-server-setup
+        run: |
+          if [ ! -f detox/maestro/setup/index.ts ]; then
+            echo "::error::the code under test predates Maestro-owned server setup; test a commit that contains detox/maestro/setup/ (merging main brings it in only once main has it)"
+            exit 1
+          fi
+          if [ ! -f detox/maestro/scripts/tsio_maestro.sh ] || [ ! -f detox/maestro/config/tsio_exclude_tags.json ]; then
+            echo "::error::the code under test predates Maestro on Test System IO; test a commit that contains detox/maestro/scripts/tsio_maestro.sh and detox/maestro/config/tsio_exclude_tags.json"
+            exit 1
+          fi
+
+      # One server per worker: a worker uses only its own SITE_1.
+      - name: ci/plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LANE: ${{ inputs.lane }}
+          PARALLELISM: ${{ inputs.parallelism }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          branch="${GITHUB_REF_NAME}"
+          if [ -n "$PR_NUMBER" ]; then
+            head=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq .head.ref || true)
+            if [ -n "$head" ]; then
+              branch="$head"
+            else
+              echo "::warning::could not read the pull request head ref; using ${branch}"
+            fi
+          fi
+
+          # Test System IO groups a pull request's reports under pr-<number>, as the mattermost repository's E2E runs
+          # do, not under its branch name. The branch output stays the real branch, for the summary's ref-branch.
+          report_branch="$branch"
+          if [ -n "$PR_NUMBER" ]; then
+            report_branch="pr-${PR_NUMBER}"
+          fi
+
+          identity=$(jq -nc \
+            --arg repo "$GITHUB_REPOSITORY" \
+            --arg sha "$COMMIT_SHA" \
+            --arg run_id "$GITHUB_RUN_ID" \
+            --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg name "$LANE" \
+            --arg branch "$report_branch" \
+            --arg pr "$PR_NUMBER" \
+            '{repository:$repo, commit_sha:$sha, gh_run_id:$run_id, gh_run_attempt:$attempt, name:$name, branch:$branch}
+              + (if $pr == "" then {} else {gh_pr_number:$pr} end)')
+          {
+            echo "branch=${branch}"
+            echo "identity=${identity}"
+            echo "workers=$(jq -nc --argjson n "$PARALLELISM" '[range(1; $n + 1)]')"
+          } >> "$GITHUB_OUTPUT"
+          echo "${PARALLELISM} workers, ${PARALLELISM} servers"
+
+  e2e-test-stack-create:
+    name: e2e-test-stack-create
+    needs: prepare
+    if: needs.prepare.result == 'success'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/e2e-test-stack-create.yml
+    with:
+      batch: ${{ inputs.e2e_test_stack_batch }}
+      account: ${{ inputs.e2e_test_stack_account }}
+      channel: ${{ inputs.e2e_test_stack_channel }}
+      server_image: ${{ inputs.e2e_test_stack_server_image }}
+      count: ${{ inputs.parallelism }}
+      license: enterprise-advanced
+      shared_admin_password: true
+      # 4h from create: the runner queue, the job timeout, and a re-run have to finish inside it.
+      ttl: 4h
+    secrets:
+      E2E_TEST_STACK_CREDENTIALS_KEY: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+
+  begin:
+    name: dispatch-begin
+    needs: [prepare, e2e-test-stack-create]
+    if: needs.e2e-test-stack-create.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      report-url: ${{ steps.begin.outputs.report-url }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ inputs.commit_sha }}
+          sparse-checkout: detox/maestro
+          persist-credentials: false
+
+      - name: ci/exclude-tags
+        id: exclude
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          tags=$(jq -er --arg p "$PLATFORM" '.[$p] | join(",")' detox/maestro/config/tsio_exclude_tags.json)
+          echo "Excluded tags on ${PLATFORM}: ${tags}"
+          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
+
+      - name: ci/dispatch-begin
+        id: begin
+        uses: mattermost/mattermost-test-system-io/.github/actions/test-system-io-dispatch-begin@main # main during development
+        with:
+          framework: maestro
+          use-staging: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
+          repo-dir: ${{ github.workspace }}
+          composite-identity: ${{ needs.prepare.outputs.identity }}
+          total-reports-expected: ${{ inputs.parallelism }}
+          retest-on-fail: "true"
+          post-pending-commit-status: "false"
+          duration-base-branch: ""
+          idle-timeout-ms: "5400000"
+          lease-timeout-ms: "1800000"
+          maestro-dir: detox/maestro
+          maestro-flow-path: flows
+          maestro-exclude-tags: ${{ steps.exclude.outputs.tags }}
+
+  dispatch-run-ios:
+    name: dispatch-run-${{ inputs.lane }}-${{ matrix.worker }}
+    needs: [prepare, e2e-test-stack-create, begin]
+    if: >-
+      !cancelled() && inputs.platform == 'ios' &&
+      needs.e2e-test-stack-create.result == 'success' &&
+      needs.begin.result == 'success'
+    runs-on: macos-26
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: ${{ fromJSON(needs.prepare.outputs.workers) }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ inputs.commit_sha }}
+          persist-credentials: false
+
+      # This run's commit, not the commit under test, as in the Detox v2 templates.
+      - name: ci/e2e-test-stack-actions
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          path: .e2e-test-stack-actions
+          sparse-checkout: .github/actions
+          persist-credentials: false
+
+      # This worker's server as SITE_1, with its admin, and E2E_PIPELINE=v2. Leaves Node 26 set up;
+      # prepare-node-deps then switches to the specs' version.
+      - name: ci/e2e-test-stack-sites
+        uses: ./.e2e-test-stack-actions/.github/actions/e2e-test-stack-sites
+        with:
+          batch: ${{ inputs.e2e_test_stack_batch }}
+          shard: ${{ matrix.worker }}
+          credentials-key: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+          layout: v2
+
+      - name: ci/prepare-node-deps
+        uses: ./.github/actions/prepare-node-deps
+
+      - name: Install Detox Dependencies
+        run: cd detox && npm ci --prefer-offline --no-audit --no-fund
+
+      - name: Cache Maestro
+        id: maestro-cache
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/.maestro
+          # The commit under test's pinned version, so a cache warmed by another pin is never reused.
+          key: maestro-${{ hashFiles('detox/maestro/maestro-version.json') }}-macos
+
+      - name: Install Maestro CLI
+        if: steps.maestro-cache.outputs.cache-hit != 'true'
+        run: |
+          MAESTRO_VERSION=$(jq -r .version detox/maestro/maestro-version.json)
+          MAESTRO_COMMIT=$(jq -r .commit detox/maestro/maestro-version.json)
+          echo "Installing Maestro ${MAESTRO_VERSION} (pinned to commit ${MAESTRO_COMMIT})"
+          export MAESTRO_VERSION
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          MAESTRO_BIN="$HOME/.maestro/bin/maestro"
+          if [ ! -f "$MAESTRO_BIN" ]; then
+            echo "Error: Maestro binary not found at $MAESTRO_BIN"
+            exit 1
+          fi
+          echo "Maestro installed successfully at $MAESTRO_BIN"
+          "$MAESTRO_BIN" --version
+
+      - name: Verify Maestro installation
+        run: |
+          set -euo pipefail
+          want=$(jq -r .version detox/maestro/maestro-version.json)
+          output=$(~/.maestro/bin/maestro --version 2>&1 | tail -1)
+          # The version token alone, compared whole: 2.11.0.1 is not 2.11.0.
+          have=$(grep -oE '[0-9]+(\.[0-9]+)+' <<< "$output" | tail -1 || true)
+          echo "Maestro ${have:-unknown} (output: ${output}); maestro-version.json pins ${want}"
+          if [[ "$have" != "$want" ]]; then
+            echo "::error::Maestro ${have:-with no version in its output, ${output},} is installed, but detox/maestro/maestro-version.json pins ${want}"
+            exit 1
+          fi
+
+      - name: Download iOS Simulator Build
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ios-build-simulator-${{ env.ARTIFACT_RUN_ID }}
+          # Reusable workflows have their own github.run_id; the artifact is on the calling run.
+          run-id: ${{ env.ARTIFACT_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: mobile-artifacts
+
+      - name: Unzip iOS Simulator Build
+        run: |
+          unzip -o mobile-artifacts/*.zip -d mobile-artifacts/
+          rm -f mobile-artifacts/*.zip
+
+      - name: Patch iOS app Info.plist for file-sharing flows
+        run: |
+          APP_PATH=$(find mobile-artifacts -name "*.app" -maxdepth 2 | head -1)
+          if [ -z "$APP_PATH" ]; then
+            echo "Error: Could not find .app bundle in mobile-artifacts/"
+            ls -la mobile-artifacts/
+            exit 1
+          fi
+          plutil -replace UIFileSharingEnabled -bool true "$APP_PATH/Info.plist" 2>/dev/null || \
+            plutil -insert UIFileSharingEnabled -bool true "$APP_PATH/Info.plist" 2>/dev/null || true
+          plutil -replace LSSupportsOpeningDocumentsInPlace -bool true "$APP_PATH/Info.plist" 2>/dev/null || \
+            plutil -insert LSSupportsOpeningDocumentsInPlace -bool true "$APP_PATH/Info.plist" 2>/dev/null || true
+          echo "UIFileSharingEnabled patched in $APP_PATH/Info.plist"
+
+      # simctl privacy has no notifications service. ios_sim_prep.sh grants it through applesimutils.
+      - name: Install applesimutils
+        run: |
+          brew tap wix/brew
+          brew trust wix/brew
+          if brew list --formula wix/brew/applesimutils &>/dev/null || brew list --formula applesimutils &>/dev/null; then
+            brew link --overwrite --force wix/brew/applesimutils 2>/dev/null \
+              || brew link --overwrite --force applesimutils
+          else
+            brew install applesimutils
+            brew link --overwrite --force wix/brew/applesimutils 2>/dev/null \
+              || brew link --overwrite --force applesimutils
+          fi
+          command -v applesimutils
+
+      - name: Pre-boot iOS Simulator (Detox-compatible)
+        env:
+          DEVICE_NAME: ${{ env.E2E_IOS_DEVICE_NAME }}
+          DEVICE_OS_VERSION: ${{ env.E2E_IOS_DEVICE_OS_VERSION }}
+          IOS_SIM_PREWARM: "0"
+        run: bash detox/scripts/ios_sim_prep.sh
+
+      # Old inline Maestro boot waited for SpringBoard via listapps before tests.
+      - name: Wait for Simulator UI readiness
+        run: |
+          for _ in $(seq 1 30); do
+            xcrun simctl listapps "$SIMULATOR_ID" &>/dev/null && exit 0
+            sleep 2
+          done
+          echo "Warning: listapps did not succeed within 60s"
+
+      - name: Place test fixture file in app Documents (channel_bookmark_file flow)
+        run: |
+          FIXTURE="detox/e2e/support/fixtures/image.png"
+          if [ ! -f "$FIXTURE" ]; then
+            echo "Fixture file not found at $FIXTURE — skipping document setup"
+            exit 0
+          fi
+          APP_DATA=$(xcrun simctl get_app_container "$SIMULATOR_ID" com.mattermost.rnbeta data 2>/dev/null || true)
+          if [ -z "$APP_DATA" ]; then
+            echo "App data container not found — app may not be installed yet; skipping"
+            exit 0
+          fi
+          DOCS_DIR="$APP_DATA/Documents"
+          mkdir -p "$DOCS_DIR"
+          cp "$FIXTURE" "$DOCS_DIR/test_bookmark.png"
+          echo "Copied test fixture to $DOCS_DIR/test_bookmark.png"
+
+      - name: Set simulator timezone for timezone flow
+        run: |
+          # MM-T1325: set timezone before any flow runs; launchApp:stopApp:true in the flow
+          # will restart the app so it picks up the new timezone.
+          # 'xcrun simctl timezone' was removed in Xcode 26; 'defaults write' doesn't affect
+          # [NSTimeZone localTimeZone] either. 'launchctl setenv TZ' sets it in launchd so
+          # all new child processes (including the restarted app) inherit the correct timezone.
+          xcrun simctl spawn "$SIMULATOR_ID" launchctl setenv TZ "America/New_York"
+          echo "Simulator timezone set to America/New_York"
+
+      # What provisioning did on a v1 lane, owned by the Maestro suite: the licence check, the Calls plugin and the
+      # flows' server-baseline keys (detox/maestro/setup). Before the seed, which then finds the server licensed.
+      - name: ci/maestro-server-setup
+        run: cd detox && npm run maestro:server-setup
+
+      - name: Seed test data
+        env:
+          # Server setup checked the licence; if the seed cannot confirm it, it fails instead of requesting a trial.
+          MAESTRO_REQUIRE_PAID_LICENSE: "true"
+        run: |
+          cd detox/maestro
+          npm ci --prefer-offline --no-audit --no-fund
+          npx tsx fixtures/seed.ts
+
+      # Maestro prints its arguments and flow output to the job log, which dispatch-run streams.
+      - name: ci/mask-seeded-secrets
+        run: |
+          set -euo pipefail
+          for name in ADMIN_TOKEN TEST_USER_PASSWORD SYNC_TOKEN; do
+            value=$(set -a; source detox/maestro/.maestro-test-env.sh; printf '%s' "${!name:-}")
+            if [ -n "$value" ]; then
+              echo "::add-mask::${value}"
+            fi
+          done
+
+      - name: Push test fixture into iOS simulator
+        continue-on-error: true
+        run: |
+          set +e
+          UDID=$(xcrun simctl list devices booted 2>/dev/null | grep -oE '[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}' | head -1)
+          if [ -z "$UDID" ]; then
+            echo "Warning: no booted iOS simulator found; skipping fixture push"
+            exit 0
+          fi
+          echo "Resolved booted simulator UDID: $UDID"
+          METADATA=$(find "$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Containers/Shared/AppGroup" \
+            -name ".com.apple.mobile_container_manager.metadata.plist" \
+            -exec grep -l "FileProvider.LocalStorage" {} + 2>/dev/null | head -1)
+          LOCAL_STORAGE=""
+          if [ -n "$METADATA" ]; then
+            LOCAL_STORAGE=$(dirname "$METADATA")
+          fi
+          if [ -n "$LOCAL_STORAGE" ]; then
+            mkdir -p "$LOCAL_STORAGE/File Provider Storage"
+            cp detox/e2e/support/fixtures/image.png "$LOCAL_STORAGE/File Provider Storage/test_bookmark.png"
+            echo "Pushed test fixture to $LOCAL_STORAGE/File Provider Storage/test_bookmark.png"
+          else
+            echo "Warning: FileProvider.LocalStorage container not found; channel_bookmark_file.yml may fail"
+          fi
+
+      - name: Start iOS Simulator device log capture
+        if: always()
+        run: |
+          mkdir -p build
+          # Filter sim log to Mattermost/WebRTC processes only.
+          xcrun simctl spawn "$SIMULATOR_ID" log stream \
+            --level=debug \
+            --predicate 'process == "Mattermost" OR process == "MattermostRN" OR senderImagePath CONTAINS "WebRTC" OR senderImagePath CONTAINS "calls-native"' \
+            > build/sim-device.log 2> build/sim-device.err &
+          echo $! > build/sim-device.pid
+          echo "==> Device log capture started (pid $(cat build/sim-device.pid))"
+
+      - name: Pre-flight — simulator can reach test server
+        id: maestro-ios-preflight
+        env:
+          MAESTRO_DRIVER_STARTUP_TIMEOUT: "180000"
+        run: |
+          set -a
+          source detox/maestro/.maestro-test-env.sh
+          set +a
+          for attempt in 1 2 3; do
+            if "$HOME/.maestro/bin/maestro" --device "$SIMULATOR_ID" test \
+                --env "SITE_1_URL=$SITE_1_URL" \
+                --env "MAESTRO_APP_ID=${MAESTRO_APP_ID:-com.mattermost.rnbeta}" \
+                detox/maestro/preflight/_connect_check.yml; then
+              echo "==> Pre-flight connect OK (attempt $attempt)"
+              exit 0
+            fi
+            echo "==> Pre-flight connect failed (attempt $attempt/3)"
+          done
+          echo "::error::Simulator could not connect to $SITE_1_URL after 3 attempts. This is an environment failure (TLS/DNS/server), not a test failure — check build/sim-device.log for NSURLErrorDomain -1200 or 'Cancelled during verify block' before touching any flow."
+          exit 1
+
+      # dispatch-run's maestro-env: the seeded values and the CI settings the flows read, as run_ci_batches.sh
+      # passes them. Masked above, as dispatch-run passes them on Maestro's command line.
+      - name: ci/maestro-env
+        id: maestro-env
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          delimiter="MAESTRO_ENV_$(openssl rand -hex 16)"
+          {
+            echo "env<<${delimiter}"
+            bash detox/maestro/scripts/tsio_maestro.sh env --platform "$PLATFORM"
+            echo "${delimiter}"
+          } >> "$GITHUB_OUTPUT"
+
+      # dispatch-run runs `maestro test ...` from PATH; this one is `tsio_maestro.sh test ...`, which runs
+      # ~/.maestro/bin/maestro, the Maestro whose version the steps above checked.
+      - name: ci/maestro-tsio-shim
+        run: |
+          set -euo pipefail
+          shim_dir="${RUNNER_TEMP}/maestro-tsio-bin"
+          mkdir -p "$shim_dir"
+          printf '#!/usr/bin/env bash\nexec bash %q "$@"\n' "${GITHUB_WORKSPACE}/detox/maestro/scripts/tsio_maestro.sh" > "${shim_dir}/maestro"
+          chmod +x "${shim_dir}/maestro"
+          echo "$shim_dir" >> "$GITHUB_PATH"
+
+      - name: ci/dispatch-run
+        timeout-minutes: 100
+        env:
+          MAESTRO_DRIVER_STARTUP_TIMEOUT: "180000"
+        uses: mattermost/mattermost-test-system-io/.github/actions/test-system-io-dispatch-run@main # main during development
+        with:
+          framework: maestro
+          use-staging: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
+          composite-identity: ${{ needs.prepare.outputs.identity }}
+          repo-dir: ${{ github.workspace }}
+          # Under build/, so the redaction below covers Maestro's JUnit, screenshots and debug output before build/ is
+          # uploaded.
+          artifacts-root: ${{ github.workspace }}/build/maestro-artifacts
+          github-token: ${{ github.token }}
+          gh-job-name: dispatch-run-${{ inputs.lane }}-${{ matrix.worker }}
+          maestro-dir: detox/maestro
+          maestro-env: ${{ steps.maestro-env.outputs.env }}
+          # Under lease-timeout-ms, so a hung flow is reported interrupted before its lease is reclaimed.
+          maestro-timeout-ms: "1500000"
+          maestro-platform: ios
+          maestro-device: ${{ env.SIMULATOR_ID }}
+
+      # A flow killed at maestro-timeout-ms never restores its config; the next flow on this worker confirms it
+      # first, and this step does after the last. The server is this worker's alone, so a restore that stays
+      # unconfirmed here affects no flow and only warns.
+      - name: ci/maestro-restore-config
+        if: always() && hashFiles('detox/maestro/.maestro-test-env.sh') != ''
+        continue-on-error: true
+        run: bash detox/maestro/scripts/tsio_maestro.sh restore
+
+      - name: Stop iOS Simulator device log capture
+        if: always()
+        run: |
+          if [ -f build/sim-device.pid ]; then
+            pid=$(cat build/sim-device.pid)
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            echo "==> Device log capture stopped (pid $pid)"
+          fi
+          # Print log tail for quick failure scans without downloading the artifact.
+          if [ -f build/sim-device.log ]; then
+            sz=$(wc -c < build/sim-device.log)
+            echo "==> build/sim-device.log size=${sz}B"
+            echo "==> Last 100 lines of sim-device.log:"
+            tail -100 build/sim-device.log || true
+            echo "==> Lines matching calls/webrtc/peer/timed-out:"
+            grep -iE 'calls:|RTCPeer|WebRTC|peer connect|unable to get media|wired ?headset|timed out waiting' build/sim-device.log | head -100 || true
+          fi
+
+      # Each leased flow leaves build/maestro-artifacts/iter-<n>/ with its JUnit and debug output. Under build/, so
+      # the redaction below covers it before the upload.
+      - name: ci/triage-evidence
+        if: always()
+        continue-on-error: true
+        run: |
+          shopt -s nullglob
+          for iter in build/maestro-artifacts/*/iter-*; do
+            node detox/utils/maestro-triage-evidence.js --report "${iter}/maestro-batch.xml" --build "$iter" \
+              --device-log build/sim-device.log --dir build/triage-evidence --tag "${iter##*/}" \
+              --out "build/triage-evidence/evidence-${iter##*/}.json" \
+              || echo "triage-evidence failed for ${iter}" >&2
+          done
+
+      - name: Restore AllowDownloadLogs baseline (self-healing)
+        if: always() && hashFiles('detox/maestro/.maestro-test-env.sh') != ''
+        continue-on-error: true
+        run: |
+          set -a
+          source detox/maestro/.maestro-test-env.sh
+          set +a
+
+          # Independent of tsio_maestro.sh's restore: attach_logs_disabled_when_download_logs_off.yml also flips
+          # AllowDownloadLogs in its own onFlowStart and onFlowComplete hooks, and a hard-killed flow reaches neither.
+          # Setting true when already true is a harmless no-op.
+          echo "==> Restoring SupportSettings.AllowDownloadLogs=true on ${SITE_1_URL}"
+          # Not curl --retry: a timed-out patch is still applied, and resending queues more saves behind it.
+          bash detox/maestro/scripts/apply_client_config_value.sh \
+            "${SITE_1_URL}" "$ADMIN_TOKEN" '{"SupportSettings":{"AllowDownloadLogs":true}}' \
+            AllowDownloadLogs true && \
+            echo "==> Restored AllowDownloadLogs=true"
+
+      - name: Redact seeded secrets from build/
+        id: redact-secrets
+        # Maestro gets these through --env, and its debug output (commands-*.json, maestro.log) can hold them. build/
+        # is uploaded below, so each is replaced there first; the upload waits for this step, which fails when a scan
+        # cannot finish or a value survives. A value under 8 characters fails the step too: replacing a short common
+        # string would corrupt unrelated files, and leaving it in would upload it. The seed generates a 26-character
+        # token and a 32-character password, but TEST_USER_PASSWORD can also come from the environment.
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ ! -f detox/maestro/.maestro-test-env.sh ] || [ ! -d build ]; then
+            echo "==> No seed env file or no build/, so no seeded secret to redact"
+            exit 0
+          fi
+          for name in ADMIN_TOKEN TEST_USER_PASSWORD SYNC_TOKEN; do
+            REDACT_VALUE=$(set -a; source detox/maestro/.maestro-test-env.sh; printf '%s' "${!name:-}")
+            export REDACT_VALUE
+            if [ -z "$REDACT_VALUE" ]; then
+              continue
+            fi
+            if [ "${#REDACT_VALUE}" -lt 8 ]; then
+              echo "::error::${name} is shorter than 8 characters, too short to redact safely; not uploading build/"
+              exit 1
+            fi
+            list=$(mktemp)
+            status=0
+            grep -rlF --null -e "$REDACT_VALUE" build > "$list" || status=$?
+            if [ "$status" -gt 1 ]; then
+              echo "::error::could not scan build/ for ${name}; not uploading it"
+              exit 1
+            fi
+            files=()
+            while IFS= read -r -d '' file; do files+=("$file"); done < "$list"
+            rm -f "$list"
+            if ((${#files[@]})); then
+              perl -pi -e 's/\Q$ENV{REDACT_VALUE}\E/[REDACTED]/g' "${files[@]}"
+            fi
+            status=0
+            grep -rqF -e "$REDACT_VALUE" build || status=$?
+            if [ "$status" -eq 0 ]; then
+              echo "::error::${name} is still in build/ after redaction; not uploading it"
+              exit 1
+            elif [ "$status" -ne 1 ]; then
+              echo "::error::could not verify build/ after redacting ${name}; not uploading it"
+              exit 1
+            fi
+            echo "==> Redacted ${name} from ${#files[@]} file(s) in build/"
+          done
+
+      - name: Upload Maestro Artifacts
+        if: always() && steps.redact-secrets.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: maestro-ios-results-${{ github.run_id }}-${{ matrix.worker }}
+          path: build/
+
+      - name: ci/upload-triage-evidence
+        if: always() && steps.redact-secrets.outcome == 'success' && hashFiles('build/triage-evidence/*.json') != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: triage-evidence-${{ inputs.lane }}-${{ matrix.worker }}
+          path: build/triage-evidence/
+          overwrite: true
+
+  dispatch-run-android:
+    name: dispatch-run-${{ inputs.lane }}-${{ matrix.worker }}
+    needs: [prepare, e2e-test-stack-create, begin]
+    if: >-
+      !cancelled() && inputs.platform == 'android' &&
+      needs.e2e-test-stack-create.result == 'success' &&
+      needs.begin.result == 'success'
+    runs-on: ubuntu-latest-8-cores
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: ${{ fromJSON(needs.prepare.outputs.workers) }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ inputs.commit_sha }}
+          persist-credentials: false
+
+      # This run's commit, not the commit under test, as in the Detox v2 templates.
+      - name: ci/e2e-test-stack-actions
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          path: .e2e-test-stack-actions
+          sparse-checkout: .github/actions
+          persist-credentials: false
+
+      # This worker's server as SITE_1, with its admin, and E2E_PIPELINE=v2. Leaves Node 26 set up;
+      # prepare-node-deps then switches to the specs' version.
+      - name: ci/e2e-test-stack-sites
+        uses: ./.e2e-test-stack-actions/.github/actions/e2e-test-stack-sites
+        with:
+          batch: ${{ inputs.e2e_test_stack_batch }}
+          shard: ${{ matrix.worker }}
+          credentials-key: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+          layout: v2
+
+      - name: Install system dependencies
+        timeout-minutes: 6
+        run: |
+          APT_OPTS=(-o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o DPkg::Lock::Timeout=120)
+          PACKAGES=(libpulse0 xvfb)
+          sudo apt-get "${APT_OPTS[@]}" install -y --no-install-recommends "${PACKAGES[@]}" || {
+            sudo apt-get "${APT_OPTS[@]}" update
+            sudo apt-get "${APT_OPTS[@]}" install -y --no-install-recommends "${PACKAGES[@]}"
+          }
+
+      - name: ci/prepare-node-deps
+        uses: ./.github/actions/prepare-node-deps
+
+      - name: Install Detox Dependencies
+        run: cd detox && npm ci --prefer-offline --no-audit --no-fund
+
+      - name: Cache Maestro
+        id: maestro-cache
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/.maestro
+          # The commit under test's pinned version, so a cache warmed by another pin is never reused.
+          key: maestro-${{ hashFiles('detox/maestro/maestro-version.json') }}-linux
+
+      - name: Install Maestro CLI
+        if: steps.maestro-cache.outputs.cache-hit != 'true'
+        run: |
+          MAESTRO_VERSION=$(jq -r .version detox/maestro/maestro-version.json)
+          MAESTRO_COMMIT=$(jq -r .commit detox/maestro/maestro-version.json)
+          echo "Installing Maestro ${MAESTRO_VERSION} (pinned to commit ${MAESTRO_COMMIT})"
+          export MAESTRO_VERSION
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          MAESTRO_BIN="$HOME/.maestro/bin/maestro"
+          if [ ! -f "$MAESTRO_BIN" ]; then
+            echo "Error: Maestro binary not found at $MAESTRO_BIN"
+            exit 1
+          fi
+          echo "Maestro installed successfully at $MAESTRO_BIN"
+          "$MAESTRO_BIN" --version
+
+      - name: Verify Maestro installation
+        run: |
+          set -euo pipefail
+          want=$(jq -r .version detox/maestro/maestro-version.json)
+          output=$(~/.maestro/bin/maestro --version 2>&1 | tail -1)
+          # The version token alone, compared whole: 2.11.0.1 is not 2.11.0.
+          have=$(grep -oE '[0-9]+(\.[0-9]+)+' <<< "$output" | tail -1 || true)
+          echo "Maestro ${have:-unknown} (output: ${output}); maestro-version.json pins ${want}"
+          if [[ "$have" != "$want" ]]; then
+            echo "::error::Maestro ${have:-with no version in its output, ${output},} is installed, but detox/maestro/maestro-version.json pins ${want}"
+            exit 1
+          fi
+
+      - name: Download Maestro Android Build
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: android-maestro-build-files-${{ env.ARTIFACT_RUN_ID }}
+          run-id: ${{ env.ARTIFACT_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: android/app/build/outputs/apk/release
+
+      # What provisioning did on a v1 lane, owned by the Maestro suite: the licence check, the Calls plugin and the
+      # flows' server-baseline keys (detox/maestro/setup). Before the seed, which then finds the server licensed.
+      - name: ci/maestro-server-setup
+        run: cd detox && npm run maestro:server-setup
+
+      - name: Seed test data
+        env:
+          # Server setup checked the licence; if the seed cannot confirm it, it fails instead of requesting a trial.
+          MAESTRO_REQUIRE_PAID_LICENSE: "true"
+        run: |
+          cd detox/maestro
+          npm ci --prefer-offline --no-audit --no-fund
+          npx tsx fixtures/seed.ts
+
+      # Maestro prints its arguments and flow output to the job log, which dispatch-run streams.
+      - name: ci/mask-seeded-secrets
+        run: |
+          set -euo pipefail
+          for name in ADMIN_TOKEN TEST_USER_PASSWORD SYNC_TOKEN; do
+            value=$(set -a; source detox/maestro/.maestro-test-env.sh; printf '%s' "${!name:-}")
+            if [ -n "$value" ]; then
+              echo "::add-mask::${value}"
+            fi
+          done
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Set up Android SDK
+        run: |
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          export ANDROID_SDK_ROOT=/usr/local/lib/android/sdk
+          export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/tools/bin:$ANDROID_HOME/platform-tools:$PATH
+          {
+            echo "ANDROID_HOME=$ANDROID_HOME"
+            echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+            echo "PATH=$PATH"
+          } >> "$GITHUB_ENV"
+
+      - name: Start Xvfb
+        run: |
+          Xvfb :99 -screen 0 1920x1080x24 &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+
+      - name: Accept Android licenses
+        run: |
+          mkdir -p ~/.android
+          { yes || true; } | sdkmanager --licenses > sdk_licenses_output.txt || true
+          if grep -q "All SDK package licenses accepted" sdk_licenses_output.txt; then
+            echo "All licenses accepted successfully."
+          else
+            echo "Licenses not fully accepted."
+            cat sdk_licenses_output.txt
+            exit 1
+          fi
+
+      # Same SDK cache strategy as e2e-android-template.yml (API 35, workspace cache).
+      - name: Cache Android SDK components
+        id: android-sdk-cache
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .android-sdk-cache
+          key: android-sdk-${{ env.E2E_ANDROID_API_LEVEL }}-google-apis-x86_64-v2
+
+      - name: Apply cached Android SDK components
+        if: steps.android-sdk-cache.outputs.cache-hit == 'true'
+        run: |
+          API_LEVEL='${{ env.E2E_ANDROID_API_LEVEL }}'
+          for component in platform-tools emulator; do
+            if [ -d ".android-sdk-cache/${component}" ]; then
+              rm -rf "${ANDROID_HOME:?}/${component}"
+              cp -a ".android-sdk-cache/${component}" "${ANDROID_HOME}/"
+            fi
+          done
+          if [ -d ".android-sdk-cache/platforms/android-${API_LEVEL}" ]; then
+            rm -rf "${ANDROID_HOME}/platforms/android-${API_LEVEL}"
+            mkdir -p "${ANDROID_HOME}/platforms"
+            cp -a ".android-sdk-cache/platforms/android-${API_LEVEL}" "${ANDROID_HOME}/platforms/"
+          fi
+          if [ -d ".android-sdk-cache/system-images/android-${API_LEVEL}" ]; then
+            rm -rf "${ANDROID_HOME}/system-images/android-${API_LEVEL}"
+            mkdir -p "${ANDROID_HOME}/system-images"
+            cp -a ".android-sdk-cache/system-images/android-${API_LEVEL}" "${ANDROID_HOME}/system-images/"
+          fi
+
+      - name: Install Android SDK components
+        if: steps.android-sdk-cache.outputs.cache-hit != 'true'
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
+        run: |
+          API_LEVEL='${{ env.E2E_ANDROID_API_LEVEL }}'
+          # Under pipefail, `yes` exits 141 (SIGPIPE) once sdkmanager closes stdin.
+          for attempt in 1 2 3; do
+            echo "SDK install attempt $attempt..."
+            if { yes || true; } | sdkmanager --install "platform-tools" "emulator" "platforms;android-${API_LEVEL}" "system-images;android-${API_LEVEL};google_apis;x86_64"; then
+              echo "SDK install succeeded on attempt $attempt"
+              break
+            fi
+            echo "Attempt $attempt failed, retrying..."
+            if [ "$attempt" = "3" ]; then
+              echo "SDK install failed after 3 attempts"
+              exit 1
+            fi
+            sleep 10
+          done
+          mkdir -p .android-sdk-cache/platforms .android-sdk-cache/system-images
+          cp -a "${ANDROID_HOME}/platform-tools" .android-sdk-cache/
+          cp -a "${ANDROID_HOME}/emulator" .android-sdk-cache/
+          cp -a "${ANDROID_HOME}/platforms/android-${API_LEVEL}" .android-sdk-cache/platforms/
+          cp -a "${ANDROID_HOME}/system-images/android-${API_LEVEL}" .android-sdk-cache/system-images/
+
+      - name: Cache Android Emulator & AVD
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            detox/.android
+            detox/${{ env.E2E_ANDROID_AVD_NAME }}_api_${{ env.E2E_ANDROID_API_LEVEL }}
+          key: android-emulator-${{ runner.os }}-${{ runner.arch }}-${{ env.E2E_ANDROID_AVD_NAME }}-api-${{ env.E2E_ANDROID_API_LEVEL }}-v3
+          restore-keys: |
+            android-emulator-${{ runner.os }}-${{ runner.arch }}-${{ env.E2E_ANDROID_AVD_NAME }}-api-${{ env.E2E_ANDROID_API_LEVEL }}-
+            android-emulator-${{ runner.os }}-${{ runner.arch }}-
+
+      # Retry only the boot (infra failures) here; Test System IO decides whether a failed flow runs again.
+      - name: Bootstrap Android emulator
+        id: android-bootstrap
+        env:
+          BOOTSTRAP_ONLY: "true"
+          MAESTRO_ANDROID: "true"
+          JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
+          API_LEVEL: ${{ env.E2E_ANDROID_API_LEVEL }}
+          AVD_NAME: ${{ env.E2E_ANDROID_AVD_NAME }}
+          MAX_ATTEMPTS: "2"
+          ATTEMPT_TIMEOUT_MIN: "15"
+        shell: bash
+        run: |
+          set +e
+          attempt=1
+          while (( attempt <= MAX_ATTEMPTS )); do
+            echo "==> Boot attempt ${attempt}/${MAX_ATTEMPTS} (timeout ${ATTEMPT_TIMEOUT_MIN}m)"
+            # shellcheck disable=SC2016 # API_LEVEL and AVD_NAME expand in the inner shell, from the step's env.
+            timeout "${ATTEMPT_TIMEOUT_MIN}m" bash -c '
+              cd detox
+              chmod +x ./create_android_emulator.sh
+              CI=true ./create_android_emulator.sh "$API_LEVEL" "$AVD_NAME"
+            '
+            rc=$?
+            if (( rc == 0 )); then
+              echo "==> Boot succeeded on attempt ${attempt}"
+              exit 0
+            fi
+            echo "==> Boot attempt ${attempt} failed with exit ${rc}"
+            if (( attempt < MAX_ATTEMPTS )); then
+              echo "==> Cleaning up before retry"
+              adb -s emulator-5554 emu kill 2>/dev/null || true
+              pkill -9 -f qemu-system 2>/dev/null || true
+              pkill -9 -f emulator 2>/dev/null || true
+              sleep 5
+            fi
+            attempt=$(( attempt + 1 ))
+          done
+          echo "==> All ${MAX_ATTEMPTS} boot attempts failed"
+          exit 1
+
+      # What run_ci_batches.sh does before the timezone flows (MM-T1325), once for every flow on this worker, as it
+      # stays set for the batches after them on a v1 lane. adb root restarts adbd, so this runs before the logcat
+      # capture, and Google Autofill, whose overlays hide form testIDs, is turned off again after it.
+      - name: Set emulator timezone for timezone flow
+        run: |
+          adb root || true
+          adb wait-for-device
+          adb shell cmd alarm set-timezone "America/New_York" || true
+          adb shell setprop persist.sys.timezone "America/New_York" || true
+          adb shell setprop sys.timezone "America/New_York" || true
+          adb shell settings put secure autofill_service null || true
+          adb reverse tcp:8081 tcp:8081 || true
+
+      # The iOS job has captured a device log since it was written; the Android job never has,
+      # so an Android Maestro failure has no record of what the OS did. That gap is why
+      # report_problem_link_mode could not be diagnosed across three runs: the command trace
+      # proves the "Report a problem" tap completed and the app stayed put, but with no logcat
+      # there is no way to tell whether the browser intent was fired, resolved, or foregrounded.
+      - name: Start Android logcat capture
+        run: |
+          mkdir -p build
+          adb logcat -c || true
+          # Full UTC dates, so triage evidence can match app errors to the flow that failed.
+          adb logcat -v threadtime -v year -v UTC > build/android-logcat.log 2> build/android-logcat.err &
+          echo $! > build/android-logcat.pid
+          echo "==> logcat capture started (pid $(cat build/android-logcat.pid))"
+
+      # dispatch-run's maestro-env: the seeded values and the CI settings the flows read, as run_ci_batches.sh
+      # passes them. Masked above, as dispatch-run passes them on Maestro's command line.
+      - name: ci/maestro-env
+        id: maestro-env
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          delimiter="MAESTRO_ENV_$(openssl rand -hex 16)"
+          {
+            echo "env<<${delimiter}"
+            bash detox/maestro/scripts/tsio_maestro.sh env --platform "$PLATFORM"
+            echo "${delimiter}"
+          } >> "$GITHUB_OUTPUT"
+
+      # dispatch-run runs `maestro test ...` from PATH; this one is `tsio_maestro.sh test ...`, which runs
+      # ~/.maestro/bin/maestro, the Maestro whose version the steps above checked.
+      - name: ci/maestro-tsio-shim
+        run: |
+          set -euo pipefail
+          shim_dir="${RUNNER_TEMP}/maestro-tsio-bin"
+          mkdir -p "$shim_dir"
+          printf '#!/usr/bin/env bash\nexec bash %q "$@"\n' "${GITHUB_WORKSPACE}/detox/maestro/scripts/tsio_maestro.sh" > "${shim_dir}/maestro"
+          chmod +x "${shim_dir}/maestro"
+          echo "$shim_dir" >> "$GITHUB_PATH"
+
+      - name: ci/dispatch-run
+        timeout-minutes: 100
+        env:
+          MAESTRO_DRIVER_STARTUP_TIMEOUT: "180000"
+        uses: mattermost/mattermost-test-system-io/.github/actions/test-system-io-dispatch-run@main # main during development
+        with:
+          framework: maestro
+          use-staging: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
+          composite-identity: ${{ needs.prepare.outputs.identity }}
+          repo-dir: ${{ github.workspace }}
+          # Under build/, so the redaction below covers Maestro's JUnit, screenshots and debug output before build/ is
+          # uploaded.
+          artifacts-root: ${{ github.workspace }}/build/maestro-artifacts
+          github-token: ${{ github.token }}
+          gh-job-name: dispatch-run-${{ inputs.lane }}-${{ matrix.worker }}
+          maestro-dir: detox/maestro
+          maestro-env: ${{ steps.maestro-env.outputs.env }}
+          # Under lease-timeout-ms, so a hung flow is reported interrupted before its lease is reclaimed.
+          maestro-timeout-ms: "1500000"
+          maestro-platform: android
+          maestro-device: ""
+
+      # A flow killed at maestro-timeout-ms never restores its config; the next flow on this worker confirms it
+      # first, and this step does after the last. The server is this worker's alone, so a restore that stays
+      # unconfirmed here affects no flow and only warns.
+      - name: ci/maestro-restore-config
+        if: always() && hashFiles('detox/maestro/.maestro-test-env.sh') != ''
+        continue-on-error: true
+        run: bash detox/maestro/scripts/tsio_maestro.sh restore
+
+      - name: Stop Android logcat capture
+        if: always()
+        run: |
+          if [ -f build/android-logcat.pid ]; then
+            pid=$(cat build/android-logcat.pid)
+            kill "$pid" 2>/dev/null || true
+            echo "==> logcat capture stopped (pid $pid)"
+          fi
+          if [ -f build/android-logcat.log ]; then
+            echo "==> logcat size: $(wc -c < build/android-logcat.log) bytes"
+          fi
+
+      # Each leased flow leaves build/maestro-artifacts/iter-<n>/ with its JUnit and debug output. Under build/, so
+      # the redaction below covers it before the upload.
+      - name: ci/triage-evidence
+        if: always()
+        continue-on-error: true
+        run: |
+          shopt -s nullglob
+          for iter in build/maestro-artifacts/*/iter-*; do
+            node detox/utils/maestro-triage-evidence.js --report "${iter}/maestro-batch.xml" --build "$iter" \
+              --device-log build/android-logcat.log --dir build/triage-evidence --tag "${iter##*/}" \
+              --out "build/triage-evidence/evidence-${iter##*/}.json" \
+              || echo "triage-evidence failed for ${iter}" >&2
+          done
+
+      - name: Restore AllowDownloadLogs baseline (self-healing)
+        if: always() && hashFiles('detox/maestro/.maestro-test-env.sh') != ''
+        continue-on-error: true
+        run: |
+          set -a
+          source detox/maestro/.maestro-test-env.sh
+          set +a
+
+          # Independent of tsio_maestro.sh's restore: attach_logs_disabled_when_download_logs_off.yml also flips
+          # AllowDownloadLogs in its own onFlowStart and onFlowComplete hooks, and a hard-killed flow reaches neither.
+          # Setting true when already true is a harmless no-op.
+          echo "==> Restoring SupportSettings.AllowDownloadLogs=true on ${SITE_1_URL}"
+          # Not curl --retry: a timed-out patch is still applied, and resending queues more saves behind it.
+          bash detox/maestro/scripts/apply_client_config_value.sh \
+            "${SITE_1_URL}" "$ADMIN_TOKEN" '{"SupportSettings":{"AllowDownloadLogs":true}}' \
+            AllowDownloadLogs true && \
+            echo "==> Restored AllowDownloadLogs=true"
+
+      - name: Redact seeded secrets from build/
+        id: redact-secrets
+        # Maestro gets these through --env, and its debug output (commands-*.json, maestro.log) can hold them. build/
+        # is uploaded below, so each is replaced there first; the upload waits for this step, which fails when a scan
+        # cannot finish or a value survives. A value under 8 characters fails the step too: replacing a short common
+        # string would corrupt unrelated files, and leaving it in would upload it. The seed generates a 26-character
+        # token and a 32-character password, but TEST_USER_PASSWORD can also come from the environment.
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ ! -f detox/maestro/.maestro-test-env.sh ] || [ ! -d build ]; then
+            echo "==> No seed env file or no build/, so no seeded secret to redact"
+            exit 0
+          fi
+          for name in ADMIN_TOKEN TEST_USER_PASSWORD SYNC_TOKEN; do
+            REDACT_VALUE=$(set -a; source detox/maestro/.maestro-test-env.sh; printf '%s' "${!name:-}")
+            export REDACT_VALUE
+            if [ -z "$REDACT_VALUE" ]; then
+              continue
+            fi
+            if [ "${#REDACT_VALUE}" -lt 8 ]; then
+              echo "::error::${name} is shorter than 8 characters, too short to redact safely; not uploading build/"
+              exit 1
+            fi
+            list=$(mktemp)
+            status=0
+            grep -rlF --null -e "$REDACT_VALUE" build > "$list" || status=$?
+            if [ "$status" -gt 1 ]; then
+              echo "::error::could not scan build/ for ${name}; not uploading it"
+              exit 1
+            fi
+            files=()
+            while IFS= read -r -d '' file; do files+=("$file"); done < "$list"
+            rm -f "$list"
+            if ((${#files[@]})); then
+              perl -pi -e 's/\Q$ENV{REDACT_VALUE}\E/[REDACTED]/g' "${files[@]}"
+            fi
+            status=0
+            grep -rqF -e "$REDACT_VALUE" build || status=$?
+            if [ "$status" -eq 0 ]; then
+              echo "::error::${name} is still in build/ after redaction; not uploading it"
+              exit 1
+            elif [ "$status" -ne 1 ]; then
+              echo "::error::could not verify build/ after redacting ${name}; not uploading it"
+              exit 1
+            fi
+            echo "==> Redacted ${name} from ${#files[@]} file(s) in build/"
+          done
+
+      - name: Upload Maestro Artifacts
+        if: always() && steps.redact-secrets.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: maestro-android-results-${{ github.run_id }}-${{ matrix.worker }}
+          path: build/
+
+      - name: ci/upload-triage-evidence
+        if: always() && steps.redact-secrets.outcome == 'success' && hashFiles('build/triage-evidence/*.json') != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: triage-evidence-${{ inputs.lane }}-${{ matrix.worker }}
+          path: build/triage-evidence/
+          overwrite: true
+
+  summary:
+    name: summary
+    needs: [prepare, begin, dispatch-run-ios, dispatch-run-android]
+    if: always() && !cancelled() && needs.begin.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      report-url: ${{ steps.summary.outputs.report_url }}
+    steps:
+      - name: ci/run-summary
+        id: summary
+        uses: mattermost/mattermost-test-system-io/.github/actions/test-system-io-summary@main # main during development
+        with:
+          framework: maestro
+          use-staging: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
+          composite-identity: ${{ needs.prepare.outputs.identity }}
+          commit-status-context: ${{ inputs.status_context }}
+          update-commit-status: "false"
+          fail-on-test-failures: "true"
+          pr-number: ${{ inputs.pr_number }}
+          ref-branch: ${{ needs.prepare.outputs.branch }}
+          image-tag: ${{ inputs.e2e_test_stack_server_image }}
+
+      # Test System IO's summary fails a run with a failed or missing flow, not one where every flow skipped (a flow
+      # whose JUnit has no test case counts as skipped), and has no option to; a run where none passed tested nothing.
+      - name: ci/check-flows-passed
+        if: always() && steps.summary.outcome != 'skipped'
+        env:
+          PASSED: ${{ steps.summary.outputs.passed }}
+          TOTAL: ${{ steps.summary.outputs.total_specs }}
+        run: |
+          if ! [[ "$PASSED" =~ ^[0-9]+$ ]] || [ "$PASSED" -lt 1 ]; then
+            echo "::error::NO FLOWS PASSED: Test System IO reports ${PASSED:-no} passed flow(s) of ${TOTAL:-an unknown number}"
+            exit 1
+          fi
+          echo "==> ${PASSED} flow(s) passed of ${TOTAL}"
+
+  # Judges this lane as soon as its summary fails, while other lanes may still run. In enforce mode the verdict is
+  # the lane's status, which E2E Tests' results then leaves as it is. A triage failure never changes the lane's result.
+  triage:
+    name: triage
+    needs: [prepare, summary]
+    if: ${{ !cancelled() && needs.summary.result == 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Same queue as the label manager, setup's pending write, and the lane status,
+    # for this commit. A newer run waits its turn; it is not cancelled.
+    concurrency:
+      group: e2e-status-write-${{ inputs.commit_sha }}
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      statuses: write
+      pull-requests: read
+      actions: read
+    outputs:
+      published: ${{ steps.triage.outputs.published }}
+    steps:
+      # This run's SHA, never the commit under test and never a branch tip that moved
+      # after the run started: this job holds the API key.
+      - name: Checkout triage action
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/actions/e2e-triage/
+          sparse-checkout-cone-mode: false
+
+      # Failure, owned by this run, so triage is allowed to replace the pending
+      # status. A newer run's status is left alone.
+      - name: ci/lane-failed-status
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          CONTEXT: ${{ inputs.status_context }}
+          LANE: ${{ inputs.lane }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node .github/actions/e2e-triage/prime-failure-status.js
+
+      - name: ci/triage
+        id: triage
+        continue-on-error: true
+        uses: ./.github/actions/e2e-triage
+        with:
+          job-key: ${{ inputs.lane }}
+          composite-identity: ${{ needs.prepare.outputs.identity }}
+          status-context: ${{ inputs.status_context }}
+          github-token: ${{ github.token }}
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          mode: ${{ vars.E2E_TRIAGE_MODE || 'enforce' }}
+          use-staging: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}

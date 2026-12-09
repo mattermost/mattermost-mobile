@@ -7,10 +7,7 @@
 // - Use element testID when selecting an element. Create one if none.
 // *******************************************************************
 
-import {
-    Post,
-    Setup,
-} from '@support/server_api';
+import {Setup} from '@support/server_api';
 import {
     serverOneUrl,
     siteOneUrl,
@@ -22,7 +19,6 @@ import {
     LoginScreen,
     PostOptionsScreen,
     ServerScreen,
-    ThreadScreen,
 } from '@support/ui/screen';
 import {getRandomId, isAndroid, timeouts, wait, waitForElementToExist} from '@support/utils';
 import {expect, waitFor} from 'detox';
@@ -85,47 +81,6 @@ describe('Messaging - Save and Unsave Message', () => {
         await waitFor(postListPostItemPreHeaderText).not.toExist().withTimeout(timeouts.TEN_SEC);
 
         // # Go back to channel list screen
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4864_2 - should be able to save/unsave a message via post options on thread screen', async () => {
-        // # Open a channel screen, post a root message, tap to open thread, post a reply,
-        // then save the REPLY via post options.
-        const rootMessage = `Message ${getRandomId()}`;
-        const replyMessage = `Reply ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        const {post: rootPost} = await ChannelScreen.postMessageAndVerify(rootMessage, testChannel.id, siteOneUrl);
-        const {postListPostItem: rootItem} = ChannelScreen.getPostListPostItem(rootPost.id, rootMessage);
-        await waitFor(rootItem).toBeVisible().withTimeout(timeouts.FOUR_SEC);
-        await rootItem.tap();
-
-        // # Post a reply in the thread
-        await ThreadScreen.postMessage(replyMessage);
-        await wait(timeouts.ONE_SEC);
-        const {post: replyPost} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-
-        // # Open post options on the reply and save it
-        await ThreadScreen.openPostOptionsFor(replyPost.id, replyMessage);
-        await PostOptionsScreen.tapSavePost();
-
-        // * Verify saved text is displayed on the reply's pre-header
-        await wait(timeouts.ONE_SEC);
-        const {postListPostItemPreHeaderText} = ThreadScreen.getPostListPostItem(replyPost.id, replyMessage);
-        if (isAndroid()) {
-            await waitForElementToExist(postListPostItemPreHeaderText, timeouts.TEN_SEC);
-        }
-        await expect(postListPostItemPreHeaderText).toHaveText(savedText);
-
-        // # Open post options on the reply and unsave it
-        await ThreadScreen.openPostOptionsFor(replyPost.id, replyMessage);
-        await PostOptionsScreen.tapUnsavePost();
-
-        // * Verify saved text is not displayed on the reply's pre-header
-        await waitFor(postListPostItemPreHeaderText).not.toExist().withTimeout(timeouts.TEN_SEC);
-
-        // # Go back to channel list screen
-        await ThreadScreen.back();
         await ChannelScreen.back();
     });
 });

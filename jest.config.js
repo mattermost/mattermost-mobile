@@ -22,7 +22,9 @@ module.exports = {
     setupFilesAfterEnv: ['<rootDir>/test/setup.ts'],
     collectCoverageFrom: ['app/**/*.{js,jsx,ts,tsx}'],
     coverageReporters: ['lcov', 'text-summary', 'json-summary'],
-    testPathIgnorePatterns: ['/node_modules/', '/detox/'],
+
+    // e2e-triage's suite is node:test, run from detox's test:unit. Jest would load it and report an empty suite.
+    testPathIgnorePatterns: ['/node_modules/', '/detox/', '/.github/actions/e2e-test-dispatch/', '/.github/actions/e2e-triage/'],
     coveragePathIgnorePatterns: ['/node_modules/', '/components/', '/screens/', '/routes/'],
     transformIgnorePatterns: [
         'node_modules/(?!' +

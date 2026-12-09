@@ -1,15 +1,16 @@
 # yaml-language-server: $schema=https://json.schemastore.org/github-action.json
 name: E2E triage for one lane
 description: >-
-  One lane of the e2e-detox-pr.yml tsio-triage job: download the lane's triage
-  evidence, restore the answers cache, run the toolkit e2e/triage action, and
-  save the answers cache. Every run step here is a pinned action, so the code
-  that runs with the API key is the toolkit at its pin. The caller checks this
-  action out from the dispatch ref, not the branch under test.
+  One lane of the e2e-detox-pr.yml tsio-triage job, or a v2 lane template's
+  triage job: download the lane's triage evidence, restore the answers cache,
+  run the toolkit e2e/triage action, and save the answers cache. Every run step
+  here is a pinned action, so the code that runs with the API key is the
+  toolkit at its pin. The caller checks this action out from the dispatch ref,
+  not the branch under test.
 
 inputs:
   job-key:
-    description: Lane key from calculate-tsio-identity (matrix.job-key)
+    description: Lane key from calculate-tsio-identity (matrix.job-key), or the v2 lane name
     required: true
   composite-identity:
     description: Lane composite identity as JSON (job-configs[key].composite_identity)
@@ -27,6 +28,10 @@ inputs:
     description: report-only or enforce (vars.E2E_TRIAGE_MODE)
     required: false
     default: report-only
+  triage-status-context:
+    description: Shared PR-wide triage check context, or "off" for parallel per-lane triage consolidated at the end
+    required: false
+    default: "off"
   triage-lanes:
     description: Comma-separated commit-status contexts the one PR-wide triage check summarises
     required: false
@@ -35,6 +40,27 @@ inputs:
     description: Automatic re-runs a lane red only on infrastructure may get (see e2e-tests-rerun.yml); 0 turns it off. The calling job needs actions read.
     required: false
     default: "0"
+  lane-job-filter:
+    description: Optional comma-separated substrings scoping lane job reads in flat-job workflows; empty derives from job-key
+    required: false
+    default: ""
+  history-lane:
+    description: Optional TSIO lane name whose history is queried when the tested branch has too few runs
+    required: false
+    default: ""
+  history-report:
+    description: Optional TSIO report_name prefix whose history is queried (defaults to report_name)
+    required: false
+    default: ""
+  use-staging:
+    description: Read Test System IO staging instead of production (vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true')
+    required: false
+    default: "false"
+
+outputs:
+  published:
+    description: Whether triage wrote its verdict to status-context (enforce mode)
+    value: ${{ steps.triage.outputs.published }}
 
 runs:
   using: composite
@@ -63,16 +89,18 @@ runs:
         restore-keys: e2e-triage-answers-${{ inputs.job-key }}-${{ fromJSON(inputs.composite-identity).gh_pr_number && format('pr{0}', fromJSON(inputs.composite-identity).gh_pr_number) || fromJSON(inputs.composite-identity).commit_sha }}-
     # A triage failure must never change the outcome of the E2E run itself.
     - name: e2e/triage
+      id: triage
       continue-on-error: true
       uses: mattermost/mattermost-test-automation-toolkit/actions/e2e-test-triage@main # actions/e2e-test-triage
       with:
         composite-identity: ${{ inputs.composite-identity }}
         status-context: ${{ inputs.status-context }}
-        # One triage check for the whole PR, summarising every lane; a red lane posts it
-        # as pending as soon as it finishes (detox/utils/tsio-report-status.js).
-        triage-status-context: e2e-test/triage
+        triage-status-context: ${{ inputs.triage-status-context }}
         triage-lanes: ${{ inputs.triage-lanes }}
         lane: ${{ inputs.job-key }}
+        lane-job-filter: ${{ inputs.lane-job-filter || (contains(inputs.job-key, 'maestro-ios') && 'maestro-ios,Maestro iOS,build-ios-simulator,provision,Validate Maestro' || (contains(inputs.job-key, 'maestro-android') && 'maestro-android,Maestro Android,build-android-apk-maestro,provision,Validate Maestro' || (contains(inputs.job-key, 'detox-ios') && 'detox-ios,Detox iOS,build-ios-simulator,provision' || (contains(inputs.job-key, 'detox-ipad') && 'detox-ipad,build-ios-simulator,provision' || (contains(inputs.job-key, 'detox-android') && 'detox-android,Detox Android,build-android-apk,provision,!maestro' || inputs.job-key))))) }}
+        history-lane: ${{ inputs.history-lane }}
+        history-report: ${{ inputs.history-report }}
         evidence-dir: triage-evidence
         test-root: .
         # A failure in an unchanged spec is "merge main" when main changed the code it runs through.
@@ -83,6 +111,7 @@ runs:
         infra-clears: "true"
         anthropic-api-key: ${{ inputs.anthropic-api-key }}
         mode: ${{ inputs.mode }}
+        use-staging: ${{ inputs.use-staging }}
         answers-cache: e2e-triage-answers.json
         rerun-attempts: ${{ inputs.rerun-attempts }}
         findings-file: e2e-triage-findings.json

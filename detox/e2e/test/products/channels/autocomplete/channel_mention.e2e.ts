@@ -10,7 +10,6 @@
 import {
     Channel,
     Setup,
-    Team,
 } from '@support/server_api';
 import {
     serverOneUrl,
@@ -35,7 +34,6 @@ describe('Autocomplete - Channel Mention', () => {
     let testTeam: any;
     let channelMentionAutocomplete: any;
     let channelMentionAutocompleteDisplayName: any;
-    let otherChannelMentionAutocomplete: any;
 
     beforeAll(async () => {
         const {channel, team, user} = await Setup.apiInit(siteOneUrl);
@@ -51,7 +49,6 @@ describe('Autocomplete - Channel Mention', () => {
             throw new Error('[beforeAll] Failed to create testOtherChannel');
         }
         await Channel.apiAddUserToChannel(siteOneUrl, user.id, testOtherChannel.id);
-        ({channelMentionItem: otherChannelMentionAutocomplete} = Autocomplete.getChannelMentionItem(testOtherChannel.name));
 
         // # Log in to server
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
@@ -229,71 +226,5 @@ describe('Autocomplete - Channel Mention', () => {
 
         // * Verify channel mention list is displayed
         await expect(Autocomplete.sectionChannelMentionList).toExist();
-    });
-
-    it('MM-T4879_8 - should be able to autocomplete archived channel', async () => {
-        // # Archive another team channel and type "~" to activate autocomplete
-        await Channel.apiDeleteChannel(siteOneUrl, testOtherChannel.id);
-        await ChannelScreen.postInput.typeText('~');
-        await Autocomplete.toBeVisible();
-
-        // * Verify channel mention list is displayed
-        await expect(Autocomplete.sectionChannelMentionList).toExist();
-
-        // # Type in channel name of archived channel
-        await ChannelScreen.postInput.typeText(testOtherChannel.name);
-
-        // * Verify channel mention autocomplete contains associated channel suggestion
-        await expect(otherChannelMentionAutocomplete).toExist();
-
-        // # Unarchive channel, clear post input, and type "~" to activate autocomplete
-        await Channel.apiRestoreChannel(siteOneUrl, testOtherChannel.id);
-        await ChannelScreen.postInput.clearText();
-        await Autocomplete.toBeVisible(false);
-        await ChannelScreen.postInput.typeText('~');
-        await Autocomplete.toBeVisible();
-
-        // * Verify channel mention list is displayed
-        await expect(Autocomplete.sectionChannelMentionList).toExist();
-
-        // # Type in channel name of unarchived channel
-        await ChannelScreen.postInput.typeText(testOtherChannel.name);
-
-        // * Verify channel mention autocomplete contains associated channel suggestion
-        await expect(otherChannelMentionAutocomplete).toExist();
-    });
-
-    it('MM-T4879_9 - should not be able to autocomplete out of team channel', async () => {
-        // # Type "~" in the post input to activate channel mention autocomplete
-        const {team: otherTeam} = await Team.apiCreateTeam(siteOneUrl);
-        const {channel: outOfTeamChannel} = await Channel.apiCreateChannel(siteOneUrl, {teamId: otherTeam.id});
-        await ChannelScreen.postInput.typeText('~');
-        await Autocomplete.toBeVisible();
-
-        // * Verify channel mention list is displayed
-        await expect(Autocomplete.sectionChannelMentionList).toExist();
-
-        // # Type in channel name of out of team channel
-        await ChannelScreen.postInput.typeText(outOfTeamChannel.name);
-
-        // * Verify channel mention autocomplete does not contain associated channel suggestion
-        const {channelMentionItem: outOfTeamChannelChannelMentionAutocomplete} = Autocomplete.getChannelMentionItem(outOfTeamChannel.name);
-        await expect(outOfTeamChannelChannelMentionAutocomplete).not.toExist();
-    });
-
-    it('MM-T4879_10 - should include current channel in autocomplete', async () => {
-        // # Type "~" in the post input to activate channel mention autocomplete
-        await ChannelScreen.postInput.typeText('~');
-        await Autocomplete.toBeVisible();
-
-        // * Verify channel mention list is displayed
-        await expect(Autocomplete.sectionChannelMentionList).toExist();
-
-        // # Type in channel name of current channel
-        await ChannelScreen.postInput.typeText(testChannel.name);
-
-        // * Verify channel mention autocomplete contains current channel
-        const {channelMentionItemChannelDisplayName} = Autocomplete.getChannelMentionItem(testChannel.name);
-        await expect(channelMentionItemChannelDisplayName).toExist();
     });
 });
