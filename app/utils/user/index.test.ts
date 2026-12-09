@@ -538,20 +538,26 @@ describe('getEmailIntervalTexts', () => {
 });
 
 describe('getLastPictureUpdate', () => {
-    it('should return bot_last_icon_update if the user is a bot', () => {
-        const user = TestHelper.fakeUserModel({isBot: true, props: {bot_last_icon_update: 12345}});
-        const result = getLastPictureUpdate(user);
-        expect(result).toBe(12345);
-    });
-
-    it('should return lastPictureUpdate if the user is not a bot', () => {
-        const user = TestHelper.fakeUserModel({isBot: false, lastPictureUpdate: 67890});
+    it.each([false, true])('should return the profile picture timestamp for user models (isBot: %s)', (bot) => {
+        const user = TestHelper.fakeUserModel({isBot: bot, lastPictureUpdate: 67890, props: {bot_last_icon_update: 12345}});
         const result = getLastPictureUpdate(user);
         expect(result).toBe(67890);
     });
 
-    it('should return 0 if lastPictureUpdate is not available', () => {
-        const user = TestHelper.fakeUserModel({isBot: false});
+    it.each([false, true])('should return the profile picture timestamp for API profiles (is_bot: %s)', (bot) => {
+        const user = TestHelper.fakeUser({is_bot: bot, last_picture_update: 67890, bot_last_icon_update: 12345});
+        const result = getLastPictureUpdate(user);
+        expect(result).toBe(67890);
+    });
+
+    it('should return 0 for a bot model without a profile picture', () => {
+        const user = TestHelper.fakeUserModel({isBot: true});
+        const result = getLastPictureUpdate(user);
+        expect(result).toBe(0);
+    });
+
+    it('should return 0 for a bot API profile without a profile picture', () => {
+        const user = TestHelper.fakeUser({is_bot: true, last_picture_update: undefined});
         const result = getLastPictureUpdate(user);
         expect(result).toBe(0);
     });
