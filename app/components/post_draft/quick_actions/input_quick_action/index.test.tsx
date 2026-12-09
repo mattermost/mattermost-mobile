@@ -135,6 +135,21 @@ describe('InputQuickAction', () => {
             expect(updateFn('hello @user')).toBe('hello @user');
         });
 
+        it('should add @ after an email address', () => {
+            const updateValue = jest.fn();
+            const {getByTestId} = renderWithIntlAndTheme(
+                <InputQuickAction
+                    {...baseProps}
+                    updateValue={updateValue}
+                />,
+            );
+
+            fireEvent.press(getByTestId('test-id'));
+
+            const updateFn = updateValue.mock.calls[0][0];
+            expect(updateFn('user@example.com')).toBe('user@example.com @');
+        });
+
         it('should add @ after a completed mention followed by a space', () => {
             const updateValue = jest.fn();
             const {getByTestId} = renderWithIntlAndTheme(
@@ -322,6 +337,24 @@ describe('InputQuickAction', () => {
             const updateFn = updateValue.mock.calls[0][0];
             expect(updateFn('@user ')).toBe('@user @');
             expect(mockSetCursorPosition).toHaveBeenCalledWith(7);
+        });
+
+        it('should insert @ after an email address', () => {
+            mockGetCursorPosition.mockReturnValue(16);
+            const updateValue = jest.fn();
+            const {getByTestId} = renderWithIntlAndTheme(
+                <InputQuickAction
+                    {...baseProps}
+                    updateValue={updateValue}
+                />,
+            );
+
+            fireEvent.press(getByTestId('test-id'));
+
+            const updateFn = updateValue.mock.calls[0][0];
+            expect(updateFn('user@example.com')).toBe('user@example.com @');
+            expect(mockSetCursorPosition).toHaveBeenCalledWith(18);
+            expect(mockUpdateCursorPosition).toHaveBeenCalledWith(18);
         });
 
         it('should clamp a cursor position beyond the end of the value', () => {

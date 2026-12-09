@@ -21,7 +21,9 @@ type Props = {
 const hasAtMentionBeforeCursor = (value: string, cursorPosition: number) => {
     const beforeCursor = value.slice(0, cursorPosition);
     const tokenStart = Math.max(beforeCursor.lastIndexOf(' '), beforeCursor.lastIndexOf('\n')) + 1;
-    return beforeCursor.slice(tokenStart).includes('@');
+    const token = beforeCursor.slice(tokenStart);
+    const atIndex = token.lastIndexOf('@');
+    return atIndex === 0 || (atIndex > 0 && /\W/.test(token[atIndex - 1]));
 };
 
 const getStyleSheet = makeStyleSheetFromTheme((theme) => {
