@@ -22,7 +22,7 @@ jobs:
       startsWith(github.event.comment.body, '/test-analysis-override') &&
       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
     # Pin to a commit SHA once the reusable workflow is stable. Using @main during initial rollout.
-    uses: mattermost/mattermost-test-automation-toolkit/.github/workflows/pr-test-analysis-override.yml@main
+    uses: mattermost/mattermost-test-automation-toolkit/.github/workflows/pr-test-analysis-override.yml@025f45327d8739b72fea5464bc6f5104bf02da62 # main
     with:
       pr_number: ${{ github.event.issue.number }}
       target_repo: mattermost/mattermost-mobile
