@@ -1,0 +1,209 @@
+// Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
+// See LICENSE.txt for license information.
+
+// Tags: @server_mutation
+
+// *******************************************************************
+// - [#] indicates a test step (e.g. # Go to a screen)
+// - [*] indicates an assertion (e.g. * Check the title)
+// - Use element testID when selecting an element. Create one if none.
+// *******************************************************************
+
+import {Setup, System, Team, User} from '@support/server_api';
+import {
+    createLdapUser,
+    deleteLdapUser,
+    generateLdapUser,
+    ldapSettingsPatch,
+    type LdapConnectionConfig,
+    type LdapUser,
+} from '@support/sso_ldap';
+import {
+    logoutFromApp,
+    patchSsoConfig,
+    restoreSsoConfig,
+    saveSsoConfig,
+    submitLoginForm,
+    waitForSsoLanding,
+} from '@support/sso_test_helper';
+import {
+    hasOpenLdap,
+    ldapBaseDn,
+    ldapBindDn,
+    ldapBindPassword,
+    ldapPort,
+    ldapServer,
+    siteOneUrl,
+} from '@support/test_config';
+import {ChannelListScreen, LoginScreen, SelectTeamScreen} from '@support/ui/screen';
+import {getRandomId, timeouts} from '@support/utils';
+import {expect, waitFor} from 'detox';
+import jestExpect from 'expect';
+
+// AD/LDAP settings and the accounts they create are server-wide, so this runs on its own server and
+// only in the SSO Detox configurations (detox/.detoxrc.json). It adds its own directory users to the
+// stack's OpenLDAP from the test runner (LDAP_SERVER and LDAP_PORT, with LDAP_BIND_PASSWORD) and is
+// skipped (describe.skip) unless LDAP_BIND_PASSWORD is set. The server is pointed at the directory by the stack.
+const describeWithOpenLdap = hasOpenLdap ? describe : describe.skip;
+
+describeWithOpenLdap('SSO - LDAP login', () => {
+    const directory: LdapConnectionConfig = {host: ldapServer, port: Number(ldapPort), bindDn: ldapBindDn, bindPassword: ldapBindPassword};
+    const ldapUsernames: string[] = [];
+    const switchedPassword = 'Sw1tched-Passw0rd';
+    let originalConfig: Record<string, unknown>;
+    let team: any;
+
+    const addLdapUser = async (prefix: string): Promise<LdapUser> => {
+        const ldapUser = generateLdapUser(prefix, getRandomId());
+        await createLdapUser(directory, ldapBaseDn, ldapUser);
+        ldapUsernames.push(ldapUser.username);
+
+        return ldapUser;
+    };
+
+    const patchLdap = async (overrides: Record<string, unknown> = {}) => {
+        await User.apiAdminLogin(siteOneUrl);
+        await patchSsoConfig(siteOneUrl, {
+            ...ldapSettingsPatch({baseDn: ldapBaseDn, bindDn: ldapBindDn, bindPassword: ldapBindPassword}, overrides),
+            GuestAccountsSettings: {Enable: true},
+        });
+    };
+
+    const getRoles = async (username: string): Promise<string[]> => {
+        const {user} = await User.apiGetUserByUsername(siteOneUrl, username);
+
+        return user.roles.split(' ');
+    };
+
+    beforeAll(async () => {
+        originalConfig = await saveSsoConfig();
+        await System.apiRequireLicenseForFeature(siteOneUrl, 'LDAP');
+        ({team} = await Team.apiCreateTeam(siteOneUrl, {type: 'O'}));
+    });
+
+    afterAll(async () => {
+        for (const username of ldapUsernames.splice(0)) {
+            // eslint-disable-next-line no-await-in-loop -- one request at a time keeps a failure attributable to its user
+            await deleteLdapUser(directory, ldapBaseDn, username);
+        }
+        await restoreSsoConfig(originalConfig);
+        await Team.apiDeleteTeam(siteOneUrl, team.id);
+    });
+
+    it('SSO-G1 - should create the account of a directory-only user on the first LDAP login', async () => {
+        // # Sign in with the LDAP username and password of a user who only exists in the directory
+        const ldapUser = await addLdapUser('ldapuser');
+        await patchLdap();
+        await submitLoginForm(ldapUser.username, ldapUser.password);
+
+        // * Verify the app asks the new user for a team, and the server created the account through LDAP
+        jestExpect(await waitForSsoLanding()).toBe('selectTeam');
+        const {user} = await User.apiGetUserByUsername(siteOneUrl, ldapUser.username);
+        jestExpect(user.auth_service).toBe('ldap');
+
+        // # Pick the team
+        await SelectTeamScreen.joinTeam(team.id);
+
+        // * Verify the channel list shows
+        await expect(ChannelListScreen.channelListScreen).toBeVisible();
+
+        // # Log out
+        await logoutFromApp();
+    });
+
+    it('SSO-G2 - should make a user who matches the LDAP admin filter a system admin', async () => {
+        // # Make the admin filter match one directory user and sign in as that user
+        const ldapUser = await addLdapUser('ldapadmin');
+        await patchLdap({EnableAdminFilter: true, AdminFilter: `(uid=${ldapUser.username})`});
+        await submitLoginForm(ldapUser.username, ldapUser.password);
+        await waitForSsoLanding();
+
+        // * Verify the account is a system admin
+        jestExpect(await getRoles(ldapUser.username)).toContain('system_admin');
+
+        // # Log out
+        await logoutFromApp();
+    });
+
+    it('SSO-G3 - should make a user who matches the LDAP guest filter a guest', async () => {
+        // # Make the guest filter match one directory user and sign in as that user
+        const ldapUser = await addLdapUser('ldapguest');
+        await patchLdap({GuestFilter: `(uid=${ldapUser.username})`});
+        await submitLoginForm(ldapUser.username, ldapUser.password);
+
+        // * Verify the account is a guest, who has no team yet
+        jestExpect(await waitForSsoLanding()).toBe('selectTeam');
+        jestExpect(await getRoles(ldapUser.username)).toContain('system_guest');
+
+        // # Log out
+        await logoutFromApp();
+    });
+
+    it('SSO-G4 - should refuse a user whom the LDAP user filter excludes', async () => {
+        // # Exclude one directory user with the user filter and sign in as that user
+        const ldapUser = await addLdapUser('ldapfiltered');
+        await patchLdap({UserFilter: `(&(objectClass=inetOrgPerson)(!(uid=${ldapUser.username})))`});
+        await submitLoginForm(ldapUser.username, ldapUser.password);
+
+        // * Verify the login fails with an error on the form and stays on the login screen
+        await waitFor(LoginScreen.passwordInputError).toBeVisible().withTimeout(timeouts.TEN_SEC);
+        await expect(LoginScreen.loginScreen).toBeVisible();
+        const {error} = await User.apiGetUserByUsername(siteOneUrl, ldapUser.username);
+        jestExpect(error).toBeDefined();
+    });
+
+    it('SSO-G5 - should sign in with the directory password only after an email account is switched to LDAP', async () => {
+        // # Create an email account in a team, and a directory user; switch the account to the directory user
+        const {user: emailUser} = await Setup.apiInit(siteOneUrl);
+        const ldapUser = await addLdapUser('ldapswitch');
+        await patchLdap();
+        const {error} = await User.apiUpdateUserAuth(siteOneUrl, emailUser.id, {auth_service: 'ldap', auth_data: ldapUser.username});
+        jestExpect(error).toBeUndefined();
+
+        // # Sign in with the old email and password
+        await submitLoginForm(emailUser.email, emailUser.password);
+
+        // * Verify the login fails
+        await waitFor(LoginScreen.passwordInputError).toBeVisible().withTimeout(timeouts.TEN_SEC);
+        await expect(LoginScreen.loginScreen).toBeVisible();
+
+        // # Sign in with the LDAP username and password
+        await submitLoginForm(ldapUser.username, ldapUser.password);
+
+        // * Verify the login goes to the channel list of the team the account was in, so no new account was created
+        jestExpect(await waitForSsoLanding()).toBe('channelList');
+        const {user: switched} = await User.apiGetUserById(siteOneUrl, emailUser.id);
+        jestExpect([switched.auth_service, switched.auth_data]).toEqual(['ldap', ldapUser.username]);
+
+        // # Log out
+        await logoutFromApp();
+    });
+
+    it('SSO-G6 - should sign in with a new password after an LDAP account is switched to email', async () => {
+        // # Sign in as a directory user, pick a team and log out
+        const ldapUser = await addLdapUser('ldaptoemail');
+        await patchLdap();
+        await submitLoginForm(ldapUser.username, ldapUser.password);
+        await waitForSsoLanding();
+        await SelectTeamScreen.joinTeam(team.id);
+        const {user: created} = await User.apiGetUserByUsername(siteOneUrl, ldapUser.username);
+        await logoutFromApp();
+
+        // # Switch the account to email and set its password, as the switch clears it
+        const {error: switchError} = await User.apiUpdateUserAuth(siteOneUrl, created.id, {auth_service: 'email'});
+        jestExpect(switchError).toBeUndefined();
+        const {error: passwordError} = await User.apiUpdateUserPassword(siteOneUrl, created.id, switchedPassword);
+        jestExpect(passwordError).toBeUndefined();
+
+        // # Sign in with the email and the new password
+        await LoginScreen.login({newUser: {email: created.email, password: switchedPassword}});
+
+        // * Verify the login reaches the channel list on an account that signs in by email
+        await expect(ChannelListScreen.channelListScreen).toBeVisible();
+        const {user: switched} = await User.apiGetUserById(siteOneUrl, created.id);
+        jestExpect(switched.auth_service).toBe('');
+
+        // # Log out
+        await logoutFromApp();
+    });
+});
