@@ -9,7 +9,9 @@ import {Linking, Platform, StyleSheet, View, type EventSubscription} from 'react
 import urlParse from 'url-parse';
 
 import {Sso} from '@constants';
+import {getFullErrorMessage} from '@utils/errors';
 import {isBetaApp} from '@utils/general';
+import {logWarning} from '@utils/log';
 import {createSamlChallenge} from '@utils/saml_challenge';
 import {sanitizeUrl} from '@utils/url';
 
@@ -72,7 +74,20 @@ const SSOAuthentication = ({doSSOLogin, doSSOCodeExchange, loginError, loginUrl,
         };
         parsedUrl.set('query', qs.stringify(query));
         const url = parsedUrl.toString();
-        const result = await openAuthSessionAsync(url, null, {preferEphemeralSession: true, createTask: false});
+        let result;
+        try {
+            result = await openAuthSessionAsync(url, null, {preferEphemeralSession: true, createTask: false});
+        } catch (e) {
+            // Without this the screen stays on "Redirecting..." forever when the session cannot be presented.
+            logWarning('SSO: could not open the auth session', getFullErrorMessage(e));
+            setError(
+                intl.formatMessage({
+                    id: 'mobile.oauth.failed_to_login',
+                    defaultMessage: 'Your login attempt failed. Please try again.',
+                }),
+            );
+            return;
+        }
         if ('url' in result && result.url) {
             const resultUrl = urlParse(result.url, true);
             const srvParam = resultUrl.query?.srv as string | undefined;
