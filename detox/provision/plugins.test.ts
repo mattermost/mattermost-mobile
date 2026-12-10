@@ -5,7 +5,9 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {DEMO_PLUGIN_REQUIREMENT, REQUIRED_PLUGINS} from './constants';
-import {demoPluginSettingsPatch, demoPluginViolation, strayPluginIds} from './plugins';
+import {demoPluginSettingsPatch, demoPluginViolation, ensurePluginUploadsEnabled, installPluginFromFile, strayPluginIds} from './plugins';
+
+import type {MattermostClient} from './types';
 
 describe('strayPluginIds', () => {
     it('should keep prepackaged and provisioned plugins and return the rest', () => {
@@ -55,5 +57,70 @@ describe('demoPluginSettingsPatch', () => {
 
     it('should not treat a string "true" as on', () => {
         assert.deepEqual(demoPluginSettingsPatch({dialogonlymode: 'true'}), {DialogOnlyMode: true});
+    });
+});
+
+describe('ensurePluginUploadsEnabled', () => {
+    it('should patch REST-writable upload settings without sending EnableUploads', async () => {
+        const patches: unknown[] = [];
+        const client = {
+            serverUrl: 'https://site.example.test',
+            request: async (method: string, path: string, body?: unknown) => {
+                if (method === 'GET' && path === '/api/v4/config') {
+                    return {status: 200, data: {PluginSettings: {Enable: false, EnableUploads: false, RequirePluginSignature: true}}, headers: {}};
+                }
+                if (method === 'GET' && path === '/api/v4/config/environment') {
+                    return {status: 200, data: {PluginSettings: {}}, headers: {}};
+                }
+                if (method === 'PUT' && path === '/api/v4/config/patch') {
+                    patches.push(body);
+                    return {status: 200, data: {}, headers: {}};
+                }
+                return {status: 200, data: {}, headers: {}};
+            },
+        } as unknown as MattermostClient;
+
+        await ensurePluginUploadsEnabled(client, 'token');
+        assert.deepEqual(patches, [{PluginSettings: {Enable: true, RequirePluginSignature: false}}]);
+    });
+
+    it('should skip patching env-pinned settings and no-op when patchable settings already match', async () => {
+        const patches: unknown[] = [];
+        const client = {
+            serverUrl: 'https://site.example.test',
+            request: async (method: string, path: string, body?: unknown) => {
+                if (method === 'GET' && path === '/api/v4/config') {
+                    return {status: 200, data: {PluginSettings: {Enable: true, EnableUploads: false, RequirePluginSignature: true}}, headers: {}};
+                }
+                if (method === 'GET' && path === '/api/v4/config/environment') {
+                    return {status: 200, data: {PluginSettings: {RequirePluginSignature: true}}, headers: {}};
+                }
+                if (method === 'PUT' && path === '/api/v4/config/patch') {
+                    patches.push(body);
+                }
+                return {status: 200, data: {}, headers: {}};
+            },
+        } as unknown as MattermostClient;
+
+        await ensurePluginUploadsEnabled(client, 'token');
+        assert.deepEqual(patches, []);
+    });
+});
+
+describe('installPluginFromFile', () => {
+    it('should return a failed result instead of throwing on config transport errors', async () => {
+        const client = {
+            serverUrl: 'https://site.example.test',
+            request: async () => {
+                throw new Error('Request to https://site.example.test/api/v4/config timed out');
+            },
+        } as unknown as MattermostClient;
+
+        const result = await installPluginFromFile(client, 'token', 'com.mattermost.demo-plugin', __filename);
+        assert.deepEqual(result, {
+            ok: false,
+            status: 0,
+            message: 'Request to https://site.example.test/api/v4/config timed out',
+        });
     });
 });
