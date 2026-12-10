@@ -152,8 +152,10 @@ jobs:
   # that is running, and a cancelled run does not start one. The CI role trusts only this file and
   # create.yml, and only for the public toolkit actions: no checkout and no local action.
   cancel:
-    # A timeout must not turn the caller's finished test run red. GitHub-hosted jobs cap at 360m.
-    if: always() && inputs.on_cancel
+    # No always(): a cancel re-checks this `if`, and only a job it turns false is cancelled, which is
+    # what runs the cancelled() steps. A timeout must not turn the caller's finished test run red.
+    # GitHub-hosted jobs cap at 360m.
+    if: inputs.on_cancel
     continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 360

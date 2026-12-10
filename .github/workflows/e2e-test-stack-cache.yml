@@ -1,0 +1,225 @@
+---
+name: E2E Test Stack - Cache
+
+# One step of the shared build cache, with the toolkit's cache action: look a build up by its fingerprint, save one, or
+# download a hit. It is the only file in this repository that touches AWS, and the only one the account's cache role,
+# e2e-test-stack-cache-mobile, trusts: the role accepts only jobs whose job_workflow_ref is this file on main or a
+# release-<major>.<minor> branch, run from one of those refs. A called workflow's jobs carry its file as
+# job_workflow_ref and the caller's ref as subject, so callers on those refs (e2e-test-dispatch.yml, e2e-test-ci.yml
+# and e2e-test-app-build.yml) call it with a job-level uses:, and nothing else may. The account comes from the CI
+# role variable the server workflows use, E2E_TEST_STACK_ROLE_ARN_PROD or _DEV, so no variable is added.
+#
+# Unpacking a download is not here: the archive is a build's output, so the caller unpacks it in a job with no
+# credentials, with the action's unpack mode. The caller hands a save its files as an artifact, laid out as
+# builds-manifest.json's members (the manifest of the dispatcher's action, which is also the cache's), and takes a
+# download as one. No secret is passed in or used: a role's token is all this job holds.
+#
+# The cache only ever saves time, so this workflow never fails its caller over it: a mode that could not be done
+# ends with outcome failure, an error annotation and the summary, and the caller builds instead. A lookup that fails
+# is a miss, and a save that fails leaves the build as it was.
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: "lookup, save or download"
+        type: string
+        required: true
+      account:
+        description: "AWS account whose cache bucket is used: prod or dev, as the dispatcher's e2e_test_stack_account"
+        type: string
+        default: "prod"
+      build:
+        description: "ios-simulator-build, android-debug-build or android-release-build"
+        type: string
+        required: true
+      fingerprint:
+        description: "The build's fingerprint, 64 lowercase hex characters"
+        type: string
+        required: true
+      sha:
+        description: "lookup and save: the built commit, 40 lowercase hex characters"
+        type: string
+        default: ""
+      pr:
+        description: "lookup and save: the pull request the build is for, if any"
+        type: string
+        default: ""
+      artifact:
+        description: "save: the artifact holding the built files, laid out as the manifest's members. download: the artifact to upload the archive as"
+        type: string
+        default: ""
+      key:
+        description: "download: the key lookup returned"
+        type: string
+        default: ""
+      etag:
+        description: "download: the ETag lookup returned"
+        type: string
+        default: ""
+      size:
+        description: "download: the size lookup returned"
+        type: string
+        default: ""
+    outputs:
+      outcome:
+        description: "success when the mode was done; anything else is a failure the caller treats as no cache"
+        value: ${{ jobs.cache.outputs.outcome }}
+      hit:
+        description: "lookup: true or false"
+        value: ${{ jobs.cache.outputs.hit }}
+      key:
+        description: "The key found, saved or already there"
+        value: ${{ jobs.cache.outputs.key }}
+      scope:
+        description: "The scope of the hit or of the save"
+        value: ${{ jobs.cache.outputs.scope }}
+      size:
+        description: "The object's size in bytes"
+        value: ${{ jobs.cache.outputs.size }}
+      etag:
+        description: "lookup: the object's ETag, for the download"
+        value: ${{ jobs.cache.outputs.etag }}
+      saved:
+        description: "save: true when this run wrote the object"
+        value: ${{ jobs.cache.outputs.saved }}
+      reason:
+        description: "save: why nothing was written, empty when saved"
+        value: ${{ jobs.cache.outputs.reason }}
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  cache:
+    name: Cache
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      outcome: ${{ steps.outcome.outputs.outcome }}
+      hit: ${{ steps.cache.outputs.hit }}
+      key: ${{ steps.cache.outputs.key }}
+      scope: ${{ steps.cache.outputs.scope }}
+      size: ${{ steps.cache.outputs.size }}
+      etag: ${{ steps.cache.outputs.etag }}
+      saved: ${{ steps.cache.outputs.saved }}
+      reason: ${{ steps.cache.outputs.reason }}
+    steps:
+      - name: e2e-cache/setup-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+
+      # This workflow's own commit, never the one under test, and only the manifest from it.
+      - name: e2e-cache/checkout-manifest
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/actions/e2e-test-dispatch/builds-manifest.json
+          sparse-checkout-cone-mode: false
+
+      # The account is the one in this repository's CI role variable, which is refused unless it has exactly that
+      # shape. The cache role and the bucket are named for the project and that account.
+      - name: e2e-cache/resolve
+        id: resolve
+        continue-on-error: true
+        env:
+          ACCOUNT: ${{ inputs.account }}
+          CI_ROLE_ARN: ${{ inputs.account == 'dev' && vars.E2E_TEST_STACK_ROLE_ARN_DEV || inputs.account == 'prod' && vars.E2E_TEST_STACK_ROLE_ARN_PROD || '' }}
+        run: |
+          if [[ ! "$CI_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/e2e-test-stack-ci-mobile$ ]]; then
+            echo "::error::E2E_TEST_STACK_ROLE_ARN_${ACCOUNT^^} is not set to this repository's CI role, arn:aws:iam::<account id>:role/e2e-test-stack-ci-mobile"
+            exit 1
+          fi
+          account_id=${BASH_REMATCH[1]}
+          {
+            echo "role-arn=arn:aws:iam::${account_id}:role/e2e-test-stack-cache-mobile"
+            echo "bucket=e2e-test-stack-build-cache-${account_id}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: e2e-cache/download-files
+        id: files
+        if: inputs.mode == 'save' && steps.resolve.outcome == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/cache-files
+
+      - name: e2e-cache/cache
+        id: cache
+        if: steps.resolve.outcome == 'success' && steps.files.outcome != 'failure'
+        continue-on-error: true
+        # The toolkit PR's commit, until it is merged: then pin the merge commit on main.
+        uses: mattermost/mattermost-test-automation-toolkit/actions/e2e-test-stack/cache@657a976efdbc2b238660c59dac27df49e8f85d8f # e2e-test-stack-cache-action
+        with:
+          mode: ${{ inputs.mode }}
+          caller-key: mobile
+          build: ${{ inputs.build }}
+          fingerprint: ${{ inputs.fingerprint }}
+          bucket: ${{ steps.resolve.outputs.bucket }}
+          role-arn: ${{ steps.resolve.outputs.role-arn }}
+          manifest: ${{ github.workspace }}/.github/actions/e2e-test-dispatch/builds-manifest.json
+          files-dir: ${{ runner.temp }}/cache-files
+          sha: ${{ inputs.sha }}
+          pr: ${{ inputs.pr }}
+          key: ${{ inputs.key }}
+          etag: ${{ inputs.etag }}
+          size: ${{ inputs.size }}
+          archive-path: ${{ runner.temp }}/cache-archive/archive.tar.gz
+
+      - name: e2e-cache/upload-archive
+        id: archive
+        if: inputs.mode == 'download' && steps.cache.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/cache-archive/archive.tar.gz
+          if-no-files-found: error
+          # A "Re-run all jobs" downloads again under the same run id.
+          overwrite: true
+          retention-days: 1
+
+      # success only when every step this mode needed did what it should. A step that was not needed is skipped.
+      - name: e2e-cache/outcome
+        id: outcome
+        if: always()
+        env:
+          MODE: ${{ inputs.mode }}
+          BUILD: ${{ inputs.build }}
+          RESOLVE: ${{ steps.resolve.outcome }}
+          FILES: ${{ steps.files.outcome }}
+          CACHE: ${{ steps.cache.outcome }}
+          ARCHIVE: ${{ steps.archive.outcome }}
+        run: |
+          outcome=success
+          [ "$RESOLVE" = success ] && [ "$CACHE" = success ] || outcome=failure
+          [ "$FILES" != failure ] && [ "$ARCHIVE" != failure ] || outcome=failure
+          echo "outcome=${outcome}" >> "$GITHUB_OUTPUT"
+          if [ "$outcome" != success ]; then
+            echo "::warning::the build cache ${MODE} of ${BUILD} could not be done; the build runs without it"
+          fi
+
+      - name: e2e-cache/summary
+        if: always()
+        env:
+          MODE: ${{ inputs.mode }}
+          ACCOUNT: ${{ inputs.account }}
+          BUILD: ${{ inputs.build }}
+          OUTCOME: ${{ steps.outcome.outputs.outcome }}
+          HIT: ${{ steps.cache.outputs.hit }}
+          KEY: ${{ steps.cache.outputs.key }}
+          SCOPE: ${{ steps.cache.outputs.scope }}
+          SAVED: ${{ steps.cache.outputs.saved }}
+          REASON: ${{ steps.cache.outputs.reason }}
+        run: |
+          {
+            echo "### Cache ${MODE}"
+            echo "| Account | Build | Outcome | Hit | Saved | Reason | Scope | Key |"
+            echo "| --- | --- | --- | --- | --- | --- | --- | --- |"
+            echo "| ${ACCOUNT} | ${BUILD} | ${OUTCOME:--} | ${HIT:--} | ${SAVED:--} | ${REASON:--} | ${SCOPE:--} | \`${KEY:--}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"

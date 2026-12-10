@@ -153,18 +153,32 @@ const DISPLAY_ACTIONS = ['display_label_info', 'display_label_header'];
         return channel;
     }
 
-    it('MM-T6330_3 - should drop a required attribute the creator cannot set, and still allow creation', async () => {
+    it('MM-T6330_3 - should not show an attribute the creator cannot set, and still allow creation', async () => {
+        // # The server refuses Required on a field channel creators cannot set, so the field stays optional.
         const {channelFieldId} = await setupChannelAttributeField({
             fieldName: SYSADMIN_FIELD_NAME,
             options: FIELD_OPTIONS,
             actions: DISPLAY_ACTIONS,
             permissionValues: 'sysadmin',
-            required: true,
+            required: false,
         });
+
+        // * Backfill first so the missing-values check is not what refuses the save.
+        // * Required is then refused because channel creators cannot set a sysadmin-tier field.
+        await Properties.apiBackfillChannelAttribute(siteOneUrl, channelFieldId, OPTION_IDS.low);
+        let refusal = '';
+        try {
+            await Properties.apiSetChannelAttributeFieldRequired(siteOneUrl, channelFieldId, true);
+        } catch (error) {
+            refusal = String(error);
+        }
+        if (!refusal.includes('app.property_field.required_unfillable.app_error')) {
+            throw new Error(`Expected the server to refuse Required on a field the creator cannot set, got: ${refusal || 'no error'}`);
+        }
 
         await CreateOrEditChannelScreen.openCreateChannel();
 
-        // * The server skips fields the creator cannot set, so creation is not gated on them.
+        // * The creator cannot set the field, so the form does not ask for it.
         await ChannelAttributeForm.toNotBeVisible();
 
         const channel = await createChannelWithDisplayName('created-no-sysadmin');

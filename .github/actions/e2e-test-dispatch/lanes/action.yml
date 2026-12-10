@@ -1,0 +1,26 @@
+---
+name: E2E Tests lanes
+description: >-
+  The v2 lanes' required commit statuses (e2e-test/detox-ios and the rest), the device each description names, their
+  template device inputs, and the builds' statuses, all from the one lane-to-device mapping in the bundle. Reads nothing
+  and posts nothing. Node 26 must be set up first.
+author: Mattermost
+outputs:
+  contexts:
+    description: JSON object of each lane's commit status context, by lane
+    value: ${{ steps.lanes.outputs.contexts }}
+  devices:
+    description: JSON object of each lane's template device inputs, by lane
+    value: ${{ steps.lanes.outputs.devices }}
+  labels:
+    description: JSON object of each lane's status description label, lane and device, by lane
+    value: ${{ steps.lanes.outputs.labels }}
+  builds:
+    description: JSON object of each build's commit status context and name, by target
+    value: ${{ steps.lanes.outputs.builds }}
+runs:
+  using: composite
+  steps:
+    - id: lanes
+      shell: bash
+      run: bash "${{ github.action_path }}/../run.sh" lanes
