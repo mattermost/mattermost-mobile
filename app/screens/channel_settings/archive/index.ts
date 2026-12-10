@@ -6,6 +6,7 @@ import {of as of$} from 'rxjs';
 import {switchMap} from 'rxjs/operators';
 
 import {observeChannel} from '@queries/servers/channel';
+import {observeRequiredAttributesToAskForChannel} from '@queries/servers/channel_attributes';
 import {observeCanViewArchivedChannels} from '@queries/servers/system';
 
 import Archive from './archive';
@@ -23,6 +24,7 @@ const enhanced = withObservables(['channelId'], ({channelId, database}: Props) =
     return {
         canViewArchivedChannels,
         displayName: channel.pipe(switchMap((c) => of$(c?.displayName))),
+        requiredToAsk: observeRequiredAttributesToAskForChannel(database, channelId),
     };
 });
 

@@ -6,12 +6,19 @@ import {defineMessages, type MessageDescriptor, useIntl} from 'react-intl';
 import {Alert} from 'react-native';
 
 import {archiveChannel, unarchiveChannel} from '@actions/remote/channel';
+import {refreshChannelAttributeData} from '@actions/remote/classification';
 import OptionItem from '@components/option_item';
-import {General} from '@constants';
+import {General, Screens} from '@constants';
+import {MISSING_REQUIRED_ATTRIBUTES_ERROR_ID} from '@constants/channel_attributes';
 import {useServerUrl} from '@context/server';
+import {requiredChannelAttributeMessages} from '@hooks/required_channel_attribute_values';
 import {usePreventDoubleTap} from '@hooks/utils';
-import {navigateBack, navigateToRoot} from '@screens/navigation';
+import {ChannelRequiredAttributesAction} from '@screens/channel_required_attributes/channel_required_attributes';
+import {navigateBack, navigateToChannelInfoScreen, navigateToRoot} from '@screens/navigation';
 import {alertErrorWithFallback} from '@utils/draft';
+import {getServerError} from '@utils/errors';
+
+import type {RequiredAttributesToAsk} from '@utils/channel_attributes';
 
 type Props = {
     canArchive: boolean;
@@ -20,6 +27,7 @@ type Props = {
     channelId: string;
     disabled?: boolean;
     displayName: string;
+    requiredToAsk: RequiredAttributesToAsk;
     type?: ChannelType;
 }
 
@@ -72,7 +80,7 @@ const messages = defineMessages({
 
 const Archive = ({
     canArchive, canUnarchive, canViewArchivedChannels,
-    channelId, disabled, displayName, type,
+    channelId, disabled, displayName, requiredToAsk, type,
 }: Props) => {
     const intl = useIntl();
     const serverUrl = useServerUrl();
@@ -84,7 +92,7 @@ const Archive = ({
         }
     }, []);
 
-    const alertAndHandleYesAction = useCallback((title: MessageDescriptor, message: MessageDescriptor, onPressAction: () => void) => {
+    const alertAndHandleYesAction = useCallback((title: MessageDescriptor, message: MessageDescriptor, onPressAction: () => void, extraParagraph?: MessageDescriptor) => {
         const {formatMessage} = intl;
         let term: string;
         if (type === General.OPEN_CHANNEL) {
@@ -93,9 +101,10 @@ const Archive = ({
             term = formatMessage(messages.privateChannel);
         }
 
+        const body = formatMessage(message, {term: term.toLowerCase(), name: displayName});
         Alert.alert(
             formatMessage(title, {term}),
-            formatMessage(message, {term: term.toLowerCase(), name: displayName}),
+            extraParagraph ? `${body}\n\n${formatMessage(extraParagraph)}` : body,
             [{
                 text: formatMessage(messages.alertNo),
             }, {
@@ -126,11 +135,29 @@ const Archive = ({
     }, [alertAndHandleYesAction, canViewArchivedChannels, channelId, close, displayName, intl, serverUrl]));
 
     const onUnarchive = usePreventDoubleTap(useCallback(() => {
+        if (requiredToAsk.blocked) {
+            Alert.alert('', intl.formatMessage(requiredChannelAttributeMessages.unsupportedRequired));
+            return;
+        }
+
+        if (requiredToAsk.fields.length > 0) {
+            navigateToChannelInfoScreen(Screens.CHANNEL_REQUIRED_ATTRIBUTES, {channelId, action: ChannelRequiredAttributesAction.UNARCHIVE});
+            return;
+        }
+
         const title = messages.unarchiveTitle;
         const message = messages.unarchiveDescription;
         const onPressAction = async () => {
             const result = await unarchiveChannel(serverUrl, channelId);
-            if (result.error) {
+            if (result.error && getServerError(result.error) === MISSING_REQUIRED_ATTRIBUTES_ERROR_ID) {
+                // The local attribute data was stale; refetch so the next try asks for the right values.
+                const refreshed = await refreshChannelAttributeData(serverUrl, channelId);
+                if (refreshed.error) {
+                    alertErrorWithFallback(intl, refreshed.error, messages.unarchiveFailed, {displayName});
+                } else {
+                    Alert.alert('', intl.formatMessage(requiredChannelAttributeMessages.missingRequired));
+                }
+            } else if (result.error) {
                 alertErrorWithFallback(
                     intl,
                     result.error,
@@ -141,8 +168,8 @@ const Archive = ({
                 close(false);
             }
         };
-        alertAndHandleYesAction(title, message, onPressAction);
-    }, [alertAndHandleYesAction, channelId, close, displayName, intl, serverUrl]));
+        alertAndHandleYesAction(title, message, onPressAction, requiredToAsk.flagged ? requiredChannelAttributeMessages.flaggedNotice : undefined);
+    }, [alertAndHandleYesAction, channelId, close, displayName, intl, requiredToAsk, serverUrl]));
 
     if (!canArchive && !canUnarchive) {
         return null;
