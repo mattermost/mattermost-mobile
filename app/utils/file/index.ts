@@ -15,6 +15,7 @@ import keyMirror from '@utils/key_mirror';
 import {logDebug, logError} from '@utils/log';
 import {getIOSAppGroupDetails} from '@utils/mattermost_managed';
 import {urlSafeBase64Encode} from '@utils/security';
+import {safeDecodeURIComponent} from '@utils/url';
 
 import type {PastedFile} from '@mattermost/react-native-paste-input';
 import type {DocumentPickerResponse} from '@react-native-documents/picker';
@@ -638,6 +639,11 @@ export const getAllFilesInCachesDirectory = (serverUrl: string) => {
 export const pathWithPrefix = (prefix: string, path: string) => {
     const p = path.startsWith(prefix) ? '' : prefix;
     return `${p}${path}`;
+};
+
+export const isCacheFilePath = (path: string) => {
+    const uri = Paths.normalize(safeDecodeURIComponent(pathWithPrefix('file://', path)));
+    return uri.startsWith(Paths.cache.uri);
 };
 
 export const deleteFile = (path: string) => {

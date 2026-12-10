@@ -30,17 +30,17 @@ export function firstBadLane(raw: string): string | undefined {
 export type Device =
     { platform: "ios"; name: string; os: string } | { platform: "android"; avd: string; apiLevel: string };
 
-const IPHONE: Device = { platform: "ios", name: "iPhone 17 Pro", os: "iOS 26.2" };
+const IPHONE: Device = { platform: "ios", name: "iPhone 17 Pro", os: "iOS 26.5" };
 const PIXEL: Device = { platform: "android", avd: "detox_pixel_8", apiLevel: "35" };
 
 /**
- * Each lane's simulator or emulator. E2E Tests passes it to the lane's template, and the lane's commit status is
- * named after it, so a device change renames the status. detox-ios and maestro-ios match detox/.detoxrc.json's
- * ios.simulator; the Android templates create the AVD <avd>_api_<level>, detox/.detoxrc.json's android.emulator.
+ * Each lane's simulator or emulator. E2E Tests passes it to the lane's template. The commit status keeps the
+ * required name (laneContext); the device is only in the description. detox-ios and maestro-ios match
+ * detox/.detoxrc.json's ios.simulator; the Android templates create the AVD <avd>_api_<level>.
  */
 export const LANE_DEVICE: Record<Lane, Device> = {
     "detox-ios": IPHONE,
-    "detox-ipad": { platform: "ios", name: "iPad Pro 13-inch (M5)", os: "iOS 26.2" },
+    "detox-ipad": { platform: "ios", name: "iPad Pro 13-inch (M5)", os: "iOS 26.5" },
     "detox-android": PIXEL,
     "maestro-ios": IPHONE,
     "maestro-android": PIXEL,
@@ -58,10 +58,22 @@ export function deviceSlug(device: Device): string {
     return `${slug(device.avd.replace(/^detox_/, ""))}-api-${device.apiLevel}`;
 }
 
-/** The lane's commit status: e2e-test/<detox|maestro>-<ios|android>-<device>, e.g. e2e-test/detox-ios-iphone-17-pro. */
-export function laneContext(lane: Lane): string {
+/** The device a lane's status description names: "iPhone 17 Pro", "Pixel 8 (API 35)". */
+export function deviceName(lane: Lane): string {
     const device = LANE_DEVICE[lane];
-    return `e2e-test/${lane.split("-")[0]}-${device.platform}-${deviceSlug(device)}`;
+    if (device.platform === "ios") return device.name;
+    const model = device.avd.replace(/^detox_/, "").replace(/_/g, " ");
+    return `${model.replace(/\b[a-z]/g, (letter) => letter.toUpperCase())} (API ${device.apiLevel})`;
+}
+
+/** Lane and device, for a commit status description. The context stays laneContext. */
+export function laneLabel(lane: Lane): string {
+    return `${lane}, ${deviceName(lane)}`;
+}
+
+/** The lane's commit status. These are the required checks: e2e-test/detox-ios, e2e-test/detox-ipad, and so on. */
+export function laneContext(lane: Lane): string {
+    return `e2e-test/${lane}`;
 }
 
 /** The template inputs that pick the lane's device. */

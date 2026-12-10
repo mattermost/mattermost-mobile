@@ -22,6 +22,7 @@ const fs = require('fs');
 const path = require('path');
 
 const {parseArgs} = require('./cli-args');
+const {failureImageName} = require('./evidence-image');
 
 // A run with more failures than this is a broken environment, which triage
 // reports as such without asking the judge; evidence for it would go unread.
@@ -280,10 +281,11 @@ function summarize(steps, errors) {
 const folderFor = (title) => title.replace(/[^\w.-]+/g, '_').slice(0, 120);
 
 /**
- * @param {{xml: string, buildDir: string, deviceLog: string, evidenceDir: string}} input
+ * @param {{xml: string, buildDir: string, deviceLog: string, evidenceDir: string, tag?: string}} input
+ * `tag` keeps the copied failure screenshot apart from other runs sharing the evidence directory.
  * @returns {object[]} entries in the e2e-triage evidence-dir format
  */
-function buildEvidence({xml, buildDir, deviceLog, evidenceDir}) {
+function buildEvidence({xml, buildDir, deviceLog, evidenceDir, tag}) {
     const files = listFiles(buildDir);
     const errors = appErrors(deviceLog);
     const entries = [];
@@ -299,7 +301,7 @@ function buildEvidence({xml, buildDir, deviceLog, evidenceDir}) {
         }
         const images = [];
         if (screenshot) {
-            const rel = path.join(folderFor(flow.title), 'failure.png');
+            const rel = path.join(folderFor(flow.title), failureImageName(tag));
             fs.mkdirSync(path.join(evidenceDir, folderFor(flow.title)), {recursive: true});
             fs.copyFileSync(screenshot, path.join(evidenceDir, rel));
             images.push(rel);
@@ -315,7 +317,7 @@ function buildEvidence({xml, buildDir, deviceLog, evidenceDir}) {
 function main() {
     const args = parseArgs(process.argv);
     if (!args.report || !args.dir || !args.out) {
-        console.error('usage: maestro-triage-evidence.js --report <maestro-report.xml> --build <build dir> [--device-log <file>] --dir <evidence dir> --out <file.json>');
+        console.error('usage: maestro-triage-evidence.js --report <maestro-report.xml> --build <build dir> [--device-log <file>] [--tag <name>] --dir <evidence dir> --out <file.json>');
         process.exit(2);
     }
     if (!fs.existsSync(args.report)) {
@@ -324,7 +326,7 @@ function main() {
     }
     const xml = fs.readFileSync(args.report, 'utf8');
     const deviceLog = args['device-log'] && fs.existsSync(args['device-log']) ? fs.readFileSync(args['device-log'], 'utf8') : '';
-    const entries = buildEvidence({xml, buildDir: args.build || path.dirname(args.report), deviceLog, evidenceDir: args.dir});
+    const entries = buildEvidence({xml, buildDir: args.build || path.dirname(args.report), deviceLog, evidenceDir: args.dir, tag: args.tag});
     if (!entries.length) {
         console.log('No failed flows with evidence.');
         return;

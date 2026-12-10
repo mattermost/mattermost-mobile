@@ -172,6 +172,27 @@ describe('triage-evidence', () => {
         }
     });
 
+    it('should keep the failure screenshots of two runs sharing an evidence directory apart', () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'triage-artifacts-'));
+        const evidenceDir = path.join(root, 'triage-evidence');
+        try {
+            const shots = ['iter-1', 'iter-2'].map((tag) => {
+                const dir = path.join(root, tag, 'ios.sim.debug.run', sanitize(REPLY_FULL));
+                fs.mkdirSync(dir, {recursive: true});
+                fs.writeFileSync(path.join(dir, 'testFnFailure.png'), tag);
+                return {tag, artifactsDir: path.join(root, tag)};
+            });
+            const entries = shots.map(({tag, artifactsDir}) => buildEvidence({results: REPLY_RESULTS, logText: '', evidenceDir, artifactsDir, tag})[0]);
+            assert.deepEqual(entries.map((e) => e.images), [
+                [path.join(sanitize(REPLY_FULL), 'failure-iter-1.png')],
+                [path.join(sanitize(REPLY_FULL), 'failure-iter-2.png')],
+            ]);
+            assert.deepEqual(entries.map((e) => fs.readFileSync(path.join(evidenceDir, e.images[0]), 'utf8')), ['iter-1', 'iter-2']);
+        } finally {
+            fs.rmSync(root, {recursive: true, force: true});
+        }
+    });
+
     it('should pair the timeout screenshot with the notes in the evidence-dir format', () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'triage-evidence-'));
         try {

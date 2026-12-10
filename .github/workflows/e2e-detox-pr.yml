@@ -110,7 +110,10 @@ jobs:
     name: Compute build fingerprints
     runs-on: ubuntu-24.04
     needs: resolve-e2e-policy
-    if: needs.resolve-e2e-policy.outputs.trusted == 'true'
+    # Nothing reads these fingerprints when E2E is skipped, including the v2 stand-down.
+    if: >-
+      needs.resolve-e2e-policy.outputs.e2e_override != 'true' &&
+      needs.resolve-e2e-policy.outputs.trusted == 'true'
     outputs:
       ios: ${{ steps.ios.outputs.fingerprint }}
       android-detox: ${{ steps.android-detox.outputs.fingerprint }}
@@ -183,6 +186,7 @@ jobs:
       skip_reason: ${{ steps.policy.outputs.skip_reason }}
       trusted: ${{ steps.policy.outputs.trusted }}
       pr_number: ${{ steps.policy.outputs.pr_number }}
+      post_status: ${{ steps.policy.outputs.post_status }}
     steps:
       # Per-branch cancellation used to happen here via cancel-e2e-runs (removed —
       # see the workflow-level `concurrency:` group above, which supersedes it via
@@ -190,6 +194,15 @@ jobs:
       # against cancelling each other; the concurrency group keys MAIN/MASTER by
       # MOBILE_VERSION for the same reason, since Matterwick dispatches those with
       # ref=main.
+      # The decision itself lives in detox/utils/resolve-e2e-policy.js so it can be
+      # unit tested. Check that file out from this workflow's ref, never from
+      # MOBILE_VERSION: the commit under test must not supply the code that decides
+      # whether E2E runs.
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+          sparse-checkout: detox/utils/resolve-e2e-policy.js
+          sparse-checkout-cone-mode: false
       - name: Check PR labels for E2E/Override
         id: policy
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -197,12 +210,34 @@ jobs:
           PR_NUMBER: ${{ inputs.pr_number }}
           MOBILE_VERSION: ${{ inputs.MOBILE_VERSION }}
           RUN_TYPE: ${{ inputs.run_type || 'PR' }}
+          V2_ENABLED: ${{ vars.E2E_TEST_STACK_ENABLED }}
         with:
           script: |
+            const {
+              resolveE2ePolicy,
+              readsOverrideLabel,
+              shouldPostOverrideStatus,
+            } = require('./detox/utils/resolve-e2e-policy.js');
             const runType = (process.env.RUN_TYPE || 'PR').toUpperCase();
             // Matterwick still sends MASTER for main-branch pushes; treat as MAIN.
             const isBaseRun = runType === 'MAIN' || runType === 'MASTER' || runType === 'RELEASE';
             const repoFullName = `${context.repo.owner}/${context.repo.repo}`;
+            const v2Enabled = process.env.V2_ENABLED === 'true';
+
+            const emit = (baseRef, hasOverrideLabel, trusted) => {
+              const decision = resolveE2ePolicy({v2Enabled, baseRef, hasOverrideLabel});
+              const post = shouldPostOverrideStatus({
+                override: decision.override,
+                skipReason: decision.skipReason,
+                runType,
+              });
+              core.setOutput('e2e_override', String(decision.override));
+              core.setOutput('skip_reason', decision.skipReason);
+              core.setOutput('post_status', post ? 'true' : 'false');
+              core.info(
+                `e2e_override=${decision.override} skip_reason=${decision.skipReason || '(none)'} post_status=${post}`,
+              );
+            };
 
             const prInput = parseInt(process.env.PR_NUMBER, 10);
             let prNumber = Number.isFinite(prInput) ? prInput : null;
@@ -226,10 +261,10 @@ jobs:
 
             if (!prNumber) {
               core.info('No PR number available — assuming E2E/Override is not set.');
-              core.setOutput('e2e_override', 'false');
-              core.setOutput('skip_reason', '');
-              core.setOutput('trusted', isBaseRun ? 'true' : 'false');
+              const trusted = isBaseRun ? 'true' : 'false';
+              core.setOutput('trusted', trusted);
               core.setOutput('pr_number', '');
+              emit(null, false, trusted);
               return;
             }
             core.setOutput('pr_number', String(prNumber));
@@ -245,22 +280,21 @@ jobs:
             core.info(`PR #${prNumber} head repo match=${headRepo === repoFullName} trusted=${trusted}`);
             core.setOutput('trusted', trusted);
 
-            if (pr.base.ref !== 'main') {
-              core.info(`PR #${prNumber} targets ${pr.base.ref}, not main — skipping E2E.`);
-              core.setOutput('e2e_override', 'true');
-              core.setOutput('skip_reason', 'non-main-base');
-              return;
+            const baseRef = (pr.base && pr.base.ref) || '';
+            let hasOverrideLabel = false;
+            if (readsOverrideLabel(v2Enabled, baseRef)) {
+              const labels = await github.paginate(github.rest.issues.listLabelsOnIssue, {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: prNumber,
+                per_page: 100,
+              });
+              hasOverrideLabel = labels.some((label) => label.name === 'E2E/Override');
+              core.info(`PR #${prNumber} base=${baseRef} E2E/Override=${hasOverrideLabel}`);
+            } else {
+              core.info(`PR #${prNumber} targets ${baseRef} — skipping E2E without reading labels.`);
             }
-
-            const {data: labels} = await github.rest.issues.listLabelsOnIssue({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: prNumber,
-            });
-            const override = labels.some((label) => label.name === 'E2E/Override');
-            core.info(`PR #${prNumber} E2E/Override=${override}`);
-            core.setOutput('e2e_override', override ? 'true' : 'false');
-            core.setOutput('skip_reason', override ? 'override-label' : '');
+            emit(baseRef, hasOverrideLabel, trusted);
 
   # Every other job is skipped when the policy says "no E2E", and a skipped job
   # posts nothing — the required e2e-test/* contexts would stay absent and block
@@ -275,9 +309,9 @@ jobs:
       cancel-in-progress: false
       queue: max
     needs: resolve-e2e-policy
-    if: >-
-      needs.resolve-e2e-policy.outputs.e2e_override == 'true'
-      && (inputs.run_type == 'PR' || inputs.run_type == 'MAIN' || inputs.run_type == 'MASTER')
+    # A test-stack stand-down does not post. The old required checks are replaced
+    # by the test stack's own contexts, so this job runs only for a real waiver.
+    if: needs.resolve-e2e-policy.outputs.post_status == 'true'
     permissions:
       contents: read
       statuses: write
@@ -544,6 +578,8 @@ jobs:
         env:
           TAG: ${{ inputs.MOBILE_VERSION }}
           GITHUB_TOKEN: ${{ secrets.MM_MOBILE_GITHUB_TOKEN }}
+          # The test runners are the same architecture as this host. Skip the other simulator slice.
+          SIMULATOR_HOST_ARCH_ONLY: "1"
         run: bundle exec fastlane ios simulator --env ios.simulator
         working-directory: ./fastlane
 

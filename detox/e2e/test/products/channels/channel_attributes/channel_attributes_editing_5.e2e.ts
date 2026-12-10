@@ -9,7 +9,7 @@
 // - Use element testID when selecting an element. Create one if none.
 // *******************************************************************
 
-import {withArchivedChannel} from '@support/channel_attributes_fixtures';
+import {setupRequiredFieldLeftUnset} from '@support/channel_attributes_fixtures';
 import {setChannelAttributesRequired} from '@support/channel_attributes_test_helper';
 import {Channel, Properties, Team, User} from '@support/server_api';
 import {assertServerBaseline} from '@support/server_baseline';
@@ -137,13 +137,12 @@ async function openChannel(channelName: string) {
         testChannel = channel;
         await Channel.apiAddUserToChannel(siteOneUrl, memberUser.id, channel.id);
 
-        await withArchivedChannel(siteOneUrl, channel.id, () => Properties.apiSetupChannelAttributeField(siteOneUrl, {
+        // A required admin-tier field left unset on an existing channel.
+        await setupRequiredFieldLeftUnset(siteOneUrl, channel.id, {
             fieldName: MEMBER_FIELD_NAME,
             options: FIELD_OPTIONS,
             actions: DISPLAY_ACTIONS,
-            permissionValues: 'admin',
-            required: true,
-        }));
+        });
 
         await reloadApp();
         await ChannelListScreen.toBeVisible();
