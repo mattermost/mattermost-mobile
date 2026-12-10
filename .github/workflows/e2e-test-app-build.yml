@@ -91,8 +91,16 @@ jobs:
     name: Start
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # A refused start posts lane errors. Same group as the label manager, and
+    # each lane re-reads E2E/Override immediately before that write. The build
+    # status stays the real error.
+    concurrency:
+      group: e2e-status-write-${{ inputs.commit_sha }}
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
+      issues: read
       pull-requests: read
       statuses: write
     outputs:
@@ -125,7 +133,9 @@ jobs:
         if: failure()
         uses: ./.github/actions/e2e-test-dispatch/build-refused
         with:
+          use-staging-test-system-io: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
           sha: ${{ inputs.commit_sha }}
+          pr: ${{ inputs.pr_number }}
           target: ${{ inputs.target }}
           lanes: ${{ inputs.lanes }}
 
@@ -254,9 +264,16 @@ jobs:
     if: always() && needs.start.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # Same group as the label manager, so a lane error here cannot land between
+    # a waiver write and the next one. The lane write itself re-reads the label.
+    concurrency:
+      group: e2e-status-write-${{ needs.start.outputs.commit-sha }}
+      cancel-in-progress: false
+      queue: max
     permissions:
       actions: write
       contents: read
+      issues: read
       pull-requests: read
       statuses: write
     steps:
@@ -275,6 +292,7 @@ jobs:
       - name: e2e-build/finalize
         uses: ./.github/actions/e2e-test-dispatch/finalize
         with:
+          use-staging-test-system-io: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
           mode: dispatch
           target: ${{ inputs.target }}
           result: ${{ needs.build.result }}

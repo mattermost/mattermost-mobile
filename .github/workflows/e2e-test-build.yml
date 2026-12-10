@@ -95,7 +95,7 @@ jobs:
     # Runner / Xcode image is not in the git tree. Changing this label (or the
     # Xcode on it) without bumping CACHE_VERSION in
     # compute-e2e-build-fingerprint/action.yml serves stale cached binaries.
-    runs-on: macos-26
+    runs-on: xcode-27
     needs: compute-build-fingerprint
     # The slowest of the last 80 Matterwick builds took 73 minutes.
     timeout-minutes: 120
@@ -140,6 +140,8 @@ jobs:
       - name: Build iOS Simulator
         env:
           TAG: ${{ inputs.commit_sha }}
+          # The test runners are the same architecture as this host. Skip the other simulator slice.
+          SIMULATOR_HOST_ARCH_ONLY: "1"
         run: bundle exec fastlane ios simulator --env ios.simulator
         working-directory: ./fastlane
 
