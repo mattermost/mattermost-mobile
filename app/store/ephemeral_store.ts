@@ -3,6 +3,7 @@
 
 import {DeviceEventEmitter} from 'react-native';
 import {BehaviorSubject} from 'rxjs';
+import {distinctUntilChanged, map} from 'rxjs/operators';
 
 import {Events} from '@constants';
 import {CLASSIFICATION_BANNER_CACHE_TTL, CLASSIFICATION_BANNER_FAILURE_BACKOFF} from '@constants/classification';
@@ -80,7 +81,7 @@ class EphemeralStoreSingleton {
     // Channels whose attribute values have been fetched from the server, so a
     // repeated channel switch does not refetch. Values stay fresh afterwards via
     // websocket events; the set is cleared when the connection drops.
-    private channelAttributeValuesSynced: {[serverUrl: string]: Set<string>} = {};
+    private channelAttributeValuesSynced: {[serverUrl: string]: BehaviorSubject<Set<string>>} = {};
 
     // Permalink previews whose linked post fetch already ran, keyed per server. Cleared on logout:
     // keys embed the redaction epoch, which restarts from the same values once the database is
@@ -555,23 +556,43 @@ class EphemeralStoreSingleton {
         delete this.classificationFieldSyncAttempted[serverUrl];
     };
 
+    private getChannelAttributeValuesSyncedSubject = (serverUrl: string) => {
+        if (!this.channelAttributeValuesSynced[serverUrl]) {
+            this.channelAttributeValuesSynced[serverUrl] = new BehaviorSubject(new Set());
+        }
+        return this.channelAttributeValuesSynced[serverUrl];
+    };
+
     getChannelAttributeValuesSynced = (serverUrl: string, channelId: string) => {
-        return this.channelAttributeValuesSynced[serverUrl]?.has(channelId) ?? false;
+        return this.channelAttributeValuesSynced[serverUrl]?.value.has(channelId) ?? false;
+    };
+
+    observeChannelAttributeValuesSynced = (serverUrl: string, channelId: string) => {
+        return this.getChannelAttributeValuesSyncedSubject(serverUrl).pipe(
+            map((synced) => synced.has(channelId)),
+            distinctUntilChanged(),
+        );
     };
 
     setChannelAttributeValuesSynced = (serverUrl: string, channelId: string) => {
-        if (!this.channelAttributeValuesSynced[serverUrl]) {
-            this.channelAttributeValuesSynced[serverUrl] = new Set();
+        const subject = this.getChannelAttributeValuesSyncedSubject(serverUrl);
+        if (!subject.value.has(channelId)) {
+            subject.next(new Set(subject.value).add(channelId));
         }
-        this.channelAttributeValuesSynced[serverUrl]?.add(channelId);
     };
 
     unsetChannelAttributeValuesSynced = (serverUrl: string, channelId: string) => {
-        this.channelAttributeValuesSynced[serverUrl]?.delete(channelId);
+        const subject = this.channelAttributeValuesSynced[serverUrl];
+        if (subject?.value.has(channelId)) {
+            const next = new Set(subject.value);
+            next.delete(channelId);
+            subject.next(next);
+        }
     };
 
+    // Emits an empty set rather than dropping the subject, so open observers see the reset.
     clearChannelAttributeValuesSynced = (serverUrl: string) => {
-        delete this.channelAttributeValuesSynced[serverUrl];
+        this.channelAttributeValuesSynced[serverUrl]?.next(new Set());
     };
 
     hasLinkedPostFetchAttempt = (serverUrl: string, attemptKey: string) => {

@@ -490,4 +490,87 @@ describe('ChannelInfoAttributes', () => {
             expect(mockedSetValue).not.toHaveBeenCalled();
         });
     });
+
+    describe('focused editor', () => {
+        const renderFocused = (focusFieldId: string, perms = permissions()) => renderWithEverything(
+            <ChannelInfoAttributes
+                channelId={channelId}
+                attributes={[attribute()]}
+                permissions={perms}
+                focusFieldId={focusFieldId}
+            />,
+            {database, serverUrl},
+        );
+
+        beforeEach(() => {
+            jest.useFakeTimers({doNotFake: ['nextTick']});
+        });
+
+        afterEach(() => {
+            jest.useRealTimers();
+        });
+
+        it('should open the editor sheet once for the focused field after Channel Info settles', () => {
+            renderFocused('cf-1');
+
+            expect(mockedBottomSheet).not.toHaveBeenCalled();
+
+            act(() => {
+                jest.runOnlyPendingTimers();
+            });
+
+            expect(mockedBottomSheet).toHaveBeenCalledTimes(1);
+            expect(sheetProps().attribute.field.id).toBe('cf-1');
+        });
+
+        it('should open nothing for a focused field that is not listed or not editable', () => {
+            renderFocused('unknown-field');
+            renderFocused('cf-1', permissions({canManageChannelProperties: false}));
+
+            act(() => {
+                jest.runOnlyPendingTimers();
+            });
+
+            expect(mockedBottomSheet).not.toHaveBeenCalled();
+        });
+
+        it('should not open the editor when the field is locked before the delay ends', () => {
+            const result = renderFocused('cf-1');
+
+            result.rerender(
+                <ChannelInfoAttributes
+                    channelId={channelId}
+                    attributes={[attribute()]}
+                    permissions={permissions({canManageChannelProperties: false})}
+                    focusFieldId='cf-1'
+                />,
+            );
+            act(() => {
+                jest.runOnlyPendingTimers();
+            });
+
+            expect(mockedBottomSheet).not.toHaveBeenCalled();
+        });
+
+        it('should not reopen the editor when the attributes update', () => {
+            const result = renderFocused('cf-1');
+            act(() => {
+                jest.runOnlyPendingTimers();
+            });
+
+            result.rerender(
+                <ChannelInfoAttributes
+                    channelId={channelId}
+                    attributes={[attribute({rawValue: 'level-public', option: OPTIONS[0], displayValue: 'Public'})]}
+                    permissions={permissions()}
+                    focusFieldId='cf-1'
+                />,
+            );
+            act(() => {
+                jest.runOnlyPendingTimers();
+            });
+
+            expect(mockedBottomSheet).toHaveBeenCalledTimes(1);
+        });
+    });
 });

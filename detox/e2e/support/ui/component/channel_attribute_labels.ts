@@ -33,6 +33,10 @@ class ChannelAttributeLabels {
         `${index === undefined ? `channel_attribute_labels.chip.${fieldName}` : `channel_attribute_labels.chip.${fieldName}.${index}`}.value`,
     ));
 
+    // chip.{field.name}.set_value — the dashed placeholder for a missing required value
+    // the viewer can fix; tapping it opens Channel Info with that field's editor.
+    getSetValueChip = (fieldName: string) => element(by.id(`channel_attribute_labels.chip.${fieldName}.set_value`));
+
     // Same dismissal as ThreadOptionsScreen.close(): swipe the sheet down on iOS,
     // hardware back on Android.
     closeOverflowSheet = async () => {

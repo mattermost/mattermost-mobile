@@ -6,12 +6,15 @@ import {distinctUntilChanged, map, switchMap} from 'rxjs/operators';
 
 import {General, Permissions} from '@constants';
 import {CHANNEL_REQUIRED_ATTRIBUTES_ACTIONS_VERSION, PENDING_CHANNEL_ATTRIBUTES_VERSION} from '@constants/versions';
+import DatabaseManager from '@database/manager';
+import EphemeralStore from '@store/ephemeral_store';
 import {isDMorGM} from '@utils/channel';
 import {
     EMPTY_TO_ASK,
     channelAttributePermissionsEqual,
     creatableFieldsSignature,
     getCreatableChannelAttributeFields,
+    getFixableMissingAttributes,
     getRequiredAttributesToAskForChannel,
     getRequiredAttributesToAskForPendingChannel,
     hasCreationBlockingChannelAttribute,
@@ -164,6 +167,56 @@ export const observeRequiredAttributesToAskForChannel = (database: Database, cha
         map((result) => ({result, signature: requiredAttributesToAskSignature(result)})),
         distinctUntilChanged((a, b) => a.signature === b.signature),
         map(({result}) => result),
+    );
+};
+
+const NO_MISSING_FIELDS: ChannelAttributeField[] = [];
+
+/**
+ * The missing required values the viewer can fix on this device, for the in-channel
+ * notice and the header placeholders. Like the webapp, only system admins and holders
+ * of manage_channel_roles see them, only on active public or private channels, and
+ * only once the channel's values have been fetched; until then a local gap may not
+ * be a real one.
+ */
+export const observeFixableMissingChannelAttributes = (database: Database, channelId: string): Observable<ChannelAttributeField[]> => {
+    const serverUrl = DatabaseManager.getServerUrlForDatabase(database);
+    if (!serverUrl) {
+        return of$(NO_MISSING_FIELDS);
+    }
+
+    const channel = observeChannel(database, channelId);
+    const isAttributeAdminOnFixableChannel = combineLatest([channel, observeCurrentUser(database)]).pipe(
+        switchMap(([c, user]) => {
+            if (!c || !user || c.deleteAt !== 0 || (c.type !== General.OPEN_CHANNEL && c.type !== General.PRIVATE_CHANNEL)) {
+                return of$(false);
+            }
+            return combineLatest([
+                observeCanManageSystem(database, user),
+                observePermissionForChannelRBACOnly(database, c, user, Permissions.MANAGE_CHANNEL_ROLES, false),
+            ]).pipe(
+                map(([canManageSystem, canManageChannelRoles]) => canManageSystem || canManageChannelRoles),
+            );
+        }),
+        distinctUntilChanged(),
+    );
+
+    const missing = combineLatest([
+        observeRequiredAttributesToAskForChannel(database, channelId),
+        channel,
+        observeChannelAttributePermissions(database, channelId),
+    ]).pipe(
+        map(([toAsk, c, permissions]) => getFixableMissingAttributes(toAsk, c, true, permissions)),
+    );
+
+    return combineLatest([
+        isAttributeAdminOnFixableChannel,
+        EphemeralStore.observeChannelAttributeValuesSynced(serverUrl, channelId),
+    ]).pipe(
+        switchMap(([eligible, synced]) => (eligible && synced ? missing : of$(NO_MISSING_FIELDS))),
+        map((fields) => ({fields, signature: creatableFieldsSignature(fields)})),
+        distinctUntilChanged((a, b) => a.signature === b.signature),
+        map(({fields}) => fields),
     );
 };
 

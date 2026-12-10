@@ -22,6 +22,7 @@
     {"spec": "detox/e2e/test/products/channels/channel_attributes/channel_attributes_editing.e2e.ts", "target": "B"},
     {"spec": "detox/e2e/test/products/channels/channel_attributes/channel_attributes_private_unarchive.e2e.ts", "target": "B"},
     {"spec": "detox/e2e/test/products/channels/channel_attributes/channel_attributes_gm_conversion.e2e.ts", "target": "B"},
+    {"spec": "detox/e2e/test/products/channels/channel_attributes/channel_attributes_missing_indicators.e2e.ts", "target": "B"},
     {"spec": "detox/e2e/test/products/channels/channel_attributes/channel_attributes_editing_2.e2e.ts", "target": "B"},
     {"spec": "detox/e2e/test/products/channels/channel_attributes/channel_attributes_editing_sync.e2e.ts", "target": "B"},
     {"spec": "detox/e2e/test/products/channels/channel_attributes/channel_attributes_editing_8.e2e.ts", "target": "B"},

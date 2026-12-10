@@ -12,13 +12,14 @@ import {DISPLAY_LABEL_HEADER} from '@constants/channel_attributes';
 import {queryPlaybookRunsPerChannel} from '@playbooks/database/queries/run';
 import {observeIsPlaybooksEnabled} from '@playbooks/database/queries/version';
 import {observeChannel, observeChannelInfo, observeIsChannelAutotranslated} from '@queries/servers/channel';
+import {observeFixableMissingChannelAttributes} from '@queries/servers/channel_attributes';
 import {observeCanAddBookmarks, queryBookmarks} from '@queries/servers/channel_bookmark';
 import {observeCustomProfileAttributesByUserId, observeCustomProfileFields} from '@queries/servers/custom_profile';
 import {observeChannelBookmarksEnabled, observeCustomProfileAttributesEnabled} from '@queries/servers/features';
 import {observeChannelAttributesEnabled, observeResolvedChannelAttributes} from '@queries/servers/properties';
 import {observeConfigBooleanValue, observeCurrentTeamId, observeCurrentUserId} from '@queries/servers/system';
 import {observeIsUserLanguageSupportedByAutotranslation, observeUser} from '@queries/servers/user';
-import {selectAttributesForAction, type ResolvedChannelAttribute} from '@utils/channel_attributes';
+import {selectAttributesForAction, selectFieldsForAction, type ResolvedChannelAttribute} from '@utils/channel_attributes';
 import {
     convertProfileAttributesToCustomAttributes,
     getUserCustomStatus,
@@ -169,6 +170,9 @@ const enhanced = withObservables(['channelId'], ({channelId, database}: OwnProps
     return {
         canAddBookmarks,
         channelAttributes,
+        missingAttributeFields: observeFixableMissingChannelAttributes(database, channelId).pipe(
+            map((fields) => selectFieldsForAction(fields, DISPLAY_LABEL_HEADER)),
+        ),
         canCallDMUser,
         dmPhoneUserId,
         dmUserPhones,
