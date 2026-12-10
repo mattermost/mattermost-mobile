@@ -72,14 +72,20 @@ on:
       ios_device_os_name:
         description: "Simulator OS version"
         type: string
-        default: "iOS 26.2"
+        default: "iOS 26.5"
     outputs:
       report-url:
         description: "Test System IO report for this lane"
         value: ${{ jobs.summary.outputs.report-url || jobs.begin.outputs.report-url }}
+      triage-published:
+        description: "Whether triage wrote its verdict to the lane's status"
+        value: ${{ jobs.triage.outputs.published }}
     secrets:
       E2E_TEST_STACK_CREDENTIALS_KEY:
         required: true
+      ANTHROPIC_API_KEY:
+        description: "Triage judge key; without it only the history rules run"
+        required: false
 
 permissions: {}
 
@@ -167,13 +173,20 @@ jobs:
             fi
           fi
 
+          # Test System IO groups a pull request's reports under pr-<number>, as the mattermost repository's E2E runs
+          # do, not under its branch name. The branch output stays the real branch, for the summary's ref-branch.
+          report_branch="$branch"
+          if [ -n "$PR_NUMBER" ]; then
+            report_branch="pr-${PR_NUMBER}"
+          fi
+
           identity=$(jq -nc \
             --arg repo "$GITHUB_REPOSITORY" \
             --arg sha "$COMMIT_SHA" \
             --arg run_id "$GITHUB_RUN_ID" \
             --arg attempt "$GITHUB_RUN_ATTEMPT" \
             --arg name "$LANE" \
-            --arg branch "$branch" \
+            --arg branch "$report_branch" \
             --arg pr "$PR_NUMBER" \
             '{repository:$repo, commit_sha:$sha, gh_run_id:$run_id, gh_run_attempt:$attempt, name:$name, branch:$branch}
               + (if $pr == "" then {} else {gh_pr_number:$pr} end)')
@@ -251,7 +264,7 @@ jobs:
         uses: mattermost/mattermost-test-system-io/.github/actions/test-system-io-dispatch-begin@main # main during development
         with:
           framework: detox
-          use-staging: ${{ vars.E2E_USE_STAGING_TEST_IO_URL == 'true' }}
+          use-staging: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
           repo-dir: ${{ github.workspace }}
           composite-identity: ${{ needs.prepare.outputs.identity }}
           total-reports-expected: ${{ inputs.parallelism }}
@@ -273,7 +286,7 @@ jobs:
       !cancelled() &&
       needs.e2e-test-stack-create.result == 'success' &&
       needs.begin.result == 'success'
-    runs-on: macos-15
+    runs-on: macos-26
     # Setup and simulator boot (up to ~16 min), Start Metro (25), dispatch-run (150), and margin; the 4h batch TTL
     # still leaves time for the macOS runner queue.
     timeout-minutes: 210
@@ -464,7 +477,7 @@ jobs:
         uses: mattermost/mattermost-test-system-io/.github/actions/test-system-io-dispatch-run@main # main during development
         with:
           framework: detox
-          use-staging: ${{ vars.E2E_USE_STAGING_TEST_IO_URL == 'true' }}
+          use-staging: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
           composite-identity: ${{ needs.prepare.outputs.identity }}
           repo-dir: ${{ github.workspace }}
           artifacts-root: ${{ github.workspace }}/worker-artifacts
@@ -473,6 +486,32 @@ jobs:
           detox-config: ${{ inputs.detox_config }}
           batch-size: "1"
           detox-max-workers: "1"
+
+      # Each leased unit leaves worker-artifacts/iter-<n>/ with its Jest JSON and Detox artifacts. Detox output goes
+      # only to the job log, so the evidence has no busy-task or server-error notes.
+      - name: ci/triage-evidence
+        if: always()
+        continue-on-error: true
+        working-directory: detox
+        env:
+          WORKER: ${{ matrix.worker }}
+        run: |
+          shopt -s nullglob
+          for iter in ../worker-artifacts/*/iter-*; do
+            node utils/triage-evidence.js --results "${iter}/jest-results.json" --dir artifacts/triage-evidence \
+              --artifacts "${iter}/artifacts" --tag "${iter##*/}" --out "artifacts/triage-evidence/evidence-${WORKER}-${iter##*/}.json" \
+              || echo "triage-evidence failed for ${iter}" >&2
+          done
+
+      - name: ci/upload-triage-evidence
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: triage-evidence-${{ inputs.lane }}-${{ matrix.worker }}
+          path: detox/artifacts/triage-evidence/
+          if-no-files-found: ignore
+          overwrite: true
 
   summary:
     name: summary
@@ -498,7 +537,7 @@ jobs:
         uses: mattermost/mattermost-test-system-io/.github/actions/test-system-io-summary@main # main during development
         with:
           framework: detox
-          use-staging: ${{ vars.E2E_USE_STAGING_TEST_IO_URL == 'true' }}
+          use-staging: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
           composite-identity: ${{ needs.prepare.outputs.identity }}
           commit-status-context: ${{ inputs.status_context }}
           update-commit-status: "false"
@@ -506,3 +545,61 @@ jobs:
           pr-number: ${{ inputs.pr_number }}
           ref-branch: ${{ needs.prepare.outputs.branch }}
           image-tag: ${{ inputs.e2e_test_stack_server_image }}
+
+  # Judges this lane as soon as its summary fails, while other lanes may still run. In enforce mode the verdict is
+  # the lane's status, which E2E Tests' results then leaves as it is. A triage failure never changes the lane's result.
+  triage:
+    name: triage
+    needs: [prepare, summary]
+    if: ${{ !cancelled() && needs.summary.result == 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Same queue as the label manager, setup's pending write, and the lane status,
+    # for this commit. A newer run waits its turn; it is not cancelled.
+    concurrency:
+      group: e2e-status-write-${{ inputs.commit_sha }}
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      statuses: write
+      pull-requests: read
+      actions: read
+    outputs:
+      published: ${{ steps.triage.outputs.published }}
+    steps:
+      # This run's SHA, never the commit under test and never a branch tip that moved
+      # after the run started: this job holds the API key.
+      - name: Checkout triage action
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/actions/e2e-triage/
+          sparse-checkout-cone-mode: false
+
+      # Failure, owned by this run, so triage is allowed to replace the pending
+      # status. A newer run's status is left alone.
+      - name: ci/lane-failed-status
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          CONTEXT: ${{ inputs.status_context }}
+          LANE: ${{ inputs.lane }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node .github/actions/e2e-triage/prime-failure-status.js
+
+      - name: ci/triage
+        id: triage
+        continue-on-error: true
+        uses: ./.github/actions/e2e-triage
+        with:
+          job-key: ${{ inputs.lane }}
+          composite-identity: ${{ needs.prepare.outputs.identity }}
+          status-context: ${{ inputs.status_context }}
+          github-token: ${{ github.token }}
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          mode: ${{ vars.E2E_TRIAGE_MODE || 'enforce' }}
+          use-staging: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
