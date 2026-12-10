@@ -41,6 +41,21 @@ const POST_BACK_FIELDS = ['SAMLResponse', 'code'];
 
 const isPostBackForm = (fields: Record<string, string>) => POST_BACK_FIELDS.some((name) => name in fields);
 
+const isExpired = (attributes: string[]): boolean => {
+    for (const attribute of attributes) {
+        const [key = '', value = ''] = attribute.split('=');
+        const name = key.trim().toLowerCase();
+        if (name === 'max-age' && Number(value.trim()) <= 0) {
+            return true;
+        }
+        if (name === 'expires' && Date.parse(value.trim()) < Date.now()) {
+            return true;
+        }
+    }
+
+    return false;
+};
+
 /**
  * Minimal cookie jar: keeps the name and value of every cookie a host sets, which is all the login
  * flow needs (it never depends on paths or expiry).
@@ -52,11 +67,18 @@ class CookieJar {
         const host = new URL(url).host;
         const jar = this.cookies.get(host) ?? new Map<string, string>();
         for (const setCookie of setCookies) {
-            const pair = setCookie.split(';')[0] ?? '';
+            const [pair = '', ...attributes] = setCookie.split(';');
             const separator = pair.indexOf('=');
-            if (separator > 0) {
-                jar.set(pair.slice(0, separator).trim(), pair.slice(separator + 1).trim());
+            if (separator <= 0) {
+                continue;
             }
+            const name = pair.slice(0, separator).trim();
+            if (isExpired(attributes)) {
+                // The server deletes a cookie by setting it expired
+                jar.delete(name);
+                continue;
+            }
+            jar.set(name, pair.slice(separator + 1).trim());
         }
         this.cookies.set(host, jar);
     };
@@ -151,7 +173,12 @@ const followLogin = async (startUrl: string, credentials: KeycloakCredentials, s
             headers['Content-Type'] = 'application/x-www-form-urlencoded';
         }
         const response = await fetchImpl(url, {method, headers, body, redirect: 'manual'});
-        jar.store(url, response.headers.getSetCookie?.() ?? []);
+        if (typeof response.headers.getSetCookie !== 'function') {
+            // Reading the cookies any other way would lose some of them, and the login would fail later and
+            // for no visible reason
+            throw new Error('followLogin: this Node version cannot read every Set-Cookie header (Headers.getSetCookie is missing); use Node 20 or later');
+        }
+        jar.store(url, response.headers.getSetCookie());
 
         const location = response.headers.get('location');
         if (response.status >= 300 && response.status < 400 && location) {
@@ -159,8 +186,11 @@ const followLogin = async (startUrl: string, credentials: KeycloakCredentials, s
                 return location;
             }
             url = new URL(location, url).toString();
-            method = 'GET';
-            body = undefined;
+            if (response.status !== 307 && response.status !== 308) {
+                // 301, 302 and 303 turn the request into a GET; 307 and 308 repeat it as it was
+                method = 'GET';
+                body = undefined;
+            }
             continue;
         }
 

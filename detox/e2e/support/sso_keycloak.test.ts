@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import {getSamlMobileCallback, keycloakOpenIdPatch, keycloakSamlPatch, type FetchLike, type KeycloakFacts} from './sso_keycloak';
+import {getOpenIdMobileCallback, getSamlMobileCallback, keycloakOpenIdPatch, keycloakSamlPatch, type FetchLike, type KeycloakFacts} from './sso_keycloak';
 
 const facts: KeycloakFacts = {
     baseUrl: 'https://kc.example.com/',
@@ -137,6 +137,58 @@ describe('getSamlMobileCallback', () => {
         };
         const callback = await getSamlMobileCallback('https://mm.example.com', {username: 'u', password: 'p'}, 'mmauthbeta://', fetchImpl);
         assert.equal(callback, 'mmauthbeta://callback?login_code=c');
+    });
+
+    it('should repeat a POST after a 307 and turn it into a GET after a 302', async () => {
+        const calls: Array<{url: string; method: string; body?: string}> = [];
+        const form = '<form id="kc-form-login" action="https://kc.example.com/post" method="post"><input name="username"><input name="password"></form>';
+        const fetchImpl: FetchLike = async (url, init) => {
+            calls.push({url, method: init.method, body: init.body});
+            if (url === 'https://mm.example.com/login/sso/saml?action=mobile&redirect_to=mmauthbeta%3A%2F%2Fcallback') {
+                return reply(200, {}, form);
+            }
+            if (url === 'https://kc.example.com/post') {
+                return reply(307, {location: 'https://kc.example.com/post2'});
+            }
+            if (url === 'https://kc.example.com/post2') {
+                return reply(302, {location: 'https://kc.example.com/next'});
+            }
+            return reply(200, {}, '<meta http-equiv="refresh" content="0; url=mmauthbeta://callback?login_code=c">');
+        };
+
+        await getSamlMobileCallback('https://mm.example.com', {username: 'u', password: 'p'}, 'mmauthbeta://', fetchImpl);
+
+        assert.deepEqual(calls.slice(1).map(({url, method, body}) => [url, method, body]), [
+            ['https://kc.example.com/post', 'POST', 'username=u&password=p'],
+            ['https://kc.example.com/post2', 'POST', 'username=u&password=p'],
+            ['https://kc.example.com/next', 'GET', undefined],
+        ]);
+    });
+
+    it('should drop a cookie the server expires', async () => {
+        const cookies: Array<string | undefined> = [];
+        const fetchImpl: FetchLike = async (url, init) => {
+            cookies.push(init.headers.Cookie);
+            if (url.includes('mobile_login')) {
+                return reply(302, {location: 'https://mm.example.com/b', 'set-cookie': ['keep=1; Path=/', 'gone=1; Path=/']});
+            }
+            if (url.endsWith('/b')) {
+                return reply(302, {location: 'https://mm.example.com/c', 'set-cookie': ['gone=; Max-Age=0; Path=/', 'old=1; Expires=Thu, 01 Jan 1970 00:00:00 GMT']});
+            }
+            return reply(200, {}, '<meta http-equiv="refresh" content="0; url=mmauthbeta://callback?login_code=c">');
+        };
+
+        await getOpenIdMobileCallback('https://mm.example.com', {username: 'u', password: 'p'}, 'mmauthbeta://', fetchImpl);
+
+        assert.deepEqual(cookies.slice(1), ['keep=1; gone=1', 'keep=1']);
+    });
+
+    it('should fail clearly when the Node version cannot list every Set-Cookie header', async () => {
+        const fetchImpl: FetchLike = async () => ({status: 200, headers: {get: () => null} as unknown as Headers, text: async () => ''});
+        await assert.rejects(
+            getSamlMobileCallback('https://mm.example.com', {username: 'u', password: 'p'}, 'mmauthbeta://', fetchImpl),
+            /getSetCookie is missing/,
+        );
     });
 
     it('should stop at the first login form shown again after posting credentials', async () => {
