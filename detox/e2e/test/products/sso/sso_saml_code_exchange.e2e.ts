@@ -11,7 +11,7 @@
 
 import {randomBytes} from 'node:crypto';
 
-import {System, User} from '@support/server_api';
+import {User} from '@support/server_api';
 import {s256Challenge} from '@support/sso_callback';
 import {getSamlMobileCallback} from '@support/sso_keycloak';
 import {
@@ -19,8 +19,10 @@ import {
     patchSsoFeatureFlags,
     restoreSsoConfig,
     runAllCleanupSteps,
+    readSsoConfig,
     saveSsoConfig,
     startSsoLogin,
+    throwIfError,
     trackKeycloakUsers,
 } from '@support/sso_test_helper';
 import {hasKeycloakAdmin, siteOneUrl, ssoCallbackScheme} from '@support/test_config';
@@ -49,8 +51,8 @@ describeWithKeycloak('SSO - SAML one-time login code', () => {
         // The login screen reads the SSO options when the app connects, so set them first.
         await enableKeycloakSaml();
         await patchSsoFeatureFlags(siteOneUrl, {MobileSSOCodeExchange: true});
-        const {config} = await System.apiGetConfig(siteOneUrl);
-        if (config.FeatureFlags?.MobileSSOCodeExchange !== true) {
+        const config = await readSsoConfig(siteOneUrl);
+        if ((config.FeatureFlags as Record<string, boolean> | undefined)?.MobileSSOCodeExchange !== true) {
             throw new Error('the server ignored the MobileSSOCodeExchange flag; set MM_FEATUREFLAGS_MOBILESSOCODEEXCHANGE=true in its environment');
         }
     });
@@ -62,7 +64,7 @@ describeWithKeycloak('SSO - SAML one-time login code', () => {
             {
                 name: 'restore the code exchange feature flag',
                 run: async () => {
-                    await User.apiAdminLogin(siteOneUrl);
+                    throwIfError(await User.apiAdminLogin(siteOneUrl), 'admin login');
                     await patchSsoFeatureFlags(siteOneUrl, {MobileSSOCodeExchange: originalCodeExchange});
                 },
             },

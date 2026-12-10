@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import {runAllCleanupSteps} from './sso_cleanup';
+import {runAllCleanupSteps, throwIfError} from './sso_cleanup';
 
 describe('runAllCleanupSteps', () => {
     it('should run the later steps after a step fails and then report every failure', async () => {
@@ -35,5 +35,16 @@ describe('runAllCleanupSteps', () => {
 
     it('should resolve when every step succeeds', async () => {
         await runAllCleanupSteps([{name: 'a', run: async () => undefined}]);
+    });
+});
+
+describe('throwIfError', () => {
+    it('should throw with the status and message of a helper that returned an error', () => {
+        assert.throws(() => throwIfError({error: {message: 'forbidden'}, status: 403}, 'delete the team'), /^Error: delete the team failed with status 403: forbidden$/);
+    });
+
+    it('should return a result without an error unchanged', () => {
+        const result = {status: 200};
+        assert.equal(throwIfError(result, 'delete the team'), result);
     });
 });

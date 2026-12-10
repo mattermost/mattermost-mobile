@@ -11,7 +11,7 @@ import {ldapSettingsPatch} from './sso_ldap';
 const keycloakFacts = {baseUrl: 'https://kc.example.com', realm: 'r', samlClientId: 'c', samlIdpCertificateFile: 'f.crt', oidcClientId: 'o', oidcClientSecret: 's'};
 
 describe('pickSsoConfigSections', () => {
-    it('should pick only the fields the specs change and never a secret', () => {
+    it('should pick only the fields the specs change and never a secret or the Id that goes with it', () => {
         const config = {
             OpenIdSettings: {Enable: false, Id: 'id', Secret: '********', ButtonText: 'b', Scope: 'openid'},
             EmailSettings: {EnableSignInWithEmail: true, EnableSignInWithUsername: true, SMTPPassword: '********'},
@@ -20,7 +20,7 @@ describe('pickSsoConfigSections', () => {
             ServiceSettings: {SiteURL: 'x'},
         };
         assert.deepEqual(pickSsoConfigSections(config), {
-            OpenIdSettings: {Enable: false, Id: 'id', ButtonText: 'b', Scope: 'openid'},
+            OpenIdSettings: {Enable: false, ButtonText: 'b', Scope: 'openid'},
             EmailSettings: {EnableSignInWithEmail: true, EnableSignInWithUsername: true},
             NativeAppSettings: {MobileExternalBrowser: false},
             GuestAccountsSettings: {Enable: true},
@@ -28,8 +28,11 @@ describe('pickSsoConfigSections', () => {
     });
 });
 
+// A secret cannot be read back, and an Id restored without its secret would be a mismatched pair
+const NOT_RESTORED = new Set(['Secret', 'Id', 'BindPassword']);
+
 describe('ssoRestoreFields', () => {
-    it('should cover every field the spec patches set, except secrets', () => {
+    it('should cover every field the spec patches set, except secrets and their Ids', () => {
         const patches: object[] = [
             ...(['SAML', 'OPENID', 'GITLAB', 'GOOGLE', 'OFFICE365'] as const).map((type) => ssoProviderPatch(type, {})),
             keycloakSamlPatch(keycloakFacts, 'https://mm.example.com', {GuestAttribute: 'username=u', EnableAdminAttribute: true, AdminAttribute: 'username=u'}),
@@ -42,15 +45,16 @@ describe('ssoRestoreFields', () => {
         for (const patch of patches) {
             for (const [section, fields] of Object.entries(patch as Record<string, Record<string, unknown>>)) {
                 for (const field of Object.keys(fields)) {
-                    assert.ok(field === 'Secret' || field === 'BindPassword' || ssoRestoreFields[section]?.includes(field), `${section}.${field} is not restored`);
+                    assert.ok(NOT_RESTORED.has(field) || ssoRestoreFields[section]?.includes(field), `${section}.${field} is not restored`);
                 }
             }
         }
     });
 
-    it('should not list any secret', () => {
+    it('should not list any secret or Id', () => {
         const restored = Object.values(ssoRestoreFields).flat();
-        assert.equal(restored.includes('Secret'), false);
-        assert.equal(restored.includes('BindPassword'), false);
+        for (const field of NOT_RESTORED) {
+            assert.equal(restored.includes(field), false);
+        }
     });
 });

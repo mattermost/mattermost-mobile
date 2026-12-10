@@ -4,16 +4,18 @@
 import type {SsoType} from './ui/screen/login';
 
 /**
- * The settings the SSO specs patch, which afterAll puts back. Only these fields are restored, and no
- * secrets: GET /config returns secrets masked ("********"), so writing a saved secret back would only
- * store the mask or leave the placeholder in place. A secret the specs overwrite cannot be recovered.
+ * The settings the SSO specs patch, which afterAll puts back. Only these fields are restored, and neither
+ * secrets nor the client Ids that belong to them: GET /config returns secrets masked ("********"), so a
+ * saved secret cannot be written back, and restoring an Id without its secret would leave a mismatched
+ * pair. The provider credentials (Id and Secret) the specs overwrite are therefore left as the specs set
+ * them, so these specs expect a disposable E2E stack server, not one whose OAuth credentials matter.
  */
 export const ssoRestoreFields: Record<string, readonly string[]> = {
     SamlSettings: ['Enable', 'Verify', 'Encrypt', 'SignRequest', 'IdpURL', 'IdpDescriptorURL', 'IdpCertificateFile', 'ServiceProviderIdentifier', 'AssertionConsumerServiceURL', 'EmailAttribute', 'UsernameAttribute', 'LoginButtonText', 'GuestAttribute', 'EnableAdminAttribute', 'AdminAttribute'],
-    OpenIdSettings: ['Enable', 'Id', 'DiscoveryEndpoint', 'AuthEndpoint', 'TokenEndpoint', 'UserAPIEndpoint', 'ButtonText', 'Scope', 'UsePreferredUsername'],
-    GitLabSettings: ['Enable', 'Id', 'AuthEndpoint', 'TokenEndpoint', 'UserAPIEndpoint'],
-    GoogleSettings: ['Enable', 'Id', 'AuthEndpoint', 'TokenEndpoint', 'UserAPIEndpoint'],
-    Office365Settings: ['Enable', 'Id', 'DiscoveryEndpoint', 'AuthEndpoint', 'TokenEndpoint', 'UserAPIEndpoint'],
+    OpenIdSettings: ['Enable', 'DiscoveryEndpoint', 'AuthEndpoint', 'TokenEndpoint', 'UserAPIEndpoint', 'ButtonText', 'Scope', 'UsePreferredUsername'],
+    GitLabSettings: ['Enable', 'AuthEndpoint', 'TokenEndpoint', 'UserAPIEndpoint'],
+    GoogleSettings: ['Enable', 'AuthEndpoint', 'TokenEndpoint', 'UserAPIEndpoint'],
+    Office365Settings: ['Enable', 'DiscoveryEndpoint', 'AuthEndpoint', 'TokenEndpoint', 'UserAPIEndpoint'],
     EmailSettings: ['EnableSignInWithEmail', 'EnableSignInWithUsername'],
     NativeAppSettings: ['MobileExternalBrowser'],
     GuestAccountsSettings: ['Enable'],

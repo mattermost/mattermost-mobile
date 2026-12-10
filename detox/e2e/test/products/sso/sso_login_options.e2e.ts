@@ -9,7 +9,7 @@
 // - Use element testID when selecting an element. Create one if none.
 // *******************************************************************
 
-import {System, User} from '@support/server_api';
+import {User} from '@support/server_api';
 import {
     connectForSso,
     ensureAppInForeground,
@@ -18,7 +18,9 @@ import {
     pickSsoConfigSections,
     returnFromBrowser,
     runAllCleanupSteps,
+    saveSsoConfig,
     ssoProviderPatch,
+    throwIfError,
 } from '@support/sso_test_helper';
 import {serverOneUrl, siteOneUrl} from '@support/test_config';
 import {LoginScreen, SsoScreen} from '@support/ui/screen';
@@ -40,10 +42,7 @@ describe('SSO - Login options', () => {
     let originalConfig: Record<string, unknown>;
 
     beforeAll(async () => {
-        await User.apiAdminLogin(siteOneUrl);
-        await System.apiRequireLicense(siteOneUrl);
-        const {config} = await System.apiGetConfig(siteOneUrl);
-        originalConfig = config;
+        originalConfig = await saveSsoConfig();
     });
 
     beforeEach(async () => {
@@ -64,7 +63,7 @@ describe('SSO - Login options', () => {
         await runAllCleanupSteps([{
             name: 'restore the SSO config',
             run: async () => {
-                await User.apiAdminLogin(siteOneUrl);
+                throwIfError(await User.apiAdminLogin(siteOneUrl), 'admin login');
                 await patchSsoConfig(siteOneUrl, pickSsoConfigSections(originalConfig));
             },
         }]);

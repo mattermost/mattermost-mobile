@@ -28,3 +28,19 @@ export const runAllCleanupSteps = async (steps: CleanupStep[]): Promise<void> =>
         throw new Error(`${failures.length} of ${steps.length} cleanup steps failed: ${failures.join('; ')}`);
     }
 };
+
+/**
+ * server_api helpers catch request errors and return {error, status} instead of throwing, which a cleanup
+ * step would report as success. Call this on their result to turn the error into a throw.
+ * @param result - what the helper returned
+ * @param what - what the helper was doing, named in the error
+ * @returns the result, when it holds no error
+ */
+export const throwIfError = <T extends {error?: {message?: string; id?: string}; status?: number} | undefined>(result: T, what: string): T => {
+    if (result?.error) {
+        const detail = result.error.message ?? result.error.id ?? 'unknown error';
+        throw new Error(`${what} failed${result.status ? ` with status ${result.status}` : ''}: ${detail}`);
+    }
+
+    return result;
+};

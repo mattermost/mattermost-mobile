@@ -9,15 +9,17 @@
 // - Use element testID when selecting an element. Create one if none.
 // *******************************************************************
 
-import {System, User} from '@support/server_api';
+import {User} from '@support/server_api';
 import {
     ensureAppInForeground,
     patchSsoConfig,
     pickSsoConfigSections,
     returnFromBrowser,
     runAllCleanupSteps,
+    saveSsoConfig,
     ssoProviderPatch,
     startSsoLogin,
+    throwIfError,
 } from '@support/sso_test_helper';
 import {siteOneUrl, serverOneUrl} from '@support/test_config';
 import {ChannelListScreen, SsoScreen} from '@support/ui/screen';
@@ -31,10 +33,7 @@ describe('SSO - Callback handling', () => {
     let originalConfig: Record<string, unknown>;
 
     beforeAll(async () => {
-        await User.apiAdminLogin(siteOneUrl);
-        await System.apiRequireLicense(siteOneUrl);
-        const {config} = await System.apiGetConfig(siteOneUrl);
-        originalConfig = config;
+        originalConfig = await saveSsoConfig();
 
         // The login screen reads the SSO options when the app connects, so set them first.
         await patchSsoConfig(siteOneUrl, {
@@ -68,7 +67,7 @@ describe('SSO - Callback handling', () => {
         await runAllCleanupSteps([{
             name: 'restore the SSO config',
             run: async () => {
-                await User.apiAdminLogin(siteOneUrl);
+                throwIfError(await User.apiAdminLogin(siteOneUrl), 'admin login');
                 await patchSsoConfig(siteOneUrl, pickSsoConfigSections(originalConfig));
             },
         }]);

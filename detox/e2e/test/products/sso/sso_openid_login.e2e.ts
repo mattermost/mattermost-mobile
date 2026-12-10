@@ -22,6 +22,7 @@ import {
     saveSsoConfig,
     signInWithKeycloak,
     startSsoLogin,
+    throwIfError,
     trackKeycloakUsers,
     waitForSsoLanding,
 } from '@support/sso_test_helper';
@@ -55,7 +56,7 @@ describeWithKeycloakOpenId('SSO - OpenID login', () => {
         await runAllCleanupSteps([
             {name: 'delete the Keycloak users', run: keycloakUsers.removeAll},
             {name: 'restore the SSO config', run: () => restoreSsoConfig(originalConfig)},
-            {name: 'delete the team', run: () => Team.apiDeleteTeam(siteOneUrl, team.id)},
+            {name: 'delete the team', run: async () => throwIfError(await Team.apiDeleteTeam(siteOneUrl, team.id), 'delete the team')},
         ]);
     });
 

@@ -25,6 +25,7 @@ import {
     runAllCleanupSteps,
     saveSsoConfig,
     submitLoginForm,
+    throwIfError,
     waitForSsoLanding,
 } from '@support/sso_test_helper';
 import {
@@ -90,7 +91,7 @@ describeWithOpenLdap('SSO - LDAP login', () => {
                 run: () => deleteLdapUser(directory, ldapBaseDn, username),
             })),
             {name: 'restore the SSO config', run: () => restoreSsoConfig(originalConfig)},
-            {name: 'delete the team', run: () => Team.apiDeleteTeam(siteOneUrl, team.id)},
+            {name: 'delete the team', run: async () => throwIfError(await Team.apiDeleteTeam(siteOneUrl, team.id), 'delete the team')},
         ]);
     });
 

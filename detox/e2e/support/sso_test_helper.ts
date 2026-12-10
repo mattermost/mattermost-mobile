@@ -2,7 +2,7 @@
 // See LICENSE.txt for license information.
 
 import {System, User} from '@support/server_api';
-import {runAllCleanupSteps, type CleanupStep} from '@support/sso_cleanup';
+import {runAllCleanupSteps, throwIfError, type CleanupStep} from '@support/sso_cleanup';
 import {pickSsoConfigSections, ssoProviderPatch} from '@support/sso_config';
 import {
     getOpenIdMobileCallback,
@@ -37,7 +37,9 @@ import {AccountScreen, ChannelListScreen, ChannelScreen, LoginScreen, SelectTeam
 import {isAndroid, tapNativeBackButton, timeouts, wait, waitForFirstPresent} from '@support/utils';
 import {waitFor} from 'detox';
 
-export {pickSsoConfigSections, ssoProviderPatch, runAllCleanupSteps, type CleanupStep};
+import {logWarn} from '../../provision/log';
+
+export {pickSsoConfigSections, ssoProviderPatch, readSsoConfig, runAllCleanupSteps, throwIfError, type CleanupStep};
 
 /**
  * Brings the app back to the foreground, as returning from the system browser does.
@@ -84,8 +86,7 @@ export const ensureAppInForeground = async () => {
     try {
         await bringAppBack();
     } catch (error) {
-        // eslint-disable-next-line no-console
-        console.warn(`[ensureAppInForeground] could not bring the app back: ${error instanceof Error ? error.message : 'unknown error'}`);
+        logWarn(`ensureAppInForeground: could not bring the app back: ${error instanceof Error ? error.message : 'unknown error'}`);
     }
 };
 
@@ -202,15 +203,30 @@ export const enableKeycloakOpenId = async () => {
 };
 
 /**
+ * Reads the whole server config, as the admin who is logged in, and fails when the server does not give it,
+ * so a spec stops before it changes anything it could not restore.
+ * @param baseUrl - the server to read
+ * @returns the config
+ */
+const readSsoConfig = async (baseUrl: string): Promise<Record<string, unknown>> => {
+    const {config, error, status} = await System.apiGetConfig(baseUrl);
+    throwIfError({error, status}, 'reading the server config');
+    if (!config) {
+        throw new Error('reading the server config returned no config');
+    }
+
+    return config;
+};
+
+/**
  * Reads the config the spec is about to change, as admin, so afterAll can put it back.
  * @returns the saved config, to give to restoreSsoConfig
  */
 export const saveSsoConfig = async (): Promise<Record<string, unknown>> => {
-    await User.apiAdminLogin(siteOneUrl);
+    throwIfError(await User.apiAdminLogin(siteOneUrl), 'admin login');
     await System.apiRequireLicense(siteOneUrl);
-    const {config} = await System.apiGetConfig(siteOneUrl);
 
-    return config;
+    return readSsoConfig(siteOneUrl);
 };
 
 /**
@@ -218,7 +234,7 @@ export const saveSsoConfig = async (): Promise<Record<string, unknown>> => {
  * @param originalConfig - the config saveSsoConfig returned
  */
 export const restoreSsoConfig = async (originalConfig: Record<string, unknown>) => {
-    await User.apiAdminLogin(siteOneUrl);
+    throwIfError(await User.apiAdminLogin(siteOneUrl), 'admin login');
     await patchSsoConfig(siteOneUrl, pickSsoConfigSections(originalConfig));
 };
 

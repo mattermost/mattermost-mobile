@@ -9,13 +9,15 @@
 // - Use element testID when selecting an element. Create one if none.
 // *******************************************************************
 
-import {System, User} from '@support/server_api';
+import {User} from '@support/server_api';
 import {getSamlMobileCallback, keycloakSamlPatch} from '@support/sso_keycloak';
 import {
     patchSsoConfig,
     pickSsoConfigSections,
     runAllCleanupSteps,
+    saveSsoConfig,
     startSsoLogin,
+    throwIfError,
 } from '@support/sso_test_helper';
 import {
     hasKeycloak,
@@ -42,10 +44,7 @@ describeWithKeycloak('SSO - SAML login', () => {
     let originalConfig: Record<string, unknown>;
 
     beforeAll(async () => {
-        await User.apiAdminLogin(siteOneUrl);
-        await System.apiRequireLicense(siteOneUrl);
-        const {config} = await System.apiGetConfig(siteOneUrl);
-        originalConfig = config;
+        originalConfig = await saveSsoConfig();
 
         // The login screen reads the SSO options when the app connects, so set them first.
         await patchSsoConfig(siteOneUrl, {
@@ -65,7 +64,7 @@ describeWithKeycloak('SSO - SAML login', () => {
         await runAllCleanupSteps([{
             name: 'restore the SSO config',
             run: async () => {
-                await User.apiAdminLogin(siteOneUrl);
+                throwIfError(await User.apiAdminLogin(siteOneUrl), 'admin login');
                 await patchSsoConfig(siteOneUrl, pickSsoConfigSections(originalConfig));
             },
         }]);

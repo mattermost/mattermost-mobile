@@ -16,6 +16,7 @@ import {
     runAllCleanupSteps,
     saveSsoConfig,
     signInWithKeycloak,
+    throwIfError,
     trackKeycloakUsers,
 } from '@support/sso_test_helper';
 import {hasKeycloakAdmin, hasSecondServer, serverTwoUrl, siteOneUrl, siteTwoUrl} from '@support/test_config';
@@ -49,7 +50,7 @@ describeWithKeycloakAndTwoServers('SSO - Email on one server and SAML on another
             {name: 'log out of the second server', run: () => HomeScreen.logout()},
             {name: 'delete the Keycloak users', run: keycloakUsers.removeAll},
             {name: 'restore the SSO config', run: () => restoreSsoConfig(originalConfig)},
-            {name: 'delete the team', run: () => Team.apiDeleteTeam(siteOneUrl, team.id)},
+            {name: 'delete the team', run: async () => throwIfError(await Team.apiDeleteTeam(siteOneUrl, team.id), 'delete the team')},
         ]);
     });
 
