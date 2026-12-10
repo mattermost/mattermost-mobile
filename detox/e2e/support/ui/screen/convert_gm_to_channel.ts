@@ -2,8 +2,8 @@
 // See LICENSE.txt for license information.
 
 import {ChannelInfoScreen, ChannelSettingsScreen} from '@support/ui/screen';
-import {timeouts} from '@support/utils';
-import {by, element, waitFor} from 'detox';
+import {timeouts, wait} from '@support/utils';
+import {by, element, expect, waitFor} from 'detox';
 
 // testIDs are defined in app/screens/convert_gm_to_channel/. The name input's
 // "gonvert" typo is the app's real testID. The attribute rows are the shared
@@ -40,12 +40,14 @@ class ConvertGmToChannelScreen {
         return this.toBeVisible();
     };
 
-    expectConvertEnabled = async (enabled: boolean) => {
+    // Detox's `enabled` attribute does not reflect a disabled Pressable on either platform,
+    // so check the behavior instead: tapping Convert keeps the screen open and sends nothing.
+    expectConvertBlocked = async () => {
         await waitFor(this.convertButton).toExist().withTimeout(timeouts.TEN_SEC);
-        const attributes = await this.convertButton.getAttributes() as {enabled?: boolean};
-        if (attributes.enabled !== enabled) {
-            throw new Error(`Expected the convert button to be ${enabled ? 'enabled' : 'disabled'}`);
-        }
+        await this.convertButton.tap();
+        await wait(timeouts.ONE_SEC);
+        await expect(this.screen).toExist();
+        await expect(this.errorText).not.toExist();
     };
 }
 

@@ -763,19 +763,20 @@ describe('canSetChannelAttributeOnExistingChannel', () => {
 
 describe('getRequiredAttributesToAskForChannel', () => {
     const CHANNEL_ADMIN: ExistingChannelAttributeSetter = {canManageSystem: false, canManageChannelRoles: true, canReadChannel: true, isChannelCreator: false};
+    const ENFORCED = {requiredEnforced: true, classificationAvailable: true};
     const OPTIONS = [{id: 'opt-a', name: 'A'}, {id: 'opt-b', name: 'B'}];
 
     const requiredSelect = field({id: 'f-select', name: 'sensitivity', type: 'select', permissionValues: 'admin', attrs: {required: true, options: OPTIONS}});
     const value = (fieldId: string, raw: unknown) => ({fieldId, value: raw} as ChannelAttributeValue);
 
     it('should ask for nothing when required attributes are not enforced', () => {
-        const result = getRequiredAttributesToAskForChannel([requiredSelect], [], CHANNEL_ADMIN, false);
+        const result = getRequiredAttributesToAskForChannel([requiredSelect], [], CHANNEL_ADMIN, {requiredEnforced: false, classificationAvailable: true});
 
         expect(result).toEqual({fields: [], blocked: false, flagged: false});
     });
 
     it('should not ask for a field that already has a value', () => {
-        const result = getRequiredAttributesToAskForChannel([requiredSelect], [value('f-select', 'opt-a')], CHANNEL_ADMIN, true);
+        const result = getRequiredAttributesToAskForChannel([requiredSelect], [value('f-select', 'opt-a')], CHANNEL_ADMIN, ENFORCED);
 
         expect(result).toEqual({fields: [], blocked: false, flagged: false});
     });
@@ -783,7 +784,7 @@ describe('getRequiredAttributesToAskForChannel', () => {
     it('should ask for a field whose stored value is an empty string or an empty list', () => {
         const multi = field({id: 'f-multi', name: 'regions', type: 'multiselect', permissionValues: 'admin', attrs: {required: true, options: OPTIONS}});
 
-        const result = getRequiredAttributesToAskForChannel([requiredSelect, multi], [value('f-select', ''), value('f-multi', [])], CHANNEL_ADMIN, true);
+        const result = getRequiredAttributesToAskForChannel([requiredSelect, multi], [value('f-select', ''), value('f-multi', [])], CHANNEL_ADMIN, ENFORCED);
 
         expect(result.fields).toHaveLength(2);
         expect(result.fields.map((f) => f.id)).toEqual(['f-multi', 'f-select']);
@@ -792,7 +793,7 @@ describe('getRequiredAttributesToAskForChannel', () => {
     it('should never ask for an optional field', () => {
         const optional = field({id: 'f-opt', name: 'region', type: 'select', permissionValues: 'admin', attrs: {required: false, options: OPTIONS}});
 
-        const result = getRequiredAttributesToAskForChannel([optional], [], CHANNEL_ADMIN, true);
+        const result = getRequiredAttributesToAskForChannel([optional], [], CHANNEL_ADMIN, ENFORCED);
 
         expect(result).toEqual({fields: [], blocked: false, flagged: false});
     });
@@ -800,7 +801,7 @@ describe('getRequiredAttributesToAskForChannel', () => {
     it('should block on a settable required field with no mobile editor', () => {
         const graph = field({id: 'f-graph', name: 'lineage', type: 'graph', permissionValues: 'admin', attrs: {required: true}});
 
-        const result = getRequiredAttributesToAskForChannel([graph, requiredSelect], [], CHANNEL_ADMIN, true);
+        const result = getRequiredAttributesToAskForChannel([graph, requiredSelect], [], CHANNEL_ADMIN, ENFORCED);
 
         expect(result.blocked).toBe(true);
         expect(result.flagged).toBe(false);
@@ -810,7 +811,7 @@ describe('getRequiredAttributesToAskForChannel', () => {
     it('should flag a required field the person cannot set without asking for it', () => {
         const sysadminOnly = field({id: 'f-sys', name: 'clearance', type: 'select', permissionValues: 'sysadmin', attrs: {required: true, options: OPTIONS}});
 
-        const result = getRequiredAttributesToAskForChannel([sysadminOnly], [], CHANNEL_ADMIN, true);
+        const result = getRequiredAttributesToAskForChannel([sysadminOnly], [], CHANNEL_ADMIN, ENFORCED);
 
         expect(result).toEqual({fields: [], blocked: false, flagged: true});
     });
@@ -818,7 +819,7 @@ describe('getRequiredAttributesToAskForChannel', () => {
     it('should ignore a required field whose type the server has no editor for', () => {
         const date = field({id: 'f-date', name: 'review_date', type: 'date', permissionValues: 'admin', attrs: {required: true}});
 
-        const result = getRequiredAttributesToAskForChannel([date], [], CHANNEL_ADMIN, true);
+        const result = getRequiredAttributesToAskForChannel([date], [], CHANNEL_ADMIN, ENFORCED);
 
         expect(result).toEqual({fields: [], blocked: false, flagged: false});
     });
@@ -828,9 +829,25 @@ describe('getRequiredAttributesToAskForChannel', () => {
         const alpha = field({id: 'f-alpha', name: 'alpha', type: 'text', permissionValues: 'admin', attrs: {required: true}});
         const first = field({id: 'f-first', name: 'omega', type: 'text', permissionValues: 'admin', attrs: {required: true, sort_order: 0}});
 
-        const result = getRequiredAttributesToAskForChannel([zeta, alpha, first], [], CHANNEL_ADMIN, true);
+        const result = getRequiredAttributesToAskForChannel([zeta, alpha, first], [], CHANNEL_ADMIN, ENFORCED);
 
         expect(result.fields.map((f) => f.id)).toEqual(['f-first', 'f-alpha', 'f-zeta']);
+    });
+
+    it('should skip a required classification field while classification is unavailable', () => {
+        const classification = field({id: 'f-class', name: 'classification', type: 'select', permissionValues: 'admin', attrs: {required: true, options: OPTIONS}});
+
+        const result = getRequiredAttributesToAskForChannel([classification, requiredSelect], [], CHANNEL_ADMIN, {requiredEnforced: true, classificationAvailable: false});
+
+        expect(result.fields.map((f) => f.id)).toEqual(['f-select']);
+    });
+
+    it('should ask for a required classification field while classification is available', () => {
+        const classification = field({id: 'f-class', name: 'classification', type: 'select', permissionValues: 'admin', attrs: {required: true, options: OPTIONS}});
+
+        const result = getRequiredAttributesToAskForChannel([classification], [], CHANNEL_ADMIN, ENFORCED);
+
+        expect(result.fields.map((f) => f.id)).toEqual(['f-class']);
     });
 });
 

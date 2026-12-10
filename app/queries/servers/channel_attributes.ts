@@ -123,12 +123,13 @@ const observeRequiredAttributesToAskForMember = (database: Database, channel: Ch
         observeCanManageSystem(database, user),
         observePermissionForChannelRBACOnly(database, channel, user, Permissions.MANAGE_CHANNEL_ROLES, false),
         observePermissionForChannelRBACOnly(database, channel, user, Permissions.READ_CHANNEL, false),
+        observeClassificationMarkingsEnabled(database),
     ]).pipe(
-        map(([fields, values, canManageSystem, canManageChannelRoles, canReadChannel]) => getRequiredAttributesToAskForChannel(
+        map(([fields, values, canManageSystem, canManageChannelRoles, canReadChannel, classificationAvailable]) => getRequiredAttributesToAskForChannel(
             fields,
             values,
             {canManageSystem, canManageChannelRoles, canReadChannel, isChannelCreator: channel.creatorId === user.id},
-            true,
+            {requiredEnforced: true, classificationAvailable},
         )),
     );
 };
