@@ -41,7 +41,6 @@ inputs:
     description: Link shown on the check
     required: false
     default: ''
-
 runs:
   using: composite
   steps:
@@ -132,8 +131,10 @@ runs:
               statusTargetUrl = latest.target_url || targetUrl;
             } else {
               // Pending, or no status at all (E2E never dispatched / new SHA).
+              // A pending lane already points at its Test System IO report. Keep
+              // that link. A missing status uses this action's run.
               statusDescription = description;
-              statusTargetUrl = targetUrl;
+              statusTargetUrl = latest?.target_url || targetUrl;
             }
 
             touched++;

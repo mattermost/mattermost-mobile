@@ -1,13 +1,16 @@
 ---
 name: E2E Tests - Build
 
-# One app build for e2e-test-ci.yml, as e2e-detox-pr.yml builds them: its content fingerprint, the S3 build cache,
-# and the build on a miss. The artifact keeps e2e-detox-pr.yml's name, so the templates download it from this run:
+# One app build for e2e-test-ci.yml, as e2e-detox-pr.yml builds them: its content fingerprint and the build, always,
+# with no build cache. The artifact keeps e2e-detox-pr.yml's name, so the templates download it from this run:
 #   ios              ios-build-simulator-<run id>          the iOS simulator app (detox-ios, detox-ipad, maestro-ios)
 #   android-detox    android-build-files-<run id>          the Android Detox APKs (detox-android)
 #   android-maestro  android-maestro-build-files-<run id>  the Android Maestro APK (maestro-android)
-# The cache scope is pr-<pr_number>, else branch-<ref>: a run by hand reads the main scope but never writes it.
-# Android signs with android/app/debug.keystore.
+# Each artifact holds only the files builds-manifest.json lists for the build, which guard.test.ts of
+# .github/actions/e2e-test-dispatch checks.
+# Android signs with android/app/debug.keystore. The artifacts are kept 30 days, GitHub's own re-run window.
+# Outputs the fingerprint, for the caller's e2e-test/*-build status and e2e-build-manifest.json; this workflow posts no status. Callers: e2e-test-app-build.yml, one build per run, and
+# e2e-test-ci.yml's inline builds.
 
 on:
   workflow_call:
@@ -20,22 +23,14 @@ on:
         description: "The commit under test"
         type: string
         required: true
-      pr_number:
-        description: "The pull request the commit belongs to; empty for none"
-        type: string
-        default: ""
       fork:
-        description: "The commit is from a fork. Do not use the shared cache."
+        description: "The commit is from a fork. Its build runs the trusted actions of this run's commit."
         type: boolean
         default: false
-    secrets:
-      MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID:
-        description: "AWS access key for the S3 build cache"
-        required: true
-      MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY:
-        description: "AWS secret key for the S3 build cache"
-        required: true
-
+    outputs:
+      fingerprint:
+        description: "The build's content fingerprint"
+        value: ${{ jobs.compute-build-fingerprint.outputs.fingerprint }}
 permissions:
   contents: read
 
@@ -44,8 +39,6 @@ env:
   # .github/actions/compute-e2e-build-fingerprint/action.yml or cached
   # binaries built under the previous INTUNE setting will be served.
   INTUNE_ENABLED: 'false'
-  # The S3 build cache.
-  BUILD_CACHE_BUCKET: "mattermost-detox-report"
 
 jobs:
   compute-build-fingerprint:
@@ -56,7 +49,6 @@ jobs:
       contents: read
     outputs:
       fingerprint: ${{ steps.fingerprint.outputs.fingerprint }}
-      cache-scope: ${{ steps.scope.outputs.scope }}
     steps:
       - name: Check target
         env:
@@ -92,29 +84,6 @@ jobs:
           cp -R .trusted-actions/.github/actions .github/actions
           rm -rf .trusted-actions
 
-      # Cache trust scope, as e2e-detox-pr.yml resolves it for a run that is not a main push.
-      - name: Resolve cache trust scope
-        id: scope
-        env:
-          PR_NUMBER: ${{ inputs.pr_number }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          set -eu
-          if [ -n "$PR_NUMBER" ]; then
-            # Digits only: a crafted pr_number must not be able to escape the prefix.
-            pr=$(printf '%s' "$PR_NUMBER" | tr -cd '0-9')
-            if [ -z "$pr" ]; then
-              echo "::error::pr_number '$PR_NUMBER' contains no digits; cannot build a safe cache scope."
-              exit 1
-            fi
-            scope="pr-${pr}"
-          else
-            slug=$(printf '%s' "$REF_NAME" | tr -c 'a-zA-Z0-9._-' '-' | cut -c1-60)
-            scope="branch-${slug}"
-          fi
-          echo "scope=$scope" >> "$GITHUB_OUTPUT"
-          echo "Cache trust scope: $scope"
-
       - name: Compute fingerprint
         id: fingerprint
         uses: ./.github/actions/compute-e2e-build-fingerprint
@@ -126,8 +95,10 @@ jobs:
     # Runner / Xcode image is not in the git tree. Changing this label (or the
     # Xcode on it) without bumping CACHE_VERSION in
     # compute-e2e-build-fingerprint/action.yml serves stale cached binaries.
-    runs-on: macos-26
+    runs-on: xcode-27
     needs: compute-build-fingerprint
+    # The slowest of the last 80 Matterwick builds took 73 minutes.
+    timeout-minutes: 120
     permissions:
       contents: read
     steps:
@@ -157,68 +128,34 @@ jobs:
           cp -R .trusted-actions/.github/actions .github/actions
           rm -rf .trusted-actions
 
-      - name: Check for cached iOS build
-        id: cache-check
-        if: inputs.fork != true
-        continue-on-error: true
-        uses: ./.github/actions/s3-build-cache
-        env:
-          DETOX_AWS_ACCESS_KEY_ID: ${{ secrets.MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID }}
-          DETOX_AWS_SECRET_ACCESS_KEY: ${{ secrets.MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY }}
-        with:
-          fingerprint: ${{ needs.compute-build-fingerprint.outputs.fingerprint }}
-          scope: ${{ needs.compute-build-fingerprint.outputs.cache-scope }}
-          platform: ios
-          bucket: ${{ env.BUILD_CACHE_BUCKET }}
-          cache-path: 'Mattermost-simulator-*.app.zip'
-          mode: restore
-
-      - name: Skip build if cache hit
-        if: steps.cache-check.outputs.cache-hit == 'true'
-        run: echo "SKIP_BUILD=true" >> "$GITHUB_ENV"
-
       - name: Prepare iOS Build
-        if: env.SKIP_BUILD != 'true'
         uses: ./.github/actions/prepare-ios-build
         with:
           intune-enabled: ${{ env.INTUNE_ENABLED }}
           save-cache: ${{ inputs.fork != true }}
 
       - name: Set .env with RUNNING_E2E=true
-        if: env.SKIP_BUILD != 'true'
         run: echo "RUNNING_E2E=true" > .env
 
       - name: Build iOS Simulator
-        if: env.SKIP_BUILD != 'true'
         env:
           TAG: ${{ inputs.commit_sha }}
+          # The test runners are the same architecture as this host. Skip the other simulator slice.
+          SIMULATOR_HOST_ARCH_ONLY: "1"
         run: bundle exec fastlane ios simulator --env ios.simulator
         working-directory: ./fastlane
 
-      # Uploaded from the cache or a fresh build, for the lanes to download.
+      # For the lanes to download: only the files builds-manifest.json lists. if-no-files-found fails the step when none of the
+      # patterns matches; a build with several files has its own check of each one before this step.
       - name: Upload iOS Simulator Build
-        if: always() && hashFiles('Mattermost-simulator-*.app.zip') != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ios-build-simulator-${{ github.run_id }}
           path: Mattermost-simulator-*.app.zip
+          if-no-files-found: error
           # A "Re-run all jobs" builds again under the same run id.
           overwrite: true
-
-      - name: Save iOS build to S3
-        if: inputs.fork != true && env.SKIP_BUILD != 'true' && hashFiles('Mattermost-simulator-*.app.zip') != ''
-        continue-on-error: true
-        uses: ./.github/actions/s3-build-cache
-        env:
-          DETOX_AWS_ACCESS_KEY_ID: ${{ secrets.MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID }}
-          DETOX_AWS_SECRET_ACCESS_KEY: ${{ secrets.MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY }}
-        with:
-          fingerprint: ${{ needs.compute-build-fingerprint.outputs.fingerprint }}
-          scope: ${{ needs.compute-build-fingerprint.outputs.cache-scope }}
-          platform: ios
-          bucket: ${{ env.BUILD_CACHE_BUCKET }}
-          cache-path: 'Mattermost-simulator-*.app.zip'
-          mode: save
+          retention-days: 30
 
   build-android-apk:
     if: inputs.target == 'android-detox'
@@ -226,6 +163,8 @@ jobs:
     # compute-e2e-build-fingerprint/action.yml when changing this label.
     runs-on: ubuntu-latest-8-cores
     needs: compute-build-fingerprint
+    # The slowest of the last 80 Matterwick builds took 31 minutes.
+    timeout-minutes: 60
     permissions:
       contents: read
     env:
@@ -260,28 +199,7 @@ jobs:
           cp -R .trusted-actions/.github/actions .github/actions
           rm -rf .trusted-actions
 
-      - name: Check for cached Android Detox build
-        id: cache-check
-        if: inputs.fork != true
-        continue-on-error: true
-        uses: ./.github/actions/s3-build-cache
-        env:
-          DETOX_AWS_ACCESS_KEY_ID: ${{ secrets.MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID }}
-          DETOX_AWS_SECRET_ACCESS_KEY: ${{ secrets.MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY }}
-        with:
-          fingerprint: ${{ needs.compute-build-fingerprint.outputs.fingerprint }}
-          scope: ${{ needs.compute-build-fingerprint.outputs.cache-scope }}
-          platform: android-detox
-          bucket: ${{ env.BUILD_CACHE_BUCKET }}
-          cache-path: 'android/app/build'
-          mode: restore
-
-      - name: Skip build if cache hit
-        if: steps.cache-check.outputs.cache-hit == 'true'
-        run: echo "SKIP_BUILD=true" >> "$GITHUB_ENV"
-
       - name: Prepare Android Build
-        if: env.SKIP_BUILD != 'true'
         uses: ./.github/actions/prepare-android-build
         with:
           sign: 'false'
@@ -290,7 +208,7 @@ jobs:
       # Same key as e2e-detox-pr.yml's build-android-apk, so the workflows share the cache. A fork build restores it
       # and never saves it: a save would put the fork's files in the branch's shared cache.
       - name: Cache Gradle dependencies
-        if: env.SKIP_BUILD != 'true' && inputs.fork != true
+        if: inputs.fork != true
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: /home/runner/.gradle/caches/modules-2/
@@ -298,7 +216,7 @@ jobs:
           restore-keys: ${{ runner.os }}-gradle-
 
       - name: Restore Gradle dependencies
-        if: env.SKIP_BUILD != 'true' && inputs.fork == true
+        if: inputs.fork == true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: /home/runner/.gradle/caches/modules-2/
@@ -306,7 +224,6 @@ jobs:
           restore-keys: ${{ runner.os }}-gradle-
 
       - name: Detox build
-        if: env.SKIP_BUILD != 'true'
         run: |
           cd detox
           npm ci --prefer-offline --no-audit --no-fund
@@ -319,7 +236,8 @@ jobs:
             [ -f "$apk" ] || { echo "::error::Missing $apk"; exit 1; }
           done
 
-      # Uploaded from the cache or a fresh build, for the lanes to download.
+      # For the lanes to download: only the files builds-manifest.json lists. if-no-files-found fails the step when none of the
+      # patterns matches; a build with several files has its own check of each one before this step.
       - name: Upload Android Build
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -329,23 +247,10 @@ jobs:
           path: |
             android/app/build/**/outputs/apk/debug/app-debug.apk
             android/app/build/**/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
           # A "Re-run all jobs" builds again under the same run id.
           overwrite: true
-
-      - name: Save Android Detox build to S3
-        if: inputs.fork != true && env.SKIP_BUILD != 'true' && hashFiles('android/app/build/**/*') != ''
-        continue-on-error: true
-        uses: ./.github/actions/s3-build-cache
-        env:
-          DETOX_AWS_ACCESS_KEY_ID: ${{ secrets.MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID }}
-          DETOX_AWS_SECRET_ACCESS_KEY: ${{ secrets.MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY }}
-        with:
-          fingerprint: ${{ needs.compute-build-fingerprint.outputs.fingerprint }}
-          scope: ${{ needs.compute-build-fingerprint.outputs.cache-scope }}
-          platform: android-detox
-          bucket: ${{ env.BUILD_CACHE_BUCKET }}
-          cache-path: 'android/app/build'
-          mode: save
+          retention-days: 30
 
   build-android-apk-maestro:
     if: inputs.target == 'android-maestro'
@@ -353,6 +258,8 @@ jobs:
     # compute-e2e-build-fingerprint/action.yml when changing this label.
     runs-on: ubuntu-latest-8-cores
     needs: compute-build-fingerprint
+    # The slowest of the last 80 Matterwick builds took 31 minutes.
+    timeout-minutes: 60
     permissions:
       contents: read
     env:
@@ -387,58 +294,23 @@ jobs:
           cp -R .trusted-actions/.github/actions .github/actions
           rm -rf .trusted-actions
 
-      - name: Check for cached Android Maestro build
-        id: cache-check
-        if: inputs.fork != true
-        continue-on-error: true
-        uses: ./.github/actions/s3-build-cache
-        env:
-          DETOX_AWS_ACCESS_KEY_ID: ${{ secrets.MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID }}
-          DETOX_AWS_SECRET_ACCESS_KEY: ${{ secrets.MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY }}
-        with:
-          fingerprint: ${{ needs.compute-build-fingerprint.outputs.fingerprint }}
-          scope: ${{ needs.compute-build-fingerprint.outputs.cache-scope }}
-          platform: android-maestro
-          bucket: ${{ env.BUILD_CACHE_BUCKET }}
-          cache-path: 'android/app/build/outputs/apk/release/'
-          mode: restore
-
-      - name: Skip build if cache hit
-        if: steps.cache-check.outputs.cache-hit == 'true'
-        run: echo "SKIP_BUILD=true" >> "$GITHUB_ENV"
-
       - name: Prepare Android Build
-        if: env.SKIP_BUILD != 'true'
         uses: ./.github/actions/prepare-android-build
         with:
           sign: 'false'
           save-cache: ${{ inputs.fork != true }}
 
       - name: Build Maestro Android APK
-        if: env.SKIP_BUILD != 'true'
         uses: ./.github/actions/build-android-maestro-apk
 
-      # Uploaded from the cache or a fresh build, for the lanes to download.
+      # For the lanes to download: only the files builds-manifest.json lists. if-no-files-found fails the step when none of the
+      # patterns matches; a build with several files has its own check of each one before this step.
       - name: Upload Maestro Android Build
-        if: always() && hashFiles('android/app/build/outputs/apk/release/*.apk') != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: android-maestro-build-files-${{ github.run_id }}
-          path: android/app/build/outputs/apk/release/
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
           # A "Re-run all jobs" builds again under the same run id.
           overwrite: true
-
-      - name: Save Android Maestro build to S3
-        if: inputs.fork != true && env.SKIP_BUILD != 'true' && hashFiles('android/app/build/outputs/apk/release/*.apk') != ''
-        continue-on-error: true
-        uses: ./.github/actions/s3-build-cache
-        env:
-          DETOX_AWS_ACCESS_KEY_ID: ${{ secrets.MM_MOBILE_DETOX_AWS_ACCESS_KEY_ID }}
-          DETOX_AWS_SECRET_ACCESS_KEY: ${{ secrets.MM_MOBILE_DETOX_AWS_SECRET_ACCESS_KEY }}
-        with:
-          fingerprint: ${{ needs.compute-build-fingerprint.outputs.fingerprint }}
-          scope: ${{ needs.compute-build-fingerprint.outputs.cache-scope }}
-          platform: android-maestro
-          bucket: ${{ env.BUILD_CACHE_BUCKET }}
-          cache-path: 'android/app/build/outputs/apk/release/'
-          mode: save
+          retention-days: 30

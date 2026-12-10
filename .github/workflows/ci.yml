@@ -84,6 +84,34 @@ jobs:
           bash detox/maestro/scripts/validate-flow-headers.sh
           echo "::endgroup::"
 
+  e2e-test-dispatch-checks:
+    # The build-first dispatcher's action has its own package, which the root checks do not cover. Its
+    # tests hold the guard that keeps whole-directory uploads, an AWS key and the old S3 cache steps out
+    # of the new E2E pipeline, and the check that its committed bundle matches its source.
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        shell: bash
+        working-directory: .github/actions/e2e-test-dispatch
+    steps:
+      - name: ci/checkout-repo
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: ci/setup-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - name: ci/install
+        run: npm ci
+      - name: ci/fmt
+        run: npm run fmt:check
+      - name: ci/lint
+        run: npm run lint
+      - name: ci/tsc
+        run: npm run tsc
+      - name: ci/test
+        run: npm test
+
   android-unit-test:
     runs-on: ubuntu-22.04
     timeout-minutes: 20

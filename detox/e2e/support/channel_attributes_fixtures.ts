@@ -1,8 +1,8 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {setChannelAttributesRequired} from '@support/channel_attributes_test_helper';
-import {Channel, System} from '@support/server_api';
+import {Channel, Properties, Team, User} from '@support/server_api';
+import client from '@support/server_api/client';
 import {ChannelListScreen, ChannelScreen} from '@support/ui/screen';
 import {getRandomId, reloadApp, timeouts, wait} from '@support/utils';
 import {waitFor} from 'detox';
@@ -91,21 +91,53 @@ export async function assertOnReloadedApp(steps: () => Promise<void>) {
 }
 
 /**
- * Restore a channel even when it lacks a required value. Servers with mattermost/mattermost#40252
- * refuse that restore while ChannelAttributesRequired is on, so the flag is lifted for the call.
+ * Restore an archived channel without giving its required attributes a value.
+ *
+ * A person who restores a channel must first supply a value for every required attribute they can set, and the server
+ * refuses the restore otherwise (api.channel.create_channel.missing_required_attributes.app_error). The sysadmin can set
+ * every attribute, so restoring as the sysadmin is refused. A team admin who is not a member of the channel can restore
+ * it but cannot set a member-tier value, so the server skips those attributes. Fields must be member-tier.
+ *
+ * The shared API client is logged in as the restorer for the restore, then as the sysadmin again.
  */
-async function restoreChannelSkippingRequired(baseUrl: string, channelId: string) {
-    const {config} = await System.apiGetConfig(baseUrl);
-    if (config?.FeatureFlags?.ChannelAttributesRequired !== true) {
-        return Channel.apiRestoreChannel(baseUrl, channelId);
+async function restoreChannelWithoutRequiredValues(baseUrl: string, channelId: string) {
+    const channelResult = await client.get(`${baseUrl}/api/v4/channels/${channelId}`);
+    const teamId: string = channelResult.data.team_id;
+
+    const {user: restorer, error: createError} = await User.apiCreateUser(baseUrl, {prefix: 'restorer'});
+    if (createError) {
+        throw new Error(`Failed to create the restoring user: ${JSON.stringify(createError)}`);
+    }
+    const addResult = await Team.apiAddUserToTeam(baseUrl, restorer.id, teamId);
+    if (addResult.error) {
+        throw new Error(`Failed to add the restoring user to team ${teamId}: ${JSON.stringify(addResult.error)}`);
+    }
+    const rolesResult = await Team.apiUpdateTeamMemberSchemeRoles(baseUrl, teamId, restorer.id, true);
+    if (rolesResult.error) {
+        throw new Error(`Failed to make the restoring user a team admin: ${JSON.stringify(rolesResult.error)}`);
     }
 
-    try {
-        await setChannelAttributesRequired(baseUrl, false);
-        return await Channel.apiRestoreChannel(baseUrl, channelId);
-    } finally {
-        await setChannelAttributesRequired(baseUrl, true);
+    const loginResult = await User.apiLogin(baseUrl, restorer);
+    if (loginResult.error) {
+        throw new Error(`Failed to log in as the restoring user: ${JSON.stringify(loginResult.error)}`);
     }
+    let restoreResult;
+    let adminLoginError: unknown;
+    try {
+        restoreResult = await Channel.apiRestoreChannel(baseUrl, channelId);
+    } finally {
+        // The rest of the spec's setup talks to the server as the sysadmin.
+        // apiLogin reports failure as {error}; it does not throw.
+        const adminLogin = await User.apiAdminLogin(baseUrl);
+        if (adminLogin?.error) {
+            adminLoginError = adminLogin.error;
+        }
+    }
+    if (adminLoginError) {
+        const restoreNote = restoreResult?.error ? `; restore also failed: ${JSON.stringify(restoreResult.error)}` : '';
+        throw new Error(`Failed to restore the sysadmin session: ${JSON.stringify(adminLoginError)}${restoreNote}`);
+    }
+    return restoreResult;
 }
 
 /**
@@ -126,16 +158,56 @@ export async function withArchivedChannel<T>(baseUrl: string, channelId: string,
         fnError = error;
     }
 
-    const restoreResult = await restoreChannelSkippingRequired(baseUrl, channelId);
+    let restoreResult: {error?: unknown} | undefined;
+    let restoreError: unknown;
+    try {
+        restoreResult = await restoreChannelWithoutRequiredValues(baseUrl, channelId);
+    } catch (error) {
+        restoreError = error;
+    }
     if (fnError) {
-        if (restoreResult.error) {
-            throw new Error(`Failed after archiving channel ${channelId} (${String(fnError)}); restore also failed: ${JSON.stringify(restoreResult.error)}`);
+        let restoreFailure = '';
+        if (restoreError) {
+            restoreFailure = String(restoreError);
+        } else if (restoreResult?.error) {
+            restoreFailure = JSON.stringify(restoreResult.error);
+        }
+        if (restoreFailure) {
+            throw new Error(`Failed after archiving channel ${channelId} (${String(fnError)}); restore also failed: ${restoreFailure}`);
         }
         throw fnError;
     }
-    if (restoreResult.error) {
+    if (restoreError) {
+        throw restoreError;
+    }
+    if (restoreResult?.error) {
         throw new Error(`Failed to restore channel ${channelId}: ${JSON.stringify(restoreResult.error)}`);
     }
 
+    return result;
+}
+
+/**
+ * Create a required channel attribute field and leave it without a value on an existing channel.
+ *
+ * Archiving the channel keeps the server's required-attribute backfill from filling it, and the restore goes through
+ * restoreChannelWithoutRequiredValues, which only skips member-tier fields. The field is therefore created member-tier,
+ * then moved to `tier`. The server accepts that move only to a tier channel creators can fill ('admin'); 'sysadmin' and
+ * 'none' cannot be required.
+ */
+export async function setupRequiredFieldLeftUnset(
+    baseUrl: string,
+    channelId: string,
+    field: Omit<Parameters<typeof Properties.apiSetupChannelAttributeField>[1], 'permissionValues' | 'required'>,
+    tier: 'admin' | 'member' = 'admin',
+) {
+    const result = await withArchivedChannel(baseUrl, channelId, () => Properties.apiSetupChannelAttributeField(baseUrl, {
+        ...field,
+        permissionValues: 'member',
+        required: true,
+    }));
+    if (tier !== 'member') {
+        await Properties.apiSetChannelAttributeFieldValueWriteTier(baseUrl, result.channelFieldId, tier);
+    }
     return result;
 }

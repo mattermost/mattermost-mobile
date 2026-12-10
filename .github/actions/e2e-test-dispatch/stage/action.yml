@@ -1,0 +1,27 @@
+---
+name: E2E Tests stage
+description: >-
+  Lay a build's artifact out as builds-manifest.json's members, for the shared build cache's save: each member found by
+  its file name, each exactly once, and nothing else in the artifact, no links. Copies them into dest, an empty
+  directory outside the workspace, at the manifest's paths. Holds no credentials and reads nothing from the files.
+  Node 26 must be set up first.
+author: Mattermost
+inputs:
+  target:
+    description: The build, ios, android-detox or android-maestro
+    required: true
+  src:
+    description: The directory the build's artifact was downloaded into, an absolute path
+    required: true
+  dest:
+    description: An absolute directory outside the workspace, empty or absent
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        SRC: ${{ inputs.src }}
+        DEST: ${{ inputs.dest }}
+      run: bash "${{ github.action_path }}/../run.sh" stage

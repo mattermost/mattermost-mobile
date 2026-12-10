@@ -1,0 +1,53 @@
+---
+name: E2E Tests dispatch fingerprints
+description: >-
+  For each build the lanes need, compute the fingerprint e2e-test-build.yml would, from a blobless fetch of the commit
+  (git ls-tree only, no checkout, nothing from the commit runs) and the commit's paths.json and CACHE_VERSION read as
+  data. The jobs of e2e-test-dispatch.yml that look the builds up in the shared build cache take them; this step holds no
+  credentials and calls no AWS service. A fork, or any error, gives no fingerprint: the build runs. Node 26 must be set
+  up first.
+author: Mattermost
+inputs:
+  sha:
+    description: The commit under test
+    required: true
+  pr:
+    description: The pull request, or empty
+    required: false
+    default: ""
+  ref:
+    description: The ref the run reports under, main or release-<major>.<minor>
+    required: true
+  lanes:
+    description: Comma-separated lanes to run
+    required: true
+  fork:
+    description: true for a fork pull request, which never uses the cache
+    required: true
+outputs:
+  fingerprints:
+    description: JSON object of the fingerprints, by target
+    value: ${{ steps.fingerprints.outputs.fingerprints }}
+  fingerprint-ios:
+    description: The iOS simulator build's fingerprint, or empty
+    value: ${{ steps.fingerprints.outputs.fingerprint-ios }}
+  fingerprint-android-detox:
+    description: The Android debug build's fingerprint, or empty
+    value: ${{ steps.fingerprints.outputs.fingerprint-android-detox }}
+  fingerprint-android-maestro:
+    description: The Android release build's fingerprint, or empty
+    value: ${{ steps.fingerprints.outputs.fingerprint-android-maestro }}
+runs:
+  using: composite
+  steps:
+    - id: fingerprints
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        SHA: ${{ inputs.sha }}
+        PR: ${{ inputs.pr }}
+        REF: ${{ inputs.ref }}
+        LANES: ${{ inputs.lanes }}
+        FORK: ${{ inputs.fork }}
+      run: bash "${{ github.action_path }}/../run.sh" fingerprints
