@@ -40,7 +40,10 @@ jest.mock('@calls/hooks', () => ({
 const navigationHeaderCallButton = {id: 'calls', iconName: 'phone' as const, onPress: jest.fn(), testID: 'channel_header.quick_call.button'};
 
 const serverUrl = 'some.server.url';
-jest.mock('@context/server');
+jest.mock('@context/server', () => ({
+    ...jest.requireActual('@context/server'),
+    useServerUrl: jest.fn(),
+}));
 jest.mocked(useServerUrl).mockReturnValue(serverUrl);
 
 describe('ChannelHeader', () => {
