@@ -180,6 +180,20 @@ describe('actions/remote/entry/common', () => {
                 error: mockError,
             });
         });
+
+        it('should abort the entry when fetching the team channels fails', async () => {
+            const channelsError = new Error('Network error');
+            (fetchConfigAndLicense as jest.Mock).mockResolvedValue({config: {Version: '7.8.0'}, license: {}});
+            (fetchMyPreferences as jest.Mock).mockResolvedValue({preferences: []});
+            (fetchMyTeams as jest.Mock).mockResolvedValue({teams: [{id: 'team1'}], memberships: [{team_id: 'team1', delete_at: 0}]});
+            (fetchMe as jest.Mock).mockResolvedValueOnce({user: {id: 'user1', roles: '', username: 'user1'}});
+            (fetchMyChannelsForTeam as jest.Mock).mockResolvedValue({error: channelsError});
+
+            const result = await entry(serverUrl, 'team1', 'channel1');
+
+            expect(result).toEqual({error: channelsError});
+            expect(prepareEntryModels).not.toHaveBeenCalled();
+        });
     });
 
     describe('entryInitialChannelId', () => {
