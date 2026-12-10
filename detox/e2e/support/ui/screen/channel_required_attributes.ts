@@ -1,8 +1,8 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {timeouts} from '@support/utils';
-import {by, element, waitFor} from 'detox';
+import {timeouts, wait} from '@support/utils';
+import {by, element, expect, waitFor} from 'detox';
 
 // testIDs are defined in app/screens/channel_required_attributes/channel_required_attributes.tsx.
 // The attribute rows are the shared form's; drive them through ChannelAttributeForm.
@@ -29,12 +29,14 @@ class ChannelRequiredAttributesScreen {
         return this.screen;
     };
 
-    expectConfirmEnabled = async (enabled: boolean) => {
+    // Detox's `enabled` attribute does not reflect a disabled Pressable on either platform,
+    // so check the behavior instead: tapping confirm keeps the screen open and sends nothing.
+    expectConfirmBlocked = async () => {
         await waitFor(this.confirmButton).toExist().withTimeout(timeouts.TEN_SEC);
-        const attributes = await this.confirmButton.getAttributes() as {enabled?: boolean};
-        if (attributes.enabled !== enabled) {
-            throw new Error(`Expected the confirm button to be ${enabled ? 'enabled' : 'disabled'}`);
-        }
+        await this.confirmButton.tap();
+        await wait(timeouts.ONE_SEC);
+        await expect(this.screen).toExist();
+        await expect(this.errorText).not.toExist();
     };
 }
 

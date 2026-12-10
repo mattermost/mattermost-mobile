@@ -197,16 +197,15 @@ async function openChannelSettings() {
         await openChannelSettings();
         await ChannelSettingsScreen.tapConvertPrivateOption();
 
-        // * The required attributes screen asks for the missing value, with confirm disabled.
+        // * The required attributes screen asks for the missing value, and confirm does nothing yet.
         await ChannelRequiredAttributesScreen.toBeVisible();
         await waitFor(ChannelAttributeForm.getNotSet(FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await ChannelRequiredAttributesScreen.expectConfirmEnabled(false);
+        await ChannelRequiredAttributesScreen.expectConfirmBlocked();
 
-        // # Pick a value; confirm is enabled.
+        // # Pick a value.
         await ChannelAttributeForm.openEditor(FIELD_NAME);
         await ChannelAttributeForm.selectOption(FIELD_NAME, OPTION_IDS.high);
         await waitFor(ChannelAttributeForm.getChipValue(FIELD_NAME)).toHaveText('HIGH').withTimeout(timeouts.TEN_SEC);
-        await ChannelRequiredAttributesScreen.expectConfirmEnabled(true);
 
         // # Set and convert.
         await ChannelRequiredAttributesScreen.confirmButton.tap();
@@ -268,10 +267,10 @@ async function openChannelSettings() {
         await openChannelSettings();
         await ChannelSettingsScreen.tapUnarchiveOption();
 
-        // * The required attributes screen asks for the missing value.
+        // * The required attributes screen asks for the missing value, and confirm does nothing yet.
         await ChannelRequiredAttributesScreen.toBeVisible();
         await waitFor(ChannelAttributeForm.getNotSet(FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await ChannelRequiredAttributesScreen.expectConfirmEnabled(false);
+        await ChannelRequiredAttributesScreen.expectConfirmBlocked();
 
         // # Pick a value and unarchive.
         await ChannelAttributeForm.openEditor(FIELD_NAME);
