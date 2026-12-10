@@ -160,7 +160,7 @@ export const parseLdapResult = (message: Buffer): LdapResult => {
 class LdapSession {
     private buffer = Buffer.alloc(0);
     private nextMessageId = 1;
-    private pending?: {resolve: (result: LdapResult) => void; reject: (error: Error) => void};
+    private pending?: {messageId: number; resolve: (result: LdapResult) => void; reject: (error: Error) => void};
     private failure?: Error;
 
     constructor(private socket: net.Socket) {
@@ -179,19 +179,26 @@ class LdapSession {
 
     private onData = (chunk: Buffer) => {
         this.buffer = Buffer.concat([this.buffer, chunk]);
-        const length = wholeMessageLength(this.buffer);
-        if (length === undefined || !this.pending) {
-            return;
-        }
-        const message = this.buffer.subarray(0, length);
-        this.buffer = this.buffer.subarray(length);
-        const {resolve, reject} = this.pending;
-        this.pending = undefined;
-        try {
-            resolve(parseLdapResult(message));
-        } catch (error) {
-            // A malformed answer must settle the request, or the spec waits for the socket timeout.
-            reject(error instanceof Error ? error : new Error('the LDAP server sent an unreadable answer'));
+        for (let length = wholeMessageLength(this.buffer); length !== undefined && this.pending; length = wholeMessageLength(this.buffer)) {
+            const message = this.buffer.subarray(0, length);
+            this.buffer = this.buffer.subarray(length);
+            let result: LdapResult;
+            try {
+                result = parseLdapResult(message);
+            } catch (error) {
+                // A malformed answer must settle the request, or the spec waits for the socket timeout.
+                const {reject} = this.pending;
+                this.pending = undefined;
+                reject(error instanceof Error ? error : new Error('the LDAP server sent an unreadable answer'));
+                return;
+            }
+            if (result.messageId !== this.pending.messageId) {
+                // Not the answer to the request in flight (e.g. an unsolicited notice with message id 0)
+                continue;
+            }
+            const {resolve} = this.pending;
+            this.pending = undefined;
+            resolve(result);
         }
     };
 
@@ -205,7 +212,7 @@ class LdapSession {
         }
         const messageId = this.nextMessageId++;
         return new Promise<LdapResult>((resolve, reject) => {
-            this.pending = {resolve, reject};
+            this.pending = {messageId, resolve, reject};
             this.socket.write(ldapMessage(messageId, operation), (error) => {
                 if (error) {
                     this.fail(error);
@@ -223,9 +230,15 @@ const connect = (config: LdapConnectionConfig): Promise<LdapSession> => {
     return new Promise((resolve, reject) => {
         const socket = net.connect({host: config.host, port: config.port});
         socket.setTimeout(config.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+        const onTimeout = () => {
+            socket.destroy();
+            reject(new Error('the LDAP server did not accept the connection in time'));
+        };
+        socket.once('timeout', onTimeout);
         socket.once('error', reject);
         socket.once('connect', () => {
             socket.removeListener('error', reject);
+            socket.removeListener('timeout', onTimeout);
             resolve(new LdapSession(socket));
         });
     });

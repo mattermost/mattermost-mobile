@@ -148,6 +148,36 @@ describe('directory user safety', () => {
         await assert.rejects(deleteLdapUser(config, 'ou=e2etest,dc=x', 'a+b'), /userDnOf: an LDAP username may only hold/);
     });
 
+    it('should ignore an answer with another message id and settle on the right one', async () => {
+        const server = net.createServer((socket) => {
+            socket.on('data', (data) => {
+                const outer = readTlv(data);
+                const id = outer && readTlv(data, outer.start);
+                const operation = id && readTlv(data, id.end);
+                if (!id || !operation || operation.tag === 0x42) {
+                    return;
+                }
+                socket.write(Buffer.concat([answer(0, operation.tag, 1), answer(data[id.start] ?? 0, operation.tag, 0)]));
+            });
+        });
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        try {
+            await deleteLdapUser({...config, port: (server.address() as net.AddressInfo).port, timeoutMs: 2000}, 'ou=e2etest,dc=x', 'gone');
+        } finally {
+            await new Promise((resolve) => {
+                server.close(resolve);
+            });
+        }
+    });
+
+    it('should give up when the connection is not accepted in time', async () => {
+        // A server that never reads is not enough to stall a connect, so this uses an address that drops packets
+        await assert.rejects(
+            deleteLdapUser({host: '10.255.255.1', port: 389, bindDn: 'cn=admin', bindPassword: 'pw', timeoutMs: 300}, 'ou=e2etest,dc=x', 'gone'),
+            /did not accept the connection in time|ENETUNREACH|EHOSTUNREACH|ECONNREFUSED|EADDRNOTAVAIL/,
+        );
+    });
+
     it('should reject the pending request when the server sends an unreadable answer', async () => {
         const server = net.createServer((socket) => {
             socket.on('data', () => socket.write(Buffer.from([0x30, 0x02, 0x02, 0x01])));
