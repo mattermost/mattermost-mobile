@@ -11,21 +11,23 @@
 
 import {System, User} from '@support/server_api';
 import {
-    pickSsoConfigSections,
-    bringAppBack,
-    connectForSso,
+    ensureAppInForeground,
     patchSsoConfig,
+    pickSsoConfigSections,
+    returnFromBrowser,
+    runAllCleanupSteps,
     ssoProviderPatch,
+    startSsoLogin,
 } from '@support/sso_test_helper';
-import {serverOneUrl, siteOneUrl} from '@support/test_config';
-import {ChannelListScreen, LoginScreen, SsoScreen} from '@support/ui/screen';
+import {siteOneUrl, serverOneUrl} from '@support/test_config';
+import {ChannelListScreen, SsoScreen} from '@support/ui/screen';
 import {timeouts} from '@support/utils';
 import {expect, waitFor} from 'detox';
 
 // Enabling SAML and changing login settings is server-wide, so this runs on its own server and
 // only in the SSO Detox configurations (detox/.detoxrc.json).
 describe('SSO - Callback handling', () => {
-    const {errorMessage, errorTitle, redirectScreen, successTitle, tryAgainButton} = SsoScreen;
+    const {errorMessage, errorTitle, successTitle, tryAgainButton} = SsoScreen;
     let originalConfig: Record<string, unknown>;
 
     beforeAll(async () => {
@@ -42,26 +44,34 @@ describe('SSO - Callback handling', () => {
 
         // # Prove the build registers the callback scheme before any case runs: deliverCallback fails
         // with a scheme error when the app does not react, so no case can mistake that for its own result
-        await connectForSso(serverOneUrl, LoginScreen.getSsoButton('SAML'));
-        await LoginScreen.getSsoButton('SAML').tap();
-        await bringAppBack();
-        await SsoScreen.toBeVisible();
+        await startSsoLogin('SAML');
         await SsoScreen.deliverCallback('srv=https://scheme-check.invalid');
     });
 
     beforeEach(async () => {
-        // # Connect to server, start SAML login and return from the browser
-        await connectForSso(serverOneUrl, LoginScreen.getSsoButton('SAML'));
-        await LoginScreen.getSsoButton('SAML').tap();
-        await bringAppBack();
+        // # Connect to server, start SAML login and return from the browser (the browser covers the
+        // app, where no view can be asserted, so startSsoLogin only checks once the app is back)
+        await startSsoLogin('SAML');
 
         // * Verify the app waits for the browser login
         await SsoScreen.toBeVisible();
     });
 
+    afterEach(async () => {
+        // A failed case can leave the system browser in front of the app (a Detox retry of the next case
+        // then cannot find any screen); every case ends with the app in front. The next beforeEach goes
+        // back to the server screen from wherever the case stopped.
+        await ensureAppInForeground();
+    });
+
     afterAll(async () => {
-        await User.apiAdminLogin(siteOneUrl);
-        await patchSsoConfig(siteOneUrl, pickSsoConfigSections(originalConfig));
+        await runAllCleanupSteps([{
+            name: 'restore the SSO config',
+            run: async () => {
+                await User.apiAdminLogin(siteOneUrl);
+                await patchSsoConfig(siteOneUrl, pickSsoConfigSections(originalConfig));
+            },
+        }]);
     });
 
     it('SSO-7 - should reject a callback for a different server', async () => {
@@ -88,15 +98,18 @@ describe('SSO - Callback handling', () => {
         // # Send a callback with an invalid token for this server
         await SsoScreen.deliverCallback(`MMAUTHTOKEN=invalidtoken&MMCSRF=invalidcsrf&srv=${encodeURIComponent(serverOneUrl)}`);
 
-        // * Verify the success screen gives way to the error screen
-        await waitFor(errorTitle).toBeVisible().withTimeout(timeouts.TEN_SEC);
+        // * Verify the success screen gives way to the error screen. The app first shows the success
+        // screen, then reads the user with the invalid token: that needs the server round trip (and the
+        // creation of the server database first), which on a slow emulator takes longer than 10 s, so wait
+        // as long as the code exchange spec does.
+        await waitFor(errorTitle).toBeVisible().withTimeout(timeouts.ONE_MIN);
 
-        // # Try again and return from the browser
+        // # Try again: the app opens the browser again, then return from it
         await tryAgainButton.tap();
-        await bringAppBack();
+        await returnFromBrowser();
 
         // * Verify the app waits for the browser login again, without the error
-        await waitFor(redirectScreen).toBeVisible().withTimeout(timeouts.TEN_SEC);
+        await expect(SsoScreen.waitingTitle).toBeVisible();
         await expect(errorTitle).not.toBeVisible();
     });
 });

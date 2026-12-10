@@ -18,6 +18,7 @@ import {
     enableKeycloakSaml,
     patchSsoFeatureFlags,
     restoreSsoConfig,
+    runAllCleanupSteps,
     saveSsoConfig,
     startSsoLogin,
     trackKeycloakUsers,
@@ -55,10 +56,18 @@ describeWithKeycloak('SSO - SAML one-time login code', () => {
     });
 
     afterAll(async () => {
-        await keycloakUsers.removeAll();
-        await User.apiAdminLogin(siteOneUrl);
-        await patchSsoFeatureFlags(siteOneUrl, {MobileSSOCodeExchange: originalCodeExchange});
-        await restoreSsoConfig(originalConfig);
+        // Every step runs, so a failed deletion cannot leave the server config changed
+        await runAllCleanupSteps([
+            {name: 'delete the Keycloak users', run: keycloakUsers.removeAll},
+            {
+                name: 'restore the code exchange feature flag',
+                run: async () => {
+                    await User.apiAdminLogin(siteOneUrl);
+                    await patchSsoFeatureFlags(siteOneUrl, {MobileSSOCodeExchange: originalCodeExchange});
+                },
+            },
+            {name: 'restore the SSO config', run: () => restoreSsoConfig(originalConfig)},
+        ]);
     });
 
     it('SSO-10 - should reject a one-time login code made for another PKCE challenge', async () => {

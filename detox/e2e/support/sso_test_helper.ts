@@ -2,6 +2,7 @@
 // See LICENSE.txt for license information.
 
 import {System, User} from '@support/server_api';
+import {runAllCleanupSteps, type CleanupStep} from '@support/sso_cleanup';
 import {pickSsoConfigSections, ssoProviderPatch} from '@support/sso_config';
 import {
     getOpenIdMobileCallback,
@@ -33,15 +34,59 @@ import {
     ssoCallbackScheme,
 } from '@support/test_config';
 import {AccountScreen, ChannelListScreen, ChannelScreen, LoginScreen, SelectTeamScreen, ServerScreen, SsoScreen} from '@support/ui/screen';
-import {isAndroid, tapNativeBackButton, timeouts, waitForFirstPresent} from '@support/utils';
+import {isAndroid, tapNativeBackButton, timeouts, wait, waitForFirstPresent} from '@support/utils';
+import {waitFor} from 'detox';
 
-export {pickSsoConfigSections, ssoProviderPatch};
+export {pickSsoConfigSections, ssoProviderPatch, runAllCleanupSteps, type CleanupStep};
 
 /**
  * Brings the app back to the foreground, as returning from the system browser does.
  */
 export const bringAppBack = async () => {
     await device.launchApp({newInstance: false});
+};
+
+/**
+ * Brings the app back after it opened the system browser, and waits until the SSO redirect screen shows.
+ *
+ * Detox can only query views of a resumed activity, so while the browser is in front every view lookup
+ * fails with "No activities in stage RESUMED", and the app's views cannot be asserted on. The app also
+ * opens the browser about a second after the SSO screen mounts (sso_authentication_with_external_browser.tsx
+ * waits 1000 ms before it calls tryOpenURL), so bringing the app back straight after the tap can come
+ * before the browser opens, and the browser then covers the app again. So this waits for the browser to
+ * open first, and tries again when the screen does not show.
+ * @param attempts - how many times to bring the app back before giving up
+ */
+export const returnFromBrowser = async (attempts = 3) => {
+    let lastError: unknown;
+    /* eslint-disable no-await-in-loop -- each attempt depends on the one before */
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+        await wait(timeouts.THREE_SEC);
+        try {
+            await bringAppBack();
+
+            // waitFor, not waitForFirstPresent: a lookup against a backgrounded app has to fail, not read as "present"
+            await waitFor(SsoScreen.redirectScreen).toBeVisible().withTimeout(timeouts.TEN_SEC);
+            return;
+        } catch (error) {
+            lastError = error;
+        }
+    }
+    /* eslint-enable no-await-in-loop */
+    throw lastError;
+};
+
+/**
+ * Best effort to leave the app in the foreground, for afterEach: a failed case can leave the system
+ * browser in front, and the next case (or the next spec file) must start from the app.
+ */
+export const ensureAppInForeground = async () => {
+    try {
+        await bringAppBack();
+    } catch (error) {
+        // eslint-disable-next-line no-console
+        console.warn(`[ensureAppInForeground] could not bring the app back: ${error instanceof Error ? error.message : 'unknown error'}`);
+    }
 };
 
 /**
@@ -60,6 +105,7 @@ export const goBack = async () => {
  * and reads the server's current login options.
  */
 export const goToServerScreen = async () => {
+    let broughtBack = false;
     /* eslint-disable no-await-in-loop -- one screen at a time */
     for (let step = 0; step < 4; step++) {
         const landed = await waitForFirstPresent([
@@ -75,7 +121,15 @@ export const goToServerScreen = async () => {
             return;
         }
         if (!landed) {
-            throw new Error('goToServerScreen: no known screen is showing');
+            // A failed case can leave the system browser in front of the app, and no screen of the app is
+            // visible then. Bring the app back once and look again before giving up.
+            if (broughtBack) {
+                throw new Error('goToServerScreen: no known screen is showing');
+            }
+            broughtBack = true;
+            await bringAppBack();
+            step--;
+            continue;
         }
         await goBack();
     }
@@ -184,10 +238,12 @@ export const trackKeycloakUsers = () => {
             return {user, id};
         },
         removeAll: async () => {
-            for (const id of ids.splice(0)) {
-                // eslint-disable-next-line no-await-in-loop -- one request at a time keeps a failure attributable to its user
-                await deleteKeycloakUser(keycloakAdmin, id);
-            }
+            // One failed deletion must not leave the other users behind, so every one is tried
+            const steps: CleanupStep[] = ids.splice(0).map((id) => ({
+                name: `delete Keycloak user ${id}`,
+                run: () => deleteKeycloakUser(keycloakAdmin, id),
+            }));
+            await runAllCleanupSteps(steps);
         },
     };
 };
@@ -205,8 +261,9 @@ export const startSsoLogin = async (type: 'SAML' | 'OPENID') => {
     const button = LoginScreen.getSsoButton(type);
     await connectForSso(serverOneUrl, button);
     await button.tap();
-    await bringAppBack();
-    await SsoScreen.toBeVisible();
+
+    // The browser opens in front of the app, where no view can be asserted; see returnFromBrowser
+    await returnFromBrowser();
 };
 
 /**

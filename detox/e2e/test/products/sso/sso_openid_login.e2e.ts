@@ -18,6 +18,7 @@ import {
     getKeycloakAdmin,
     logoutFromApp,
     restoreSsoConfig,
+    runAllCleanupSteps,
     saveSsoConfig,
     signInWithKeycloak,
     startSsoLogin,
@@ -50,9 +51,12 @@ describeWithKeycloakOpenId('SSO - OpenID login', () => {
     });
 
     afterAll(async () => {
-        await keycloakUsers.removeAll();
-        await restoreSsoConfig(originalConfig);
-        await Team.apiDeleteTeam(siteOneUrl, team.id);
+        // Every step runs, so a failed deletion cannot leave the server config changed
+        await runAllCleanupSteps([
+            {name: 'delete the Keycloak users', run: keycloakUsers.removeAll},
+            {name: 'restore the SSO config', run: () => restoreSsoConfig(originalConfig)},
+            {name: 'delete the team', run: () => Team.apiDeleteTeam(siteOneUrl, team.id)},
+        ]);
     });
 
     it('SSO-18 - should create the account on the first OpenID login', async () => {

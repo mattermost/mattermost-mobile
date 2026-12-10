@@ -22,6 +22,7 @@ import {
     logoutFromApp,
     patchSsoConfig,
     restoreSsoConfig,
+    runAllCleanupSteps,
     saveSsoConfig,
     submitLoginForm,
     waitForSsoLanding,
@@ -82,12 +83,15 @@ describeWithOpenLdap('SSO - LDAP login', () => {
     });
 
     afterAll(async () => {
-        for (const username of ldapUsernames.splice(0)) {
-            // eslint-disable-next-line no-await-in-loop -- one request at a time keeps a failure attributable to its user
-            await deleteLdapUser(directory, ldapBaseDn, username);
-        }
-        await restoreSsoConfig(originalConfig);
-        await Team.apiDeleteTeam(siteOneUrl, team.id);
+        // Every step runs, so a failed LDAP deletion cannot leave the server config changed
+        await runAllCleanupSteps([
+            ...ldapUsernames.splice(0).map((username) => ({
+                name: 'delete an LDAP user',
+                run: () => deleteLdapUser(directory, ldapBaseDn, username),
+            })),
+            {name: 'restore the SSO config', run: () => restoreSsoConfig(originalConfig)},
+            {name: 'delete the team', run: () => Team.apiDeleteTeam(siteOneUrl, team.id)},
+        ]);
     });
 
     it('SSO-G1 - should create the account of a directory-only user on the first LDAP login', async () => {

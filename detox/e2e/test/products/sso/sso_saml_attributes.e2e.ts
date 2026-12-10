@@ -16,6 +16,7 @@ import {
     enableKeycloakSaml,
     logoutFromApp,
     restoreSsoConfig,
+    runAllCleanupSteps,
     saveSsoConfig,
     signInWithKeycloak,
     startSsoLogin,
@@ -63,9 +64,12 @@ describeWithKeycloak('SSO - SAML guest and admin attributes', () => {
     });
 
     afterAll(async () => {
-        await keycloakUsers.removeAll();
-        await restoreSsoConfig(originalConfig);
-        await Team.apiDeleteTeam(siteOneUrl, team.id);
+        // Every step runs, so a failed deletion cannot leave the server config changed
+        await runAllCleanupSteps([
+            {name: 'delete the Keycloak users', run: keycloakUsers.removeAll},
+            {name: 'restore the SSO config', run: () => restoreSsoConfig(originalConfig)},
+            {name: 'delete the team', run: () => Team.apiDeleteTeam(siteOneUrl, team.id)},
+        ]);
     });
 
     it('SSO-13 - should provision a user who matches the SAML guest attribute as a guest', async () => {

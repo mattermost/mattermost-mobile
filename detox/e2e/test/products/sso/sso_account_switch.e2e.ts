@@ -16,6 +16,7 @@ import {
     enableKeycloakOpenId,
     logoutFromApp,
     restoreSsoConfig,
+    runAllCleanupSteps,
     saveSsoConfig,
     signInWithKeycloak,
     startSsoLogin,
@@ -48,8 +49,11 @@ describeWithKeycloakOpenId('SSO - Account switch between email and OpenID', () =
     });
 
     afterAll(async () => {
-        await keycloakUsers.removeAll();
-        await restoreSsoConfig(originalConfig);
+        // Every step runs, so a failed deletion cannot leave the server config changed
+        await runAllCleanupSteps([
+            {name: 'delete the Keycloak users', run: keycloakUsers.removeAll},
+            {name: 'restore the SSO config', run: () => restoreSsoConfig(originalConfig)},
+        ]);
     });
 
     it('SSO-23 - should refuse the password of an account switched to OpenID and sign in to the same account with OpenID', async () => {

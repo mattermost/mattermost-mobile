@@ -12,9 +12,10 @@
 import {System, User} from '@support/server_api';
 import {getSamlMobileCallback, keycloakSamlPatch} from '@support/sso_keycloak';
 import {
-    connectForSso,
     patchSsoConfig,
     pickSsoConfigSections,
+    runAllCleanupSteps,
+    startSsoLogin,
 } from '@support/sso_test_helper';
 import {
     hasKeycloak,
@@ -26,11 +27,10 @@ import {
     keycloakSamlIdpCertificateFile,
     keycloakUrl,
     keycloakUsername,
-    serverOneUrl,
     siteOneUrl,
     ssoCallbackScheme,
 } from '@support/test_config';
-import {ChannelListScreen, LoginScreen, SsoScreen} from '@support/ui/screen';
+import {ChannelListScreen} from '@support/ui/screen';
 import {timeouts} from '@support/utils';
 import {waitFor} from 'detox';
 
@@ -62,15 +62,19 @@ describeWithKeycloak('SSO - SAML login', () => {
     });
 
     afterAll(async () => {
-        await User.apiAdminLogin(siteOneUrl);
-        await patchSsoConfig(siteOneUrl, pickSsoConfigSections(originalConfig));
+        await runAllCleanupSteps([{
+            name: 'restore the SSO config',
+            run: async () => {
+                await User.apiAdminLogin(siteOneUrl);
+                await patchSsoConfig(siteOneUrl, pickSsoConfigSections(originalConfig));
+            },
+        }]);
     });
 
     it('SSO-11 - should log in with SAML through the identity provider', async () => {
-        // # Connect to server, start SAML login and wait for the browser result
-        await connectForSso(serverOneUrl, LoginScreen.getSsoButton('SAML'));
-        await LoginScreen.getSsoButton('SAML').tap();
-        await SsoScreen.toBeVisible();
+        // # Connect to server, start SAML login and return from the system browser, which opens in front
+        // of the app (no view can be asserted while it is there) and which Detox cannot drive
+        await startSsoLogin('SAML');
 
         // # Do the browser's part: sign in at the identity provider, then open the app callback it returns
         const callbackUrl = await getSamlMobileCallback(

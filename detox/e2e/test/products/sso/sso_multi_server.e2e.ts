@@ -13,6 +13,7 @@ import {Setup, Team, User} from '@support/server_api';
 import {
     enableKeycloakSaml,
     restoreSsoConfig,
+    runAllCleanupSteps,
     saveSsoConfig,
     signInWithKeycloak,
     trackKeycloakUsers,
@@ -42,13 +43,14 @@ describeWithKeycloakAndTwoServers('SSO - Email on one server and SAML on another
     });
 
     afterAll(async () => {
-        // # Log out of both servers
-        await HomeScreen.logout();
-        await HomeScreen.logout();
-
-        await keycloakUsers.removeAll();
-        await restoreSsoConfig(originalConfig);
-        await Team.apiDeleteTeam(siteOneUrl, team.id);
+        // Every step runs, so a failed logout or deletion cannot leave the server config changed
+        await runAllCleanupSteps([
+            {name: 'log out of the first server', run: () => HomeScreen.logout()},
+            {name: 'log out of the second server', run: () => HomeScreen.logout()},
+            {name: 'delete the Keycloak users', run: keycloakUsers.removeAll},
+            {name: 'restore the SSO config', run: () => restoreSsoConfig(originalConfig)},
+            {name: 'delete the team', run: () => Team.apiDeleteTeam(siteOneUrl, team.id)},
+        ]);
     });
 
     it('SSO-22 - should keep an email login on one server while another server uses SAML', async () => {

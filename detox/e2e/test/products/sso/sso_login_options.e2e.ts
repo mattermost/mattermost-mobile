@@ -11,16 +11,17 @@
 
 import {System, User} from '@support/server_api';
 import {
-    bringAppBack,
     connectForSso,
+    ensureAppInForeground,
     goBack,
     patchSsoConfig,
     pickSsoConfigSections,
+    returnFromBrowser,
+    runAllCleanupSteps,
     ssoProviderPatch,
 } from '@support/sso_test_helper';
 import {serverOneUrl, siteOneUrl} from '@support/test_config';
 import {LoginScreen, SsoScreen} from '@support/ui/screen';
-import {timeouts} from '@support/utils';
 import {expect, waitFor} from 'detox';
 
 import type {SsoType} from '@support/ui/screen/login';
@@ -54,9 +55,19 @@ describe('SSO - Login options', () => {
         });
     });
 
+    afterEach(async () => {
+        // A failed case can leave the system browser in front of the app; the next case starts from the app
+        await ensureAppInForeground();
+    });
+
     afterAll(async () => {
-        await User.apiAdminLogin(siteOneUrl);
-        await patchSsoConfig(siteOneUrl, pickSsoConfigSections(originalConfig));
+        await runAllCleanupSteps([{
+            name: 'restore the SSO config',
+            run: async () => {
+                await User.apiAdminLogin(siteOneUrl);
+                await patchSsoConfig(siteOneUrl, pickSsoConfigSections(originalConfig));
+            },
+        }]);
     });
 
     it('SSO-1 - should show the SAML button with its configured text', async () => {
@@ -114,19 +125,23 @@ describe('SSO - Login options', () => {
     });
 
     it('SSO-4 - should offer only SSO when email and username sign-in are off', async () => {
-        // # Enable SAML, turn email and username sign-in off and connect
+        // # Enable SAML and OpenID, turn email and username sign-in off and connect. Two providers are
+        // needed: with no login form and a single provider the app skips the login screen and goes
+        // straight to the SSO screen (getLoginScreen in app/utils/server), which opens the browser.
         await patchSsoConfig(siteOneUrl, {
             ...ssoProviderPatch('SAML'),
+            ...ssoProviderPatch('OPENID'),
             EmailSettings: {EnableSignInWithEmail: false, EnableSignInWithUsername: false},
         });
         await connectForSso(serverOneUrl, getSsoButton('SAML'));
 
-        // * Verify only the SSO option is offered
+        // * Verify only the SSO options are offered
         await expect(LoginScreen.descriptionSelectOption).toBeVisible();
         await expect(LoginScreen.usernameInput).not.toExist();
         await expect(LoginScreen.passwordInput).not.toExist();
         await expect(LoginScreen.signinButton).not.toExist();
         await expect(getSsoButton('SAML')).toBeVisible();
+        await expect(getSsoButton('OPENID')).toBeVisible();
 
         // # Restore email sign-in
         await patchSsoConfig(siteOneUrl, {EmailSettings: pickSsoConfigSections(originalConfig).EmailSettings});
@@ -146,32 +161,28 @@ describe('SSO - Login options', () => {
         for (const type of types) {
             await connectForSso(serverOneUrl, getSsoButton('SAML'));
 
-            // # Tap the provider's button
+            // # Tap the provider's button. The app opens the system browser, which covers the app, and
+            // Detox cannot query views until the app is back, so nothing is asserted until it returns.
             await waitFor(getSsoButton(type)).toBeVisible().whileElement(by.id(LoginScreen.testID.loginScreen)).scroll(100, 'down');
             await getSsoButton(type).tap();
+            await returnFromBrowser();
 
-            // * Verify the SSO screen shows
-            await SsoScreen.toBeVisible();
-
-            // # Return from the browser
-            await bringAppBack();
-
-            // * Verify the app still waits for the login, without an error
-            await waitFor(SsoScreen.redirectScreen).toBeVisible().withTimeout(timeouts.TEN_SEC);
+            // * Verify the app is on the SSO screen, waiting for the login, with no error such as
+            // "the link failed to open" (which shows when no browser took the link)
+            await expect(SsoScreen.waitingTitle).toBeVisible();
             await expect(SsoScreen.errorTitle).not.toExist();
         }
         /* eslint-enable no-await-in-loop */
     });
 
     it('SSO-6 - should return to the login screen when the user cancels the SSO login', async () => {
-        // # Enable SAML, connect, start the login and return from the browser
+        // # Enable SAML, connect, start the login and return from the browser without a callback
         await patchSsoConfig(siteOneUrl, ssoProviderPatch('SAML'));
         await connectForSso(serverOneUrl, getSsoButton('SAML'));
         await getSsoButton('SAML').tap();
-        await bringAppBack();
-        await SsoScreen.toBeVisible();
+        await returnFromBrowser();
 
-        // # Go back
+        // # Cancel: go back from the SSO screen
         await goBack();
 
         // * Verify the login screen shows with the SAML button
