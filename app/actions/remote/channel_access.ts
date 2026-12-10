@@ -13,6 +13,7 @@ import {isChannelAccessEnforced} from '@queries/servers/render_permissions';
 import {getConfigValue, getCurrentChannelId, getCurrentTeamId} from '@queries/servers/system';
 import {getIsCRTEnabled} from '@queries/servers/thread';
 import {getCurrentUser, getTeammateNameDisplay} from '@queries/servers/user';
+import DmGmAccessStore from '@store/dm_gm_access_store';
 import EphemeralStore, {type PendingChannelAccessChecks} from '@store/ephemeral_store';
 import {isDMorGM} from '@utils/channel';
 import {getFullErrorMessage} from '@utils/errors';
@@ -196,6 +197,7 @@ async function checkChannels(serverUrl: string, operator: ServerDataOperator, ch
 }
 
 async function runChecks(serverUrl: string, {teamIds, channelIds}: PendingChannelAccessChecks) {
+    let restored = false;
     try {
         const {database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
         if (!(await isChannelAccessEnforced(database))) {
@@ -212,6 +214,7 @@ async function runChecks(serverUrl: string, {teamIds, channelIds}: PendingChanne
             }
             if (models.length) {
                 await operator.batchRecords(models, 'checkTeamChannelAccess');
+                restored = true;
             }
         }
 
@@ -221,11 +224,17 @@ async function runChecks(serverUrl: string, {teamIds, channelIds}: PendingChanne
             const models = await checkChannels(serverUrl, operator, [...channelIds]);
             if (models.length) {
                 await operator.batchRecords(models, 'checkChannelAccess');
+                restored = true;
             }
         }
     } catch (error) {
         // A database read, a missing client or a bug; a failed request is handled where it is made.
         logError('error on reconcileChannelAccess', getFullErrorMessage(error));
+    }
+
+    // A start check settled before a conversation came back would otherwise keep refusing it.
+    if (restored) {
+        DmGmAccessStore.notifyConversationsRestored(serverUrl);
     }
 }
 

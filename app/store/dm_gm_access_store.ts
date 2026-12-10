@@ -43,13 +43,13 @@ export const getDmGmScope = (entry: DmGmAccessEntry | undefined, action: DmGmAct
 export const getDmGmReadScope = (entry?: DmGmAccessEntry) => getDmGmScope(entry, DmGmAction.ReadAccess);
 
 // Identifies one request, so an answer can be matched to the claim it was sent under.
-type FetchClaim = object;
+export type FetchClaim = object;
 
 // How many decisions about particular people are kept per server, the least recently read dropped first.
 export const DM_GM_RECIPIENT_CACHE_SIZE = 50;
 
 type RecipientEntry = {
-    decision: RenderPermissionDecision;
+    decisions: Record<string, RenderPermissionDecision>;
     expiresAt: number;
 };
 
@@ -70,7 +70,11 @@ class DmGmAccessStoreSingleton {
 
     // Decisions taken with a context naming the other people, kept in least recently read order.
     private recipients: {[serverUrl: string]: Map<string, RecipientEntry>} = {};
-    private recipientRequests: {[serverUrl: string]: Map<string, Promise<RenderPermissionDecision | undefined>>} = {};
+    private recipientRequests: {[serverUrl: string]: Map<string, Promise<Record<string, RenderPermissionDecision> | undefined>>} = {};
+
+    // The read scope the stored conversations were last brought in line with. An answer fetched without
+    // being acted on leaves it unchanged.
+    private appliedReadScopes: {[serverUrl: string]: DmGmScope | undefined} = {};
 
     // Bumped whenever the decisions may have changed, so an answer to an older request is not kept.
     private generations: {[serverUrl: string]: number} = {};
@@ -109,6 +113,13 @@ class DmGmAccessStoreSingleton {
     };
 
     /**
+     * Whether this claim still holds the slot: not released, and not revoked by a change.
+     */
+    holdsClaim = (serverUrl: string, claim: FetchClaim) => {
+        return this.claims[serverUrl] === claim;
+    };
+
+    /**
      * Releases the slot and stores the answer, unless the claim was revoked while the request was in
      * flight (a policy or network change, or the server being removed). Returns whether it was kept.
      */
@@ -129,11 +140,30 @@ class DmGmAccessStoreSingleton {
         return this.generations[serverUrl] ?? 0;
     };
 
+    getAppliedReadScope = (serverUrl: string) => {
+        return this.appliedReadScopes[serverUrl];
+    };
+
+    setAppliedReadScope = (serverUrl: string, scope: DmGmScope) => {
+        this.appliedReadScopes[serverUrl] = scope;
+    };
+
     /**
-     * The decision about these people, while within its time to live. Reading it makes it the most
-     * recently used.
+     * Republishes the current answer after conversations were restored, so whoever settled a check on
+     * the conversations stored before (a start check) checks again.
      */
-    getRecipientDecision = (serverUrl: string, key: string): RenderPermissionDecision | undefined => {
+    notifyConversationsRestored = (serverUrl: string) => {
+        const subject = this.entries[serverUrl];
+        if (subject?.value) {
+            subject.next({...subject.value});
+        }
+    };
+
+    /**
+     * The decisions about these people, while within their time to live. Reading them makes them the
+     * most recently used.
+     */
+    getRecipientDecisions = (serverUrl: string, key: string): Record<string, RenderPermissionDecision> | undefined => {
         const cache = this.recipients[serverUrl];
         const entry = cache?.get(key);
         if (!entry) {
@@ -144,14 +174,14 @@ class DmGmAccessStoreSingleton {
             return undefined;
         }
         cache.set(key, entry);
-        return entry.decision;
+        return entry.decisions;
     };
 
     /**
-     * Keeps the decision about these people, unless the decisions may have changed since the request
-     * was sent (generation). Returns whether it was kept.
+     * Keeps the decisions about these people, unless the decisions may have changed since the request
+     * was sent (generation). Returns whether they were kept.
      */
-    setRecipientDecision = (serverUrl: string, key: string, decision: RenderPermissionDecision, generation: number) => {
+    setRecipientDecisions = (serverUrl: string, key: string, decisions: Record<string, RenderPermissionDecision>, generation: number) => {
         if (generation !== this.getGeneration(serverUrl)) {
             return false;
         }
@@ -160,7 +190,7 @@ class DmGmAccessStoreSingleton {
         }
         const cache = this.recipients[serverUrl];
         cache.delete(key);
-        cache.set(key, {decision, expiresAt: Date.now() + RENDER_PERMISSIONS_TTL_MS});
+        cache.set(key, {decisions, expiresAt: Date.now() + RENDER_PERMISSIONS_TTL_MS});
         while (cache.size > DM_GM_RECIPIENT_CACHE_SIZE) {
             const oldest = cache.keys().next().value;
             if (oldest === undefined) {
@@ -181,7 +211,7 @@ class DmGmAccessStoreSingleton {
     /**
      * Tracks a request for these people until it settles.
      */
-    trackRecipientRequest = (serverUrl: string, key: string, request: Promise<RenderPermissionDecision | undefined>) => {
+    trackRecipientRequest = (serverUrl: string, key: string, request: Promise<Record<string, RenderPermissionDecision> | undefined>) => {
         if (!this.recipientRequests[serverUrl]) {
             this.recipientRequests[serverUrl] = new Map();
         }
@@ -204,7 +234,8 @@ class DmGmAccessStoreSingleton {
     /**
      * Marks the answer due for revalidation and revokes a request in flight, which was evaluated before
      * the change. The session decisions stay readable until the next answer replaces them; the decisions
-     * about particular people are dropped.
+     * about particular people are dropped. Published on every change, even when the answer was already
+     * due, so whoever settled a check on it checks again.
      */
     expireServer = (serverUrl: string) => {
         this.clearExpiry(serverUrl);
@@ -214,7 +245,7 @@ class DmGmAccessStoreSingleton {
         this.dropRecipients(serverUrl);
 
         const subject = this.entries[serverUrl];
-        if (subject?.value && !subject.value.expired) {
+        if (subject?.value) {
             subject.next({...subject.value, expired: true});
         }
     };
@@ -222,6 +253,7 @@ class DmGmAccessStoreSingleton {
     removeServer = (serverUrl: string) => {
         this.clearExpiry(serverUrl);
         delete this.claims[serverUrl];
+        delete this.appliedReadScopes[serverUrl];
         this.dropRecipients(serverUrl);
 
         // Emptied before it is dropped, so a subscriber still attached stops trusting its entry.

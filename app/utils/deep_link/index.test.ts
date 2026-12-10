@@ -207,7 +207,7 @@ describe('parseAndHandleDeepLink', () => {
         const result = await parseAndHandleDeepLink('https://existingserver.com/team/messages/@user-id', intl);
 
         expect(makeDirectChannel).not.toHaveBeenCalled();
-        expect(alert).toHaveBeenCalledWith('', "You can't start a conversation with this person.");
+        expect(alert).toHaveBeenCalledWith("Can't start conversation", "You can't start a conversation with this person.");
         expect(result).toEqual({error: false});
     });
 

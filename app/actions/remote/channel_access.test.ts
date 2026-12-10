@@ -5,6 +5,7 @@ import {removeCurrentUserFromChannel} from '@actions/local/channel';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import NetworkManager from '@managers/network_manager';
+import DmGmAccessStore from '@store/dm_gm_access_store';
 import EphemeralStore from '@store/ephemeral_store';
 import {logDebug, logError} from '@utils/log';
 
@@ -245,9 +246,13 @@ describe('channel access', () => {
             mockClient.getMyChannels.mockResolvedValueOnce([channel('channel1'), dm]);
             mockClient.getMyChannelMembers.mockResolvedValueOnce(['channel1', 'dm1'].map(membership));
             mockFetchDirectInfo.mockResolvedValueOnce({directChannels: [dm], users: []});
+            const notifyRestored = jest.spyOn(DmGmAccessStore, 'notifyConversationsRestored');
 
             await reconcileChannelAccess(serverUrl);
 
+            // A start check settled before the DM came back checks again.
+            expect(notifyRestored).toHaveBeenCalledWith(serverUrl);
+            notifyRestored.mockRestore();
             expect(mockFetchCategories).not.toHaveBeenCalled();
             expect(mockFetchDirectInfo).toHaveBeenCalledWith(serverUrl, [dm], undefined, 'username', undefined, true);
             expect(await storedChannelIds()).toEqual(['channel1', 'dm1']);
@@ -383,11 +388,14 @@ describe('channel access', () => {
             await seed([channel('channel1'), channel('channel2')]);
             mockClient.getMyChannels.mockResolvedValueOnce([channel('channel1'), channel('regained')]);
             mockClient.getMyChannelMembers.mockRejectedValueOnce(new Error('network'));
+            const notifyRestored = jest.spyOn(DmGmAccessStore, 'notifyConversationsRestored');
 
             await reconcileChannelAccess(serverUrl);
 
             expect(mockFetchCategories).not.toHaveBeenCalled();
             expect(await storedChannelIds()).toEqual(['channel1']);
+            expect(notifyRestored).not.toHaveBeenCalled();
+            notifyRestored.mockRestore();
         });
 
         it('should coalesce a burst of policy events into one trailing run', async () => {

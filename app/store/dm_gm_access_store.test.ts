@@ -76,6 +76,54 @@ describe('DmGmAccessStore', () => {
         expect(DmGmAccessStore.getEntry(serverUrl)).toEqual({...entry, expired: true});
     });
 
+    it('should publish every expiry, even of an answer already due', () => {
+        const emitted: Array<DmGmAccessEntry | undefined> = [];
+        const claim = DmGmAccessStore.startFetch(serverUrl) as object;
+        DmGmAccessStore.finishFetch(serverUrl, claim, entry);
+        const subscription = DmGmAccessStore.observeEntry(serverUrl).subscribe((e) => emitted.push(e));
+
+        DmGmAccessStore.expireServer(serverUrl);
+        DmGmAccessStore.expireServer(serverUrl);
+        subscription.unsubscribe();
+
+        expect(emitted).toEqual([entry, {...entry, expired: true}, {...entry, expired: true}]);
+        expect(emitted[1]).not.toBe(emitted[2]);
+    });
+
+    it('should hold a claim only until it is released or revoked', () => {
+        const first = DmGmAccessStore.startFetch(serverUrl) as object;
+        expect(DmGmAccessStore.holdsClaim(serverUrl, first)).toBe(true);
+
+        DmGmAccessStore.expireServer(serverUrl);
+        expect(DmGmAccessStore.holdsClaim(serverUrl, first)).toBe(false);
+
+        const second = DmGmAccessStore.startFetch(serverUrl) as object;
+        DmGmAccessStore.finishFetch(serverUrl, second);
+        expect(DmGmAccessStore.holdsClaim(serverUrl, second)).toBe(false);
+    });
+
+    it('should republish the answer when conversations are restored', () => {
+        const emitted: Array<DmGmAccessEntry | undefined> = [];
+        const claim = DmGmAccessStore.startFetch(serverUrl) as object;
+        DmGmAccessStore.finishFetch(serverUrl, claim, entry);
+        const subscription = DmGmAccessStore.observeEntry(serverUrl).subscribe((e) => emitted.push(e));
+
+        DmGmAccessStore.notifyConversationsRestored(serverUrl);
+        subscription.unsubscribe();
+
+        expect(emitted).toEqual([entry, entry]);
+        expect(emitted[1]).not.toBe(entry);
+    });
+
+    it('should forget the applied read scope when the server is removed', () => {
+        DmGmAccessStore.setAppliedReadScope(serverUrl, DmGmScope.Allowed);
+        expect(DmGmAccessStore.getAppliedReadScope(serverUrl)).toBe(DmGmScope.Allowed);
+
+        DmGmAccessStore.removeServer(serverUrl);
+
+        expect(DmGmAccessStore.getAppliedReadScope(serverUrl)).toBeUndefined();
+    });
+
     it('should empty the entry for its observers when the server is removed', () => {
         const emitted: Array<DmGmAccessEntry | undefined> = [];
         const subscription = DmGmAccessStore.observeEntry(serverUrl).subscribe((e) => emitted.push(e));
@@ -90,54 +138,54 @@ describe('DmGmAccessStore', () => {
     });
 
     describe('decisions about particular people', () => {
-        const denied: RenderPermissionDecision = {allowed: false, evaluated: true};
+        const denied: Record<string, RenderPermissionDecision> = {[DmGmAction.Start]: {allowed: false, evaluated: true}};
 
         it('should key the same people in any order alike', () => {
             expect(getRecipientKey(['b', 'a'])).toBe(getRecipientKey(['a', 'b']));
         });
 
-        it('should keep a decision until its time to live has passed', async () => {
+        it('should keep the decisions until its time to live has passed', async () => {
             const generation = DmGmAccessStore.getGeneration(serverUrl);
-            expect(DmGmAccessStore.setRecipientDecision(serverUrl, 'a,b', denied, generation)).toBe(true);
-            expect(DmGmAccessStore.getRecipientDecision(serverUrl, 'a,b')).toBe(denied);
-            expect(DmGmAccessStore.getRecipientDecision(otherServerUrl, 'a,b')).toBeUndefined();
+            expect(DmGmAccessStore.setRecipientDecisions(serverUrl, 'a,b', denied, generation)).toBe(true);
+            expect(DmGmAccessStore.getRecipientDecisions(serverUrl, 'a,b')).toBe(denied);
+            expect(DmGmAccessStore.getRecipientDecisions(otherServerUrl, 'a,b')).toBeUndefined();
 
             await advanceTimers(RENDER_PERMISSIONS_TTL_MS);
 
-            expect(DmGmAccessStore.getRecipientDecision(serverUrl, 'a,b')).toBeUndefined();
+            expect(DmGmAccessStore.getRecipientDecisions(serverUrl, 'a,b')).toBeUndefined();
         });
 
         it('should drop the least recently read decision beyond the cache size', () => {
             const generation = DmGmAccessStore.getGeneration(serverUrl);
             for (let i = 0; i < DM_GM_RECIPIENT_CACHE_SIZE; i++) {
-                DmGmAccessStore.setRecipientDecision(serverUrl, `user${i}`, denied, generation);
+                DmGmAccessStore.setRecipientDecisions(serverUrl, `user${i}`, denied, generation);
             }
 
             // Reading the oldest keeps it; the next oldest goes instead.
-            DmGmAccessStore.getRecipientDecision(serverUrl, 'user0');
-            DmGmAccessStore.setRecipientDecision(serverUrl, 'extra', denied, generation);
+            DmGmAccessStore.getRecipientDecisions(serverUrl, 'user0');
+            DmGmAccessStore.setRecipientDecisions(serverUrl, 'extra', denied, generation);
 
-            expect(DmGmAccessStore.getRecipientDecision(serverUrl, 'user0')).toBe(denied);
-            expect(DmGmAccessStore.getRecipientDecision(serverUrl, 'user1')).toBeUndefined();
-            expect(DmGmAccessStore.getRecipientDecision(serverUrl, 'extra')).toBe(denied);
+            expect(DmGmAccessStore.getRecipientDecisions(serverUrl, 'user0')).toBe(denied);
+            expect(DmGmAccessStore.getRecipientDecisions(serverUrl, 'user1')).toBeUndefined();
+            expect(DmGmAccessStore.getRecipientDecisions(serverUrl, 'extra')).toBe(denied);
         });
 
         it('should drop the decisions and the requests in flight when the server expires, and not keep their answers', () => {
             const generation = DmGmAccessStore.getGeneration(serverUrl);
-            DmGmAccessStore.setRecipientDecision(serverUrl, 'a', denied, generation);
+            DmGmAccessStore.setRecipientDecisions(serverUrl, 'a', denied, generation);
             DmGmAccessStore.trackRecipientRequest(serverUrl, 'b', new Promise(() => undefined));
 
             DmGmAccessStore.expireServer(serverUrl);
 
-            expect(DmGmAccessStore.getRecipientDecision(serverUrl, 'a')).toBeUndefined();
+            expect(DmGmAccessStore.getRecipientDecisions(serverUrl, 'a')).toBeUndefined();
             expect(DmGmAccessStore.getRecipientRequest(serverUrl, 'b')).toBeUndefined();
-            expect(DmGmAccessStore.setRecipientDecision(serverUrl, 'b', denied, generation)).toBe(false);
-            expect(DmGmAccessStore.getRecipientDecision(serverUrl, 'b')).toBeUndefined();
+            expect(DmGmAccessStore.setRecipientDecisions(serverUrl, 'b', denied, generation)).toBe(false);
+            expect(DmGmAccessStore.getRecipientDecisions(serverUrl, 'b')).toBeUndefined();
         });
 
         it('should share a request in flight until it settles', async () => {
-            let resolve: (d: RenderPermissionDecision) => void = () => undefined;
-            const request = new Promise<RenderPermissionDecision>((r) => {
+            let resolve: (d: Record<string, RenderPermissionDecision>) => void = () => undefined;
+            const request = new Promise<Record<string, RenderPermissionDecision>>((r) => {
                 resolve = r;
             });
             DmGmAccessStore.trackRecipientRequest(serverUrl, 'a', request);

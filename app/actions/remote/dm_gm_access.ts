@@ -8,7 +8,7 @@ import NetworkManager from '@managers/network_manager';
 import {hasStoredConversationWith, queryMyChannelsByTeam} from '@queries/servers/channel';
 import {isChannelAccessEnforced} from '@queries/servers/render_permissions';
 import {getConfigValue, getCurrentUserId} from '@queries/servers/system';
-import DmGmAccessStore, {DmGmScope, getDmGmReadScope, getDmGmScope, getRecipientKey} from '@store/dm_gm_access_store';
+import DmGmAccessStore, {DmGmScope, getDmGmReadScope, getDmGmScope, getRecipientKey, type FetchClaim} from '@store/dm_gm_access_store';
 import {DmGmStartDecision, toStartDenial, type StartDenial} from '@utils/dm_gm_start';
 import {getFullErrorMessage} from '@utils/errors';
 import {isMinimumServerVersion} from '@utils/helpers';
@@ -17,20 +17,36 @@ import {logDebug, logError} from '@utils/log';
 import {reconcileChannelAccess, removeDeniedChannels} from './channel_access';
 import {forceLogoutIfNecessary} from './session';
 
+// The request fetchDmGmDecisionsIfNeeded has in flight per server, with the claim it was sent under, so a
+// caller can wait for its answer while the claim holds.
+const sessionRequests: {[serverUrl: string]: {claim: FetchClaim; request: Promise<void>}} = {};
+
+// The request fetchDmGmDecisionsIfNeeded has in flight, unless a change revoked its claim.
+const getSessionRequest = (serverUrl: string) => {
+    const pending = sessionRequests[serverUrl];
+    return pending && DmGmAccessStore.holdsClaim(serverUrl, pending.claim) ? pending.request : undefined;
+};
+
 /**
  * Fetches the session's direct and group message decisions and applies the read one to the stored
  * conversations. One answer covers every conversation unless it depends on the people in each:
  * - denied everywhere: every stored conversation is removed, without a list request;
  * - per conversation, or allowed after being anything else: the team's channel list, which leaves out
  *   each conversation the user can't read, is compared against the stored ones;
- * - allowed, as it already was: nothing to do.
+ * - allowed, as it was last applied: nothing to do.
  *
- * Deduplicated while in flight. Skipped while the server does not enforce channel access or predates
+ * Deduplicated while in flight. A request that only stores the decisions is waited for, then asked
+ * again, as it applies nothing. Skipped while the server does not enforce channel access or predates
  * the actions.
  * @returns the decisions, and whether the channel list was reconciled
  */
 export async function fetchDmGmAccess(serverUrl: string): Promise<{decisions?: Record<string, RenderPermissionDecision>; reconciled?: boolean; error?: unknown}> {
-    const claim = DmGmAccessStore.startFetch(serverUrl);
+    let claim = DmGmAccessStore.startFetch(serverUrl);
+    const pending = claim ? undefined : getSessionRequest(serverUrl);
+    if (pending) {
+        await pending;
+        claim = DmGmAccessStore.startFetch(serverUrl);
+    }
     if (!claim) {
         return {};
     }
@@ -43,7 +59,7 @@ export async function fetchDmGmAccess(serverUrl: string): Promise<{decisions?: R
             return {};
         }
 
-        const previousScope = getDmGmReadScope(DmGmAccessStore.getEntry(serverUrl));
+        const previousScope = DmGmAccessStore.getAppliedReadScope(serverUrl);
         let response: ActionSearchResponse;
         try {
             response = await NetworkManager.getClient(serverUrl).searchDmGmDecisions();
@@ -68,11 +84,13 @@ export async function fetchDmGmAccess(serverUrl: string): Promise<{decisions?: R
             if (conversationIds.length) {
                 await removeDeniedChannels(serverUrl, operator, conversationIds);
             }
+            DmGmAccessStore.setAppliedReadScope(serverUrl, scope);
             return {decisions};
         }
 
         if (scope && !(scope === DmGmScope.Allowed && previousScope === DmGmScope.Allowed)) {
             await reconcileChannelAccess(serverUrl);
+            DmGmAccessStore.setAppliedReadScope(serverUrl, scope);
             return {decisions, reconciled: true};
         }
 
@@ -88,21 +106,20 @@ export async function fetchDmGmAccess(serverUrl: string): Promise<{decisions?: R
 // The most other people a decision request may name, as many as a group message holds besides the user.
 const MAX_CONTEXT_USERS = 7;
 
-// The request fetchDmGmDecisionsIfNeeded has in flight per server, so a caller can wait for its answer.
-const sessionRequests: {[serverUrl: string]: Promise<void>} = {};
-
 /**
  * Fetches and stores the session's direct and group message decisions when none is current, without
  * acting on them: for copy that depends on whether a denial covers every conversation, and for the start
- * check. Shares a request in flight; while fetchDmGmAccess holds the slot, returns without waiting.
+ * check. Shares a request in flight while its claim holds, so an answer a change made stale is not
+ * waited for; while fetchDmGmAccess holds the slot, returns without waiting.
  */
 export function fetchDmGmDecisionsIfNeeded(serverUrl: string): Promise<void> {
     const entry = DmGmAccessStore.getEntry(serverUrl);
     if (entry && !entry.expired) {
         return Promise.resolve();
     }
-    if (serverUrl in sessionRequests) {
-        return sessionRequests[serverUrl];
+    const pending = getSessionRequest(serverUrl);
+    if (pending) {
+        return pending;
     }
     const claim = DmGmAccessStore.startFetch(serverUrl);
     if (!claim) {
@@ -118,18 +135,20 @@ export function fetchDmGmDecisionsIfNeeded(serverUrl: string): Promise<void> {
             forceLogoutIfNecessary(serverUrl, error);
             DmGmAccessStore.finishFetch(serverUrl, claim);
         } finally {
-            delete sessionRequests[serverUrl];
+            if (sessionRequests[serverUrl]?.claim === claim) {
+                delete sessionRequests[serverUrl];
+            }
         }
     })();
-    sessionRequests[serverUrl] = request;
+    sessionRequests[serverUrl] = {claim, request};
     return request;
 }
 
 /**
  * Fetches the session's direct and group message decisions after the entry sync when no conversation is
- * stored, without acting on them. Sync removes the conversations the user can't read, so a stored one
- * means reading isn't denied everywhere; with none, the decisions tell an empty list apart from one a
- * policy hides. Skipped while the server does not enforce channel access or predates the actions.
+ * stored, or when the stored answer denies reading everywhere, without acting on them. Sync removes the
+ * conversations the user can't read, so a stored one means reading isn't denied everywhere and an answer
+ * saying so is stale; with none, the decisions tell an empty list apart from one a policy hides. Skipped while the server does not enforce channel access or predates the actions.
  */
 export async function fetchDmGmDecisionsAfterSync(serverUrl: string) {
     try {
@@ -139,7 +158,7 @@ export async function fetchDmGmDecisionsAfterSync(serverUrl: string) {
             return;
         }
         const storedCount = await queryMyChannelsByTeam(database, '', true).fetchCount();
-        if (storedCount) {
+        if (storedCount && getDmGmReadScope(DmGmAccessStore.getEntry(serverUrl)) !== DmGmScope.Denied) {
             logDebug('fetchDmGmDecisionsAfterSync: conversations stored', storedCount);
             return;
         }
@@ -150,12 +169,12 @@ export async function fetchDmGmDecisionsAfterSync(serverUrl: string) {
 }
 
 /**
- * The start decision with these people, asked once per set of people while it is cached. Undefined when
- * the request failed.
+ * The decisions with these people, asked once per set of people while they are cached. Undefined when
+ * the request failed, or when the decisions may have changed while it was in flight.
  */
-function fetchRecipientStartDecision(serverUrl: string, otherUserIds: string[]): Promise<RenderPermissionDecision | undefined> {
+function fetchRecipientDecisions(serverUrl: string, otherUserIds: string[]): Promise<Record<string, RenderPermissionDecision> | undefined> {
     const key = getRecipientKey(otherUserIds);
-    const cached = DmGmAccessStore.getRecipientDecision(serverUrl, key);
+    const cached = DmGmAccessStore.getRecipientDecisions(serverUrl, key);
     if (cached) {
         return Promise.resolve(cached);
     }
@@ -168,13 +187,13 @@ function fetchRecipientStartDecision(serverUrl: string, otherUserIds: string[]):
     const request = (async () => {
         try {
             const {decisions = {}} = await NetworkManager.getClient(serverUrl).searchDmGmDecisions({other_user_ids: otherUserIds});
-            const decision = decisions[DmGmAction.Start];
-            if (decision) {
-                DmGmAccessStore.setRecipientDecision(serverUrl, key, decision, generation);
+            if (!DmGmAccessStore.setRecipientDecisions(serverUrl, key, decisions, generation)) {
+                logDebug('fetchRecipientDecisions: decisions changed while in flight');
+                return undefined;
             }
-            return decision;
+            return decisions;
         } catch (error) {
-            logDebug('error on fetchRecipientStartDecision', getFullErrorMessage(error));
+            logDebug('error on fetchRecipientDecisions', getFullErrorMessage(error));
             forceLogoutIfNecessary(serverUrl, error);
             return undefined;
         }
@@ -185,9 +204,10 @@ function fetchRecipientStartDecision(serverUrl: string, otherUserIds: string[]):
 
 /**
  * Whether the user may start a direct or group message with these people, and whether reading them is
- * denied in every conversation. The session's decision settles it unless it depends on the people, who
- * are then asked about (the current user aside, at most as many as a group message holds). Unknown when
- * the server could not say, so the start is left to the server. No request while the server does not
+ * denied in every conversation. Starting needs reading too: a conversation the user can't read would only
+ * vanish. The session's decisions settle it unless one depends on the people, who are then asked about
+ * (the current user aside, at most as many as a group message holds). Unknown when the server could not
+ * say, so the start is left to the server. No request while the server does not
  * enforce channel access or predates the actions.
  */
 export async function fetchDmGmStartDecision(serverUrl: string, otherUserIds: string[]): Promise<{decision: DmGmStartDecision; readDeniedEverywhere: boolean}> {
@@ -206,15 +226,21 @@ export async function fetchDmGmStartDecision(serverUrl: string, otherUserIds: st
         const entry = DmGmAccessStore.getEntry(serverUrl);
         const readDeniedEverywhere = getDmGmReadScope(entry) === DmGmScope.Denied;
 
-        switch (getDmGmScope(entry, DmGmAction.Start)) {
-            case DmGmScope.Allowed:
-                return {decision: DmGmStartDecision.Allowed, readDeniedEverywhere};
+        const startScope = getDmGmScope(entry, DmGmAction.Start);
+        switch (startScope) {
             case DmGmScope.Denied:
                 return {decision: DmGmStartDecision.Denied, readDeniedEverywhere};
+            case DmGmScope.Allowed:
             case DmGmScope.PerConversation:
                 break;
             default:
                 return {decision: DmGmStartDecision.Unknown, readDeniedEverywhere};
+        }
+
+        const askStart = startScope === DmGmScope.PerConversation;
+        const askRead = getDmGmReadScope(entry) === DmGmScope.PerConversation;
+        if (!askStart && !askRead) {
+            return {decision: DmGmStartDecision.Allowed, readDeniedEverywhere};
         }
 
         const others = Array.from(new Set(otherUserIds.filter((id) => id !== currentUserId)));
@@ -223,11 +249,25 @@ export async function fetchDmGmStartDecision(serverUrl: string, otherUserIds: st
             return {decision: DmGmStartDecision.Unknown, readDeniedEverywhere};
         }
 
-        const decision = await fetchRecipientStartDecision(serverUrl, others);
-        if (!decision?.evaluated || decision.reason) {
+        const decisions = await fetchRecipientDecisions(serverUrl, others);
+        if (!decisions) {
             return {decision: DmGmStartDecision.Unknown, readDeniedEverywhere};
         }
-        return {decision: decision.allowed ? DmGmStartDecision.Allowed : DmGmStartDecision.DeniedForUsers, readDeniedEverywhere};
+
+        // A deny carrying a reason is a fail-closed evaluation error, not a denial.
+        const read = decisions[DmGmAction.ReadAccess];
+        if (askRead && read?.evaluated && !read.reason && !read.allowed) {
+            return {decision: DmGmStartDecision.DeniedForUsers, readDeniedEverywhere};
+        }
+        if (!askStart) {
+            return {decision: DmGmStartDecision.Allowed, readDeniedEverywhere};
+        }
+
+        const start = decisions[DmGmAction.Start];
+        if (!start?.evaluated || start.reason) {
+            return {decision: DmGmStartDecision.Unknown, readDeniedEverywhere};
+        }
+        return {decision: start.allowed ? DmGmStartDecision.Allowed : DmGmStartDecision.DeniedForUsers, readDeniedEverywhere};
     } catch (error) {
         logError('error on fetchDmGmStartDecision', getFullErrorMessage(error));
         return {decision: DmGmStartDecision.Unknown, readDeniedEverywhere: false};

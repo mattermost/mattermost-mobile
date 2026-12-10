@@ -6,6 +6,7 @@ import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import NetworkManager from '@managers/network_manager';
 import DmGmAccessStore from '@store/dm_gm_access_store';
+import {getGroupChannelName} from '@utils/channel';
 import {DmGmStartDecision, StartDenial} from '@utils/dm_gm_start';
 import {logDebug} from '@utils/log';
 
@@ -135,6 +136,17 @@ describe('fetchDmGmAccess', () => {
         expect(removeDeniedChannels).not.toHaveBeenCalled();
     });
 
+    it('should wait for a request that only stores the decisions, then ask again and apply the answer', async () => {
+        await enableFeature();
+        mockClient.searchDmGmDecisions.mockResolvedValue(allowed);
+
+        const [, result] = await Promise.all([fetchDmGmDecisionsIfNeeded(serverUrl), fetchDmGmAccess(serverUrl)]);
+
+        expect(result.reconciled).toBe(true);
+        expect(mockClient.searchDmGmDecisions).toHaveBeenCalledTimes(2);
+        expect(reconcileChannelAccess).toHaveBeenCalledTimes(1);
+    });
+
     it('should reconcile the channel list when allowed after being anything else, and not when it stays allowed', async () => {
         await enableFeature();
         mockClient.searchDmGmDecisions.mockResolvedValueOnce(denied).mockResolvedValueOnce(allowed).mockResolvedValueOnce(allowed);
@@ -204,6 +216,22 @@ describe('fetchDmGmDecisionsIfNeeded', () => {
         expect(removeDeniedChannels).not.toHaveBeenCalled();
     });
 
+    it('should not share a request whose answer a change made stale', async () => {
+        let resolveFirst: (response: ActionSearchResponse) => void = () => undefined;
+        mockClient.searchDmGmDecisions.mockImplementationOnce(() => new Promise((resolve) => {
+            resolveFirst = resolve;
+        })).mockResolvedValueOnce(allowed);
+
+        const first = fetchDmGmDecisionsIfNeeded(serverUrl);
+        DmGmAccessStore.expireServer(serverUrl);
+        await fetchDmGmDecisionsIfNeeded(serverUrl);
+        resolveFirst(denied);
+        await first;
+
+        expect(mockClient.searchDmGmDecisions).toHaveBeenCalledTimes(2);
+        expect(DmGmAccessStore.getEntry(serverUrl)).toEqual({decisions: allowed.decisions});
+    });
+
     it('should make no request while the stored answer is current', async () => {
         const claim = DmGmAccessStore.startFetch(serverUrl)!;
         DmGmAccessStore.finishFetch(serverUrl, claim, {decisions: allowed.decisions});
@@ -243,6 +271,20 @@ describe('fetchDmGmDecisionsAfterSync', () => {
         await fetchDmGmDecisionsAfterSync(serverUrl);
 
         expect(mockClient.searchDmGmDecisions).not.toHaveBeenCalled();
+    });
+
+    it('should ask again when a conversation is stored but the stored answer denies reading everywhere', async () => {
+        await enableFeature();
+        await seed([channel('dm1', {})]);
+        const claim = DmGmAccessStore.startFetch(serverUrl)!;
+        DmGmAccessStore.finishFetch(serverUrl, claim, {decisions: denied.decisions});
+        DmGmAccessStore.expireServer(serverUrl);
+        mockClient.searchDmGmDecisions.mockResolvedValueOnce(allowed);
+
+        await fetchDmGmDecisionsAfterSync(serverUrl);
+
+        expect(mockClient.searchDmGmDecisions).toHaveBeenCalledTimes(1);
+        expect(DmGmAccessStore.getEntry(serverUrl)).toEqual({decisions: allowed.decisions});
     });
 
     it('should store the answer without acting on it when no conversation is stored', async () => {
@@ -354,7 +396,44 @@ describe('fetchDmGmStartDecision and getDmGmStartDenial', () => {
         const result = await fetchDmGmStartDecision(serverUrl, ['user1']);
 
         expect(result.decision).toBe(DmGmStartDecision.Unknown);
-        expect(DmGmAccessStore.getRecipientDecision(serverUrl, 'user1')).toBeUndefined();
+        expect(DmGmAccessStore.getRecipientDecisions(serverUrl, 'user1')).toBeUndefined();
+    });
+
+    it('should refuse a new conversation with people a read rule denies, even when starting is allowed', async () => {
+        await enableFeature();
+        mockClient.searchDmGmDecisions.mockImplementation(async (context?: ActionSearchContext) => (
+            context ? answer({[DmGmAction.ReadAccess]: deny, [DmGmAction.Start]: allow}) : answer({
+                [DmGmAction.ReadAccess]: {allowed: true, evaluated: true, depends_on_other_users: true},
+                [DmGmAction.Start]: allow,
+            })
+        ));
+
+        const result = await fetchDmGmStartDecision(serverUrl, ['user1']);
+
+        expect(result).toEqual({decision: DmGmStartDecision.DeniedForUsers, readDeniedEverywhere: false});
+        expect(mockClient.searchDmGmDecisions).toHaveBeenLastCalledWith({other_user_ids: ['user1']});
+    });
+
+    it('should not use an answer about the people when the decisions changed while it was in flight', async () => {
+        await enableFeature();
+        let resolveContext: (response: ActionSearchResponse) => void = () => undefined;
+        mockClient.searchDmGmDecisions.mockImplementation((context?: ActionSearchContext) => {
+            if (!context) {
+                return Promise.resolve(perConversationStart);
+            }
+            return new Promise((resolve) => {
+                resolveContext = resolve;
+            });
+        });
+
+        const pending = fetchDmGmStartDecision(serverUrl, ['user1']);
+        await new Promise(process.nextTick);
+        await new Promise(process.nextTick);
+        DmGmAccessStore.expireServer(serverUrl);
+        resolveContext(answer({[DmGmAction.Start]: deny}));
+
+        expect((await pending).decision).toBe(DmGmStartDecision.Unknown);
+        expect(DmGmAccessStore.getRecipientDecisions(serverUrl, 'user1')).toBeUndefined();
     });
 
     it('should not ask about more people than a group message holds', async () => {
@@ -369,18 +448,12 @@ describe('fetchDmGmStartDecision and getDmGmStartDenial', () => {
 
     it('should open a stored DM or a stored group message with exactly these people without a request', async () => {
         await enableFeature();
+
+        // The group message is found by its name alone: the other members' memberships may be missing.
         await seed([
             channel('dm1', {name: 'me__user1'}),
-            channel('gm1', {type: 'G', name: 'gm1'}),
+            channel('gm1', {type: 'G', name: await getGroupChannelName([currentUserId, 'user1', 'user2'])}),
         ]);
-        await operator.handleChannelMembership({
-            channelMemberships: [
-                {channel_id: 'gm1', user_id: 'user1'},
-                {channel_id: 'gm1', user_id: 'user2'},
-                {channel_id: 'gm1', user_id: currentUserId},
-            ] as ChannelMembership[],
-            prepareRecordsOnly: false,
-        });
 
         expect(await getDmGmStartDenial(serverUrl, ['user1'])).toBeUndefined();
         expect(await getDmGmStartDenial(serverUrl, ['user2', 'user1'])).toBeUndefined();
@@ -388,15 +461,7 @@ describe('fetchDmGmStartDecision and getDmGmStartDenial', () => {
 
         // Fewer people than the stored group message is another conversation.
         mockClient.searchDmGmDecisions.mockResolvedValue(answer({[DmGmAction.ReadAccess]: allow, [DmGmAction.Start]: deny}));
-        await seed([channel('gm2', {type: 'G', name: 'gm2'})]);
-        await operator.handleChannelMembership({
-            channelMemberships: [
-                {channel_id: 'gm2', user_id: 'user1'},
-                {channel_id: 'gm2', user_id: 'user3'},
-                {channel_id: 'gm2', user_id: 'user4'},
-            ] as ChannelMembership[],
-            prepareRecordsOnly: false,
-        });
+        await seed([channel('gm2', {type: 'G', name: await getGroupChannelName([currentUserId, 'user1', 'user3', 'user4'])})]);
         expect(await getDmGmStartDenial(serverUrl, ['user1', 'user3'])).toBe(StartDenial.Everywhere);
     });
 

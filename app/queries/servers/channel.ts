@@ -11,7 +11,7 @@ import {General, Permissions} from '@constants';
 import {MM_TABLES} from '@constants/database';
 import {sanitizeLikeString} from '@helpers/database';
 import EphemeralStore from '@store/ephemeral_store';
-import {getDirectChannelName, isDefaultChannel, isDMorGM} from '@utils/channel';
+import {getDirectChannelName, getGroupChannelName, isDefaultChannel, isDMorGM} from '@utils/channel';
 import {hasPermission} from '@utils/role';
 import {isSystemAdmin} from '@utils/user';
 
@@ -351,30 +351,10 @@ export const hasStoredConversationWith = async (database: Database, currentUserI
         return Boolean(await getChannelByName(database, '', channelName));
     }
 
-    const memberships = await database.get<ChannelMembershipModel>(CHANNEL_MEMBERSHIP).query(
-        Q.where('user_id', Q.oneOf(others)),
-        Q.on(CHANNEL, 'type', General.GM_CHANNEL),
-    ).fetch();
-    const matchCount = memberships.reduce<Record<string, number>>((counts, m) => {
-        counts[m.channelId] = (counts[m.channelId] ?? 0) + 1;
-        return counts;
-    }, {});
-    const candidates = Object.keys(matchCount).filter((id) => matchCount[id] === others.length);
-    if (!candidates.length) {
-        return false;
-    }
-
-    // A group message with more people than these is another conversation. The stored members may or may
-    // not include the current user.
-    const candidateMembers = await database.get<ChannelMembershipModel>(CHANNEL_MEMBERSHIP).query(
-        Q.where('channel_id', Q.oneOf(candidates)),
-        Q.where('user_id', Q.notEq(currentUserId)),
-    ).fetch();
-    const totals = candidateMembers.reduce<Record<string, number>>((counts, m) => {
-        counts[m.channelId] = (counts[m.channelId] ?? 0) + 1;
-        return counts;
-    }, {});
-    return candidates.some((id) => totals[id] === others.length);
+    // Named after its members, so it is found without the other members' memberships, which are fetched
+    // separately and may be missing.
+    const channel = await getChannelByName(database, '', await getGroupChannelName([currentUserId, ...others]));
+    return channel?.type === General.GM_CHANNEL;
 };
 
 export const queryChannelsById = (database: Database, channelIds: string[]) => {

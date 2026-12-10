@@ -10,10 +10,9 @@ import CompassIcon from '@components/compass_icon';
 import FormattedText from '@components/formatted_text';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
+import DmGmAccessStore, {type DmGmScope} from '@store/dm_gm_access_store';
 import {getWriteDeniedMessage} from '@utils/channel_policy';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
-
-import type {DmGmScope} from '@store/dm_gm_access_store';
 
 interface ReadOnlyProps {
     testID?: string;
@@ -59,11 +58,17 @@ const ReadOnlyChannnel = ({testID, writeDenied, isDmGm = false, dmGmWriteScope}:
     const style = getStyle(theme);
 
     // Whether a direct or group message denial covers every conversation is a session answer, asked for
-    // once when none is current.
+    // while the notice shows whenever none is current, a policy change expiring it among them.
     useEffect(() => {
-        if (writeDenied && isDmGm) {
-            fetchDmGmDecisionsIfNeeded(serverUrl);
+        if (!writeDenied || !isDmGm) {
+            return undefined;
         }
+        const subscription = DmGmAccessStore.observeEntry(serverUrl).subscribe((entry) => {
+            if (!entry || entry.expired) {
+                fetchDmGmDecisionsIfNeeded(serverUrl);
+            }
+        });
+        return () => subscription.unsubscribe();
     }, [writeDenied, isDmGm, serverUrl]);
     return (
         <View style={style.wrapper}>

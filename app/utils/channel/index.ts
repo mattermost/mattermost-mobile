@@ -1,6 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import {CryptoDigestAlgorithm, digestStringAsync} from 'expo-crypto';
 import {defineMessages, type IntlShape} from 'react-intl';
 
 import {Channel, General, Permissions} from '@constants';
@@ -10,6 +11,14 @@ import {hasPermission} from '@utils/role';
 import {cleanUpUrlable} from '@utils/url';
 
 import type ChannelModel from '@typings/database/models/servers/channel';
+
+/**
+ * The name the server gives a group message with exactly these people, the current user included: the
+ * SHA-1 of their sorted ids, as hex.
+ */
+export function getGroupChannelName(userIds: string[]): Promise<string> {
+    return digestStringAsync(CryptoDigestAlgorithm.SHA1, [...userIds].sort().join(''));
+}
 
 export function getDirectChannelName(id: string, otherId: string): string {
     let handle;
