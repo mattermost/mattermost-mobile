@@ -36,6 +36,11 @@ export type SamlStartOptions = {
 
 const MAX_STEPS = 15;
 
+// Fields that mark a form as the page which posts the identity provider's answer back to the server.
+const POST_BACK_FIELDS = ['SAMLResponse', 'code'];
+
+const isPostBackForm = (fields: Record<string, string>) => POST_BACK_FIELDS.some((name) => name in fields);
+
 /**
  * Minimal cookie jar: keeps the name and value of every cookie a host sets, which is all the login
  * flow needs (it never depends on paths or expiry).
@@ -168,8 +173,10 @@ const followLogin = async (startUrl: string, credentials: KeycloakCredentials, s
         // The Keycloak form, or the page that posts the SAML response back to the server on load.
         const loginForm = parseForm(html, {id: 'kc-form-login'});
         const form = loginForm ?? parseForm(html);
-        if (!form) {
-            throw new Error(`followLogin: step ${step} (status ${response.status}, host ${new URL(url).host}) is neither a form nor the login complete page`);
+        if (!form || (!loginForm && !isPostBackForm(form.fields))) {
+            // Never auto-submit an arbitrary form (an error page, a consent or update-password form):
+            // only the Keycloak login form and the SAML/OAuth post-back are part of the flow.
+            throw new Error(`followLogin: step ${step} (status ${response.status}, host ${new URL(url).host}) is neither the login form, a post-back form nor the login complete page`);
         }
         if (loginForm && postedCredentials) {
             throw new Error('followLogin: Keycloak rejected the login for the test user');

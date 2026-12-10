@@ -111,8 +111,32 @@ describe('getSamlMobileCallback', () => {
         const fetchImpl: FetchLike = async () => reply(200, {}, '<p>secret page</p>');
         await assert.rejects(
             getSamlMobileCallback('https://mm.example.com', {username: 'u', password: 'p'}, 'mmauthbeta://', fetchImpl),
-            (error: Error) => error.message.includes('neither a form') && !error.message.includes('secret page'),
+            (error: Error) => error.message.includes('neither the login form') && !error.message.includes('secret page'),
         );
+    });
+
+    it('should not submit a form that is neither the login form nor a post-back', async () => {
+        const calls: string[] = [];
+        const fetchImpl: FetchLike = async (url) => {
+            calls.push(url);
+            return reply(200, {}, '<form method="post" action="https://kc.example.com/update"><input type="password" name="password-new" value="secret-field"></form>');
+        };
+        await assert.rejects(
+            getSamlMobileCallback('https://mm.example.com', {username: 'u', password: 'p'}, 'mmauthbeta://', fetchImpl),
+            (error: Error) => error.message.includes('neither the login form') && error.message.includes('host mm.example.com') && !error.message.includes('secret-field'),
+        );
+        assert.equal(calls.length, 1);
+    });
+
+    it('should submit a post-back form that carries an authorization code', async () => {
+        const fetchImpl: FetchLike = async (_url, init) => {
+            if (init.method === 'POST') {
+                return reply(200, {}, '<meta http-equiv="refresh" content="0; url=mmauthbeta://callback?login_code=c">');
+            }
+            return reply(200, {}, '<form method="post" action="https://mm.example.com/cb"><input type="hidden" name="code" value="x"></form>');
+        };
+        const callback = await getSamlMobileCallback('https://mm.example.com', {username: 'u', password: 'p'}, 'mmauthbeta://', fetchImpl);
+        assert.equal(callback, 'mmauthbeta://callback?login_code=c');
     });
 
     it('should stop at the first login form shown again after posting credentials', async () => {
