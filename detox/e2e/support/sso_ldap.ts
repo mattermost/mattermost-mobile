@@ -185,9 +185,14 @@ class LdapSession {
         }
         const message = this.buffer.subarray(0, length);
         this.buffer = this.buffer.subarray(length);
-        const {resolve} = this.pending;
+        const {resolve, reject} = this.pending;
         this.pending = undefined;
-        resolve(parseLdapResult(message));
+        try {
+            resolve(parseLdapResult(message));
+        } catch (error) {
+            // A malformed answer must settle the request, or the spec waits for the socket timeout.
+            reject(error instanceof Error ? error : new Error('the LDAP server sent an unreadable answer'));
+        }
     };
 
     /**
@@ -242,6 +247,16 @@ const withAdminSession = async <T>(config: LdapConnectionConfig, run: (session: 
     }
 };
 
+const SAFE_USERNAME = /^[A-Za-z0-9._-]+$/;
+
+// The username goes into a DN unescaped, so refuse anything that could change which entry the DN names.
+const userDnOf = (username: string, baseDn: string): string => {
+    if (!SAFE_USERNAME.test(username)) {
+        throw new Error('userDnOf: an LDAP username may only hold letters, digits, dots, underscores and hyphens');
+    }
+    return `uid=${username},${baseDn}`;
+};
+
 const organizationalUnitOf = (baseDn: string): string => {
     const name = (/^ou=([^,]+),/i).exec(baseDn)?.[1];
     if (!name) {
@@ -273,13 +288,15 @@ export const generateLdapUser = (prefix: string, randomId: string): LdapUser => 
  * @param baseDn - the entry the users live under, e.g. "ou=e2etest,dc=mm,dc=test,dc=com"
  * @param user - the user to add
  */
-export const createLdapUser = (config: LdapConnectionConfig, baseDn: string, user: LdapUser) => {
+export const createLdapUser = async (config: LdapConnectionConfig, baseDn: string, user: LdapUser) => {
+    const userDn = userDnOf(user.username, baseDn);
+
     return withAdminSession(config, async (session) => {
         expectResult('LDAP add of the organizational unit', await session.request(encodeAddRequest(baseDn, {
             objectClass: ['organizationalUnit'],
             ou: [organizationalUnitOf(baseDn)],
         })), [SUCCESS, ENTRY_ALREADY_EXISTS]);
-        expectResult('LDAP add of the user', await session.request(encodeAddRequest(`uid=${user.username},${baseDn}`, {
+        expectResult('LDAP add of the user', await session.request(encodeAddRequest(userDn, {
             objectClass: ['inetOrgPerson'],
             cn: [user.firstName],
             sn: [user.lastName],
@@ -296,9 +313,11 @@ export const createLdapUser = (config: LdapConnectionConfig, baseDn: string, use
  * @param baseDn - the entry the users live under
  * @param username - the uid of the user
  */
-export const deleteLdapUser = (config: LdapConnectionConfig, baseDn: string, username: string) => {
+export const deleteLdapUser = async (config: LdapConnectionConfig, baseDn: string, username: string) => {
+    const userDn = userDnOf(username, baseDn);
+
     return withAdminSession(config, async (session) => {
-        expectResult('LDAP delete of the user', await session.request(encodeDeleteRequest(`uid=${username},${baseDn}`)), [SUCCESS, NO_SUCH_OBJECT]);
+        expectResult('LDAP delete of the user', await session.request(encodeDeleteRequest(userDn)), [SUCCESS, NO_SUCH_OBJECT]);
     });
 };
 

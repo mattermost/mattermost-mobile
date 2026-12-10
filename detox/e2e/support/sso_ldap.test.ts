@@ -139,6 +139,33 @@ describe('directory users', () => {
     });
 });
 
+describe('directory user safety', () => {
+    const config: LdapConnectionConfig = {host: '127.0.0.1', port: 1, bindDn: 'cn=admin', bindPassword: 'pw', timeoutMs: 500};
+
+    it('should refuse a username that could change the DN before it connects', async () => {
+        const unsafe = {...generateLdapUser('u', 'x'), username: 'a,ou=admins'};
+        await assert.rejects(createLdapUser(config, 'ou=e2etest,dc=x', unsafe), /userDnOf: an LDAP username may only hold/);
+        await assert.rejects(deleteLdapUser(config, 'ou=e2etest,dc=x', 'a+b'), /userDnOf: an LDAP username may only hold/);
+    });
+
+    it('should reject the pending request when the server sends an unreadable answer', async () => {
+        const server = net.createServer((socket) => {
+            socket.on('data', () => socket.write(Buffer.from([0x30, 0x02, 0x02, 0x01])));
+        });
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        try {
+            await assert.rejects(
+                deleteLdapUser({...config, port: (server.address() as net.AddressInfo).port}, 'ou=e2etest,dc=x', 'gone'),
+                /parseLdapResult: not an LDAP response/,
+            );
+        } finally {
+            await new Promise((resolve) => {
+                server.close(resolve);
+            });
+        }
+    });
+});
+
 describe('ldapSettingsPatch', () => {
     it('should point the server at the users the helpers create and leave the address to the stack', () => {
         const {LdapSettings} = ldapSettingsPatch({baseDn: 'ou=e2etest,dc=x', bindDn: 'cn=admin,dc=x', bindPassword: 'pw'}, {GuestFilter: '(uid=g)'});
