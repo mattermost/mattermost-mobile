@@ -176,9 +176,7 @@ const SSOAuthenticationWithExternalBrowser = ({doSSOLogin, doSSOCodeExchange, lo
     }, [doSSOCodeExchange, doSSOLogin, init, intl, samlChallenge, redirectUrl, verifyServerOrigin]);
 
     let content;
-    if (loginSuccess) {
-        content = (<AuthSuccess theme={theme}/>);
-    } else if (loginError || error) {
+    if (loginError || error) {
         content = (
             <AuthError
                 error={loginError || error}
@@ -186,6 +184,8 @@ const SSOAuthenticationWithExternalBrowser = ({doSSOLogin, doSSOCodeExchange, lo
                 theme={theme}
             />
         );
+    } else if (loginSuccess) {
+        content = (<AuthSuccess theme={theme}/>);
     } else {
         content = (<AuthRedirect theme={theme}/>);
     }
