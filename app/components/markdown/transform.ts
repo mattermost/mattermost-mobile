@@ -8,7 +8,7 @@ import {DeepLink} from '@constants';
 import {parseDeepLink} from '@utils/deep_link';
 import {escapeRegex} from '@utils/markdown';
 import {findPhoneNumbers} from '@utils/phone_number';
-import {safeDecodeURIComponent} from '@utils/url';
+import {hasUrlScheme, isValidAutoLink, safeDecodeURIComponent} from '@utils/url';
 
 import type {HighlightWithoutNotificationKey, SearchPattern, UserMentionKey} from '@typings/global/markdown';
 import type {DeepLinkChannel, DeepLinkPermalink} from '@typings/launch';
@@ -446,9 +446,16 @@ export function parseTaskLists(ast: Node) {
  *
  * @param url - The URL to parse
  * @param serverUrl - Optional server URL to validate this is an internal link
+ * @param customUrlSchemes - Extra URL schemes allowed on top of the built-in ones
  * @returns Parsed citation info or null if not a valid citation URL
  */
-export function parseCitationUrl(url: string, serverUrl?: string): {entityType: string; entityId: string; linkUrl: string} | null {
+export function parseCitationUrl(url: string, serverUrl?: string, customUrlSchemes?: string[]): {entityType: string; entityId: string; linkUrl: string} | null {
+    // Links with a scheme outside the allowlist must stay plain links so the
+    // link renderer can reject them, instead of becoming a clickable entity.
+    if (hasUrlScheme(url) && !isValidAutoLink(url, customUrlSchemes)) {
+        return null;
+    }
+
     const decodedUrl = safeDecodeURIComponent(url);
     const parsedUrl = urlParse(decodedUrl, true);
 
@@ -508,8 +515,9 @@ export function parseCitationUrl(url: string, serverUrl?: string): {entityType: 
  *
  * @param ast - The AST to process
  * @param serverUrl - Optional server URL to validate internal links only
+ * @param customUrlSchemes - Extra URL schemes allowed on top of the built-in ones
  */
-export function processInlineEntities(ast: Node, serverUrl?: string) {
+export function processInlineEntities(ast: Node, serverUrl?: string, customUrlSchemes?: string[]) {
     const walker = ast.walker();
 
     let e;
@@ -525,7 +533,7 @@ export function processInlineEntities(ast: Node, serverUrl?: string) {
             continue;
         }
 
-        const parsed = parseCitationUrl(node.destination, serverUrl);
+        const parsed = parseCitationUrl(node.destination, serverUrl, customUrlSchemes);
         if (!parsed) {
             continue;
         }
