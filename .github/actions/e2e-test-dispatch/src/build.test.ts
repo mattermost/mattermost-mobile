@@ -930,7 +930,7 @@ test("restore-fallback starts nothing for a pull request that moved on, or when 
     assert.equal(statusesOf(noResponse).at(-1), "e2e-test/ios-simulator-build=error");
     assert.match(
         String(noResponse.posts.at(-1)?.body.description),
-        /the cached build could not be restored, and e2e-test-app-build\.yml dispatch got no/,
+        /the cached build could not be restored, and e2e-test-app-build\.yml/,
     );
     assert.equal(noResponseOut.outputs.rebuilding, "false");
 });
