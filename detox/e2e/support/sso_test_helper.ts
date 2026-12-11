@@ -1,7 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {System, User} from '@support/server_api';
+import {Channel, System, Team, User} from '@support/server_api';
 import {runAllCleanupSteps, throwIfError, type CleanupStep} from '@support/sso_cleanup';
 import {pickSsoConfigSections, ssoProviderPatch} from '@support/sso_config';
 import {
@@ -20,6 +20,7 @@ import {
     type KeycloakAdminConfig,
     type KeycloakUser,
 } from '@support/sso_keycloak_admin';
+import {addUserToTeamAndChannel} from '@support/sso_membership';
 import {
     keycloakAdminPassword,
     keycloakAdminUsername,
@@ -33,6 +34,7 @@ import {
     siteOneUrl,
     ssoCallbackScheme,
 } from '@support/test_config';
+import {Alert} from '@support/ui/component';
 import {AccountScreen, ChannelListScreen, ChannelScreen, LoginScreen, SelectTeamScreen, ServerScreen, SsoScreen} from '@support/ui/screen';
 import {isAndroid, tapNativeBackButton, timeouts, wait, waitForFirstPresent} from '@support/utils';
 import {waitFor} from 'detox';
@@ -299,36 +301,97 @@ export const deliverKeycloakCallback = async (type: 'SAML' | 'OPENID', credentia
     return callbackUrl;
 };
 
+/** Where a successful login ended: a real channel list, the team selection, or the placeholder shown when no team loaded. */
+export type SsoLanding = 'channelList' | 'selectTeam' | 'noTeam';
+
 /**
- * Waits for the screen a successful login ends on: the channel list, or the team selection of a user
- * without a team.
- * @returns which of the two showed
+ * Waits for the screen a successful login ends on. The placeholder a user without a loaded team sees keeps the
+ * testID of the channel list screen, so that testID cannot tell the two apart; this looks at what only one of
+ * them renders:
+ * - channelList: the team button of the channel list header, which only shows once a team is loaded
+ * - selectTeam: the server name of the team selection screen
+ * - noTeam: the "Couldn't load" placeholder, which is the one with a Retry button
+ * @returns which of the three showed
  */
-export const waitForSsoLanding = async (): Promise<'selectTeam' | 'channelList'> => {
-    const landed = await waitForFirstPresent([
-        ['channelList', ChannelListScreen.channelListScreen],
+export const waitForSsoLanding = async (): Promise<SsoLanding> => {
+    const landed = await waitForFirstPresent<SsoLanding>([
+        ['channelList', ChannelListScreen.headerTeamButton],
         ['selectTeam', SelectTeamScreen.serverDisplayName],
+        ['noTeam', ChannelListScreen.loadingErrorRetryButton],
     ], timeouts.ONE_MIN);
     if (!landed) {
-        throw new Error('waitForSsoLanding: neither the channel list nor the team selection showed after the login');
+        throw new Error('waitForSsoLanding: neither a channel list with a team, the team selection nor the no-team placeholder showed after the login');
     }
 
     return landed;
 };
 
 /**
+ * Looks up the id of the account an SSO login created, as admin.
+ * @param username - the username of the user
+ * @returns the user id
+ */
+export const getSsoUserId = async (username: string): Promise<string> => {
+    throwIfError(await User.apiAdminLogin(siteOneUrl), 'admin login');
+    const result = throwIfError(await User.apiGetUserByUsername(siteOneUrl, username), `looking up ${username}`);
+
+    return result.user.id;
+};
+
+/**
+ * Gives a user an SSO login has just created a team (and a channel), so a spec does not depend on the app
+ * routing a user without a team to the team selection. Whichever screen the login landed on, this ends on a
+ * channel list with the team loaded:
+ * - selectTeam: taps the team, and adds the user to the channel through the API when one is given
+ * - noTeam: adds the user to the team and channel through the API and taps Retry
+ * - channelList: nothing to do
+ * @param options.landed - what waitForSsoLanding returned
+ * @param options.userId - the user to add
+ * @param options.teamId - the team to join
+ * @param options.channelId - a channel of the team to join as well
+ */
+export const joinTeamAfterSsoLogin = async ({landed, userId, teamId, channelId}: {landed: SsoLanding; userId: string; teamId: string; channelId?: string}) => {
+    if (landed === 'channelList') {
+        return;
+    }
+    if (landed === 'selectTeam') {
+        await SelectTeamScreen.joinTeam(teamId);
+        if (channelId) {
+            throwIfError(await Channel.apiAddUserToChannel(siteOneUrl, userId, channelId), 'adding the user to the channel');
+        }
+    } else {
+        throwIfError(await User.apiAdminLogin(siteOneUrl), 'admin login');
+        await addUserToTeamAndChannel({
+            addUserToTeam: (user, team) => Team.apiAddUserToTeam(siteOneUrl, user, team),
+            addUserToChannel: (user, channel) => Channel.apiAddUserToChannel(siteOneUrl, user, channel),
+        }, {userId, teamId, channelId});
+
+        // The app may already have noticed the membership and loaded the team, in which case Retry is gone
+        const state = await waitForFirstPresent<'channelList' | 'noTeam'>([
+            ['channelList', ChannelListScreen.headerTeamButton],
+            ['noTeam', ChannelListScreen.loadingErrorRetryButton],
+        ], timeouts.TEN_SEC);
+        if (state === 'noTeam') {
+            await ChannelListScreen.loadingErrorRetryButton.tap();
+        }
+    }
+    await waitFor(ChannelListScreen.headerTeamButton).toBeVisible().withTimeout(timeouts.ONE_MIN);
+};
+
+/**
  * Signs in through Keycloak from the server screen to the first screen of a logged-in user.
  * @param type - the SSO type
  * @param credentials - the Keycloak user
- * @param teamId - the team to join when the app asks the user to pick one
- * @returns where the login landed, and the callback link (do not log it)
+ * @param teamId - the team to join when the login lands on a user without one
+ * @param channelId - a channel of that team to join as well
+ * @returns where the login landed (before joining the team), and the callback link (do not log it)
  */
-export const signInWithKeycloak = async (type: 'SAML' | 'OPENID', credentials: KeycloakCredentials, teamId?: string) => {
+export const signInWithKeycloak = async (type: 'SAML' | 'OPENID', credentials: KeycloakCredentials, teamId?: string, channelId?: string) => {
     await startSsoLogin(type);
     const callbackUrl = await deliverKeycloakCallback(type, credentials);
     const landed = await waitForSsoLanding();
-    if (landed === 'selectTeam' && teamId) {
-        await SelectTeamScreen.joinTeam(teamId);
+    if (teamId && landed !== 'channelList') {
+        await joinTeamAfterSsoLogin({landed, userId: await getSsoUserId(credentials.username), teamId, channelId});
     }
 
     return {landed, callbackUrl};
@@ -350,7 +413,7 @@ export const submitLoginForm = async (loginId: string, password: string) => {
 };
 
 /**
- * Logs out from wherever a logged-in user is: a channel, the channel list, or the team selection.
+ * Logs out from wherever a logged-in user is: a channel, the channel list, the team selection, or the no-team placeholder.
  */
 export const logoutFromApp = async () => {
     const inChannel = await waitForFirstPresent([['channel', ChannelScreen.channelScreen]], timeouts.TWO_SEC);
@@ -361,8 +424,19 @@ export const logoutFromApp = async () => {
     if (landed === 'channelList') {
         await AccountScreen.open();
         await AccountScreen.logout();
-    } else {
+    } else if (landed === 'selectTeam') {
         await SelectTeamScreen.logout();
+    } else {
+        // The no-team placeholder has the same logout as the team selection, on the header of the channel list
+        await ChannelListScreen.headerLogoutButton.tap();
+        await Alert.logoutButton.tap();
+        const loggedOut = await waitForFirstPresent([
+            ['server', ServerScreen.serverScreen],
+            ['login', LoginScreen.loginScreen],
+        ], timeouts.TEN_SEC);
+        if (!loggedOut) {
+            throw new Error('logoutFromApp: neither the server screen nor the login screen showed after logging out');
+        }
     }
 };
 
