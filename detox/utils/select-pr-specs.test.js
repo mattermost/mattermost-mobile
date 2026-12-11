@@ -28,6 +28,12 @@ describe('selectSpecs', () => {
         assert.notDeepEqual(selectSpecs(SPECS, 9272, 20), selectSpecs(SPECS, 9273, 20));
     });
 
+    it('should change at most one pick when a spec is added to the list', () => {
+        const before = selectSpecs(SPECS, 9272, 20);
+        const after = selectSpecs([...SPECS, 'e2e/test/products/channels/new_spec.e2e.ts'], 9272, 20);
+        assert.ok(before.filter((spec) => !after.includes(spec)).length <= 1);
+    });
+
     it('should return every spec when asked for more than exist', () => {
         const chosen = selectSpecs(SPECS.slice(0, 5), 1, 20);
         assert.equal(chosen.length, 5);
