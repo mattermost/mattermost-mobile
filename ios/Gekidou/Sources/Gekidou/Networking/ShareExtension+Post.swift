@@ -8,6 +8,14 @@
 import Foundation
 import os.log
 
+private struct CreatedPost: Decodable {
+    let createAt: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case createAt = "create_at"
+    }
+}
+
 extension ShareExtension {
     public func uploadFiles(serverUrl: String, channelId: String, message: String,
                             files: [String], completionHandler: @escaping () -> Void) -> String? {
@@ -98,7 +106,7 @@ extension ShareExtension {
         return nil
     }
 
-    func postMessageForSession(withId id: String, completionHandler: (() -> Void)? = nil) {
+    func postMessageForSession(withId id: String, completionHandler: @escaping () -> Void) {
         guard let data = getUploadSessionData(id: id)
         else {
             os_log(
@@ -106,39 +114,32 @@ extension ShareExtension {
                 "Mattermost BackgroundSession: postMessageForSession fail to get data for identifier=%{public}@",
                 id
             )
+            completionHandler()
             return
         }
 
         self.removeUploadSessionData(id: id)
         self.deleteUploadedFiles(files: data.files)
 
-        if let serverUrl = data.serverUrl,
-            let channelId = data.channelId {
-            Network.default.createPost(
-                serverUrl: serverUrl,
-                channelId: channelId,
-                message: data.message,
-                fileIds: data.fileIds,
-                completionHandler: {info, reponse, error in
-                    if let err = error {
-                        os_log(
-                            "Mattermost BackgroundSession: error to create post for session identifier=%{public}@ -- %{public}@",
-                            log: .default,
-                            type: .error,
-                            id,
-                            err.localizedDescription
-                        )
-                    }
+        guard let serverUrl = data.serverUrl, let channelId = data.channelId else {
+            completionHandler()
+            return
+        }
 
-                    if let handler = completionHandler {
-                        os_log(
-                            OSLogType.default,
-                            "Mattermost BackgroundSession: postMessageForSession without files call completionHandler for identifier=%{public}@",
-                            id
-                        )
-                        handler()
-                    }
-                })
+        Network.default.createPost(serverUrl: serverUrl, channelId: channelId, message: data.message, fileIds: data.fileIds) { data, response, error in
+            defer { completionHandler() }
+            if let error = error {
+                os_log(
+                    "Mattermost BackgroundSession: error to create post for session identifier=%{public}@ -- %{public}@",
+                    log: .default,
+                    type: .error,
+                    id,
+                    error.localizedDescription
+                )
+            } else if let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode),
+                      let data = data, let post = try? JSONDecoder().decode(CreatedPost.self, from: data) {
+                Database.default.updateLastViewedAt(serverUrl, channelId: channelId, timestamp: post.createAt)
+            }
         }
     }
 }
