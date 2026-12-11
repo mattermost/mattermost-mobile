@@ -59,6 +59,9 @@ export default class FileModel extends Model implements FileModelInterface {
     /** isBlocked : Whether the file is blocked and cannot be opened */
     @field('is_blocked') isBlocked!: boolean;
 
+    /** last_accessed_at : When the file was last opened or saved on this device, 0 if never */
+    @field('last_accessed_at') lastAccessedAt!: number;
+
     /** post : The related Post record for this file */
     @immutableRelation(POST, 'post_id') post!: Relation<PostModel>;
 

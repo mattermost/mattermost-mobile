@@ -48,6 +48,9 @@ declare class FileModel extends Model {
     /** isBlocked : Whether the file is blocked and cannot be opened */
     isBlocked: boolean;
 
+    /** last_accessed_at : When the file was last opened or saved on this device, 0 if never */
+    lastAccessedAt: number;
+
     toFileInfo: (authorId: string) => FileInfo;
 }
 

@@ -3,6 +3,7 @@
 
 import DatabaseManager from '@database/manager';
 import {getFileById} from '@queries/servers/file';
+import {getFullErrorMessage} from '@utils/errors';
 import {logError} from '@utils/log';
 
 export const updateLocalFile = async (serverUrl: string, file: FileInfo) => {
@@ -15,7 +16,7 @@ export const updateLocalFile = async (serverUrl: string, file: FileInfo) => {
     }
 };
 
-export const updateLocalFilePath = async (serverUrl: string, fileId: string, localPath: string) => {
+export const markLocalFileAccessed = async (serverUrl: string, fileId: string, localPath: string) => {
     try {
         const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
         const file = await getFileById(database, fileId);
@@ -23,13 +24,14 @@ export const updateLocalFilePath = async (serverUrl: string, fileId: string, loc
             await database.write(async () => {
                 await file.update((r) => {
                     r.localPath = localPath;
+                    r.lastAccessedAt = Date.now();
                 });
             });
         }
 
         return {error: undefined};
     } catch (error) {
-        logError('Failed updateLocalFilePath', error);
+        logError('Failed markLocalFileAccessed', getFullErrorMessage(error));
         return {error};
     }
 };

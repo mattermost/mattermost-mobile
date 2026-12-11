@@ -1,4 +1,4 @@
-# Server Database - Schema Version 25
+# Server Database - Schema Version 26
 # Please bump the version by 1, any time the schema changes.
 # Also, include the migration plan under app/database/migration/server,
 # update all models, relationships and types.
@@ -130,6 +130,7 @@ post_id string INDEX FK >- Post.id
 size number
 width number
 is_blocked bool #Determines if a file has been blocked and cannot be opened anymore
+last_accessed_at number INDEX # 0 until the file is opened or saved on this device
 
 Group
 -

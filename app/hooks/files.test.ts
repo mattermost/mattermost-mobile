@@ -3,7 +3,7 @@
 
 import {act, renderHook, waitFor} from '@testing-library/react-native';
 
-import {getLocalFileInfo} from '@actions/local/file';
+import {getLocalFileInfo, markLocalFileAccessed} from '@actions/local/file';
 import {buildFilePreviewUrl, buildFileUrl, downloadFile} from '@actions/remote/file';
 import {useServerUrl} from '@context/server';
 import TestHelper from '@test/test_helper';
@@ -254,6 +254,23 @@ describe('useDownloadFileAndPreview', () => {
         });
 
         expect(viewDocument).toHaveBeenCalled();
+        expect(markLocalFileAccessed).toHaveBeenCalledWith(serverUrl, 'file1', '/local/existing/file.pdf');
+    });
+
+    it('should mark the file as accessed at its cache path after downloading it', async () => {
+        const progressPromise = Object.assign(Promise.resolve(), {progress: jest.fn(), cancel: jest.fn()});
+        jest.mocked(downloadFile).mockReturnValue(progressPromise as unknown as ReturnType<typeof downloadFile>);
+
+        const file = TestHelper.fakeFileInfo({id: 'file1', localPath: ''});
+        const {result} = renderHook(() => useDownloadFileAndPreview(false));
+
+        await act(async () => {
+            result.current.toggleDownloadAndPreview(file);
+        });
+
+        await waitFor(() => {
+            expect(markLocalFileAccessed).toHaveBeenCalledWith(serverUrl, 'file1', '/local/path/file.pdf');
+        });
     });
 
     it('should open pdf with previewPdf when enableSecureFilePreview is true and file is pdf', async () => {
@@ -269,6 +286,19 @@ describe('useDownloadFileAndPreview', () => {
         });
 
         expect(previewPdfMock).toHaveBeenCalled();
+    });
+
+    it('should not mark a file as accessed when secure preview blocks opening it', async () => {
+        jest.mocked(fileExists).mockReturnValue(true);
+
+        const file = TestHelper.fakeFileInfo({id: 'file1', localPath: '/local/file.docx'});
+        const {result} = renderHook(() => useDownloadFileAndPreview(true));
+
+        await act(async () => {
+            result.current.toggleDownloadAndPreview(file);
+        });
+
+        expect(markLocalFileAccessed).not.toHaveBeenCalled();
     });
 
     it('should alert on download failure', async () => {

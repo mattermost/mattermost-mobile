@@ -11,7 +11,7 @@ import Animated, {
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Video, {SelectedTrackType, type OnPlaybackStateChangedData, type ReactVideoPoster, type ReactVideoSource, type VideoRef} from 'react-native-video';
 
-import {updateLocalFilePath} from '@actions/local/file';
+import {markLocalFileAccessed} from '@actions/local/file';
 import {getTranscriptionUri, hasCaptions} from '@calls/utils';
 import {Events} from '@constants';
 import {ANDROID_VIDEO_INSET, GALLERY_FOOTER_HEIGHT, VIDEO_INSET} from '@constants/gallery';
@@ -99,7 +99,7 @@ const VideoRenderer = ({canDownloadFiles, enableSecureFilePreview, height, index
     const onDownloadSuccess = useCallback((path: string) => {
         setVideoUri(path);
         setHasError(false);
-        updateLocalFilePath(serverUrl, item.id, path);
+        markLocalFileAccessed(serverUrl, item.id, path);
     }, [serverUrl, item.id]);
 
     const onEnd = useCallback(() => {

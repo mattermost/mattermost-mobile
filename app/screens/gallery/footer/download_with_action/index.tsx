@@ -12,7 +12,7 @@ import {useAnimatedStyle, withTiming} from 'react-native-reanimated';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Share from 'react-native-share';
 
-import {updateLocalFilePath} from '@actions/local/file';
+import {markLocalFileAccessed} from '@actions/local/file';
 import {downloadFile, downloadProfileImage} from '@actions/remote/file';
 import CompassIcon, {type CompassIconName} from '@components/compass_icon';
 import PressableOpacity from '@components/pressable_opacity';
@@ -159,6 +159,7 @@ const DownloadWithAction = ({action, enableSecureFilePreview, item, onShareCallb
             if (response.data?.path) {
                 const path = response.data.path as string;
                 onDownloadSuccess?.(path);
+                markLocalFileAccessed(serverUrl, item.id, path);
                 if (enableSecureFilePreview) {
                     if (isPdf(galleryItemToFileInfo(item))) {
                         previewPdf(item, path, theme);
@@ -182,6 +183,7 @@ const DownloadWithAction = ({action, enableSecureFilePreview, item, onShareCallb
 
     const saveFile = async (path: string) => {
         if (mounted.current) {
+            markLocalFileAccessed(serverUrl, item.id, path);
             if (Platform.OS === 'android') {
                 try {
                     await RNUtils.saveFile(path);
@@ -191,8 +193,6 @@ const DownloadWithAction = ({action, enableSecureFilePreview, item, onShareCallb
                 setAction('none');
                 return;
             }
-
-            updateLocalFilePath(serverUrl, item.id, path);
 
             Share.open({
                 url: pathWithPrefix('file://', path),
@@ -218,7 +218,7 @@ const DownloadWithAction = ({action, enableSecureFilePreview, item, onShareCallb
                 });
                 setSaved(true);
                 if (item.type !== 'avatar') {
-                    updateLocalFilePath(serverUrl, item.id, path);
+                    markLocalFileAccessed(serverUrl, item.id, path);
                 }
             } catch {
                 setError(intl.formatMessage({id: 'gallery.save_failed', defaultMessage: 'Unable to save the file'}));
@@ -250,7 +250,7 @@ const DownloadWithAction = ({action, enableSecureFilePreview, item, onShareCallb
             if (response.data?.path) {
                 const path = response.data.path as string;
                 onDownloadSuccess?.(path);
-                updateLocalFilePath(serverUrl, item.id, path);
+                markLocalFileAccessed(serverUrl, item.id, path);
                 Share.open({
                     message: '',
                     title: '',

@@ -60,7 +60,7 @@ const {PLAYBOOK_RUN, PLAYBOOK_CHECKLIST, PLAYBOOK_CHECKLIST_ITEM, PLAYBOOK_RUN_A
 describe('*** Test schema for SERVER database ***', () => {
     it('=> The SERVER SCHEMA should strictly match', () => {
         expect(serverSchema).toEqual({
-            version: 25,
+            version: 26,
             unsafeSql: undefined,
             tables: {
                 [AI_BOT]: {
@@ -403,6 +403,7 @@ describe('*** Test schema for SERVER database ***', () => {
                         size: {name: 'size', type: 'number'},
                         width: {name: 'width', type: 'number'},
                         is_blocked: {name: 'is_blocked', type: 'boolean'},
+                        last_accessed_at: {name: 'last_accessed_at', type: 'number', isIndexed: true},
                     },
                     columnArray: [
                         {name: 'extension', type: 'string'},
@@ -415,6 +416,7 @@ describe('*** Test schema for SERVER database ***', () => {
                         {name: 'size', type: 'number'},
                         {name: 'width', type: 'number'},
                         {name: 'is_blocked', type: 'boolean'},
+                        {name: 'last_accessed_at', type: 'number', isIndexed: true},
                     ],
                 },
                 [GROUP]: {

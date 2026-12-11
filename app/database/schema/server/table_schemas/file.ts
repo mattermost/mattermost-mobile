@@ -20,5 +20,6 @@ export default tableSchema({
         {name: 'size', type: 'number'},
         {name: 'width', type: 'number'},
         {name: 'is_blocked', type: 'boolean'},
+        {name: 'last_accessed_at', type: 'number', isIndexed: true},
     ],
 });

@@ -7,7 +7,7 @@ import {useIntl} from 'react-intl';
 import {Platform, StatusBar, type StatusBarStyle} from 'react-native';
 import tinyColor from 'tinycolor2';
 
-import {getLocalFileInfo} from '@actions/local/file';
+import {getLocalFileInfo, markLocalFileAccessed} from '@actions/local/file';
 import {buildFilePreviewUrl, buildFileUrl, downloadFile} from '@actions/remote/file';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
@@ -149,12 +149,17 @@ export const useDownloadFileAndPreview = (enableSecureFilePreview: boolean) => {
                 path = getLocalFilePathFromFile(serverUrl, file);
             }
 
+            if (enableSecureFilePreview && !isPdf(file)) {
+                alertOnlyPDFSupported(intl);
+                return;
+            }
+
+            if (file.id) {
+                markLocalFileAccessed(serverUrl, file.id, path);
+            }
+
             if (enableSecureFilePreview) {
-                if (isPdf(file)) {
-                    previewPdf(file, path, theme, onDonePreviewingFile);
-                } else {
-                    alertOnlyPDFSupported(intl);
-                }
+                previewPdf(file, path, theme, onDonePreviewingFile);
                 return;
             }
 

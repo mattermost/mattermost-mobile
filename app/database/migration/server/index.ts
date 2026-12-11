@@ -32,6 +32,17 @@ const {BOARD_VIEW} = BOARDS_TABLES;
 
 export default schemaMigrations({migrations: [
     {
+        toVersion: 26,
+        steps: [
+            addColumns({
+                table: FILE,
+                columns: [
+                    {name: 'last_accessed_at', type: 'number', isIndexed: true},
+                ],
+            }),
+        ],
+    },
+    {
         toVersion: 25,
         steps: [
             addColumns({

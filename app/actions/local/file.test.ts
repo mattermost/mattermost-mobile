@@ -5,7 +5,7 @@ import DatabaseManager from '@database/manager';
 
 import {
     updateLocalFile,
-    updateLocalFilePath,
+    markLocalFileAccessed,
     getLocalFileInfo,
     setFileAsBlocked,
 } from './file';
@@ -43,21 +43,40 @@ describe('files', () => {
         expect(models![0].id).toBe('fileid');
     });
 
-    it('updateLocalFilePath - handle not found database', async () => {
-        const {error} = await updateLocalFilePath('foo', fileInfo.id as string, 'newpath');
+    it('markLocalFileAccessed - handle not found database', async () => {
+        const {error} = await markLocalFileAccessed('foo', fileInfo.id as string, 'newpath');
         expect(error).toBeTruthy();
     });
 
-    it('updateLocalFilePath', async () => {
+    it('markLocalFileAccessed should store the path and the access time', async () => {
+        jest.spyOn(Date, 'now').mockReturnValue(1234);
         await operator.handleFiles({files: [fileInfo], prepareRecordsOnly: false});
 
-        const {error} = await updateLocalFilePath(serverUrl, fileInfo.id as string, 'newpath');
+        const {error} = await markLocalFileAccessed(serverUrl, fileInfo.id as string, 'newpath');
+        expect(error).toBeUndefined();
+
+        const {file} = await getLocalFileInfo(serverUrl, fileInfo.id as string);
+        expect(file?.localPath).toBe('newpath');
+        expect(file?.lastAccessedAt).toBe(1234);
+        jest.mocked(Date.now).mockRestore();
+    });
+
+    it('markLocalFileAccessed - no file', async () => {
+        const {error} = await markLocalFileAccessed(serverUrl, fileInfo.id as string, 'newpath');
         expect(error).toBeUndefined();
     });
 
-    it('updateLocalFilePath - no file', async () => {
-        const {error} = await updateLocalFilePath(serverUrl, fileInfo.id as string, 'newpath');
-        expect(error).toBeUndefined();
+    it('should keep the access time when the file is synced from the server again', async () => {
+        await operator.handleFiles({files: [fileInfo], prepareRecordsOnly: false});
+        await markLocalFileAccessed(serverUrl, fileInfo.id as string, 'newpath');
+        const {file: accessed} = await getLocalFileInfo(serverUrl, fileInfo.id as string);
+
+        await operator.handleFiles({files: [{...fileInfo, name: 'renamed', localPath: undefined}], prepareRecordsOnly: false});
+
+        const {file} = await getLocalFileInfo(serverUrl, fileInfo.id as string);
+        expect(file?.name).toBe('renamed');
+        expect(file?.localPath).toBe('newpath');
+        expect(file?.lastAccessedAt).toBe(accessed?.lastAccessedAt);
     });
 
     it('getLocalFileInfo - handle not found database', async () => {

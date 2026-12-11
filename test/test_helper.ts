@@ -751,6 +751,7 @@ class TestHelperSingleton {
             post: this.fakeRelation(),
             toFileInfo: jest.fn(),
             isBlocked: false,
+            lastAccessedAt: 0,
             ...overwrite,
         };
     };
