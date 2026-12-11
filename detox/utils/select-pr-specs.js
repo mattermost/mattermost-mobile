@@ -8,7 +8,10 @@
 // specs, and a spec added or removed on the branch changes at most one pick. Prints the specs, relative to the detox directory and separated by spaces, which is the format of
 // dispatch-begin's detox-specs input.
 //
-//   node utils/select-pr-specs.js --config ios.sim.debug --pr 9272 --count 20
+// Specs the pull request adds (--required, newline-separated paths) are always included, up to the count, so new
+// coverage is never dropped from its own PR run. The rest of the count is filled by the hash ranking.
+//
+//   node utils/select-pr-specs.js --config ios.sim.debug --pr 9272 --count 20 [--required "$ADDED_SPECS"]
 
 const {spawnSync} = require('node:child_process');
 const crypto = require('node:crypto');
@@ -20,20 +23,40 @@ const SPEC_SUFFIX = '.e2e.ts';
 
 /**
  * Picks `count` specs, the same ones for the same PR number. Each spec is ranked by a hash of the PR number and its
- * path, so adding or removing a spec changes at most one pick, and the input order never matters.
+ * path, so adding or removing a spec changes at most one pick, and the input order never matters. Required specs come
+ * first, ranked the same way if there are more than `count`, and the ranking fills what is left.
  * @param {string[]} specs
  * @param {number} prNumber
  * @param {number} count
+ * @param {string[]} [required] Specs to include; any that are not in `specs` are ignored.
  * @returns {string[]} Returns the chosen specs, sorted.
  */
-function selectSpecs(specs, prNumber, count) {
+function selectSpecs(specs, prNumber, count, required = []) {
     const rank = (spec) => crypto.createHash('sha256').update(`${prNumber}:${spec}`).digest('hex');
-    return [...new Set(specs)].
-        map((spec) => ({spec, rank: rank(spec)})).
-        sort((a, b) => (a.rank < b.rank ? -1 : 1)).
+    const ranked = [...new Set(specs)].
+        map((spec) => ({spec, rank: rank(spec), required: required.includes(spec)})).
+        sort((a, b) => {
+            if (a.required !== b.required) {
+                return a.required ? -1 : 1;
+            }
+            return a.rank < b.rank ? -1 : 1;
+        });
+    return ranked.
         slice(0, count).
         map(({spec}) => spec).
         sort();
+}
+
+/**
+ * Turns repository-relative paths, one per line, into paths relative to the detox directory.
+ * @param {string} text
+ * @returns {string[]}
+ */
+function parseRequired(text) {
+    return text.
+        split('\n').
+        map((line) => line.trim().replace(/^detox\//, '')).
+        filter((line) => line.endsWith(SPEC_SUFFIX));
 }
 
 /**
@@ -68,8 +91,9 @@ function main() {
         console.error(`no specs listed for ${args.config}`);
         process.exit(1);
     }
-    const chosen = selectSpecs(specs, prNumber, count);
-    console.error(`selected ${chosen.length} of ${specs.length} specs for PR ${prNumber}`);
+    const required = parseRequired(args.required && args.required !== 'true' ? args.required : '').filter((spec) => specs.includes(spec));
+    const chosen = selectSpecs(specs, prNumber, count, required);
+    console.error(`selected ${chosen.length} of ${specs.length} specs for PR ${prNumber}, ${Math.min(required.length, count)} of them added by the PR`);
     console.log(chosen.join(' '));
 }
 
@@ -77,4 +101,4 @@ if (require.main === module) {
     main();
 }
 
-module.exports = {selectSpecs};
+module.exports = {selectSpecs, parseRequired};

@@ -6,7 +6,7 @@
 const assert = require('node:assert/strict');
 const {describe, it} = require('node:test');
 
-const {selectSpecs} = require('./select-pr-specs');
+const {selectSpecs, parseRequired} = require('./select-pr-specs');
 
 const SPECS = Array.from({length: 100}, (_, i) => `e2e/test/products/channels/spec_${String(i).padStart(3, '0')}.e2e.ts`);
 
@@ -34,8 +34,35 @@ describe('selectSpecs', () => {
         assert.ok(before.filter((spec) => !after.includes(spec)).length <= 1);
     });
 
+    it('should always include the specs the PR adds and fill the rest from the ranking', () => {
+        const added = ['e2e/test/products/channels/spec_098.e2e.ts', 'e2e/test/products/channels/spec_099.e2e.ts'];
+        const chosen = selectSpecs(SPECS, 9272, 20, added);
+        assert.equal(chosen.length, 20);
+        assert.ok(added.every((spec) => chosen.includes(spec)));
+    });
+
+    it('should cap the pick at the count when the PR adds more specs than that', () => {
+        const added = SPECS.slice(0, 30);
+        const chosen = selectSpecs(SPECS, 9272, 20, added);
+        assert.equal(chosen.length, 20);
+        assert.ok(chosen.every((spec) => added.includes(spec)));
+        assert.deepEqual(selectSpecs(SPECS, 9272, 20, [...added].reverse()), chosen);
+    });
+
+    it('should ignore required specs that are not in the list', () => {
+        const chosen = selectSpecs(SPECS, 9272, 20, ['e2e/test/products/channels/other.android.e2e.ts']);
+        assert.deepEqual(chosen, selectSpecs(SPECS, 9272, 20));
+    });
+
     it('should return every spec when asked for more than exist', () => {
         const chosen = selectSpecs(SPECS.slice(0, 5), 1, 20);
         assert.equal(chosen.length, 5);
+    });
+});
+
+describe('parseRequired', () => {
+    it('should keep only spec files and make them relative to the detox directory', () => {
+        const text = 'detox/e2e/test/a.e2e.ts\nREADME.md\n  detox/e2e/test/b.e2e.ts  \n\n';
+        assert.deepEqual(parseRequired(text), ['e2e/test/a.e2e.ts', 'e2e/test/b.e2e.ts']);
     });
 });

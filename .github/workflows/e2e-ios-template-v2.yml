@@ -263,19 +263,25 @@ jobs:
       - name: ci/install-detox-deps
         run: cd detox && npm ci --ignore-scripts
 
-      # A pull request lane runs a fixed number of specs to stay inside its time budget. The pick depends only on the
-      # pull request number and the spec list, so a new push to the same pull request runs the same specs.
+      # A pull request lane runs a fixed number of specs to stay inside its time budget: the specs the pull request adds,
+      # then specs picked from the pull request number, up to the count. A new push to the same pull request runs the same
+      # specs unless it changes which specs the pull request adds.
       - name: ci/select-pr-specs
         id: pr-specs
         if: inputs.pr_spec_count != '' && inputs.pr_number != ''
         working-directory: detox
         env:
+          GH_TOKEN: ${{ github.token }}
           DETOX_CONFIG: ${{ inputs.detox_config }}
           PR_NUMBER: ${{ inputs.pr_number }}
           SPEC_COUNT: ${{ inputs.pr_spec_count }}
         run: |
           set -euo pipefail
-          specs=$(node utils/select-pr-specs.js --config "$DETOX_CONFIG" --pr "$PR_NUMBER" --count "$SPEC_COUNT")
+          # Specs the pull request adds are always run, up to the count. The files come from the base repository's API,
+          # so a fork's own code does not decide them.
+          added=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate \
+            --jq '.[] | select(.status == "added" or .status == "renamed") | .filename' | grep -E '\.e2e\.ts$' || true)
+          specs=$(node utils/select-pr-specs.js --config "$DETOX_CONFIG" --pr "$PR_NUMBER" --count "$SPEC_COUNT" --required "$added")
           echo "specs=${specs}" >> "$GITHUB_OUTPUT"
 
       - name: ci/dispatch-begin
