@@ -440,7 +440,12 @@ const pushRun = (over: Env = {}): Env => ({
 const WITH_SSO = "detox-ios,detox-ipad,detox-android,maestro-ios,maestro-android,detox-ios-sso,detox-android-sso";
 
 test("a push adds both SSO lanes only when its commit touches SSO, and on doubt", async () => {
-    const commit = (files: string[]) => client({ json: () => ({ files: files.map((filename) => ({ filename })) }) });
+    // The push event is found with a new branch's all-zero before commit, so the head commit is the whole push.
+    const events = [{ type: "PushEvent", payload: { ref: "refs/heads/main", head: SHA, before: "0".repeat(40) } }];
+    const commit = (files: string[]) =>
+        client({
+            json: (path) => (path.includes("/events") ? events : { files: files.map((filename) => ({ filename })) }),
+        });
 
     const sso = io();
     await decide(pushRun(), commit(["app/screens/sso/index.tsx", "docs/readme.md"]), sso);
@@ -491,20 +496,55 @@ test("a push reads its whole before..after range when the push event is found", 
     assert.equal(sso.outputs.lanes, WITH_SSO);
     assert.ok(paths.some((path) => path.includes(`/compare/${before}...${SHA}`)));
 
-    const fallback = io();
+    // An unknown before commit (the events lag, or cannot be read) may hide earlier commits of the push, so it counts
+    // as touching SSO without reading the head commit.
+    const unknown = io();
     paths.length = 0;
     await decide(
         pushRun(),
         client({
             json: (path) => {
                 paths.push(path);
+                if (path.includes("/events")) return [];
+                return { files: [{ filename: "docs/readme.md" }] };
+            },
+        }),
+        unknown,
+    );
+    assert.equal(unknown.outputs.lanes, WITH_SSO);
+    assert.equal(paths.length, 1);
+
+    const failed = io();
+    await decide(
+        pushRun(),
+        client({
+            json: (path) => {
                 if (path.includes("/events")) throw new TypeError("fetch failed");
                 return { files: [{ filename: "docs/readme.md" }] };
             },
         }),
-        fallback,
+        failed,
     );
-    assert.equal(fallback.outputs.lanes, "detox-ios,detox-ipad,detox-android,maestro-ios,maestro-android");
+    assert.equal(failed.outputs.lanes, WITH_SSO);
+
+    // A new branch has an all-zero before commit, so the head commit is the whole push.
+    const created = io();
+    paths.length = 0;
+    await decide(
+        pushRun(),
+        client({
+            json: (path) => {
+                paths.push(path);
+                if (path.includes("/events"))
+                    return [
+                        { type: "PushEvent", payload: { ref: "refs/heads/main", head: SHA, before: "0".repeat(40) } },
+                    ];
+                return { files: [{ filename: "docs/readme.md" }] };
+            },
+        }),
+        created,
+    );
+    assert.equal(created.outputs.lanes, "detox-ios,detox-ipad,detox-android,maestro-ios,maestro-android");
     assert.ok(paths.some((path) => path.includes(`/commits/${SHA}`)));
 
     const full = io();

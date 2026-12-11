@@ -491,13 +491,13 @@ function addLanes(lanes: string, extra: string[]): string {
 const COMMIT_FILE_LIMIT = 300;
 
 /**
- * The commit the push to branch started from, read from the repository's recent push events, or "" when it is not
- * there (a new branch, an old push or a failed read).
+ * The commit the push to branch started from, read from the repository's recent push events. "" means a new branch
+ * (an all-zero before commit), and undefined means it is unknown: not in the events, which can lag, or a failed read.
  */
-async function pushBefore(gh: Gh, repo: string, branch: string, sha: string): Promise<string> {
+async function pushBefore(gh: Gh, repo: string, branch: string, sha: string): Promise<string | undefined> {
     try {
         const events = await gh.json(`/repos/${repoPath(repo)}/events?per_page=100`);
-        if (!Array.isArray(events)) return "";
+        if (!Array.isArray(events)) return undefined;
         for (const event of events as { type?: string; payload?: { ref?: string; head?: string; before?: string } }[]) {
             if (
                 event?.type !== "PushEvent" ||
@@ -506,21 +506,24 @@ async function pushBefore(gh: Gh, repo: string, branch: string, sha: string): Pr
             )
                 continue;
             const before = (event.payload.before ?? "").toLowerCase();
-            return SHA.test(before) && !/^0+$/.test(before) ? before : "";
+            if (/^0+$/.test(before)) return "";
+            return SHA.test(before) ? before : undefined;
         }
     } catch {
-        // No before commit, so the head commit alone is read.
+        // Unknown before commit.
     }
-    return "";
+    return undefined;
 }
 
 /**
- * Whether the push to branch touches SSO, over its whole before..after range when the before commit is found, else
- * over the head commit. Any doubt, a failed read or a full file list, says it does.
+ * Whether the push to branch touches SSO, over its whole before..after range when the before commit is found. When it
+ * is unknown the push may hold several commits, so it counts as touching SSO. Any doubt, a failed read or a full file
+ * list, says it does. A new branch (an all-zero before commit) reads the head commit alone.
  */
 async function pushTouchesSso(gh: Gh, repo: string, branch: string, sha: string): Promise<boolean> {
     try {
         const before = await pushBefore(gh, repo, branch, sha);
+        if (before === undefined) return true;
         const url = before
             ? `/repos/${repoPath(repo)}/compare/${before}...${sha}?per_page=${COMMIT_FILE_LIMIT}`
             : `/repos/${repoPath(repo)}/commits/${sha}?per_page=${COMMIT_FILE_LIMIT}`;

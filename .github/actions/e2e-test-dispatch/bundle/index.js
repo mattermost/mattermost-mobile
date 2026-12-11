@@ -1583,20 +1583,22 @@ var COMMIT_FILE_LIMIT = 300;
 async function pushBefore(gh, repo, branch, sha) {
   try {
     const events = await gh.json(`/repos/${repoPath(repo)}/events?per_page=100`);
-    if (!Array.isArray(events)) return "";
+    if (!Array.isArray(events)) return void 0;
     for (const event of events) {
       if (event?.type !== "PushEvent" || event.payload?.head !== sha || event.payload.ref !== `refs/heads/${branch}`)
         continue;
       const before = (event.payload.before ?? "").toLowerCase();
-      return SHA.test(before) && !/^0+$/.test(before) ? before : "";
+      if (/^0+$/.test(before)) return "";
+      return SHA.test(before) ? before : void 0;
     }
   } catch {
   }
-  return "";
+  return void 0;
 }
 async function pushTouchesSso(gh, repo, branch, sha) {
   try {
     const before = await pushBefore(gh, repo, branch, sha);
+    if (before === void 0) return true;
     const url = before ? `/repos/${repoPath(repo)}/compare/${before}...${sha}?per_page=${COMMIT_FILE_LIMIT}` : `/repos/${repoPath(repo)}/commits/${sha}?per_page=${COMMIT_FILE_LIMIT}`;
     const commit = await gh.json(url);
     const files = commit.files;
