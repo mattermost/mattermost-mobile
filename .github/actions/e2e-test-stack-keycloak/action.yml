@@ -4,7 +4,7 @@ name: E2E test stack Keycloak
 description: >-
   Gives a Detox worker its own server's Keycloak, for the SSO specs. Opens the worker's server (index shard - 1) of
   this run's batch with the toolkit's open action, which returns the server's Keycloak facts and credentials, and
-  writes the KEYCLOAK_* variables the mattermost-mobile SSO helpers read to GITHUB_ENV. Uploads the realm's SAML
+  writes the KEYCLOAK_*, INBUCKET_* and LDAP_* variables the mattermost-mobile SSO helpers read to GITHUB_ENV. Uploads the realm's SAML
   signing certificate to the worker's server, which is where SamlSettings.IdpCertificateFile points. The stack gives no
   Keycloak end user's password, so it creates one in the realm, with the Keycloak admin API, and exports that user.
   Run it after e2e-test-stack-sites, which sets SITE_1_URL, ADMIN_USERNAME and ADMIN_PASSWORD, in a job with
@@ -138,6 +138,40 @@ runs:
             -H 'Content-Type: application/json' --data @- "${users}/${user_id}/reset-password"
         echo "Keycloak user ready on server ${index}"
 
+        # The stack's mail (Inbucket) and LDAP tunnel for the SSO specs. A missing field only leaves its variables
+        # empty, and the specs that need them skip: it never fails the Keycloak setup.
+        mail_host=$(jq -r '.mail_host // ""' <<< "$instance")
+        ldap_host=$(jq -r '.ldap_host // ""' <<< "$instance")
+        mail_token=$(jq -r '.mail_token // ""' <<< "$instance")
+        ldap_bind_dn=$(fact openldap.bind_dn)
+        ldap_base_dn=$(fact openldap.base_dn)
+        ldap_bind_password=$(credential openldap.admin_password)
+        [ -n "$ldap_bind_password" ] || ldap_bind_password=$(fact openldap.bind_password)
+        for value in "$mail_token" "$ldap_bind_password"; do
+          [ -z "$value" ] || echo "::add-mask::${value}"
+        done
+        inbucket_url=""
+        inbucket_password=""
+        if [ -n "$mail_host" ] && [ -n "$mail_token" ]; then
+          inbucket_url="https://${mail_host}"
+          inbucket_password="$mail_token"
+        else
+          echo "::warning::server ${index} has no mail host or token; SSO specs that read email will skip"
+        fi
+        tunnel_url=""
+        tunnel_password=""
+        if [ -n "$ldap_host" ] && [ -n "$mail_token" ]; then
+          tunnel_url="wss://${ldap_host}/tunnel"
+          tunnel_password="$mail_token"
+        else
+          echo "::warning::server ${index} has no LDAP host or token; the LDAP tunnel is not set up"
+        fi
+        for name in ldap_bind_dn ldap_base_dn ldap_bind_password; do
+          if [ -z "${!name}" ]; then
+            echo "::warning::server ${index} has no OpenLDAP ${name}; the LDAP specs may skip"
+          fi
+        done
+
         {
           echo "KEYCLOAK_URL=${url}"
           echo "KEYCLOAK_REALM=${realm}"
@@ -149,5 +183,16 @@ runs:
           echo "KEYCLOAK_OIDC_CLIENT_SECRET=${oidc_secret}"
           echo "KEYCLOAK_ADMIN_USERNAME=${admin_user}"
           echo "KEYCLOAK_ADMIN_PASSWORD=${admin_password}"
+          echo "INBUCKET_URL=${inbucket_url}"
+          echo "INBUCKET_USERNAME=inbucket"
+          echo "INBUCKET_PASSWORD=${inbucket_password}"
+          echo "LDAP_TUNNEL_URL=${tunnel_url}"
+          echo "LDAP_TUNNEL_USERNAME=ldap"
+          echo "LDAP_TUNNEL_PASSWORD=${tunnel_password}"
+          echo "LDAP_BIND_DN=${ldap_bind_dn}"
+          echo "LDAP_BASE_DN=${ldap_base_dn}"
+          echo "LDAP_BIND_PASSWORD=${ldap_bind_password}"
+          echo "LDAP_MM_SERVER=openldap"
+          echo "LDAP_MM_PORT=389"
         } >> "$GITHUB_ENV"
         echo "Keycloak: server ${index}, realm ${realm}, SAML client ${saml_client}, OpenID Connect client ${oidc_client}"
