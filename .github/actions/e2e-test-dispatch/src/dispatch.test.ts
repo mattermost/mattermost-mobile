@@ -588,9 +588,23 @@ test("a pull request adds only the Android SSO lane, and only when it touches SS
     assert.equal(other.outputs.lanes, "detox-ios,detox-ipad,detox-android,maestro-ios,maestro-android");
 
     const dispatcherOnly = io();
-    await decide(base, changing(".github/actions/e2e-test-dispatch/src/x.ts"), dispatcherOnly);
-    assert.equal(dispatcherOnly.outputs.decision, "dispatch");
-    assert.match(dispatcherOnly.outputs.lanes, /detox-android-sso$/);
+    await decide(
+        base,
+        client({
+            json: () => pull,
+            pages: (path) => {
+                if (path.includes("/labels")) return [];
+                if (path.includes("/commits/")) return [{ ...pull, number: 4 }];
+                return [{ filename: ".github/actions/e2e-test-dispatch/src/x.ts", previous_filename: null }];
+            },
+        }),
+        dispatcherOnly,
+    );
+    // No app-impacting file: the required lanes stay skipped, with their statuses posted, and only the SSO lane starts.
+    assert.equal(dispatcherOnly.outputs.decision, "skip");
+    assert.equal(dispatcherOnly.outputs.start, "true");
+    assert.equal(dispatcherOnly.outputs.post, "true");
+    assert.equal(dispatcherOnly.outputs.lanes, "detox-android-sso");
     assert.match(dispatcherOnly.outputs.reason, /touches SSO/);
 
     const docsOnly = io();

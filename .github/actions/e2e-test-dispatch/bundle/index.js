@@ -1367,23 +1367,27 @@ async function decide(env, gh, io) {
   let decision = "dispatch";
   let reason;
   let sso = false;
+  let postSkip = false;
   if (fork) {
     reason = `pull request ${pr} is from a fork; running ${lanes2}`;
   } else if (pr) {
     const filtered = await filterPullRequest(gh, repo, pr, envValue(env, "PATHS"), changedFiles);
     decision = filtered.decision;
     reason = filtered.reason;
-    if (!hand && filtered.files !== void 0 && touchesSso(filtered.files)) {
-      decision = "dispatch";
-      lanes2 = addLanes(lanes2, ["detox-android-sso"]);
-      sso = true;
-    }
+    const ssoTouched = !hand && filtered.files !== void 0 && touchesSso(filtered.files);
     if (decision === "skip") {
       const blocker = await skipBlocker(gh, repo, pr, sha);
       if (blocker) {
         decision = "dispatch";
         reason = blocker;
+      } else if (ssoTouched) {
+        postSkip = true;
+        lanes2 = "detox-android-sso";
+        sso = true;
       }
+    } else if (ssoTouched) {
+      lanes2 = addLanes(lanes2, ["detox-android-sso"]);
+      sso = true;
     }
   } else {
     reason = `ci passed on ${ref}`;
@@ -1393,8 +1397,8 @@ async function decide(env, gh, io) {
     }
   }
   if (sso) reason = `${reason}; it touches SSO, so the SSO lanes run`;
-  const start2 = decision === "dispatch" && !dryRun;
-  const post = decision === "skip" && enabled && !dryRun && pr !== "";
+  const start2 = (decision === "dispatch" || postSkip) && !dryRun;
+  const post = (decision === "skip" || postSkip) && enabled && !dryRun && pr !== "";
   io.output("decision", decision);
   io.output("reason", reason);
   io.output("start", String(start2));

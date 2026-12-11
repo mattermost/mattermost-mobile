@@ -210,6 +210,8 @@ export async function decide(env: Env, gh: Gh, io: Io): Promise<void> {
     let decision: "dispatch" | "skip" = "dispatch";
     let reason: string;
     let sso = false;
+    // Whether the required lanes are skipped, so their statuses are posted, while only the SSO lane starts.
+    let postSkip = false;
     if (fork) {
         reason = `pull request ${pr} is from a fork; running ${lanes}`;
     } else if (pr) {
@@ -217,18 +219,22 @@ export async function decide(env: Env, gh: Gh, io: Io): Promise<void> {
         decision = filtered.decision;
         reason = filtered.reason;
         // Only the Android SSO lane runs on a pull request, and only when the pull request touches SSO. That holds
-        // even when no changed file is app-impacting, so it is checked before the skip.
-        if (!hand && filtered.files !== undefined && touchesSso(filtered.files)) {
-            decision = "dispatch";
-            lanes = addLanes(lanes, ["detox-android-sso"]);
-            sso = true;
-        }
+        // even when no changed file is app-impacting: the skip stands for the required lanes, whose skipped statuses
+        // are still posted, and only the SSO lane starts.
+        const ssoTouched = !hand && filtered.files !== undefined && touchesSso(filtered.files);
         if (decision === "skip") {
             const blocker = await skipBlocker(gh, repo, pr, sha);
             if (blocker) {
                 decision = "dispatch";
                 reason = blocker;
+            } else if (ssoTouched) {
+                postSkip = true;
+                lanes = "detox-android-sso";
+                sso = true;
             }
+        } else if (ssoTouched) {
+            lanes = addLanes(lanes, ["detox-android-sso"]);
+            sso = true;
         }
     } else {
         reason = `ci passed on ${ref}`;
@@ -241,8 +247,8 @@ export async function decide(env: Env, gh: Gh, io: Io): Promise<void> {
     }
     if (sso) reason = `${reason}; it touches SSO, so the SSO lanes run`;
 
-    const start = decision === "dispatch" && !dryRun;
-    const post = decision === "skip" && enabled && !dryRun && pr !== "";
+    const start = (decision === "dispatch" || postSkip) && !dryRun;
+    const post = (decision === "skip" || postSkip) && enabled && !dryRun && pr !== "";
     io.output("decision", decision);
     io.output("reason", reason);
     io.output("start", String(start));
