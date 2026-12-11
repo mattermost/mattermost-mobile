@@ -28,6 +28,7 @@ import androidx.core.app.Person;
 import androidx.core.app.RemoteInput;
 import androidx.core.graphics.drawable.IconCompat;
 
+import com.mattermost.networkclient.helpers.TlsProvider;
 import com.mattermost.rnbeta.*;
 import com.mattermost.rnutils.helpers.NotificationHelper;
 import com.nozbe.watermelondb.WMDatabase;
@@ -70,7 +71,7 @@ public class CustomPushNotificationHelper {
     private static NotificationChannel mHighImportanceChannel;
     private static NotificationChannel mMinImportanceChannel;
 
-    private static final OkHttpClient client = new OkHttpClient();
+    private static final OkHttpClient client = TlsProvider.applyTo(new OkHttpClient.Builder()).build();
 
     private static final BitmapCache bitmapCache = new BitmapCache();
 
