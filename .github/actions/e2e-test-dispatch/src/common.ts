@@ -1,5 +1,28 @@
-export const LANES = ["detox-ios", "detox-ipad", "detox-android", "maestro-ios", "maestro-android"] as const;
+export const LANES = [
+    "detox-ios",
+    "detox-ipad",
+    "detox-android",
+    "maestro-ios",
+    "maestro-android",
+    "detox-ios-sso",
+    "detox-android-sso",
+] as const;
 export type Lane = (typeof LANES)[number];
+
+/**
+ * The SSO lanes run detox/.detoxrc.json's ios.sim.sso.debug and android.emu.sso.debug on servers with Keycloak and
+ * OpenLDAP. They are never required checks and are not in the default lanes: the dispatcher adds them by path
+ * (see sso.ts) and a hand run names them.
+ */
+export const SSO_LANES = ["detox-ios-sso", "detox-android-sso"] as const;
+export type SsoLane = (typeof SSO_LANES)[number];
+
+export function isSsoLane(name: string): name is SsoLane {
+    return (SSO_LANES as readonly string[]).includes(name);
+}
+
+/** The lanes an automatic run starts, before the SSO lanes are added by path. */
+export const DEFAULT_LANES: readonly Lane[] = LANES.filter((lane) => !isSsoLane(lane));
 export const SHA = /^[0-9a-f]{40}$/;
 export const PR_NUMBER = /^[1-9][0-9]{0,6}$/;
 export const TRUSTED = /^(?:main|release-[0-9]+\.[0-9]+)$/;
@@ -44,6 +67,8 @@ export const LANE_DEVICE: Record<Lane, Device> = {
     "detox-android": PIXEL,
     "maestro-ios": IPHONE,
     "maestro-android": PIXEL,
+    "detox-ios-sso": IPHONE,
+    "detox-android-sso": PIXEL,
 };
 
 const slug = (text: string) =>
@@ -71,7 +96,10 @@ export function laneLabel(lane: Lane): string {
     return `${lane}, ${deviceName(lane)}`;
 }
 
-/** The lane's commit status. These are the required checks: e2e-test/detox-ios, e2e-test/detox-ipad, and so on. */
+/**
+ * The lane's commit status. Except for the SSO lanes (e2e-test/detox-ios-sso, e2e-test/detox-android-sso), these are
+ * the required checks: e2e-test/detox-ios, e2e-test/detox-ipad, and so on.
+ */
 export function laneContext(lane: Lane): string {
     return `e2e-test/${lane}`;
 }

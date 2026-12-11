@@ -424,3 +424,109 @@ test("a fork whose ci run names a malformed repository is refused without a look
     await assert.rejects(decide(forkRun({ RUN_REPO: "someone/x?head=y" }), client({}), out), isHalt);
     assert.equal(out.outputs.decision, "refuse");
 });
+
+const pushRun = (over: Env = {}): Env => ({
+    EVENT: "workflow_run",
+    DRY_RUN: "false",
+    ENABLED: "true",
+    REPO: "mattermost/mattermost-mobile",
+    RUN_SHA: SHA,
+    RUN_BRANCH: "main",
+    RUN_REPO: "mattermost/mattermost-mobile",
+    RUN_EVENT: "push",
+    ...over,
+});
+
+const WITH_SSO = "detox-ios,detox-ipad,detox-android,maestro-ios,maestro-android,detox-ios-sso,detox-android-sso";
+
+test("a push adds both SSO lanes only when its commit touches SSO, and on doubt", async () => {
+    const commit = (files: string[]) => client({ json: () => ({ files: files.map((filename) => ({ filename })) }) });
+
+    const sso = io();
+    await decide(pushRun(), commit(["app/screens/sso/index.tsx", "docs/readme.md"]), sso);
+    assert.equal(sso.outputs.decision, "dispatch");
+    assert.equal(sso.outputs.lanes, WITH_SSO);
+    assert.match(sso.outputs.reason, /touches SSO/);
+
+    const other = io();
+    await decide(pushRun(), commit(["app/screens/home/index.tsx"]), other);
+    assert.equal(other.outputs.lanes, "detox-ios,detox-ipad,detox-android,maestro-ios,maestro-android");
+
+    const release = io();
+    await decide(pushRun({ RUN_BRANCH: "release-2.47" }), commit(["detox/e2e/support/sso_ldap.ts"]), release);
+    assert.equal(release.outputs.lanes, WITH_SSO);
+
+    const unread = io();
+    await decide(
+        pushRun(),
+        client({
+            json: () => {
+                throw new TypeError("fetch failed");
+            },
+        }),
+        unread,
+    );
+    assert.equal(unread.outputs.lanes, WITH_SSO);
+
+    const full = io();
+    await decide(pushRun(), commit(Array.from({ length: 300 }, (_, i) => `docs/${i}.md`)), full);
+    assert.equal(full.outputs.lanes, WITH_SSO);
+});
+
+test("a pull request adds only the Android SSO lane, and only when it touches SSO", async () => {
+    const base = {
+        EVENT: "workflow_run",
+        DRY_RUN: "false",
+        ENABLED: "true",
+        REPO: "mattermost/mattermost-mobile",
+        RUN_SHA: SHA,
+        RUN_BRANCH: "branch",
+        RUN_REPO: "mattermost/mattermost-mobile",
+        RUN_EVENT: "pull_request",
+        RUN_PRS: JSON.stringify([{ number: 4, head: { sha: SHA, ref: "branch" } }]),
+        PATHS: paths,
+    };
+    const pull = {
+        state: "open",
+        changed_files: 1,
+        head: { sha: SHA, ref: "branch", repo: { full_name: "mattermost/mattermost-mobile" } },
+        base: { ref: "main" },
+    };
+    const changing = (filename: string) =>
+        client({
+            json: () => pull,
+            pages: (path) => (path.includes("/labels") ? [] : [{ filename, previous_filename: null }]),
+        });
+
+    const sso = io();
+    await decide(base, changing("app/screens/login/form.tsx"), sso);
+    assert.equal(sso.outputs.decision, "dispatch");
+    assert.equal(sso.outputs.lanes, "detox-ios,detox-ipad,detox-android,maestro-ios,maestro-android,detox-android-sso");
+    assert.match(sso.outputs.reason, /touches SSO/);
+
+    const other = io();
+    await decide(base, changing("app/screens/home/index.tsx"), other);
+    assert.equal(other.outputs.lanes, "detox-ios,detox-ipad,detox-android,maestro-ios,maestro-android");
+});
+
+test("a hand run keeps the SSO lanes it names, except for a fork pull request", async () => {
+    const ci = { workflow_runs: [{ status: "completed", conclusion: "success" }] };
+    const named = io();
+    await decide(hand({ INPUT_LANES: "detox-ios-sso, detox-android-sso" }), client({ json: () => ci }), named);
+    assert.equal(named.outputs.lanes, "detox-ios-sso,detox-android-sso");
+
+    const pull = {
+        number: 9,
+        state: "open",
+        changed_files: 1,
+        head: { sha: SHA, ref: "fork-branch", repo: { full_name: "someone/mattermost-mobile" } },
+        base: { ref: "main" },
+    };
+    const fork = io();
+    await decide(
+        hand({ INPUT_PR: "9", INPUT_LANES: "detox-ios,detox-android-sso" }),
+        client({ json: (path) => (path.includes("/pulls/9") ? pull : ci) }),
+        fork,
+    );
+    assert.equal(fork.outputs.lanes, "detox-ios");
+});

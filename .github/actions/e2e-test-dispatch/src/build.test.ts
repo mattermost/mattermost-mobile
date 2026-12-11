@@ -21,7 +21,7 @@ import {
     saveText,
 } from "./build.ts";
 import type { Git } from "./build.ts";
-import { laneLabel, type Lane } from "./common.ts";
+import { LANES, SSO_LANES, isSsoLane, laneLabel, type Lane } from "./common.ts";
 import { start } from "./dispatch.ts";
 import type { Gh } from "./github.ts";
 import { GitHubError } from "./github.ts";
@@ -965,6 +965,8 @@ test("lanes names each lane's status with the required check and each build's af
         "detox-android": "e2e-test/detox-android",
         "maestro-ios": "e2e-test/maestro-ios",
         "maestro-android": "e2e-test/maestro-android",
+        "detox-ios-sso": "e2e-test/detox-ios-sso",
+        "detox-android-sso": "e2e-test/detox-android-sso",
     });
     assert.deepEqual(JSON.parse(out.outputs.labels), {
         "detox-ios": "detox-ios, iPhone 17 Pro",
@@ -972,8 +974,10 @@ test("lanes names each lane's status with the required check and each build's af
         "detox-android": "detox-android, Pixel 8 (API 35)",
         "maestro-ios": "maestro-ios, iPhone 17 Pro",
         "maestro-android": "maestro-android, Pixel 8 (API 35)",
+        "detox-ios-sso": "detox-ios-sso, iPhone 17 Pro",
+        "detox-android-sso": "detox-android-sso, Pixel 8 (API 35)",
     });
-    for (const lane of ["detox-ios", "detox-ipad", "detox-android", "maestro-ios", "maestro-android"] as const) {
+    for (const lane of LANES) {
         const longest = laneText(lane, "not run: e2e-test-app-build.yml dispatch got no response, not retried");
         assert.ok(longest.length <= 140, longest);
     }
@@ -995,7 +999,7 @@ test("lanes names each lane's status with the required check and each build's af
     assert.equal(builds.ios.name, "iOS simulator app for detox-ios, detox-ipad, maestro-ios");
 });
 
-test("each lane posts one required e2e-test/* context, and no build status is one of them", async () => {
+test("each lane but the SSO lanes posts one required e2e-test/* context, and no build status is one of them", async () => {
     const { createRequire } = await import("node:module");
     const require = createRequire(import.meta.url);
     const { E2E_STATUS_CONTEXTS } = require("../../../../detox/utils/build-tsio-job-config.js") as {
@@ -1003,7 +1007,13 @@ test("each lane posts one required e2e-test/* context, and no build status is on
     };
     const out = io();
     lanes(out);
-    const laneContexts = Object.values(JSON.parse(out.outputs.contexts) as Record<string, string>);
+    const contexts = JSON.parse(out.outputs.contexts) as Record<string, string>;
+    const laneContexts = Object.entries(contexts)
+        .filter(([lane]) => !isSsoLane(lane))
+        .map(([, context]) => context);
+    for (const lane of SSO_LANES) {
+        assert.ok(!E2E_STATUS_CONTEXTS.includes(contexts[lane]), `${contexts[lane]} must not be a required check`);
+    }
     const buildContexts = Object.values(JSON.parse(out.outputs.builds) as Record<string, { context: string }>).map(
         (b) => b.context,
     );
@@ -1217,4 +1227,11 @@ test("build-source counts its requests against the wait, sleeps only what is lef
     assert.deepEqual(waits, [14000]);
     assert.deepEqual(timeouts, [25000, 5000]);
     assert.match(out.errors.join("\n"), /did not complete within 20s/);
+});
+
+test("the SSO lanes share the Detox lanes' builds, so no build of their own is made", () => {
+    assert.deepEqual(buildsFor("detox-ios,detox-ios-sso,detox-android-sso"), [
+        { target: "ios", lanes: ["detox-ios", "detox-ios-sso"] },
+        { target: "android-detox", lanes: ["detox-android-sso"] },
+    ]);
 });

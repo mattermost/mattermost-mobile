@@ -1,14 +1,26 @@
 import { startBuilds } from "./build.ts";
 import type { Pull } from "./common.ts";
-import { LANES, PR_NUMBER, REPO_NAME, SERVER_IMAGE, SHA, TRUSTED, firstBadLane, isLane, repoPath } from "./common.ts";
+import {
+    DEFAULT_LANES,
+    PR_NUMBER,
+    REPO_NAME,
+    SERVER_IMAGE,
+    SHA,
+    TRUSTED,
+    firstBadLane,
+    isLane,
+    isSsoLane,
+    repoPath,
+} from "./common.ts";
 import { GitHubError } from "./github.ts";
 import type { Gh } from "./github.ts";
 import { impact } from "./impact.ts";
 import { Halt } from "./io.ts";
 import type { Env, Io } from "./io.ts";
 import { envValue } from "./io.ts";
+import { touchesSso } from "./sso.ts";
 
-const DEFAULT_LANES = LANES.join(",");
+const DEFAULT_LANE_LIST = DEFAULT_LANES.join(",");
 const REQUIRED = [
     "e2e-test/detox-ios",
     "e2e-test/detox-android",
@@ -43,7 +55,7 @@ export async function decide(env: Env, gh: Gh, io: Io): Promise<void> {
     } else {
         sha = envValue(env, "RUN_SHA").toLowerCase();
         pr = "";
-        lanes = DEFAULT_LANES;
+        lanes = DEFAULT_LANE_LIST;
         // E2E_TEST_STACK_ACCOUNT and E2E_TEST_STACK_CHANNEL from the workflow. Unset is prod on the v1 channel.
         account = (envValue(env, "INPUT_ACCOUNT") || "prod").toLowerCase();
         channel = (envValue(env, "INPUT_CHANNEL") || "v1").toLowerCase();
@@ -166,10 +178,11 @@ export async function decide(env: Env, gh: Gh, io: Io): Promise<void> {
         changedFiles = pull.changed_files == null ? "" : String(pull.changed_files);
     }
     if (fork) {
-        // The Maestro lanes run the existing template, which is not fork-safe.
+        // The Maestro lanes run the existing template, which is not fork-safe, and the SSO lanes hand the
+        // identity provider's admin credentials to the code under test.
         lanes = lanes
             .split(",")
-            .filter((lane) => !lane.startsWith("maestro-"))
+            .filter((lane) => !lane.startsWith("maestro-") && !isSsoLane(lane))
             .join(",");
         if (!lanes)
             return finish(
@@ -196,12 +209,18 @@ export async function decide(env: Env, gh: Gh, io: Io): Promise<void> {
 
     let decision: "dispatch" | "skip" = "dispatch";
     let reason: string;
+    let sso = false;
     if (fork) {
         reason = `pull request ${pr} is from a fork; running ${lanes}`;
     } else if (pr) {
         const filtered = await filterPullRequest(gh, repo, pr, envValue(env, "PATHS"), changedFiles);
         decision = filtered.decision;
         reason = filtered.reason;
+        // Only the Android SSO lane runs on a pull request, and only when the pull request touches SSO.
+        if (decision === "dispatch" && !hand && filtered.files !== undefined && touchesSso(filtered.files)) {
+            lanes = addLanes(lanes, ["detox-android-sso"]);
+            sso = true;
+        }
         if (decision === "skip") {
             const blocker = await skipBlocker(gh, repo, pr, sha);
             if (blocker) {
@@ -211,7 +230,14 @@ export async function decide(env: Env, gh: Gh, io: Io): Promise<void> {
         }
     } else {
         reason = `ci passed on ${ref}`;
+        // A push to main or a release branch runs both SSO lanes when the commit touches SSO. A commit whose
+        // files cannot be read counts as touching it, as the pull request filter runs E2E on doubt.
+        if (!hand && (await pushTouchesSso(gh, repo, sha))) {
+            lanes = addLanes(lanes, ["detox-ios-sso", "detox-android-sso"]);
+            sso = true;
+        }
     }
+    if (sso) reason = `${reason}; it touches SSO, so the SSO lanes run`;
 
     const start = decision === "dispatch" && !dryRun;
     const post = decision === "skip" && enabled && !dryRun && pr !== "";
@@ -399,7 +425,7 @@ async function filterPullRequest(
     pr: string,
     pathsJson: string,
     changedFiles: string,
-): Promise<{ decision: "dispatch" | "skip"; reason: string }> {
+): Promise<{ decision: "dispatch" | "skip"; reason: string; files?: string }> {
     let names: string[];
     try {
         const labels = (await gh.pages(`/repos/${repoPath(repo)}/issues/${pr}/labels?per_page=100`)) as {
@@ -444,8 +470,33 @@ async function filterPullRequest(
     const tsv = files.map((file) => `${file.filename ?? ""}\t${file.previous_filename ?? ""}`).join("\n");
     const result = impact(pathsJson, tsv);
     if (result === "miss") return { decision: "skip", reason: `pull request ${pr} has no app-impacting files` };
-    if (result === "hit") return { decision: "dispatch", reason: `pull request ${pr} changes app-impacting files` };
-    return { decision: "dispatch", reason: "the impact filter failed; running E2E" };
+    if (result === "hit")
+        return { decision: "dispatch", reason: `pull request ${pr} changes app-impacting files`, files: tsv };
+    return { decision: "dispatch", reason: "the impact filter failed; running E2E", files: tsv };
+}
+
+/** The lanes with these added, each once. */
+function addLanes(lanes: string, extra: string[]): string {
+    const chosen = lanes.split(",");
+    for (const lane of extra) if (!chosen.includes(lane)) chosen.push(lane);
+    return chosen.join(",");
+}
+
+/** The most files GET /commits/{sha} lists, so a commit that reaches it may have more. */
+const COMMIT_FILE_LIMIT = 300;
+
+/** Whether the commit a push added touches SSO. Any doubt, a failed read or a full file list, says it does. */
+async function pushTouchesSso(gh: Gh, repo: string, sha: string): Promise<boolean> {
+    try {
+        const commit = (await gh.json(`/repos/${repoPath(repo)}/commits/${sha}?per_page=${COMMIT_FILE_LIMIT}`)) as {
+            files?: { filename?: string; previous_filename?: string | null }[];
+        };
+        const files = commit.files;
+        if (!Array.isArray(files) || files.length >= COMMIT_FILE_LIMIT) return true;
+        return touchesSso(files.map((file) => `${file.filename ?? ""}\t${file.previous_filename ?? ""}`).join("\n"));
+    } catch {
+        return true;
+    }
 }
 
 /**
