@@ -45,6 +45,9 @@ type Props = {
     searchValue: string;
     isChannelFiles?: boolean;
     isFilterEnabled?: boolean;
+    showResultsCount?: boolean;
+    emptyState?: React.ReactElement;
+    onPreviewOpened?: (file: FileInfo) => void;
 }
 
 const galleryIdentifier = 'search-files-location';
@@ -62,6 +65,9 @@ const FileResults = ({
     searchValue,
     isChannelFiles,
     isFilterEnabled,
+    showResultsCount = true,
+    emptyState,
+    onPreviewOpened,
 }: Props) => {
     const theme = useTheme();
     const styles = getStyles(theme);
@@ -81,7 +87,8 @@ const FileResults = ({
 
     const onPreviewPress = usePreventDoubleTap(useCallback((idx: number) => {
         openGalleryAtIndex(galleryIdentifier, idx, orderedGalleryItems);
-    }, [orderedGalleryItems]));
+        onPreviewOpened?.(orderedFileInfos[idx]);
+    }, [orderedGalleryItems, orderedFileInfos, onPreviewOpened]));
 
     const updateFileForGallery = useCallback((idx: number, file: FileInfo) => {
         orderedFileInfos[idx] = file;
@@ -125,6 +132,9 @@ const FileResults = ({
     ]);
 
     const noResults = useMemo(() => {
+        if (emptyState) {
+            return emptyState;
+        }
         if (!searchValue && isChannelFiles) {
             return (
                 <NoResults isFilterEnabled={isFilterEnabled}/>
@@ -136,19 +146,19 @@ const FileResults = ({
                 type={TabTypes.FILES}
             />
         );
-    }, [isChannelFiles, isFilterEnabled, searchValue]);
+    }, [emptyState, isChannelFiles, isFilterEnabled, searchValue]);
 
     return (
         <>
             <FlatList
-                ListHeaderComponent={
+                ListHeaderComponent={showResultsCount ? (
                     <FormattedText
                         style={styles.resultsNumber}
                         id='mobile.search.results'
                         defaultMessage='{count} search {count, plural, one {result} other {results}}'
                         values={{count: orderedFileInfos.length}}
                     />
-                }
+                ) : undefined}
                 ItemSeparatorComponent={Separator}
                 ListEmptyComponent={noResults}
                 contentContainerStyle={containerStyle}

@@ -17,6 +17,7 @@ import {useServerUrl} from '@context/server';
 import DatabaseManager from '@database/manager';
 import DraftUploadManager from '@managers/draft_upload_manager';
 import {getPostById} from '@queries/servers/post';
+import {navigateToScreen} from '@screens/navigation';
 import * as DraftUtils from '@utils/draft';
 
 import {useHandleSendMessage} from './handle_send_message';
@@ -42,6 +43,7 @@ jest.mock('@utils/snack_bar', () => ({
 }));
 jest.mock('@database/manager');
 jest.mock('@queries/servers/post');
+jest.mock('@screens/navigation');
 
 let operator: ServerDataOperator;
 const database = {
@@ -241,6 +243,23 @@ describe('useHandleSendMessage', () => {
             'channel-id',
             '',
         );
+        expect(defaultProps.clearDraft).toHaveBeenCalled();
+    });
+
+    it('should open downloaded files for /downloads without sending it to the server', async () => {
+        const props = {
+            ...defaultProps,
+            value: '/downloads',
+        };
+
+        const {result} = renderHook(() => useHandleSendMessage(props), {wrapper});
+
+        await act(async () => {
+            result.current.handleSendMessage();
+        });
+
+        expect(navigateToScreen).toHaveBeenCalledWith(Screens.DOWNLOADED_FILES);
+        expect(executeCommand).not.toHaveBeenCalled();
         expect(defaultProps.clearDraft).toHaveBeenCalled();
     });
 

@@ -33,6 +33,7 @@ const CUSTOM_STATUS = '(custom_status)';
 const CUSTOM_STATUS_CLEAR_AFTER = 'custom_status_clear_after';
 const DATA_ERASED = 'data_erased';
 const DIALOG_ROUTER = 'dialog_router';
+const DOWNLOADED_FILES = 'downloaded_files';
 const DRAFT_SCHEDULED_POST_OPTIONS = 'draft_scheduled_post_options';
 const EDIT_POST = 'edit_post';
 const EDIT_PROFILE = 'edit_profile';
@@ -118,6 +119,7 @@ export default {
     CUSTOM_STATUS,
     CUSTOM_STATUS_CLEAR_AFTER,
     DATA_ERASED,
+    DOWNLOADED_FILES,
     DRAFT_SCHEDULED_POST_OPTIONS,
     EDIT_POST,
     EDIT_PROFILE,

@@ -14,6 +14,7 @@ import {fetchSuggestions} from '@actions/remote/command';
 import {useServerUrl} from '@context/server';
 import {useDebounce} from '@hooks/utils';
 import IntegrationsManager from '@managers/integrations_manager';
+import {getDownloadsCommandSuggestion} from '@utils/downloaded_files';
 
 import {AppCommandParser} from './app_command_parser/app_command_parser';
 import SlashSuggestionItem from './slash_suggestion_item';
@@ -125,6 +126,11 @@ const SlashSuggestion = ({
         }
 
         matches = matches.concat(filterCommands(text.substring(1), commands!));
+
+        const downloadsSuggestion = getDownloadsCommandSuggestion(intl);
+        if (downloadsSuggestion.Complete.startsWith(text.substring(1)) && !matches.some((m) => m.Suggestion === downloadsSuggestion.Suggestion)) {
+            matches.push(downloadsSuggestion);
+        }
 
         matches.sort((match1, match2) => {
             if (match1.Suggestion === match2.Suggestion) {

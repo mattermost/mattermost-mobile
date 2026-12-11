@@ -42,6 +42,13 @@ export const observeFilesForPost =(database: Database, postId: string) => {
     return queryFilesForPost(database, postId).observe();
 };
 
+export const observeAccessedFiles = (database: Database) => {
+    return database.get<FileModel>(FILE).query(
+        Q.where('last_accessed_at', Q.gt(0)),
+        Q.sortBy('last_accessed_at', Q.desc),
+    ).observeWithColumns(['last_accessed_at', 'local_path']);
+};
+
 export const getFilesByIds = async (database: Database, fileIds: string[]) => {
     if (!fileIds.length) {
         return [];

@@ -17,6 +17,7 @@ import {NOTIFY_ALL_MEMBERS} from '@constants/post_draft';
 import {MESSAGE_TYPE, SNACK_BAR_TYPE} from '@constants/snack_bar';
 import {useServerUrl} from '@context/server';
 import DraftUploadManager from '@managers/draft_upload_manager';
+import {isDownloadsCommand, openDownloadedFiles} from '@utils/downloaded_files';
 import * as DraftUtils from '@utils/draft';
 import {isReactionMatch} from '@utils/emoji/helpers';
 import {getErrorMessage, getFullErrorMessage} from '@utils/errors';
@@ -201,6 +202,13 @@ export const useHandleSendMessage = ({
     }, [intl, channelTimezoneCount, doSubmitMessage]);
 
     const sendCommand = useCallback(async () => {
+        if (isDownloadsCommand(value)) {
+            setSendingMessage(false);
+            clearDraft();
+            openDownloadedFiles();
+            return;
+        }
+
         if (value && value.trim().startsWith('/call')) {
             const {handled, error} = await handleCallsSlashCommand(value.trim(), serverUrl, channelId, channelType ?? '', rootId, currentUserId, intl);
             if (handled) {
