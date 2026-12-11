@@ -74,13 +74,10 @@ final class ShareRecentChannelTests: XCTestCase {
         return channels.map(\.id)
     }
 
-    private func finishShare(host: String, uploadedFileId: String? = nil) {
+    private func finishShare(host: String) {
         let share = ShareExtension()
         let id = UUID().uuidString
-        share.createUploadSessionData(id: id, serverUrl: "https://\(host)", channelId: "0", message: uploadedFileId == nil ? "share" : "", files: [])
-        if let fileId = uploadedFileId {
-            share.appendCompletedUploadToSession(id: id, fileId: fileId)
-        }
+        share.createUploadSessionData(id: id, serverUrl: "https://\(host)", channelId: "0", message: "share", files: [])
         let finished = expectation(description: "Post completed")
         share.postMessageForSession(withId: id) { finished.fulfill() }
         wait(for: [finished], timeout: 5)
@@ -96,9 +93,25 @@ final class ShareRecentChannelTests: XCTestCase {
         XCTAssertEqual(try db.scalar("SELECT COUNT(*) FROM MyChannel WHERE mentions_count = 3 AND is_unread = 1") as? Int64, 21)
     }
 
-    func testFileOnlyPostPromotesChannelAfterUpload() {
-        finishShare(host: "share.example", uploadedFileId: "uploaded-file")
-        XCTAssertEqual(recentIds().first, "0")
+    func testBackgroundUploadDoesNotFinishBeforePostUpdatesRecents() throws {
+        let session = try XCTUnwrap(Network.default.session)
+        let share = ShareExtension()
+        let id = UUID().uuidString
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        try Data().write(to: file)
+        share.createUploadSessionData(id: id, serverUrl: "https://share.example", channelId: "0", message: "", files: [file.path])
+        share.appendCompletedUploadToSession(id: id, fileId: "uploaded-file")
+
+        let finished = expectation(description: "Background session completed")
+        share.completionHandler = {
+            XCTAssertEqual(self.recentIds().first, "0")
+            finished.fulfill()
+        }
+        session.delegateQueue.isSuspended = true
+        share.postMessageIfUploadFinished(forSessionId: id)
+        share.urlSessionDidFinishEvents(forBackgroundURLSession: session)
+        DispatchQueue.main.async { session.delegateQueue.isSuspended = false }
+        wait(for: [finished], timeout: 5)
     }
 
     func testFailedPostsLeaveRecentsUnchanged() throws {
