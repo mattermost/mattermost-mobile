@@ -57,19 +57,20 @@ export const waitForMailboxBody = async (config: InbucketConfig, mailbox: string
     const deadline = Date.now() + (options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
     const name = encodeURIComponent(mailbox);
     for (;;) {
-        // A failed read (a 5xx while Inbucket restarts, say) is retried until the deadline, not fatal.
-        // eslint-disable-next-line no-await-in-loop
-        const entries = await getJson<MailboxEntry[]>(config, `/api/v1/mailbox/${name}`).catch((error: Error) => {
+        try {
+            // eslint-disable-next-line no-await-in-loop
+            const entries = await getJson<MailboxEntry[]>(config, `/api/v1/mailbox/${name}`);
+            const newest = [...entries].sort((a, b) => Date.parse(b.date ?? '') - Date.parse(a.date ?? ''))[0];
+            if (newest) {
+                // eslint-disable-next-line no-await-in-loop
+                const message = await getJson<MailMessage>(config, `/api/v1/mailbox/${name}/${encodeURIComponent(newest.id)}`);
+                return `${message.body?.text ?? ''}${message.body?.html ?? ''}`;
+            }
+        } catch (error) {
+            // A failed read (a 5xx while Inbucket restarts, say) is retried until the deadline, not fatal.
             if (Date.now() >= deadline) {
                 throw error;
             }
-            return [] as MailboxEntry[];
-        });
-        const newest = [...entries].sort((a, b) => Date.parse(b.date ?? '') - Date.parse(a.date ?? ''))[0];
-        if (newest) {
-            // eslint-disable-next-line no-await-in-loop
-            const message = await getJson<MailMessage>(config, `/api/v1/mailbox/${name}/${encodeURIComponent(newest.id)}`);
-            return `${message.body?.text ?? ''}${message.body?.html ?? ''}`;
         }
         if (Date.now() >= deadline) {
             throw new Error(`no email reached the mailbox "${mailbox}" in time`);

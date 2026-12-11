@@ -59,6 +59,28 @@ describe('waitForMailboxBody', () => {
         assert.equal(await waitForMailboxBody(inbucket.config, 'bob', {intervalMs: 20}), 'hi');
     });
 
+    it('should retry when the message body read fails with a 5xx', async () => {
+        let bodyReads = 0;
+        const server = http.createServer((request, response) => {
+            if ((request.url ?? '').endsWith('/api/v1/mailbox/carol')) {
+                response.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify([{id: '1', date: '2026-01-01T00:00:00Z'}]));
+                return;
+            }
+            bodyReads++;
+            if (bodyReads === 1) {
+                response.writeHead(503).end();
+                return;
+            }
+            response.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({body: {text: 'ok'}}));
+        });
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+        const config: InbucketConfig = {url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, username: 'inbucket', password: 'secret-token'};
+
+        assert.equal(await waitForMailboxBody(config, 'carol', {intervalMs: 10}), 'ok');
+        assert.equal(bodyReads, 2);
+    });
+
     it('should give up with an error that names the mailbox but not the credentials', async () => {
         const inbucket = await startInbucket(() => ({}));
         cleanups.push(inbucket.close);
