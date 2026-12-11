@@ -39,9 +39,9 @@ validate_flow() {
   header="$(extract_header "${file}")"
   checked=$((checked + 1))
 
-  # Ticket line: # MM-T1234: or # MM-T67856_1:
+  # Ticket line: # MM-T1234: or # MM-T67856_1:, or # SSO-H1: (SSO flows have no Zephyr key yet)
   local ticket
-  ticket="$(printf '%s\n' "${header}" | grep -E '^# MM-T[0-9]+(_[0-9]+)?(\([^)]*\))?:' | head -1 | sed -E 's/^# (MM-T[0-9]+(_[0-9]+)?).*/\1/' || true)"
+  ticket="$(printf '%s\n' "${header}" | grep -E '^# (MM-T[0-9]+(_[0-9]+)?|SSO-[A-Z][0-9]+)(\([^)]*\))?:' | head -1 | sed -E 's/^# (MM-T[0-9]+(_[0-9]+)?|SSO-[A-Z][0-9]+).*/\1/' || true)"
   if [[ -z "${ticket}" ]]; then
     fail "${rel}" "Missing ticket line (# MM-TXXXX: <behavior summary>)"
     return

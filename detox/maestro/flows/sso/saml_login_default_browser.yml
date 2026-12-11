@@ -1,0 +1,41 @@
+# SSO-H1: SAML login in the default browser mode returns to the app by itself.
+#
+# PRE-CONDITIONS:
+#   - Server configured by `npx tsx detox/maestro/fixtures/sso_server_config.ts apply saml` (Keycloak
+#     SAML, default login mode: MobileExternalBrowser off), restored afterwards with
+#     `... sso_server_config.ts restore`
+#   - The Keycloak user can sign in (KEYCLOAK_USERNAME / KEYCLOAK_PASSWORD)
+#   - Selected only by the `sso` tag; flows/sso is not part of the default batch
+#
+# REQUIRED ENV VARS:
+#   - MAESTRO_APP_ID, SITE_1_URL, KEYCLOAK_USERNAME, KEYCLOAK_PASSWORD
+#
+# ASSERTIONS:
+#   - After the Keycloak sign-in the browser closes by itself and the app shows the select-team
+#     screen or the channel list
+#
+# testIDs:
+#   - login.sso_button.SAML
+#   - select_team.server_display_name
+#   - tab_bar.home.tab
+tags:
+  - SSO-H1
+  - sso
+appId: ${MAESTRO_APP_ID}
+---
+# # Install fresh, connect to the server and tap the SAML button.
+- runFlow:
+    file: ../../subflows/sso/open_sso_login.yml
+    env:
+      SSO_TYPE: SAML
+
+# # Sign in at Keycloak in the system browser (K1-K4).
+- runFlow: ../../subflows/sso/keycloak_sign_in.yml
+
+# * Verify the browser handed the result back by itself and the app landed on the select-team
+# screen, or on the channel list when the user already has a team.
+- extendedWaitUntil:
+    visible:
+      id: "select_team.server_display_name|tab_bar.home.tab"
+    timeout: 120000
+- takeScreenshot: sso-saml-login-landed
