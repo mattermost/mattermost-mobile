@@ -259,11 +259,18 @@ export default function PostInput({
         }
         const cp = fromHandleTextChange ? cursorPosition : event!.nativeEvent.selection.end;
 
+        setCursorPosition(cp);
         updateCursorPosition(cp);
-    }, [showInputAccessoryView, cursorPosition, updateCursorPosition]);
+    }, [showInputAccessoryView, cursorPosition, setCursorPosition, updateCursorPosition]);
 
     const handleTextChange = useCallback((newValue: string) => {
         updateValue(newValue);
+
+        if (cursorPosition === lastNativeValue.current.length) {
+            updateCursorPosition(newValue.length);
+            setCursorPosition(newValue.length);
+        }
+
         lastNativeValue.current = newValue;
 
         checkMessageLength(newValue);
@@ -279,6 +286,9 @@ export default function PostInput({
         }
     }, [
         updateValue,
+        updateCursorPosition,
+        setCursorPosition,
+        cursorPosition,
         checkMessageLength,
         timeBetweenUserTypingUpdatesMilliseconds,
         membersInChannel,
