@@ -10,6 +10,7 @@
 // *******************************************************************
 
 import {Channel, Team, User} from '@support/server_api';
+import {inbucketConfigFrom, waitForMailboxBody, type InbucketConfig} from '@support/sso_inbucket';
 import {findInviteToken} from '@support/sso_invite';
 import {
     deliverKeycloakCallback,
@@ -26,7 +27,7 @@ import {
 } from '@support/sso_test_helper';
 import {hasKeycloakAdmin, siteOneUrl} from '@support/test_config';
 import {ChannelListScreen, ChannelScreen, SelectTeamScreen, UserProfileScreen} from '@support/ui/screen';
-import {getEmailUrl, getRecentEmail, timeouts} from '@support/utils';
+import {timeouts} from '@support/utils';
 import {expect, waitFor} from 'detox';
 import jestExpect from 'expect';
 
@@ -36,8 +37,10 @@ import jestExpect from 'expect';
 // variables, with the admin account, are set.
 const describeWithKeycloak = hasKeycloakAdmin ? describe : describe.skip;
 
-// The invite email is read from the stack's mail server, which only the SMTP_URL variable says is reachable.
-const itWithMail = process.env.SMTP_URL ? it : it.skip;
+// The invite email is read from the stack's Inbucket over HTTP, which only INBUCKET_URL (with INBUCKET_USERNAME
+// and INBUCKET_PASSWORD) says is reachable; SSO-16 is skipped without it.
+const inbucket = inbucketConfigFrom(process.env);
+const itWithMail = inbucket ? it : it.skip;
 
 describeWithKeycloak('SSO - SAML guest and admin attributes', () => {
     const keycloakUsers = trackKeycloakUsers();
@@ -153,8 +156,7 @@ describeWithKeycloak('SSO - SAML guest and admin attributes', () => {
         jestExpect(error).toBeUndefined();
 
         // # Take the invite token from the email and sign in with SAML as the app does for a link
-        const {data: email} = await getRecentEmail(user.email.split('@')[0] ?? '', getEmailUrl());
-        const inviteToken = findInviteToken(`${email?.body?.text ?? ''}${email?.body?.html ?? ''}`);
+        const inviteToken = findInviteToken(await waitForMailboxBody(inbucket as InbucketConfig, user.email.split('@')[0] ?? ''));
         jestExpect(inviteToken).toBeDefined();
         await startSsoLogin('SAML');
         await deliverKeycloakCallback('SAML', user, {inviteToken});
