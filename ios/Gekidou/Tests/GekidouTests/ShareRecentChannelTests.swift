@@ -74,10 +74,10 @@ final class ShareRecentChannelTests: XCTestCase {
         return channels.map(\.id)
     }
 
-    private func finishShare(host: String) {
+    private func finishShare(host: String, message: String = "share") {
         let share = ShareExtension()
         let id = UUID().uuidString
-        share.createUploadSessionData(id: id, serverUrl: "https://\(host)", channelId: "0", message: "share", files: [])
+        share.createUploadSessionData(id: id, serverUrl: "https://\(host)", channelId: "0", message: message, files: [])
         let finished = expectation(description: "Post completed")
         share.postMessageForSession(withId: id) { finished.fulfill() }
         wait(for: [finished], timeout: 5)
@@ -127,5 +127,11 @@ final class ShareRecentChannelTests: XCTestCase {
         try db.run("UPDATE MyChannel SET last_viewed_at = 1800000000000 WHERE id = '0'")
         finishShare(host: "share.example")
         XCTAssertEqual(try db.scalar("SELECT last_viewed_at FROM MyChannel WHERE id = '0'") as? Int64, 1800000000000)
+    }
+
+    func testEmptyShareCompletesWithoutPromotingChannel() {
+        let before = recentIds()
+        finishShare(host: "share.example", message: "")
+        XCTAssertEqual(recentIds(), before)
     }
 }

@@ -106,7 +106,7 @@ extension ShareExtension {
         return nil
     }
 
-    func postMessageForSession(withId id: String, completionHandler: (() -> Void)? = nil) {
+    func postMessageForSession(withId id: String, completionHandler: @escaping () -> Void) {
         guard let data = getUploadSessionData(id: id)
         else {
             os_log(
@@ -114,21 +114,20 @@ extension ShareExtension {
                 "Mattermost BackgroundSession: postMessageForSession fail to get data for identifier=%{public}@",
                 id
             )
-            completionHandler?()
+            completionHandler()
             return
         }
 
         self.removeUploadSessionData(id: id)
         self.deleteUploadedFiles(files: data.files)
 
-        guard let serverUrl = data.serverUrl, let channelId = data.channelId,
-              !data.message.isEmpty || !data.fileIds.isEmpty else {
-            completionHandler?()
+        guard let serverUrl = data.serverUrl, let channelId = data.channelId else {
+            completionHandler()
             return
         }
 
         Network.default.createPost(serverUrl: serverUrl, channelId: channelId, message: data.message, fileIds: data.fileIds) { data, response, error in
-            defer { completionHandler?() }
+            defer { completionHandler() }
             if let error = error {
                 os_log(
                     "Mattermost BackgroundSession: error to create post for session identifier=%{public}@ -- %{public}@",

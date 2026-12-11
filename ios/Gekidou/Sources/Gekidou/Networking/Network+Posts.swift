@@ -11,29 +11,31 @@ public typealias PostsHandler = (_ postResponse: PostResponse?, _ threads: [Post
 
 extension Network {
     public func createPost(serverUrl: String, channelId: String, message: String, fileIds: [String], completionHandler: @escaping ResponseHandler) {
+        guard !message.isEmpty || !fileIds.isEmpty else {
+            completionHandler(nil, nil, nil)
+            return
+        }
+
         do {
-            if !message.isEmpty || !fileIds.isEmpty {
-                let json: [String: Any] = [
-                    "channel_id": channelId,
-                    "message": message,
-                    "file_ids": fileIds
-                ]
-                let data = try JSONSerialization.data(withJSONObject: json, options: .prettyPrinted)
-                let headers = ["Content-Type": "application/json; charset=utf-8"]
-                let endpoint = "/posts"
-                guard let url = buildApiUrl(serverUrl, endpoint) else {
-                    completionHandler(nil, nil, NSError(domain: "GekidouNetwork", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid server URL"]))
-                    return
-                }
-                request(
-                    url,
-                    withMethod: "POST",
-                    withBody: data,
-                    andHeaders: headers,
-                    forServerUrl: serverUrl,
-                    completionHandler: completionHandler
-                )
+            let json: [String: Any] = [
+                "channel_id": channelId,
+                "message": message,
+                "file_ids": fileIds
+            ]
+            let data = try JSONSerialization.data(withJSONObject: json, options: .prettyPrinted)
+            let headers = ["Content-Type": "application/json; charset=utf-8"]
+            guard let url = buildApiUrl(serverUrl, "/posts") else {
+                completionHandler(nil, nil, NSError(domain: "GekidouNetwork", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid server URL"]))
+                return
             }
+            request(
+                url,
+                withMethod: "POST",
+                withBody: data,
+                andHeaders: headers,
+                forServerUrl: serverUrl,
+                completionHandler: completionHandler
+            )
         } catch {
             GekidouLogger.shared.log(.error, "Gekidou Network: Failed to serialize post JSON for server %{public}@ - %{public}@", serverUrl, String(describing: error))
             completionHandler(nil, nil, error)
