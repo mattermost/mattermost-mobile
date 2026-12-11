@@ -279,8 +279,9 @@ jobs:
           set -euo pipefail
           # Specs the pull request adds are always run, up to the count. The files come from the base repository's API,
           # so a fork's own code does not decide them.
+          # A failed request stops the step, and a pull request that adds no spec leaves the list empty.
           added=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate \
-            --jq '.[] | select(.status == "added" or .status == "renamed") | .filename' | grep -E '\.e2e\.ts$' || true)
+            --jq '.[] | select((.status == "added" or .status == "renamed") and (.filename | endswith(".e2e.ts"))) | .filename')
           specs=$(node utils/select-pr-specs.js --config "$DETOX_CONFIG" --pr "$PR_NUMBER" --count "$SPEC_COUNT" --required "$added")
           echo "specs=${specs}" >> "$GITHUB_OUTPUT"
 

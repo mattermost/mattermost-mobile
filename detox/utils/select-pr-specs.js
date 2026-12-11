@@ -39,6 +39,9 @@ function selectSpecs(specs, prNumber, count, required = []) {
             if (a.required !== b.required) {
                 return a.required ? -1 : 1;
             }
+            if (a.rank === b.rank) {
+                return 0;
+            }
             return a.rank < b.rank ? -1 : 1;
         });
     return ranked.

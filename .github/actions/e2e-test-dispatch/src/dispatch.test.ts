@@ -113,6 +113,7 @@ test("a fork pull request dispatches only the Detox lanes and skips the path fil
     assert.equal(out.outputs.pr, "9");
     assert.equal(out.outputs.start, "true");
     assert.equal(out.outputs.lanes, "detox-ios,detox-android");
+    assert.equal(out.outputs["unrun-lanes"], "detox-ipad,maestro-ios,maestro-android");
     assert.equal(out.outputs.fork, "true");
     assert.equal(out.outputs.account, "prod");
     assert.equal(out.outputs.channel, "v1");
