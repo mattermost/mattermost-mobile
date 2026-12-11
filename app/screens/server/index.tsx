@@ -320,7 +320,10 @@ const Server = ({
         const headRequest = await getServerUrlAfterRedirect(pingUrl, !retryWithHttp, preauthSecret.trim() || undefined);
         if (!headRequest.url) {
             cancelPing();
-            if (retryWithHttp) {
+
+            // Don't downgrade to HTTP when the user explicitly typed https://,
+            // otherwise the real HTTPS error is replaced by a misleading port 80 one.
+            if (retryWithHttp && !pingUrl.trim().toLowerCase().startsWith('https:')) {
                 const nurl = pingUrl.replace('https:', 'http:');
                 pingServer(nurl, false);
             } else {
