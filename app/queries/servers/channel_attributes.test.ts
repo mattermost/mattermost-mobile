@@ -16,6 +16,7 @@ import {
     observeChannelAttributePermissions,
     observeCreatableChannelAttributeFields,
     observeRequiredAttributesToAskForChannel,
+    observeRequiredAttributesToAskForGroupMessageConversion,
 } from './channel_attributes';
 
 import type ServerDataOperator from '@database/operator/server_data_operator';
@@ -73,6 +74,9 @@ const makeField = (overrides?: Partial<PropertyField>): PropertyField => ({
 });
 
 const seedFields = (fields: PropertyField[]) => operator.handlePropertyFields({fields, prepareRecordsOnly: false});
+
+// First server version that accepts creator-tier values on create and values on group message conversion.
+const PENDING_ATTRIBUTES_SERVER_VERSION = '12.3.0';
 
 const seedFlags = async ({requiredEnforced = true, classificationAvailable = true, version = '12.2.0'} = {}) => {
     await operator.handleSystem({
@@ -219,6 +223,26 @@ describe('observeCreatableChannelAttributeFields', () => {
         const fields = await firstValueFrom(observeCreatableChannelAttributeFields(database));
 
         expect(fields.map((f) => f.id)).toEqual(['f1']);
+    });
+
+    it('should include a required creator-tier field for any user', async () => {
+        await seedFlags({version: PENDING_ATTRIBUTES_SERVER_VERSION});
+        await seedUser('system_user');
+        await seedFields([makeField({id: 'f1', permission_values: 'creator'})]);
+
+        const fields = await firstValueFrom(observeCreatableChannelAttributeFields(database));
+
+        expect(fields.map((f) => f.id)).toEqual(['f1']);
+    });
+
+    it('should drop a required creator-tier field on a server that refuses it on create', async () => {
+        await seedFlags({version: '12.2.0'});
+        await seedUser('system_user');
+        await seedFields([makeField({id: 'f1', permission_values: 'creator'})]);
+
+        const fields = await firstValueFrom(observeCreatableChannelAttributeFields(database));
+
+        expect(fields).toHaveLength(0);
     });
 
     it('should drop an optional field: it is reachable later, not at creation', async () => {
@@ -560,6 +584,78 @@ describe('observeRequiredAttributesToAskForChannel', () => {
         await seedFields([makeField({id: 'f1', permission_values: 'admin', attrs: {required: true, options: OPTIONS}})]);
 
         const result = await firstValueFrom(observeRequiredAttributesToAskForChannel(database, channelId));
+
+        expect(result).toEqual({fields: [], blocked: false, flagged: false});
+    });
+});
+
+describe('observeRequiredAttributesToAskForGroupMessageConversion', () => {
+    const OPTIONS = [{id: 'opt-a', name: 'A'}, {id: 'opt-b', name: 'B'}];
+
+    beforeEach(async () => {
+        await setAccessControlGroupId(serverUrl, groupId);
+        await seedFlags({version: PENDING_ATTRIBUTES_SERVER_VERSION});
+    });
+
+    it('should ask a plain user for a required admin field', async () => {
+        await seedUser('system_user');
+        await seedFields([makeField({id: 'f1', permission_values: 'admin', attrs: {required: true, options: OPTIONS}})]);
+
+        const result = await firstValueFrom(observeRequiredAttributesToAskForGroupMessageConversion(database));
+
+        expect(result.fields.map((f) => f.id)).toEqual(['f1']);
+        expect(result.blocked).toBe(false);
+        expect(result.flagged).toBe(false);
+    });
+
+    it('should not ask a plain user for a required sysadmin field', async () => {
+        await seedUser('system_user');
+        await seedFields([makeField({id: 'f1', permission_values: 'sysadmin', attrs: {required: true, options: OPTIONS}})]);
+
+        const result = await firstValueFrom(observeRequiredAttributesToAskForGroupMessageConversion(database));
+
+        expect(result).toEqual({fields: [], blocked: false, flagged: false});
+    });
+
+    it('should ask a system admin for a required sysadmin field', async () => {
+        await seedUser('system_admin');
+        await seedRole('system_admin', [Permissions.MANAGE_SYSTEM]);
+        await seedFields([makeField({id: 'f1', permission_values: 'sysadmin', attrs: {required: true, options: OPTIONS}})]);
+
+        const result = await firstValueFrom(observeRequiredAttributesToAskForGroupMessageConversion(database));
+
+        expect(result.fields.map((f) => f.id)).toEqual(['f1']);
+    });
+
+    it('should ask for nothing while required attributes are not enforced', async () => {
+        await seedFlags({requiredEnforced: false, version: PENDING_ATTRIBUTES_SERVER_VERSION});
+        await seedUser('system_user');
+        await seedFields([makeField({id: 'f1', permission_values: 'admin', attrs: {required: true, options: OPTIONS}})]);
+
+        const result = await firstValueFrom(observeRequiredAttributesToAskForGroupMessageConversion(database));
+
+        expect(result).toEqual({fields: [], blocked: false, flagged: false});
+    });
+
+    it('should ask for nothing on a server that ignores conversion values', async () => {
+        await seedFlags({version: '12.2.0'});
+        await seedUser('system_user');
+        await seedFields([makeField({id: 'f1', permission_values: 'admin', attrs: {required: true, options: OPTIONS}})]);
+
+        const result = await firstValueFrom(observeRequiredAttributesToAskForGroupMessageConversion(database));
+
+        expect(result).toEqual({fields: [], blocked: false, flagged: false});
+    });
+
+    it('should ask for nothing without an Enterprise Advanced license', async () => {
+        await operator.handleSystem({
+            systems: [{id: SYSTEM_IDENTIFIERS.LICENSE, value: {IsLicensed: 'false'}}],
+            prepareRecordsOnly: false,
+        });
+        await seedUser('system_user');
+        await seedFields([makeField({id: 'f1', permission_values: 'admin', attrs: {required: true, options: OPTIONS}})]);
+
+        const result = await firstValueFrom(observeRequiredAttributesToAskForGroupMessageConversion(database));
 
         expect(result).toEqual({fields: [], blocked: false, flagged: false});
     });

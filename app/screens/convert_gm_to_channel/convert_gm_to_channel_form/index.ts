@@ -5,6 +5,7 @@ import {withDatabase, withObservables} from '@nozbe/watermelondb/react';
 import {switchMap, distinctUntilChanged} from '@nozbe/watermelondb/utils/rx';
 import {of as of$} from 'rxjs';
 
+import {observeRequiredAttributesToAskForGroupMessageConversion} from '@queries/servers/channel_attributes';
 import {observeCurrentUser, observeTeammateNameDisplay} from '@queries/servers/user';
 
 import {ConvertGMToChannelForm} from './convert_gm_to_channel_form';
@@ -22,6 +23,7 @@ const enhanced = withObservables([], ({database}: WithDatabaseArgs) => {
     return {
         locale,
         teammateNameDisplay,
+        requiredToAsk: observeRequiredAttributesToAskForGroupMessageConversion(database),
     };
 });
 

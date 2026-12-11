@@ -5,7 +5,7 @@ import {combineLatest, of as of$, type Observable} from 'rxjs';
 import {distinctUntilChanged, map, switchMap} from 'rxjs/operators';
 
 import {General, Permissions} from '@constants';
-import {CHANNEL_REQUIRED_ATTRIBUTES_ACTIONS_VERSION} from '@constants/versions';
+import {CHANNEL_REQUIRED_ATTRIBUTES_ACTIONS_VERSION, PENDING_CHANNEL_ATTRIBUTES_VERSION} from '@constants/versions';
 import {isDMorGM} from '@utils/channel';
 import {
     EMPTY_TO_ASK,
@@ -13,6 +13,7 @@ import {
     creatableFieldsSignature,
     getCreatableChannelAttributeFields,
     getRequiredAttributesToAskForChannel,
+    getRequiredAttributesToAskForPendingChannel,
     hasCreationBlockingChannelAttribute,
     requiredAttributesToAskSignature,
     type ChannelAttributeCreateFlags,
@@ -25,6 +26,7 @@ import {isMinimumServerVersion} from '@utils/helpers';
 import {observeChannel} from './channel';
 import {
     observeChannelAttributeFields,
+    observeChannelAttributesEnabled,
     observeChannelAttributesRequiredEnabled,
     observeClassificationMarkingsEnabled,
     observePropertyValuesByTargetId,
@@ -79,8 +81,13 @@ const observeCreateInputs = (database: Database): Observable<[ChannelAttributeFi
     const flags = combineLatest([
         observeChannelAttributesRequiredEnabled(database),
         observeClassificationMarkingsEnabled(database),
+        observeConfigValue(database, 'Version'),
     ]).pipe(
-        map(([requiredEnforced, classificationAvailable]) => ({requiredEnforced, classificationAvailable})),
+        map(([requiredEnforced, classificationAvailable, version]) => ({
+            requiredEnforced,
+            classificationAvailable,
+            pendingChannelRulesSupported: isMinimumServerVersion(version, ...PENDING_CHANNEL_ATTRIBUTES_VERSION),
+        })),
     );
 
     return combineLatest([
@@ -116,12 +123,13 @@ const observeRequiredAttributesToAskForMember = (database: Database, channel: Ch
         observeCanManageSystem(database, user),
         observePermissionForChannelRBACOnly(database, channel, user, Permissions.MANAGE_CHANNEL_ROLES, false),
         observePermissionForChannelRBACOnly(database, channel, user, Permissions.READ_CHANNEL, false),
+        observeClassificationMarkingsEnabled(database),
     ]).pipe(
-        map(([fields, values, canManageSystem, canManageChannelRoles, canReadChannel]) => getRequiredAttributesToAskForChannel(
+        map(([fields, values, canManageSystem, canManageChannelRoles, canReadChannel, classificationAvailable]) => getRequiredAttributesToAskForChannel(
             fields,
             values,
             {canManageSystem, canManageChannelRoles, canReadChannel, isChannelCreator: channel.creatorId === user.id},
-            true,
+            {requiredEnforced: true, classificationAvailable},
         )),
     );
 };
@@ -154,6 +162,23 @@ export const observeRequiredAttributesToAskForChannel = (database: Database, cha
 
     return supported.pipe(
         switchMap((enforced) => (enforced ? enforcedForChannel : of$(EMPTY_TO_ASK))),
+        map((result) => ({result, signature: requiredAttributesToAskSignature(result)})),
+        distinctUntilChanged((a, b) => a.signature === b.signature),
+        map(({result}) => result),
+    );
+};
+
+/**
+ * The required attributes a group message conversion must ask for. Fields aren't
+ * team-specific, so the result doesn't depend on the target team.
+ */
+export const observeRequiredAttributesToAskForGroupMessageConversion = (database: Database): Observable<RequiredAttributesToAsk> => {
+    const toAsk = observeCreateInputs(database).pipe(
+        map(([fields, canManageSystem, flags]) => getRequiredAttributesToAskForPendingChannel(fields, canManageSystem, flags)),
+    );
+
+    return observeChannelAttributesEnabled(database).pipe(
+        switchMap((enabled) => (enabled ? toAsk : of$(EMPTY_TO_ASK))),
         map((result) => ({result, signature: requiredAttributesToAskSignature(result)})),
         distinctUntilChanged((a, b) => a.signature === b.signature),
         map(({result}) => result),

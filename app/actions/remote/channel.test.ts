@@ -1078,6 +1078,15 @@ describe('app/actions/remote/channel', () => {
             expect(error).toBeUndefined();
             expect(updatedChannel).toBeDefined();
         });
+
+        it('should send attribute values when converting a group message', async () => {
+            const propertyValues = [{field_id: 'field1', value: 'option1'}];
+
+            const {error} = await convertGroupMessageToPrivateChannel(serverUrl, channelId, teamId, 'newprivatechannel', propertyValues);
+
+            expect(error).toBeUndefined();
+            expect(mockClient.convertGroupMessageToPrivateChannel).toHaveBeenCalledWith(channelId, teamId, 'newprivatechannel', expect.any(String), propertyValues);
+        });
     });
 
     describe('setChannelAutotranslation', () => {

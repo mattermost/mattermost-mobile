@@ -264,6 +264,41 @@ export const apiRestoreChannel = async (baseUrl: string, channelId: string): Pro
 };
 
 /**
+ * Convert a group message to a private channel.
+ * See https://api.mattermost.com/#operation/ConvertGroupMessageToChannel
+ * @param {string} baseUrl - the base server URL
+ * @param {string} channelId - The group message channel ID
+ * @param {string} teamId - The team the new channel belongs to
+ * @param {string} displayName - The new channel's display name
+ * @param {string} name - The new channel's name
+ * @param {Array} [propertyValues] - optional required channel attribute values, sent only when non-empty
+ * @return {Object} returns {channel} on success or {error, status} on error
+ */
+export const apiConvertGroupMessageToChannel = async (
+    baseUrl: string,
+    channelId: string,
+    teamId: string,
+    displayName: string,
+    name: string,
+    propertyValues?: Array<{field_id: string; value: unknown}>,
+): Promise<any> => {
+    try {
+        const body = {
+            channel_id: channelId,
+            team_id: teamId,
+            display_name: displayName,
+            name,
+            ...(propertyValues?.length ? {property_values: propertyValues} : {}),
+        };
+        const response = await client.post(`${baseUrl}/api/v4/channels/${channelId}/convert_to_channel?team-id=${teamId}`, body);
+
+        return {channel: response.data};
+    } catch (err) {
+        return getResponseFromError(err);
+    }
+};
+
+/**
  * Update a channel's privacy.
  * See https://api.mattermost.com/#operation/UpdateChannelPrivacy
  * @param {string} baseUrl - the base server URL
@@ -388,6 +423,7 @@ export const generateRandomChannel = (teamId: string, type: string, prefix: stri
 
 export const Channel = {
     apiAddUserToChannel,
+    apiConvertGroupMessageToChannel,
     apiCreateChannel,
     apiCreateDirectChannel,
     apiCreateGroupChannel,

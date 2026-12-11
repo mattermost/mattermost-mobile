@@ -3,15 +3,20 @@
 
 import React, {useCallback, useMemo, useState} from 'react';
 import {useIntl} from 'react-intl';
-import {Text, View} from 'react-native';
+import {ScrollView, Text} from 'react-native';
 
 import {convertGroupMessageToPrivateChannel, switchToChannelById} from '@actions/remote/channel';
+import {refreshChannelAttributeData} from '@actions/remote/classification';
 import Button from '@components/button';
-import {ServerErrors} from '@constants';
+import ChannelAttributeForm from '@components/channel_attribute_form';
+import FormattedText from '@components/formatted_text';
+import {General, ServerErrors} from '@constants';
+import {MISSING_REQUIRED_ATTRIBUTES_ERROR_ID} from '@constants/channel_attributes';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
+import {requiredChannelAttributeMessages, useRequiredChannelAttributeValues} from '@hooks/required_channel_attribute_values';
 import {usePreventDoubleTap} from '@hooks/utils';
-import {isErrorWithMessage, isServerError} from '@utils/errors';
+import {getServerError, isErrorWithMessage, isServerError} from '@utils/errors';
 import {logError} from '@utils/log';
 import {makeStyleSheetFromTheme} from '@utils/theme';
 import {displayUsername} from '@utils/user';
@@ -21,6 +26,8 @@ import MessageBox from '../message_box/message_box';
 import {TeamSelector} from '../team_selector';
 
 import {NoCommonTeamForm} from './no_common_teams_form';
+
+import type {RequiredAttributesToAsk} from '@utils/channel_attributes';
 
 const getStyleFromTheme = makeStyleSheetFromTheme((theme: Theme) => {
     return {
@@ -47,6 +54,7 @@ type Props = {
     profiles: UserProfile[];
     locale?: string;
     teammateNameDisplay?: string;
+    requiredToAsk: RequiredAttributesToAsk;
 }
 
 export const ConvertGMToChannelForm = ({
@@ -55,6 +63,7 @@ export const ConvertGMToChannelForm = ({
     profiles,
     locale,
     teammateNameDisplay,
+    requiredToAsk,
 }: Props) => {
     const theme = useTheme();
     const styles = getStyleFromTheme(theme);
@@ -67,8 +76,11 @@ export const ConvertGMToChannelForm = ({
     const [channelNameErrorMessage, setChannelNameErrorMessage] = useState<string>('');
     const [conversionInProgress, setConversionInProgress] = useState(false);
 
+    // Fields aren't team-specific, so changing the team keeps the picks.
+    const {values, onChange, allSet, propertyValues} = useRequiredChannelAttributeValues(requiredToAsk.fields);
+
     const userDisplayNames = useMemo(() => profiles.map((profile) => displayUsername(profile, locale, teammateNameDisplay)), [profiles, teammateNameDisplay, locale]);
-    const submitButtonEnabled = !conversionInProgress && selectedTeam && newChannelName.trim();
+    const submitButtonEnabled = !conversionInProgress && selectedTeam && newChannelName.trim() && allSet && !requiredToAsk.blocked;
 
     const handleOnPress = usePreventDoubleTap(useCallback(async () => {
         if (!submitButtonEnabled) {
@@ -76,11 +88,17 @@ export const ConvertGMToChannelForm = ({
         }
 
         setConversionInProgress(true);
+        setErrorMessage('');
+        setChannelNameErrorMessage('');
 
-        const {updatedChannel, error} = await convertGroupMessageToPrivateChannel(serverUrl, channelId, selectedTeam.id, newChannelName);
+        const {updatedChannel, error} = await convertGroupMessageToPrivateChannel(serverUrl, channelId, selectedTeam.id, newChannelName, propertyValues);
         if (error) {
             if (isServerError(error) && error.server_error_id === ServerErrors.DUPLICATE_CHANNEL_NAME && isErrorWithMessage(error)) {
                 setChannelNameErrorMessage(error.message);
+            } else if (getServerError(error) === MISSING_REQUIRED_ATTRIBUTES_ERROR_ID) {
+                // The local field list was stale; refetch it so the form asks for what the server wants.
+                setErrorMessage(formatMessage(requiredChannelAttributeMessages.missingRequired));
+                refreshChannelAttributeData(serverUrl);
             } else if (isErrorWithMessage(error)) {
                 setErrorMessage(error.message);
             } else {
@@ -98,10 +116,9 @@ export const ConvertGMToChannelForm = ({
             return;
         }
 
-        setErrorMessage('');
         switchToChannelById(serverUrl, updatedChannel.id, selectedTeam.id);
         setConversionInProgress(false);
-    }, [submitButtonEnabled, serverUrl, channelId, selectedTeam.id, newChannelName, formatMessage]));
+    }, [submitButtonEnabled, serverUrl, channelId, selectedTeam.id, newChannelName, propertyValues, formatMessage]));
 
     if (commonTeams.length === 0) {
         return (
@@ -135,7 +152,11 @@ export const ConvertGMToChannelForm = ({
     });
 
     return (
-        <View style={styles.container}>
+        <ScrollView
+            contentContainerStyle={styles.container}
+            keyboardShouldPersistTaps='handled'
+            testID='convert_gm_to_channel.screen'
+        >
             <MessageBox
                 header={messageBoxHeader}
                 body={messageBoxBody}
@@ -152,6 +173,21 @@ export const ConvertGMToChannelForm = ({
                 onChange={setNewChannelName}
                 error={channelNameErrorMessage}
             />
+            {requiredToAsk.fields.length > 0 &&
+                <ChannelAttributeForm
+                    type={General.PRIVATE_CHANNEL}
+                    fields={requiredToAsk.fields}
+                    values={values}
+                    onChange={onChange}
+                />
+            }
+            {requiredToAsk.blocked &&
+                <FormattedText
+                    {...requiredChannelAttributeMessages.unsupportedRequired}
+                    style={styles.errorMessage}
+                    testID='convert_gm_to_channel.blocked_text'
+                />
+            }
             <Button
                 onPress={handleOnPress}
                 text={confirmButtonText}
@@ -160,13 +196,17 @@ export const ConvertGMToChannelForm = ({
                 disabled={!submitButtonEnabled}
                 isDestructive={true}
                 showLoader={conversionInProgress}
+                testID='convert_gm_to_channel.convert.button'
             />
             {
-                errorMessage &&
-                <Text style={styles.errorMessage}>
+                Boolean(errorMessage) &&
+                <Text
+                    style={styles.errorMessage}
+                    testID='convert_gm_to_channel.error_text'
+                >
                     {errorMessage}
                 </Text>
             }
-        </View>
+        </ScrollView>
     );
 };
