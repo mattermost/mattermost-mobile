@@ -1426,11 +1426,11 @@ export const archiveChannel = async (serverUrl: string, channelId: string) => {
     }
 };
 
-export const unarchiveChannel = async (serverUrl: string, channelId: string) => {
+export const unarchiveChannel = async (serverUrl: string, channelId: string, propertyValues?: PropertyValuePatchItem[]) => {
     try {
         EphemeralStore.addArchivingChannel(channelId);
         const client = NetworkManager.getClient(serverUrl);
-        await client.unarchiveChannel(channelId);
+        await client.unarchiveChannel(channelId, propertyValues);
         await setChannelDeleteAt(serverUrl, channelId, 0);
         return {};
     } catch (error) {
@@ -1443,7 +1443,7 @@ export const unarchiveChannel = async (serverUrl: string, channelId: string) => 
     }
 };
 
-export const convertChannelToPrivate = async (serverUrl: string, channelId: string) => {
+export const convertChannelToPrivate = async (serverUrl: string, channelId: string, propertyValues?: PropertyValuePatchItem[]) => {
     try {
         const client = NetworkManager.getClient(serverUrl);
         const {database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
@@ -1451,7 +1451,7 @@ export const convertChannelToPrivate = async (serverUrl: string, channelId: stri
         if (channel) {
             EphemeralStore.addConvertingChannel(channelId);
         }
-        await client.convertChannelToPrivate(channelId);
+        await client.convertChannelToPrivate(channelId, propertyValues);
         if (channel) {
             channel.prepareUpdate((c) => {
                 c.type = General.PRIVATE_CHANNEL;

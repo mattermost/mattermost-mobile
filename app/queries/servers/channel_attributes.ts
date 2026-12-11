@@ -5,23 +5,37 @@ import {combineLatest, of as of$, type Observable} from 'rxjs';
 import {distinctUntilChanged, map, switchMap} from 'rxjs/operators';
 
 import {General, Permissions} from '@constants';
+import {CHANNEL_REQUIRED_ATTRIBUTES_ACTIONS_VERSION} from '@constants/versions';
 import {isDMorGM} from '@utils/channel';
 import {
+    EMPTY_TO_ASK,
     channelAttributePermissionsEqual,
     creatableFieldsSignature,
     getCreatableChannelAttributeFields,
+    getRequiredAttributesToAskForChannel,
     hasCreationBlockingChannelAttribute,
+    requiredAttributesToAskSignature,
     type ChannelAttributeCreateFlags,
     type ChannelAttributeField,
     type ChannelAttributePermissions,
+    type RequiredAttributesToAsk,
 } from '@utils/channel_attributes';
+import {isMinimumServerVersion} from '@utils/helpers';
 
 import {observeChannel} from './channel';
-import {observeChannelAttributeFields, observeChannelAttributesRequiredEnabled, observeClassificationMarkingsEnabled} from './properties';
-import {observeCanManageSystem, observePermissionForChannel} from './role';
+import {
+    observeChannelAttributeFields,
+    observeChannelAttributesRequiredEnabled,
+    observeClassificationMarkingsEnabled,
+    observePropertyValuesByTargetId,
+} from './properties';
+import {observeCanManageSystem, observePermissionForChannel, observePermissionForChannelRBACOnly} from './role';
+import {observeConfigValue} from './system';
 import {observeCurrentUser} from './user';
 
 import type {Database} from '@nozbe/watermelondb';
+import type ChannelModel from '@typings/database/models/servers/channel';
+import type UserModel from '@typings/database/models/servers/user';
 
 const NO_PERMISSIONS: ChannelAttributePermissions = {
     canManageChannelProperties: false,
@@ -92,5 +106,56 @@ export const observeChannelAttributeCreationBlocked = (database: Database): Obse
     return observeCreateInputs(database).pipe(
         map(([fields, canManageSystem, flags]) => hasCreationBlockingChannelAttribute(fields, canManageSystem, flags)),
         distinctUntilChanged(),
+    );
+};
+
+const observeRequiredAttributesToAskForMember = (database: Database, channel: ChannelModel, user: UserModel): Observable<RequiredAttributesToAsk> => {
+    return combineLatest([
+        observeChannelAttributeFields(database),
+        observePropertyValuesByTargetId(database, channel.id),
+        observeCanManageSystem(database, user),
+        observePermissionForChannelRBACOnly(database, channel, user, Permissions.MANAGE_CHANNEL_ROLES, false),
+        observePermissionForChannelRBACOnly(database, channel, user, Permissions.READ_CHANNEL, false),
+    ]).pipe(
+        map(([fields, values, canManageSystem, canManageChannelRoles, canReadChannel]) => getRequiredAttributesToAskForChannel(
+            fields,
+            values,
+            {canManageSystem, canManageChannelRoles, canReadChannel, isChannelCreator: channel.creatorId === user.id},
+            true,
+        )),
+    );
+};
+
+/**
+ * The missing required attributes a privacy change or unarchive must ask for.
+ *
+ * Archived channels are included on purpose: unarchive needs them. The tier checks
+ * are role-based only, like the server's; render-permission denials gate the
+ * actions themselves elsewhere. Servers whose privacy and restore endpoints ignore
+ * property_values get nothing, so the actions run as they did before.
+ */
+export const observeRequiredAttributesToAskForChannel = (database: Database, channelId: string): Observable<RequiredAttributesToAsk> => {
+    const enforcedForChannel = combineLatest([observeChannel(database, channelId), observeCurrentUser(database)]).pipe(
+        switchMap(([channel, user]) => {
+            if (!channel || !user || isDMorGM(channel)) {
+                return of$(EMPTY_TO_ASK);
+            }
+            return observeRequiredAttributesToAskForMember(database, channel, user);
+        }),
+    );
+
+    const supported = combineLatest([
+        observeChannelAttributesRequiredEnabled(database),
+        observeConfigValue(database, 'Version'),
+    ]).pipe(
+        map(([enforced, version]) => enforced && isMinimumServerVersion(version, ...CHANNEL_REQUIRED_ATTRIBUTES_ACTIONS_VERSION)),
+        distinctUntilChanged(),
+    );
+
+    return supported.pipe(
+        switchMap((enforced) => (enforced ? enforcedForChannel : of$(EMPTY_TO_ASK))),
+        map((result) => ({result, signature: requiredAttributesToAskSignature(result)})),
+        distinctUntilChanged((a, b) => a.signature === b.signature),
+        map(({result}) => result),
     );
 };
