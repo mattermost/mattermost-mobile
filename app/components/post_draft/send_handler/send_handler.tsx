@@ -30,6 +30,7 @@ type Props = {
     maxMessageLength: number;
     membersCount?: number;
     useChannelMentions: boolean;
+    canRunSlashCommands?: boolean;
     userIsOutOfOffice: boolean;
     customEmojis: CustomEmojiModel[];
 
@@ -77,6 +78,7 @@ export default function SendHandler({
     rootId,
     canShowPostPriority,
     useChannelMentions,
+    canRunSlashCommands,
     userIsOutOfOffice,
     customEmojis,
     value,
@@ -117,6 +119,7 @@ export default function SendHandler({
         customEmojis,
         enableConfirmNotificationsToChannel,
         useChannelMentions,
+        canRunSlashCommands,
         membersCount,
         userIsOutOfOffice,
         currentUserId,

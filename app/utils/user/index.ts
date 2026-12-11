@@ -106,6 +106,12 @@ export function isChannelAdmin(roles: string): boolean {
     return isRoleInRoles(roles, Permissions.CHANNEL_ADMIN_ROLE);
 }
 
+const RESTRICTED_CHANNEL_ROLES = new Set([Permissions.CHANNEL_READ_ONLY_ROLE, Permissions.CHANNEL_COMMENTER_ROLE]);
+
+export function isChannelRestricted(roles: string): boolean {
+    return roles.split(' ').some((role) => RESTRICTED_CHANNEL_ROLES.has(role));
+}
+
 export const getUsersByUsername = (users: UserModel[]) => {
     const usersByUsername: Dictionary<UserModel> = {};
 

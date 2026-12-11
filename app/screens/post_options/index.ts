@@ -16,7 +16,7 @@ import {observeChannel, observeIsReadOnlyChannel, observeIsChannelAutotranslated
 import {observePost, observePostSaved} from '@queries/servers/post';
 import {observeReactionsForPost} from '@queries/servers/reaction';
 import {observeChannelActionDenied} from '@queries/servers/render_permissions';
-import {observePermissionForChannel, observePermissionForPost} from '@queries/servers/role';
+import {observeCanPostInChannel, observeIsChannelRestricted, observePermissionForChannel, observePermissionForPost} from '@queries/servers/role';
 import {observeConfigIntValue, observeConfigValue, observeLicense} from '@queries/servers/system';
 import {observeIsCRTEnabled, observeThreadById} from '@queries/servers/thread';
 import {observeCurrentUser} from '@queries/servers/user';
@@ -107,6 +107,8 @@ const enhanced = withObservables([], ({combinedPost, post, showAddReaction, sour
     const borPost = isBoRPost(post);
 
     const canPostPermission = combineLatest([channel, currentUser]).pipe(switchMap(([c, u]) => observePermissionForChannel(database, c, u, Permissions.CREATE_POST, false)));
+    const canReplyPermission = combineLatest([channel, currentUser]).pipe(switchMap(([c, u]) => observeCanPostInChannel(database, c, u, true, false)));
+    const isRestrictedMember = observeIsChannelRestricted(database, post.channelId);
     const hasAddReactionPermission = currentUser.pipe(switchMap((u) => observePermissionForPost(database, post, u, Permissions.ADD_REACTION, true)));
     const canDeletePostPermission = currentUser.pipe(switchMap((u) => {
         const isOwner = post.userId === u?.id;
@@ -129,26 +131,28 @@ const enhanced = withObservables([], ({combinedPost, post, showAddReaction, sour
         }),
     );
 
-    const canReply = borPost ? of$(false) : combineLatest([channelIsArchived, channelIsReadOnly, canPostPermission]).pipe(switchMap(([isArchived, isReadOnly, canPost]) => {
-        return of$(!isArchived && !isReadOnly && sourceScreen !== Screens.THREAD && !isSystemMessage(post) && canPost);
+    const canReply = borPost ? of$(false) : combineLatest([channelIsArchived, channelIsReadOnly, canReplyPermission]).pipe(switchMap(([isArchived, isReadOnly, canReplyInChannel]) => {
+        return of$(!isArchived && !isReadOnly && sourceScreen !== Screens.THREAD && !isSystemMessage(post) && canReplyInChannel);
     }));
 
     // The server refuses pinning under a write access policy, which no permission covers.
     const writeDenied = observeChannelActionDenied(database, serverUrl, post.channelId, RenderPermissionAction.ChannelWriteAccess);
-    const canPin = borPost ? of$(false) : combineLatest([channelIsArchived, channelIsReadOnly, writeDenied]).pipe(switchMap(([isArchived, isReadOnly, isWriteDenied]) => {
-        return of$(!isSystemMessage(post) && !isArchived && !isReadOnly && !isWriteDenied);
+
+    // A restricted member can only pin when they can also create posts.
+    const canPin = borPost ? of$(false) : combineLatest([channelIsArchived, channelIsReadOnly, writeDenied, isRestrictedMember, canPostPermission]).pipe(switchMap(([isArchived, isReadOnly, isWriteDenied, isRestricted, canCreatePost]) => {
+        return of$(!isSystemMessage(post) && !isArchived && !isReadOnly && !isWriteDenied && (!isRestricted || canCreatePost));
     }));
 
     const isSaved = observePostSaved(database, post.id, serverUrl);
 
-    const canEdit = borPost ? of$(false) : combineLatest([postEditTimeLimit, isLicensed, channel, currentUser, channelIsArchived, channelIsReadOnly, canEditUntil, canPostPermission]).pipe(
-        switchMap(([lt, ls, c, u, isArchived, isReadOnly, until, canPost]) => {
+    const canEdit = borPost ? of$(false) : combineLatest([postEditTimeLimit, isLicensed, channel, currentUser, channelIsArchived, channelIsReadOnly, canEditUntil, canReplyPermission]).pipe(
+        switchMap(([lt, ls, c, u, isArchived, isReadOnly, until, canPostInChannel]) => {
             const isOwner = u?.id === post.userId;
             const canEditPostPermission = (c && u) ? observeCanEditPost(database, isOwner, post, lt, ls, c, u) : of$(false);
             const timeNotReached = (until === -1) || (until > Date.now());
             return canEditPostPermission.pipe(
                 // eslint-disable-next-line max-nested-callbacks
-                switchMap((canEditPost) => of$(canEditPost && !isArchived && !isReadOnly && timeNotReached && canPost)),
+                switchMap((canEditPost) => of$(canEditPost && !isArchived && !isReadOnly && timeNotReached && canPostInChannel)),
             );
         }),
     );
@@ -169,9 +173,9 @@ const enhanced = withObservables([], ({combinedPost, post, showAddReaction, sour
         }),
     );
 
-    const canDelete = combineLatest([canDeletePostPermission, channelIsArchived, channelIsReadOnly, canPostPermission, currentUser]).pipe(switchMap(([permission, isArchived, isReadOnly, canPost, user]) => {
+    const canDelete = combineLatest([canDeletePostPermission, channelIsArchived, channelIsReadOnly, canReplyPermission, currentUser]).pipe(switchMap(([permission, isArchived, isReadOnly, canPostInChannel, user]) => {
         const canDeleteBoRPost = borPost ? post.userId === user?.id : true;
-        return of$(permission && !isArchived && !isReadOnly && canPost && canDeleteBoRPost);
+        return of$(permission && !isArchived && !isReadOnly && canPostInChannel && canDeleteBoRPost);
     }));
 
     const thread = observeIsCRTEnabled(database).pipe(

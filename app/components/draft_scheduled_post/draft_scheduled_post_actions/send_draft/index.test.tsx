@@ -126,6 +126,39 @@ describe('EnhancedSendDraft', () => {
         expect(getByTestId('send-draft').props.deactivatedChannel).toBe(false);
     });
 
+    describe('when the member can only reply', () => {
+        beforeEach(async () => {
+            await operator.handleRole({roles: [TestHelper.fakeRole({
+                id: 'role-id',
+                name: 'role-name',
+                permissions: [permissions.CREATE_POST_REPLY],
+            })],
+            prepareRecordsOnly: false});
+            await operator.handleChannel({channels: [TestHelper.fakeChannel({id: 'channel1', team_id: teamId})], prepareRecordsOnly: false});
+        });
+
+        it('should allow sending a reply draft', async () => {
+            const {getByTestId} = renderWithEverything(
+                <EnhancedSendDraft {...defaultProps}/>,
+                {database},
+            );
+
+            expect(getByTestId('send-draft').props.canPost).toBe(true);
+        });
+
+        it('should not allow sending a root draft', async () => {
+            const {getByTestId} = renderWithEverything(
+                <EnhancedSendDraft
+                    {...defaultProps}
+                    rootId=''
+                />,
+                {database},
+            );
+
+            expect(getByTestId('send-draft').props.canPost).toBe(false);
+        });
+    });
+
     it('should return the correct values when the channel is archived', async () => {
         await operator.handleChannel({channels: [TestHelper.fakeChannel({id: 'channel1', delete_at: 1})], prepareRecordsOnly: false});
         const {getByTestId} = renderWithEverything(

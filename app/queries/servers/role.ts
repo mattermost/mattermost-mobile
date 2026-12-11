@@ -11,6 +11,7 @@ import {CHANNEL_MANAGEMENT_PERMISSIONS, CHANNEL_WRITE_PERMISSIONS} from '@consta
 import DatabaseManager from '@database/manager';
 import {isDefaultChannel, isDMorGM} from '@utils/channel';
 import {hasPermission} from '@utils/role';
+import {isChannelRestricted} from '@utils/user';
 
 import {observeChannel, observeMyChannelRoles} from './channel';
 import {observeChannelActionDenied} from './render_permissions';
@@ -102,6 +103,49 @@ export function observePermissionForChannel(database: Database, channel: Channel
         observeChannelActionDenied(database, serverUrl, channel.id, action),
     ]).pipe(
         map(([allowed, denied]) => allowed && !denied),
+        distinctUntilChanged(),
+    );
+}
+
+/**
+ * A reply needs create_post or create_post_reply, a root post needs create_post. Both go through
+ * observePermissionForChannel so a channel write policy denies either.
+ */
+export function observeCanPostInChannel(database: Database, channel: ChannelModel | null | undefined, user: UserModel | undefined, isReply: boolean, defaultValue: boolean) {
+    const canCreatePost = observePermissionForChannel(database, channel, user, Permissions.CREATE_POST, defaultValue);
+    if (!isReply) {
+        return canCreatePost;
+    }
+
+    return combineLatest([
+        canCreatePost,
+        observePermissionForChannel(database, channel, user, Permissions.CREATE_POST_REPLY, defaultValue),
+    ]).pipe(
+        map(([canCreate, canReply]) => canCreate || canReply),
+        distinctUntilChanged(),
+    );
+}
+
+/**
+ * True when the member may reply in threads but not start a conversation.
+ */
+export function observeCanOnlyReplyInChannel(database: Database, channel: ChannelModel | null | undefined, user: UserModel | undefined) {
+    if (!channel || !user) {
+        return of$(false);
+    }
+
+    return combineLatest([
+        observePermissionForChannel(database, channel, user, Permissions.CREATE_POST, false),
+        observePermissionForChannel(database, channel, user, Permissions.CREATE_POST_REPLY, false),
+    ]).pipe(
+        map(([canCreate, canReply]) => !canCreate && canReply),
+        distinctUntilChanged(),
+    );
+}
+
+export function observeIsChannelRestricted(database: Database, channelId: string) {
+    return observeMyChannelRoles(database, channelId).pipe(
+        map((roles) => isChannelRestricted(roles ?? '')),
         distinctUntilChanged(),
     );
 }

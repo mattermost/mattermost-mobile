@@ -244,6 +244,31 @@ describe('useHandleSendMessage', () => {
         expect(defaultProps.clearDraft).toHaveBeenCalled();
     });
 
+    it('should refuse slash commands when the member cannot create root posts', async () => {
+        jest.spyOn(DraftUtils, 'alertSlashCommandFailed');
+
+        const props = {
+            ...defaultProps,
+            value: '/away',
+            rootId: 'root-id',
+            canRunSlashCommands: false,
+        };
+
+        const {result} = renderHook(() => useHandleSendMessage(props), {wrapper});
+
+        await act(async () => {
+            result.current.handleSendMessage();
+        });
+
+        expect(executeCommand).not.toHaveBeenCalled();
+        expect(createPost).not.toHaveBeenCalled();
+        expect(DraftUtils.alertSlashCommandFailed).toHaveBeenCalledWith(
+            expect.anything(),
+            'You do not have permission to post in this channel.',
+        );
+        expect(defaultProps.clearDraft).not.toHaveBeenCalled();
+    });
+
     it('should handle slash command errors', async () => {
         const mockExecuteCommand = jest.mocked(executeCommand);
         mockExecuteCommand.mockResolvedValueOnce({data: undefined, error: new Error('Command failed')});
