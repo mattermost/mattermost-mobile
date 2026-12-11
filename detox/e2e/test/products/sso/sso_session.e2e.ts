@@ -24,7 +24,7 @@ import {
     waitForSsoLanding,
 } from '@support/sso_test_helper';
 import {hasKeycloakAdmin, siteOneUrl} from '@support/test_config';
-import {ChannelListScreen, ChannelScreen, LoginScreen, ServerScreen} from '@support/ui/screen';
+import {ChannelListScreen, ChannelScreen, ServerScreen} from '@support/ui/screen';
 import {timeouts, waitForFirstPresent} from '@support/utils';
 import {expect, waitFor} from 'detox';
 import jestExpect from 'expect';
@@ -75,7 +75,7 @@ describeWithKeycloak('SSO - SAML session', () => {
 
         // * Verify the login goes straight to the channel list of the team, on the same account
         jestExpect(landed).toBe('channelList');
-        await expect(ChannelListScreen.channelListScreen).toBeVisible();
+        await expect(ChannelListScreen.headerTeamButton).toBeVisible();
         jestExpect(await getUserId(user.username)).toBe(userId);
 
         // # Log out
@@ -83,7 +83,7 @@ describeWithKeycloak('SSO - SAML session', () => {
     });
 
     it('should mark the session as mobile and SAML and end it on logout', async () => {
-        // # Sign in with SAML as a new user and join the team
+        // # Sign in with SAML as a new user and add it to the team
         const {user} = await keycloakUsers.create('samlsession');
         await signInWithKeycloak('SAML', user, team.id);
         const userId = await getUserId(user.username);
@@ -102,27 +102,28 @@ describeWithKeycloak('SSO - SAML session', () => {
         jestExpect(remaining).toHaveLength(0);
     });
 
-    it('should return to the login screen when an admin revokes the session, and allow a new login', async () => {
-        // # Sign in with SAML as a new user and join the team
+    it('should return to the server screen when an admin revokes the session, and allow a new login', async () => {
+        // # Sign in with SAML as a new user and add it to the team
         const {user} = await keycloakUsers.create('samlrevoke');
         await signInWithKeycloak('SAML', user, team.id);
         const userId = await getUserId(user.username);
-        await expect(ChannelListScreen.channelListScreen).toBeVisible();
+        await expect(ChannelListScreen.headerTeamButton).toBeVisible();
 
         // # Revoke every session of the user, as an admin does in the System Console
         const {error} = await User.apiRevokeAllUserSessions(siteOneUrl, userId);
         jestExpect(error).toBeUndefined();
 
         // # Make the app send a request when it has not noticed the revoked session yet
-        const loggedOutScreens = [['server', ServerScreen.serverScreen], ['login', LoginScreen.loginScreen]] as const;
-        let landed = await waitForFirstPresent(loggedOutScreens, timeouts.TEN_SEC);
+        let landed = await waitForFirstPresent([['server', ServerScreen.serverScreen]], timeouts.TEN_SEC);
         if (!landed) {
             await ChannelScreen.open('channels', 'town-square');
-            landed = await waitForFirstPresent(loggedOutScreens, timeouts.ONE_MIN);
+            landed = await waitForFirstPresent([['server', ServerScreen.serverScreen]], timeouts.ONE_MIN);
         }
 
-        // * Verify the app left the session and shows a logged-out screen
-        jestExpect(landed).toBeDefined();
+        // * Verify the app ended the session and shows the server screen: a 401 on a request logs the user out
+        // (forceLogoutIfNecessary), and the logout of the active server relaunches the app on the server
+        // screen (SessionManager.onLogout), not on the login screen
+        jestExpect(landed).toBe('server');
 
         // # Sign in with the same Keycloak user again
         await startSsoLogin('SAML');
@@ -130,7 +131,7 @@ describeWithKeycloak('SSO - SAML session', () => {
 
         // * Verify the login works and the user has exactly one session, the new one
         jestExpect(await waitForSsoLanding()).toBe('channelList');
-        await waitFor(ChannelListScreen.channelListScreen).toBeVisible().withTimeout(timeouts.ONE_MIN);
+        await waitFor(ChannelListScreen.headerTeamButton).toBeVisible().withTimeout(timeouts.ONE_MIN);
         const {sessions} = await User.apiGetUserSessions(siteOneUrl, userId);
         jestExpect(sessions).toHaveLength(1);
 

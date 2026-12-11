@@ -65,7 +65,7 @@ describeWithKeycloakAndTwoServers('SSO - Email on one server and SAML on another
         await ChannelListScreen.toBeVisible();
         await expect(ChannelListScreen.headerServerDisplayName).toHaveText(serverTwoDisplayName);
 
-        // # Add the first server and sign in there with SAML
+        // # Add the first server and sign in there with SAML; the new user has no team, so the spec adds it to this one
         await ServerListScreen.open();
         await ServerListScreen.closeTutorial();
         await ServerListScreen.tapAddServerButton();
@@ -73,8 +73,9 @@ describeWithKeycloakAndTwoServers('SSO - Email on one server and SAML on another
         const {user} = await keycloakUsers.create('samlmulti');
         await signInWithKeycloak('SAML', user, team.id);
 
-        // * Verify the channel list of the first server
+        // * Verify the channel list of the first server, with the team the user was added to loaded
         await ChannelListScreen.toBeVisible();
+        await expect(ChannelListScreen.headerTeamButton).toBeVisible();
         await expect(ChannelListScreen.headerServerDisplayName).toHaveText(serverOneDisplayName);
 
         // # Switch to the second server

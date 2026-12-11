@@ -82,7 +82,7 @@ describeWithKeycloakOpenId('SSO - Account switch between email and OpenID', () =
 
         // * Verify the login goes to the channel list of the team the account was in, so no new account was created
         jestExpect(await waitForSsoLanding()).toBe('channelList');
-        await expect(ChannelListScreen.channelListScreen).toBeVisible();
+        await expect(ChannelListScreen.headerTeamButton).toBeVisible();
         const {user: switched} = await User.apiGetUserById(siteOneUrl, emailUser.id);
         jestExpect([switched.auth_service, switched.auth_data]).toEqual(['openid', keycloakId]);
 
@@ -91,7 +91,7 @@ describeWithKeycloakOpenId('SSO - Account switch between email and OpenID', () =
     });
 
     it('should accept a new password after an OpenID account is switched to email', async () => {
-        // # Sign in with OpenID as a new Keycloak user, join a team and log out
+        // # Sign in with OpenID as a new Keycloak user, add it to a team and log out
         const {team} = await Setup.apiInit(siteOneUrl);
         const {user} = await keycloakUsers.create('oidctoemail');
         await signInWithKeycloak('OPENID', user, team.id);
@@ -108,7 +108,7 @@ describeWithKeycloakOpenId('SSO - Account switch between email and OpenID', () =
         await LoginScreen.login({newUser: {email: user.email, password: switchedPassword}});
 
         // * Verify the login reaches the channel list on an account that signs in by email
-        await expect(ChannelListScreen.channelListScreen).toBeVisible();
+        await expect(ChannelListScreen.headerTeamButton).toBeVisible();
         const {user: switched} = await User.apiGetUserByUsername(siteOneUrl, user.username);
         jestExpect(switched.auth_service).toBe('');
 

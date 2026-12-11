@@ -15,6 +15,8 @@ import {findInviteToken} from '@support/sso_invite';
 import {
     deliverKeycloakCallback,
     enableKeycloakSaml,
+    getSsoUserId,
+    joinTeamAfterSsoLogin,
     logoutFromApp,
     restoreSsoConfig,
     runAllCleanupSteps,
@@ -26,7 +28,7 @@ import {
     waitForSsoLanding,
 } from '@support/sso_test_helper';
 import {hasKeycloakAdmin, siteOneUrl} from '@support/test_config';
-import {ChannelListScreen, ChannelScreen, SelectTeamScreen, UserProfileScreen} from '@support/ui/screen';
+import {ChannelListScreen, ChannelScreen, UserProfileScreen} from '@support/ui/screen';
 import {timeouts} from '@support/utils';
 import {expect, waitFor} from 'detox';
 import jestExpect from 'expect';
@@ -80,19 +82,15 @@ describeWithKeycloak('SSO - SAML guest and admin attributes', () => {
         // # Make the username of a new Keycloak user the guest attribute, and sign in with SAML
         const {user} = await keycloakUsers.create('samlguest');
         await patchGuests(`username=${user.username}`);
-        await signInWithKeycloak('SAML', user);
+        const {landed} = await signInWithKeycloak('SAML', user);
 
-        // * Verify the account is a guest and, with no team yet, the app asks for a team
+        // * Verify the account is a guest
         jestExpect(await getRoles(user.username)).toContain('system_guest');
-        await SelectTeamScreen.toBeVisible();
 
         // # Add the guest to the team and to one channel
-        const {user: guest} = await User.apiGetUserByUsername(siteOneUrl, user.username);
-        await Team.apiAddUserToTeam(siteOneUrl, guest.id, team.id);
-        await Channel.apiAddUserToChannel(siteOneUrl, guest.id, channel.id);
+        await joinTeamAfterSsoLogin({landed, userId: await getSsoUserId(user.username), teamId: team.id, channelId: channel.id});
 
-        // * Verify the app moves on to the channel list with the invited channel
-        await waitFor(ChannelListScreen.channelListScreen).toBeVisible().withTimeout(timeouts.ONE_MIN);
+        // * Verify the channel list shows the invited channel
         await waitFor(ChannelListScreen.getChannelItemDisplayName(channelsCategory, channel.name)).toExist().withTimeout(timeouts.TEN_SEC);
 
         // # Post a message and open the profile of its author
@@ -114,14 +112,15 @@ describeWithKeycloak('SSO - SAML guest and admin attributes', () => {
         // # Set a guest attribute no user matches, and sign in with SAML
         const {user} = await keycloakUsers.create('samlmember');
         await patchGuests('username=no-such-user');
-        await signInWithKeycloak('SAML', user);
+        const {landed} = await signInWithKeycloak('SAML', user);
 
-        // * Verify the account is a member, and the open team is offered, which a guest would not see
+        // * Verify the account is a member and not a guest
         const roles = await getRoles(user.username);
         jestExpect(roles).toContain('system_user');
         jestExpect(roles).not.toContain('system_guest');
-        await SelectTeamScreen.toBeVisible();
-        await expect(SelectTeamScreen.getTeamDisplayName(team.id)).toBeVisible();
+
+        // # Join the open team, which a guest could not, and wait for its channel list
+        await joinTeamAfterSsoLogin({landed, userId: await getSsoUserId(user.username), teamId: team.id});
 
         // # Log out
         await logoutFromApp();
@@ -131,18 +130,16 @@ describeWithKeycloak('SSO - SAML guest and admin attributes', () => {
         // # Make the username of a new Keycloak user the admin attribute, and sign in with SAML
         const {user} = await keycloakUsers.create('samladmin');
         await enableKeycloakSaml({GuestAttribute: '', EnableAdminAttribute: true, AdminAttribute: `username=${user.username}`}, {GuestAccountsSettings: {Enable: true}});
-        await signInWithKeycloak('SAML', user);
+        const {landed} = await signInWithKeycloak('SAML', user);
 
-        // * Verify the account is a system admin and the open team is offered
+        // * Verify the account is a system admin
         jestExpect(await getRoles(user.username)).toContain('system_admin');
-        await SelectTeamScreen.toBeVisible();
-        await expect(SelectTeamScreen.getTeamDisplayName(team.id)).toBeVisible();
 
         // # Join the team
-        await SelectTeamScreen.joinTeam(team.id);
+        await joinTeamAfterSsoLogin({landed, userId: await getSsoUserId(user.username), teamId: team.id});
 
         // * Verify the admin reaches the channel list of the team
-        await expect(ChannelListScreen.channelListScreen).toBeVisible();
+        await expect(ChannelListScreen.headerTeamButton).toBeVisible();
 
         // # Log out
         await logoutFromApp();

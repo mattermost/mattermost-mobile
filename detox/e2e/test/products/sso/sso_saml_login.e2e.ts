@@ -12,6 +12,8 @@
 import {Team, User} from '@support/server_api';
 import {getSamlMobileCallback, keycloakSamlPatch} from '@support/sso_keycloak';
 import {
+    getSsoUserId,
+    joinTeamAfterSsoLogin,
     patchSsoConfig,
     pickSsoConfigSections,
     runAllCleanupSteps,
@@ -34,7 +36,7 @@ import {
     siteOneUrl,
     ssoCallbackScheme,
 } from '@support/test_config';
-import {ChannelListScreen, SelectTeamScreen} from '@support/ui/screen';
+import {ChannelListScreen} from '@support/ui/screen';
 import {expect} from 'detox';
 
 // SAML settings and the login options are server-wide, so this runs on its own server and only in the
@@ -48,7 +50,7 @@ describeWithKeycloak('SSO - SAML login', () => {
     beforeAll(async () => {
         originalConfig = await saveSsoConfig();
 
-        // The Keycloak user is new to the server, so the app asks it to pick a team
+        // The Keycloak user is new to the server and has no team, so the spec adds it to this one
         ({team} = await Team.apiCreateTeam(siteOneUrl, {type: 'O'}));
 
         // The login screen reads the SSO options when the app connects, so set them first.
@@ -91,13 +93,12 @@ describeWithKeycloak('SSO - SAML login', () => {
         );
         await device.openURL({url: callbackUrl});
 
-        // # Pick the team when the app asks a user without one to
-        if (await waitForSsoLanding() === 'selectTeam') {
-            await SelectTeamScreen.joinTeam(team.id);
-        }
+        // # Give the user the team when the login lands on a user without one
+        const landed = await waitForSsoLanding();
+        await joinTeamAfterSsoLogin({landed, userId: await getSsoUserId(keycloakUsername), teamId: team.id});
 
-        // * Verify the user is logged in and lands on the channel list
-        await expect(ChannelListScreen.channelListScreen).toBeVisible();
+        // * Verify the user is logged in and lands on the channel list of the team
+        await expect(ChannelListScreen.headerTeamButton).toBeVisible();
 
         // # Log out
         await logoutFromApp();

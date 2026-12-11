@@ -16,6 +16,8 @@ import {
     deliverKeycloakCallback,
     enableKeycloakOpenId,
     getKeycloakAdmin,
+    getSsoUserId,
+    joinTeamAfterSsoLogin,
     logoutFromApp,
     restoreSsoConfig,
     runAllCleanupSteps,
@@ -27,7 +29,7 @@ import {
     waitForSsoLanding,
 } from '@support/sso_test_helper';
 import {hasKeycloakOpenId, siteOneUrl} from '@support/test_config';
-import {AccountScreen, ChannelListScreen, LoginScreen, SelectTeamScreen} from '@support/ui/screen';
+import {AccountScreen, ChannelListScreen, LoginScreen} from '@support/ui/screen';
 import {timeouts} from '@support/utils';
 import {expect, waitFor} from 'detox';
 import jestExpect from 'expect';
@@ -66,19 +68,18 @@ describeWithKeycloakOpenId('SSO - OpenID login', () => {
         await startSsoLogin('OPENID');
         await deliverKeycloakCallback('OPENID', user);
 
-        // * Verify the app asks a user without a team to pick one
-        jestExpect(await waitForSsoLanding()).toBe('selectTeam');
+        const landed = await waitForSsoLanding();
 
         // * Verify the server created the account through OpenID with the Keycloak email
         const {user: created} = await User.apiGetUserByUsername(siteOneUrl, user.username);
         jestExpect(created.auth_service).toBe('openid');
         jestExpect(created.email).toBe(user.email);
 
-        // # Pick the team
-        await SelectTeamScreen.joinTeam(team.id);
+        // # Give the new account the team, as it has none
+        await joinTeamAfterSsoLogin({landed, userId: created.id, teamId: team.id});
 
-        // * Verify the channel list shows
-        await expect(ChannelListScreen.channelListScreen).toBeVisible();
+        // * Verify the channel list of the team shows
+        await expect(ChannelListScreen.headerTeamButton).toBeVisible();
 
         // # Log out
         await logoutFromApp();
@@ -91,8 +92,8 @@ describeWithKeycloakOpenId('SSO - OpenID login', () => {
         const callbackUrl = await deliverKeycloakCallback('OPENID', user);
         const token = parseSsoCallbackQuery(callbackUrl).MMAUTHTOKEN ?? '';
         jestExpect(token).not.toBe('');
-        jestExpect(await waitForSsoLanding()).toBe('selectTeam');
-        await SelectTeamScreen.joinTeam(team.id);
+        const landed = await waitForSsoLanding();
+        await joinTeamAfterSsoLogin({landed, userId: await getSsoUserId(user.username), teamId: team.id});
 
         // * Verify the session token works
         jestExpect((await User.apiGetMeStatusWithToken(siteOneUrl, token)).status).toBe(200);

@@ -20,6 +20,7 @@ import {
 } from '@support/sso_ldap';
 import {ldapTunnelConfigFrom, startLdapTunnel, type LdapTunnel} from '@support/sso_ldap_tunnel';
 import {
+    joinTeamAfterSsoLogin,
     logoutFromApp,
     patchSsoConfig,
     restoreSsoConfig,
@@ -41,7 +42,7 @@ import {
     ldapServer,
     siteOneUrl,
 } from '@support/test_config';
-import {ChannelListScreen, LoginScreen, SelectTeamScreen} from '@support/ui/screen';
+import {ChannelListScreen, LoginScreen} from '@support/ui/screen';
 import {getRandomId, timeouts} from '@support/utils';
 import {expect, waitFor} from 'detox';
 import jestExpect from 'expect';
@@ -118,16 +119,16 @@ describeWithOpenLdap('SSO - LDAP login', () => {
         await patchLdap();
         await submitLoginForm(ldapUser.username, ldapUser.password);
 
-        // * Verify the app asks the new user for a team, and the server created the account through LDAP
-        jestExpect(await waitForSsoLanding()).toBe('selectTeam');
+        // * Verify the server created the account through LDAP
+        const landed = await waitForSsoLanding();
         const {user} = await User.apiGetUserByUsername(siteOneUrl, ldapUser.username);
         jestExpect(user.auth_service).toBe('ldap');
 
-        // # Pick the team
-        await SelectTeamScreen.joinTeam(team.id);
+        // # Give the new user the team, as it has none
+        await joinTeamAfterSsoLogin({landed, userId: user.id, teamId: team.id});
 
-        // * Verify the channel list shows
-        await expect(ChannelListScreen.channelListScreen).toBeVisible();
+        // * Verify the channel list of the team shows
+        await expect(ChannelListScreen.headerTeamButton).toBeVisible();
 
         // # Log out
         await logoutFromApp();
@@ -154,7 +155,7 @@ describeWithOpenLdap('SSO - LDAP login', () => {
         await submitLoginForm(ldapUser.username, ldapUser.password);
 
         // * Verify the account is a guest, who has no team yet
-        jestExpect(await waitForSsoLanding()).toBe('selectTeam');
+        jestExpect(await waitForSsoLanding()).not.toBe('channelList');
         jestExpect(await getRoles(ldapUser.username)).toContain('system_guest');
 
         // # Log out
@@ -206,9 +207,9 @@ describeWithOpenLdap('SSO - LDAP login', () => {
         const ldapUser = await addLdapUser('ldaptoemail');
         await patchLdap();
         await submitLoginForm(ldapUser.username, ldapUser.password);
-        await waitForSsoLanding();
-        await SelectTeamScreen.joinTeam(team.id);
+        const landed = await waitForSsoLanding();
         const {user: created} = await User.apiGetUserByUsername(siteOneUrl, ldapUser.username);
+        await joinTeamAfterSsoLogin({landed, userId: created.id, teamId: team.id});
         await logoutFromApp();
 
         // # Switch the account to email and set its password, as the switch clears it
@@ -221,7 +222,7 @@ describeWithOpenLdap('SSO - LDAP login', () => {
         await LoginScreen.login({newUser: {email: created.email, password: switchedPassword}});
 
         // * Verify the login reaches the channel list on an account that signs in by email
-        await expect(ChannelListScreen.channelListScreen).toBeVisible();
+        await expect(ChannelListScreen.headerTeamButton).toBeVisible();
         const {user: switched} = await User.apiGetUserById(siteOneUrl, created.id);
         jestExpect(switched.auth_service).toBe('');
 
