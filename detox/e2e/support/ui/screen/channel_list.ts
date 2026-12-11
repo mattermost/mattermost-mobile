@@ -57,6 +57,10 @@ class ChannelListScreen {
         serverIcon: 'channel_list.servers.server_icon',
         headerTeamDisplayName: 'channel_list_header.team_display_name',
         headerServerDisplayName: 'channel_list_header.server_display_name',
+        headerTeamButton: 'channel_list_header.team.button',
+        headerLogoutButton: 'channel_list_header.logout.button',
+        loadingErrorTitle: 'loading_error.title',
+        loadingErrorRetryButton: 'loading_error.retry.button',
         headerPlusButton: 'channel_list_header.plus.button',
         subheaderSearchFieldButton: 'channel_list_subheader.search_field.button',
         findChannelsInput: 'channel_list.search_field.find_channels.input',
@@ -71,6 +75,14 @@ class ChannelListScreen {
     serverIcon = element(by.id(this.testID.serverIcon));
     headerTeamDisplayName = element(by.id(this.testID.headerTeamDisplayName));
     headerServerDisplayName = element(by.id(this.testID.headerServerDisplayName));
+
+    // Only rendered once a team is loaded; the no-team header reuses headerTeamDisplayName for the server name
+    headerTeamButton = element(by.id(this.testID.headerTeamButton));
+
+    // Shown while no team is loaded, with the "Couldn't load <server>" placeholder, which keeps the channelListScreen testID
+    headerLogoutButton = element(by.id(this.testID.headerLogoutButton));
+    loadingErrorTitle = element(by.id(this.testID.loadingErrorTitle));
+    loadingErrorRetryButton = element(by.id(this.testID.loadingErrorRetryButton));
     headerPlusButton = element(by.id(this.testID.headerPlusButton));
     subheaderSearchFieldButton = element(by.id(this.testID.subheaderSearchFieldButton));
     findChannelsInput = element(by.id(this.testID.findChannelsInput));
