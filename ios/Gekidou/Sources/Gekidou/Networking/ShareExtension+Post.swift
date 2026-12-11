@@ -8,6 +8,14 @@
 import Foundation
 import os.log
 
+private struct CreatedPost: Decodable {
+    let createAt: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case createAt = "create_at"
+    }
+}
+
 extension ShareExtension {
     public func uploadFiles(serverUrl: String, channelId: String, message: String,
                             files: [String], completionHandler: @escaping () -> Void) -> String? {
@@ -119,7 +127,7 @@ extension ShareExtension {
                 channelId: channelId,
                 message: data.message,
                 fileIds: data.fileIds,
-                completionHandler: {info, reponse, error in
+                completionHandler: {data, response, error in
                     if let err = error {
                         os_log(
                             "Mattermost BackgroundSession: error to create post for session identifier=%{public}@ -- %{public}@",
@@ -128,6 +136,9 @@ extension ShareExtension {
                             id,
                             err.localizedDescription
                         )
+                    } else if let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode),
+                              let data = data, let post = try? JSONDecoder().decode(CreatedPost.self, from: data) {
+                        Database.default.updateLastViewedAt(serverUrl, channelId: channelId, timestamp: post.createAt)
                     }
 
                     if let handler = completionHandler {

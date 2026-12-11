@@ -21,4 +21,8 @@ Pod::Spec.new do |s|
   s.pod_target_xcconfig = {
     'BUILD_LIBRARY_FOR_DISTRIBUTION' => 'YES',
   }
+
+  s.test_spec 'Tests' do |tests|
+    tests.source_files = 'Tests/GekidouTests/*.swift'
+  end
 end
