@@ -3,6 +3,10 @@
 
 /* eslint-disable no-console */
 
+// NOTE: no CI lane runs these SSO Maestro flows yet. Run them by hand (or from a future lane): seed the
+// server with fixtures/seed.ts, export the Keycloak variables below, run `apply <variant>`, run the flows
+// under flows/sso with the Maestro CLI, then run `restore`.
+//
 // Prepares the server for the flows under flows/sso (real system browser, default login mode) and puts
 // the settings back afterwards. It reuses the Keycloak config patches of the Detox SSO specs
 // (detox/e2e/support/sso_keycloak.ts) instead of duplicating them.
@@ -17,6 +21,7 @@
 // restores the original server. OAuth client Id and Secret are not restored: the server returns secrets
 // masked, so a saved secret cannot be written back (see detox/e2e/support/sso_config.ts).
 
+import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -27,7 +32,9 @@ import {env, required} from '../lib/env';
 const VARIANTS = ['saml', 'saml-code-exchange', 'openid'] as const;
 type Variant = typeof VARIANTS[number];
 
-const STATE_FILE = env('MAESTRO_SSO_STATE_FILE', path.join(os.tmpdir(), 'maestro-sso-server-config.json'));
+// Keyed by the server URL, so a stale file from another server is never restored onto a different one.
+const serverKey = crypto.createHash('sha256').update(required('SITE_1_URL').replace(/\/$/, '')).digest('hex').slice(0, 12);
+const STATE_FILE = env('MAESTRO_SSO_STATE_FILE', path.join(os.tmpdir(), `maestro-sso-server-config-${serverKey}.json`));
 
 // The sections the patches below change. Only these fields are saved and restored.
 const RESTORE_FIELDS: Record<string, string[]> = {
