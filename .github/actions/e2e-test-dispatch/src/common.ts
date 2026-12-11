@@ -1,5 +1,10 @@
 export const LANES = ["detox-ios", "detox-ipad", "detox-android", "maestro-ios", "maestro-android"] as const;
 export type Lane = (typeof LANES)[number];
+/**
+ * The lanes a pull request runs, to keep its E2E under about 30 minutes: Android in full and a deterministic subset of
+ * iOS. Main and release branches run every lane. A hand run runs the lanes it names.
+ */
+export const PR_LANES: readonly Lane[] = ["detox-ios", "detox-android"];
 export const SHA = /^[0-9a-f]{40}$/;
 export const PR_NUMBER = /^[1-9][0-9]{0,6}$/;
 export const TRUSTED = /^(?:main|release-[0-9]+\.[0-9]+)$/;
