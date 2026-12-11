@@ -60,7 +60,7 @@ describeWithKeycloakOpenId('SSO - OpenID login', () => {
         ]);
     });
 
-    it('SSO-18 - should create the account on the first OpenID login', async () => {
+    it('should create the account on the first OpenID login', async () => {
         // # Sign in with OpenID as a new Keycloak user
         const {user} = await keycloakUsers.create('oidcuser');
         await startSsoLogin('OPENID');
@@ -84,7 +84,7 @@ describeWithKeycloakOpenId('SSO - OpenID login', () => {
         await logoutFromApp();
     });
 
-    it('SSO-19 - should end the session on logout', async () => {
+    it('should end the session on logout', async () => {
         // # Sign in with OpenID as a new Keycloak user, keeping the session token of the callback
         const {user} = await keycloakUsers.create('oidclogout');
         await startSsoLogin('OPENID');
@@ -106,7 +106,7 @@ describeWithKeycloakOpenId('SSO - OpenID login', () => {
         jestExpect((await User.apiGetMeStatusWithToken(siteOneUrl, token)).status).toBe(401);
     });
 
-    it('SSO-20 - should bring a name change in Keycloak to the app at the next login', async () => {
+    it('should bring a name change in Keycloak to the app at the next login', async () => {
         // # Sign in with OpenID as a new Keycloak user, join the team and log out
         const {user, id} = await keycloakUsers.create('oidcsync');
         await signInWithKeycloak('OPENID', user, team.id);

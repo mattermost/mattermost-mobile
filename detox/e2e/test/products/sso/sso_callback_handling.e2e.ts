@@ -73,7 +73,7 @@ describe('SSO - Callback handling', () => {
         }]);
     });
 
-    it('SSO-7 - should reject a callback for a different server', async () => {
+    it('should reject a callback for a different server', async () => {
         // # Send a login result that names another server
         await SsoScreen.deliverCallback('MMAUTHTOKEN=abc&MMCSRF=def&srv=https://wrong.example.com');
 
@@ -84,7 +84,7 @@ describe('SSO - Callback handling', () => {
         await expect(ChannelListScreen.channelListScreen).not.toExist();
     });
 
-    it('SSO-8 - should show the login failed error when the callback has no credentials', async () => {
+    it('should show the login failed error when the callback has no credentials', async () => {
         // # Send a callback with a server but no token or login code
         await SsoScreen.deliverCallback(`srv=${encodeURIComponent(serverOneUrl)}`);
 
@@ -93,7 +93,7 @@ describe('SSO - Callback handling', () => {
         await expect(tryAgainButton).toBeVisible();
     });
 
-    it('SSO-9 - should show the error and allow a retry after an invalid token', async () => {
+    it('should show the error and allow a retry after an invalid token', async () => {
         // # Send a callback with an invalid token for this server
         await SsoScreen.deliverCallback(`MMAUTHTOKEN=invalidtoken&MMCSRF=invalidcsrf&srv=${encodeURIComponent(serverOneUrl)}`);
 

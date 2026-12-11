@@ -1,4 +1,4 @@
-# SSO-H3: OpenID login in the default browser mode returns to the app by itself.
+# OpenID login in the default browser mode returns to the app by itself.
 #
 # PRE-CONDITIONS:
 #   - Server configured by `npx tsx detox/maestro/fixtures/sso_server_config.ts apply openid` (Keycloak
@@ -19,7 +19,6 @@
 #   - select_team.server_display_name
 #   - tab_bar.home.tab
 tags:
-  - SSO-H3
   - sso
 appId: ${MAESTRO_APP_ID}
 ---

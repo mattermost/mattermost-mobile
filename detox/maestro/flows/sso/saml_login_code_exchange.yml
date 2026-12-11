@@ -1,4 +1,4 @@
-# SSO-H2: SAML login with the one-time code (MobileSSOCodeExchange on) returns to the app by itself.
+# SAML login with the one-time code (MobileSSOCodeExchange on) returns to the app by itself.
 #
 # PRE-CONDITIONS:
 #   - Server configured by `npx tsx detox/maestro/fixtures/sso_server_config.ts apply saml-code-exchange` (Keycloak
@@ -19,7 +19,6 @@
 #   - select_team.server_display_name
 #   - tab_bar.home.tab
 tags:
-  - SSO-H2
   - sso
 appId: ${MAESTRO_APP_ID}
 ---

@@ -54,7 +54,7 @@ describeWithKeycloakAndTwoServers('SSO - Email on one server and SAML on another
         ]);
     });
 
-    it('SSO-22 - should keep an email login on one server while another server uses SAML', async () => {
+    it('should keep an email login on one server while another server uses SAML', async () => {
         // # Log in by email on the second server
         await User.apiAdminLogin(siteTwoUrl);
         const {user: emailUser} = await Setup.apiInit(siteTwoUrl);

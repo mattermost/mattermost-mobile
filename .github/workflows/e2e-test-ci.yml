@@ -648,7 +648,7 @@ jobs:
       parallelism: "3"
       detox_config: "ios.sim.sso.debug"
       services: "keycloak,openldap"
-      # SSO-10 needs the code exchange flag; SSO-16 needs the server to send mail (to the stack's Inbucket).
+      # The one-time login code spec needs the code exchange flag; the invite-email spec needs the server to send mail (to the stack's Inbucket).
       server_env: '{"MM_FEATUREFLAGS_MOBILESSOCODEEXCHANGE":"true","MM_EMAILSETTINGS_SENDEMAILNOTIFICATIONS":"true","MM_EMAILSETTINGS_FEEDBACKEMAIL":"sso-e2e@example.com","MM_EMAILSETTINGS_REPLYTOADDRESS":"sso-e2e@example.com","MM_EMAILSETTINGS_REQUIREEMAILVERIFICATION":"false"}'
       fork: ${{ needs.setup.outputs.fork == 'true' }}
       e2e_test_stack_account: ${{ needs.setup.outputs.account }}
@@ -685,7 +685,7 @@ jobs:
       parallelism: "3"
       detox_config: "android.emu.sso.debug"
       services: "keycloak,openldap"
-      # SSO-10 needs the code exchange flag; SSO-16 needs the server to send mail (to the stack's Inbucket).
+      # The one-time login code spec needs the code exchange flag; the invite-email spec needs the server to send mail (to the stack's Inbucket).
       server_env: '{"MM_FEATUREFLAGS_MOBILESSOCODEEXCHANGE":"true","MM_EMAILSETTINGS_SENDEMAILNOTIFICATIONS":"true","MM_EMAILSETTINGS_FEEDBACKEMAIL":"sso-e2e@example.com","MM_EMAILSETTINGS_REPLYTOADDRESS":"sso-e2e@example.com","MM_EMAILSETTINGS_REQUIREEMAILVERIFICATION":"false"}'
       fork: ${{ needs.setup.outputs.fork == 'true' }}
       e2e_test_stack_account: ${{ needs.setup.outputs.account }}

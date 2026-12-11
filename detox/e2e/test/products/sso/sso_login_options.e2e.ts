@@ -69,7 +69,7 @@ describe('SSO - Login options', () => {
         }]);
     });
 
-    it('SSO-1 - should show the SAML button with its configured text', async () => {
+    it('should show the SAML button with its configured text', async () => {
         // # Enable SAML with a custom button text and connect
         await patchSsoConfig(siteOneUrl, ssoProviderPatch('SAML', {LoginButtonText: 'Company SSO'}));
         await connectForSso(serverOneUrl, getSsoButton('SAML'));
@@ -87,7 +87,7 @@ describe('SSO - Login options', () => {
         await expect(getSsoButtonLabel('SAML')).toHaveText('SAML');
     });
 
-    it('SSO-2 - should show the OpenID button only while OpenID is enabled', async () => {
+    it('should show the OpenID button only while OpenID is enabled', async () => {
         // # Enable OpenID with a custom button text and connect
         await patchSsoConfig(siteOneUrl, ssoProviderPatch('OPENID', {ButtonText: 'Keycloak OpenID'}));
         await connectForSso(serverOneUrl, getSsoButton('OPENID'));
@@ -104,7 +104,7 @@ describe('SSO - Login options', () => {
         await expect(getSsoButton('OPENID')).not.toExist();
     });
 
-    it('SSO-3 - should show a button for each enabled provider', async () => {
+    it('should show a button for each enabled provider', async () => {
         // # Enable GitLab, Google and Office 365 and connect
         await patchSsoConfig(siteOneUrl, {
             ...ssoProviderPatch('GITLAB'),
@@ -123,7 +123,7 @@ describe('SSO - Login options', () => {
         }
     });
 
-    it('SSO-4 - should offer only SSO when email and username sign-in are off', async () => {
+    it('should offer only SSO when email and username sign-in are off', async () => {
         // # Enable SAML and OpenID, turn email and username sign-in off and connect. Two providers are
         // needed: with no login form and a single provider the app skips the login screen and goes
         // straight to the SSO screen (getLoginScreen in app/utils/server), which opens the browser.
@@ -146,7 +146,7 @@ describe('SSO - Login options', () => {
         await patchSsoConfig(siteOneUrl, {EmailSettings: pickSsoConfigSections(originalConfig).EmailSettings});
     });
 
-    it('SSO-5 - should open the SSO screen for each enabled provider', async () => {
+    it('should open the SSO screen for each enabled provider', async () => {
         // # Enable every provider and connect
         await patchSsoConfig(siteOneUrl, {
             ...ssoProviderPatch('SAML'),
@@ -174,7 +174,7 @@ describe('SSO - Login options', () => {
         /* eslint-enable no-await-in-loop */
     });
 
-    it('SSO-6 - should return to the login screen when the user cancels the SSO login', async () => {
+    it('should return to the login screen when the user cancels the SSO login', async () => {
         // # Enable SAML, connect, start the login and return from the browser without a callback
         await patchSsoConfig(siteOneUrl, ssoProviderPatch('SAML'));
         await connectForSso(serverOneUrl, getSsoButton('SAML'));

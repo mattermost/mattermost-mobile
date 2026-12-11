@@ -112,7 +112,7 @@ describeWithOpenLdap('SSO - LDAP login', () => {
         ]);
     });
 
-    it('SSO-G1 - should create the account of a directory-only user on the first LDAP login', async () => {
+    it('should create the account of a directory-only user on the first LDAP login', async () => {
         // # Sign in with the LDAP username and password of a user who only exists in the directory
         const ldapUser = await addLdapUser('ldapuser');
         await patchLdap();
@@ -133,7 +133,7 @@ describeWithOpenLdap('SSO - LDAP login', () => {
         await logoutFromApp();
     });
 
-    it('SSO-G2 - should make a user who matches the LDAP admin filter a system admin', async () => {
+    it('should make a user who matches the LDAP admin filter a system admin', async () => {
         // # Make the admin filter match one directory user and sign in as that user
         const ldapUser = await addLdapUser('ldapadmin');
         await patchLdap({EnableAdminFilter: true, AdminFilter: `(uid=${ldapUser.username})`});
@@ -147,7 +147,7 @@ describeWithOpenLdap('SSO - LDAP login', () => {
         await logoutFromApp();
     });
 
-    it('SSO-G3 - should make a user who matches the LDAP guest filter a guest', async () => {
+    it('should make a user who matches the LDAP guest filter a guest', async () => {
         // # Make the guest filter match one directory user and sign in as that user
         const ldapUser = await addLdapUser('ldapguest');
         await patchLdap({GuestFilter: `(uid=${ldapUser.username})`});
@@ -161,7 +161,7 @@ describeWithOpenLdap('SSO - LDAP login', () => {
         await logoutFromApp();
     });
 
-    it('SSO-G4 - should refuse a user whom the LDAP user filter excludes', async () => {
+    it('should refuse a user whom the LDAP user filter excludes', async () => {
         // # Exclude one directory user with the user filter and sign in as that user
         const ldapUser = await addLdapUser('ldapfiltered');
         await patchLdap({UserFilter: `(&(objectClass=inetOrgPerson)(!(uid=${ldapUser.username})))`});
@@ -174,7 +174,7 @@ describeWithOpenLdap('SSO - LDAP login', () => {
         jestExpect(error).toBeDefined();
     });
 
-    it('SSO-G5 - should sign in with the directory password only after an email account is switched to LDAP', async () => {
+    it('should sign in with the directory password only after an email account is switched to LDAP', async () => {
         // # Create an email account in a team, and a directory user; switch the account to the directory user
         const {user: emailUser} = await Setup.apiInit(siteOneUrl);
         const ldapUser = await addLdapUser('ldapswitch');
@@ -201,7 +201,7 @@ describeWithOpenLdap('SSO - LDAP login', () => {
         await logoutFromApp();
     });
 
-    it('SSO-G6 - should sign in with a new password after an LDAP account is switched to email', async () => {
+    it('should sign in with a new password after an LDAP account is switched to email', async () => {
         // # Sign in as a directory user, pick a team and log out
         const ldapUser = await addLdapUser('ldaptoemail');
         await patchLdap();

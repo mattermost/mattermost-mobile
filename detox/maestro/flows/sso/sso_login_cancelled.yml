@@ -1,4 +1,4 @@
-# SSO-H4: Closing the system browser without signing in shows the login-failed screen with a
+# Closing the system browser without signing in shows the login-failed screen with a
 # retry on iOS, and leaves the SSO redirect screen on Android.
 #
 # PRE-CONDITIONS:
@@ -23,7 +23,6 @@
 #   - mobile.oauth.try_again
 #   - login_form.forgot_password.button
 tags:
-  - SSO-H4
   - sso
 appId: ${MAESTRO_APP_ID}
 ---

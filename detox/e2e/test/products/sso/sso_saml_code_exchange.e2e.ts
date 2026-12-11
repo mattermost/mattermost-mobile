@@ -72,7 +72,7 @@ describeWithKeycloak('SSO - SAML one-time login code', () => {
         ]);
     });
 
-    it('SSO-10 - should reject a one-time login code made for another PKCE challenge', async () => {
+    it('should reject a one-time login code made for another PKCE challenge', async () => {
         // # Start a SAML login in the app, so it waits for the callback with a challenge of its own
         const {user} = await keycloakUsers.create('samlpkce');
         await startSsoLogin('SAML');

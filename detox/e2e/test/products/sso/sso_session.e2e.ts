@@ -63,7 +63,7 @@ describeWithKeycloak('SSO - SAML session', () => {
         ]);
     });
 
-    it('SSO-12 - should reuse the account when the same user signs in with SAML again', async () => {
+    it('should reuse the account when the same user signs in with SAML again', async () => {
         // # Sign in with SAML as a new user, join the team and log out
         const {user} = await keycloakUsers.create('samlagain');
         await signInWithKeycloak('SAML', user, team.id);
@@ -82,7 +82,7 @@ describeWithKeycloak('SSO - SAML session', () => {
         await logoutFromApp();
     });
 
-    it('SSO-17 - should mark the session as mobile and SAML and end it on logout', async () => {
+    it('should mark the session as mobile and SAML and end it on logout', async () => {
         // # Sign in with SAML as a new user and join the team
         const {user} = await keycloakUsers.create('samlsession');
         await signInWithKeycloak('SAML', user, team.id);
@@ -102,7 +102,7 @@ describeWithKeycloak('SSO - SAML session', () => {
         jestExpect(remaining).toHaveLength(0);
     });
 
-    it('SSO-21 - should return to the login screen when an admin revokes the session, and allow a new login', async () => {
+    it('should return to the login screen when an admin revokes the session, and allow a new login', async () => {
         // # Sign in with SAML as a new user and join the team
         const {user} = await keycloakUsers.create('samlrevoke');
         await signInWithKeycloak('SAML', user, team.id);

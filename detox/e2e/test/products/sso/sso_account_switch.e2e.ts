@@ -56,7 +56,7 @@ describeWithKeycloakOpenId('SSO - Account switch between email and OpenID', () =
         ]);
     });
 
-    it('SSO-23 - should refuse the password of an account switched to OpenID and sign in to the same account with OpenID', async () => {
+    it('should refuse the password of an account switched to OpenID and sign in to the same account with OpenID', async () => {
         // # Create an email account in a team, and a Keycloak user with the same username and email
         const {user: emailUser} = await Setup.apiInit(siteOneUrl);
         const {user: keycloakUser, id: keycloakId} = await keycloakUsers.create('oidcswitch', {username: emailUser.username, email: emailUser.email});
@@ -89,7 +89,7 @@ describeWithKeycloakOpenId('SSO - Account switch between email and OpenID', () =
         await logoutFromApp();
     });
 
-    it('SSO-24 - should accept a new password after an OpenID account is switched to email', async () => {
+    it('should accept a new password after an OpenID account is switched to email', async () => {
         // # Sign in with OpenID as a new Keycloak user, join a team and log out
         const {team} = await Setup.apiInit(siteOneUrl);
         const {user} = await keycloakUsers.create('oidctoemail');

@@ -38,7 +38,7 @@ import jestExpect from 'expect';
 const describeWithKeycloak = hasKeycloakAdmin ? describe : describe.skip;
 
 // The invite email is read from the stack's Inbucket over HTTP, which only INBUCKET_URL (with INBUCKET_USERNAME
-// and INBUCKET_PASSWORD) says is reachable; SSO-16 is skipped without it.
+// and INBUCKET_PASSWORD) says is reachable; the invite-email test is skipped without it.
 const inbucket = inbucketConfigFrom(process.env);
 const itWithMail = inbucket ? it : it.skip;
 
@@ -76,7 +76,7 @@ describeWithKeycloak('SSO - SAML guest and admin attributes', () => {
         ]);
     });
 
-    it('SSO-13 - should provision a user who matches the SAML guest attribute as a guest', async () => {
+    it('should provision a user who matches the SAML guest attribute as a guest', async () => {
         // # Make the username of a new Keycloak user the guest attribute, and sign in with SAML
         const {user} = await keycloakUsers.create('samlguest');
         await patchGuests(`username=${user.username}`);
@@ -110,7 +110,7 @@ describeWithKeycloak('SSO - SAML guest and admin attributes', () => {
         await logoutFromApp();
     });
 
-    it('SSO-14 - should provision a user as a member when the SAML guest attribute does not match', async () => {
+    it('should provision a user as a member when the SAML guest attribute does not match', async () => {
         // # Set a guest attribute no user matches, and sign in with SAML
         const {user} = await keycloakUsers.create('samlmember');
         await patchGuests('username=no-such-user');
@@ -127,7 +127,7 @@ describeWithKeycloak('SSO - SAML guest and admin attributes', () => {
         await logoutFromApp();
     });
 
-    it('SSO-15 - should provision a user who matches the SAML admin attribute as a system admin', async () => {
+    it('should provision a user who matches the SAML admin attribute as a system admin', async () => {
         // # Make the username of a new Keycloak user the admin attribute, and sign in with SAML
         const {user} = await keycloakUsers.create('samladmin');
         await enableKeycloakSaml({GuestAttribute: '', EnableAdminAttribute: true, AdminAttribute: `username=${user.username}`}, {GuestAccountsSettings: {Enable: true}});
@@ -148,7 +148,7 @@ describeWithKeycloak('SSO - SAML guest and admin attributes', () => {
         await logoutFromApp();
     });
 
-    itWithMail('SSO-16 - should add a user invited as a guest to the invited team and channel on first SAML login', async () => {
+    itWithMail('should add a user invited as a guest to the invited team and channel on first SAML login', async () => {
         // # Make the new user a guest by SAML attribute and invite their email to the team and one channel
         const {user} = await keycloakUsers.create('samlinvited');
         await patchGuests(`username=${user.username}`);

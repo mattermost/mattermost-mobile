@@ -70,7 +70,7 @@ describeWithKeycloak('SSO - SAML login', () => {
         }]);
     });
 
-    it('SSO-11 - should log in with SAML through the identity provider', async () => {
+    it('should log in with SAML through the identity provider', async () => {
         // # Connect to server, start SAML login and return from the system browser, which opens in front
         // of the app (no view can be asserted while it is there) and which Detox cannot drive
         await startSsoLogin('SAML');
