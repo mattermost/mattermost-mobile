@@ -59,8 +59,8 @@ const BUILD_JOB: Record<Target, string> = {
 const FINGERPRINT_JOB = "Compute build fingerprint";
 
 const BUILD_NAME: Record<Target, string> = {
-    ios: "iOS simulator app for detox-ios, detox-ipad, maestro-ios",
-    "android-detox": "Android Detox debug APKs",
+    ios: "iOS simulator app for detox-ios, detox-ipad, maestro-ios, detox-ios-sso",
+    "android-detox": "Android Detox debug APKs for detox-android, detox-android-sso",
     "android-maestro": "Android Maestro release APK",
 };
 

@@ -442,7 +442,7 @@ test("start settles a dispatch that got no response without sending it again, an
     assert.equal(
         gh.posts.find((p) => p.body.context === "e2e-test/ios-simulator-build" && p.body.state === "error")?.body
             .description,
-        "iOS simulator app for detox-ios, detox-ipad, maestro-ios: e2e-test-app-build.yml dispatch got no response, not retried",
+        "iOS simulator app for detox-ios, detox-ipad, maestro-ios, detox-ios-sso: e2e-test-app-build.yml dispatch got no response, not retried",
     );
     assert.ok(statusesOf(gh).includes("e2e-test/detox-ios=error"));
 });
@@ -510,7 +510,7 @@ test("start's status says a cached build is being restored, with its scope and f
     );
     assert.equal(
         gh.posts.find((p) => p.body.context === "e2e-test/ios-simulator-build")?.body.description,
-        "iOS simulator app for detox-ios, detox-ipad, maestro-ios: restoring from cache (pr-4, cccccccccccc)",
+        "iOS simulator app for detox-ios, detox-ipad, maestro-ios, detox-ios-sso: restoring from cache (pr-4, cccccccccccc)",
     );
     assert.match(dispatchesOf(gh)[0].path, /e2e-test-ci\.yml/);
 });
@@ -630,7 +630,10 @@ test("finalize posts the build's status, writes its manifest and dispatches its 
     const status = gh.posts.find((p) => p.path.includes("/statuses/"));
     assert.equal(status?.body.context, "e2e-test/android-debug-build");
     assert.equal(status?.body.state, "success");
-    assert.equal(status?.body.description, "Android Detox debug APKs: built in 25m (cache miss)");
+    assert.equal(
+        status?.body.description,
+        "Android Detox debug APKs for detox-android, detox-android-sso: built in 25m (cache miss)",
+    );
     assert.equal(status?.body.target_url, "https://example.test/job/2?status_run_id=123&status_run_attempt=1");
     const [dispatch] = dispatchesOf(gh);
     assert.match(dispatch.path, /e2e-test-ci\.yml\/dispatches$/);
@@ -705,11 +708,14 @@ test("finalize's status says the build was saved to the cache, or why it was not
     await finalize(finalizeEnv(saved), gh, io());
     assert.equal(
         gh.posts[0].body.description,
-        "Android Detox debug APKs: built in 25m, saved to cache (pr-4, dddddddddddd)",
+        "Android Detox debug APKs for detox-android, detox-android-sso: built in 25m, saved to cache (pr-4, dddddddddddd)",
     );
     const skipped = client({ json: (path) => (path.includes("/jobs") ? jobs("success") : pull()) });
     await finalize(finalizeEnv({ SAVE_STAGE: "skipped", SAVE_RESULT: "skipped", FORK: "true" }), skipped, io());
-    assert.equal(skipped.posts[0].body.description, "Android Detox debug APKs: built in 25m, cache save skipped: fork");
+    assert.equal(
+        skipped.posts[0].body.description,
+        "Android Detox debug APKs for detox-android, detox-android-sso: built in 25m, cache save skipped: fork",
+    );
     for (const description of [gh.posts[0].body.description, skipped.posts[0].body.description])
         assert.ok(String(description).length <= 140);
 });
@@ -735,7 +741,10 @@ test("finalize marks the lanes not run when the build failed, naming the failed 
     const gh = client({ json: () => jobs("failure", "Detox build") });
     await finalize(finalizeEnv({ RESULT: "failure" }), gh, io());
     assert.deepEqual(statusesOf(gh), ["e2e-test/android-debug-build=failure", "e2e-test/detox-android=error"]);
-    assert.equal(gh.posts[0].body.description, "Android Detox debug APKs: failed at Detox build after 25m");
+    assert.equal(
+        gh.posts[0].body.description,
+        "Android Detox debug APKs for detox-android, detox-android-sso: failed at Detox build after 25m",
+    );
     assert.equal(
         gh.posts[1].body.description,
         laneText("detox-android", "not run: e2e-test/android-debug-build failed"),
@@ -799,12 +808,15 @@ test("finalize inline only posts the status, and a restore posts success only on
     const restore = client({});
     await finalize(finalizeEnv({ MODE: "restore", CACHE_HIT: "true" }), restore, io());
     assert.deepEqual(statusesOf(restore), ["e2e-test/android-debug-build=success"]);
-    assert.equal(restore.posts[0].body.description, "Android Detox debug APKs: restored from cache (dddddddddddd)");
+    assert.equal(
+        restore.posts[0].body.description,
+        "Android Detox debug APKs for detox-android, detox-android-sso: restored from cache (dddddddddddd)",
+    );
     const scoped = client({});
     await finalize(finalizeEnv({ MODE: "restore", CACHE_HIT: "true", CACHE_SCOPE: "main" }), scoped, io());
     assert.equal(
         scoped.posts[0].body.description,
-        "Android Detox debug APKs: restored from cache (main, dddddddddddd)",
+        "Android Detox debug APKs for detox-android, detox-android-sso: restored from cache (main, dddddddddddd)",
     );
     assert.equal(dispatchesOf(restore).length, 0);
 
@@ -839,7 +851,7 @@ test("restore-fallback starts the app build when the cached build could not be r
     ]);
     assert.equal(
         gh.posts[0].body.description,
-        "iOS simulator app for detox-ios, detox-ipad, maestro-ios: the cached build could not be restored; rebuilding",
+        "iOS simulator app for detox-ios, detox-ipad, maestro-ios, detox-ios-sso: the cached build could not be restored; rebuilding",
     );
     const [build] = dispatchesOf(gh);
     assert.match(build.path, /e2e-test-app-build\.yml\/dispatches$/);
@@ -903,7 +915,7 @@ test("restore-fallback starts nothing for a pull request that moved on, or when 
     assert.equal(statusesOf(refused).at(-1), "e2e-test/ios-simulator-build=error");
     assert.match(
         String(refused.posts.at(-1)?.body.description),
-        /the cached build could not be restored, and e2e-test-app-build\.yml could not be di/,
+        /the cached build could not be restored, and e2e-test-app-build\.yml/,
     );
     assert.equal(refusedOut.outputs.rebuilding, "false");
 
@@ -951,7 +963,7 @@ test("finalize still dispatches the lanes when the jobs read gets no response at
 test("buildDescription stays within a commit status description", () => {
     assert.equal(
         buildDescription("ios", "success", { duration: 24, cacheHit: true }),
-        "iOS simulator app for detox-ios, detox-ipad, maestro-ios: restored from cache in 24s",
+        "iOS simulator app for detox-ios, detox-ipad, maestro-ios, detox-ios-sso: restored from cache in 24s",
     );
     assert.ok(buildDescription("ios", "failure", { cacheHit: false, step: "x".repeat(200) }).length <= 140);
 });
@@ -996,7 +1008,7 @@ test("lanes names each lane's status with the required check and each build's af
         "android-detox": "e2e-test/android-debug-build",
         "android-maestro": "e2e-test/android-release-build",
     });
-    assert.equal(builds.ios.name, "iOS simulator app for detox-ios, detox-ipad, maestro-ios");
+    assert.equal(builds.ios.name, "iOS simulator app for detox-ios, detox-ipad, maestro-ios, detox-ios-sso");
 });
 
 test("each lane but the SSO lanes posts one required e2e-test/* context, and no build status is one of them", async () => {

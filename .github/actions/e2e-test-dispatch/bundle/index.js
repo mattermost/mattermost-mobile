@@ -248,8 +248,8 @@ var BUILD_JOB = {
 };
 var FINGERPRINT_JOB = "Compute build fingerprint";
 var BUILD_NAME = {
-  ios: "iOS simulator app for detox-ios, detox-ipad, maestro-ios",
-  "android-detox": "Android Detox debug APKs",
+  ios: "iOS simulator app for detox-ios, detox-ipad, maestro-ios, detox-ios-sso",
+  "android-detox": "Android Detox debug APKs for detox-android, detox-android-sso",
   "android-maestro": "Android Maestro release APK"
 };
 function artifactName(target, runId) {
