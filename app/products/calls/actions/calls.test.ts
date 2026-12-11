@@ -1414,12 +1414,12 @@ describe('Actions.Calls', () => {
         expect(mockClient.callsPluginId).toBe('com.mattermost.calls_v2');
     });
 
-    it('checkIsCallsPluginEnabled falls back to the v1 plugin id when none is enabled', async () => {
+    it('checkIsCallsPluginEnabled keeps the previous plugin id when none is enabled', async () => {
         mockClient.callsPluginId = 'com.mattermost.calls_v2';
         mockClient.getPluginsManifests.mockReturnValueOnce([]);
         const result = await CallsActions.checkIsCallsPluginEnabled('server1');
         expect(result.data).toBe(false);
-        expect(mockClient.callsPluginId).toBe('com.mattermost.calls');
+        expect(mockClient.callsPluginId).toBe('com.mattermost.calls_v2');
     });
 
     it('checkIsCallsPluginEnabled', async () => {

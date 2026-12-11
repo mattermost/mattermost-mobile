@@ -190,7 +190,9 @@ export const checkIsCallsPluginEnabled = async (serverUrl: string) => {
 
     const pluginId = [Calls.PluginIdV2, Calls.PluginId].find((id) => data.some((m) => m.id === id));
     const enabled = Boolean(pluginId);
-    client.callsPluginId = pluginId ?? Calls.PluginId;
+    if (pluginId) {
+        client.callsPluginId = pluginId;
+    }
     const curEnabled = getCallsConfig(serverUrl).pluginEnabled;
     if (enabled !== curEnabled) {
         setPluginEnabled(serverUrl, enabled);
