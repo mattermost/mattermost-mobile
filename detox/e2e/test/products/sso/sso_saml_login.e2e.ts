@@ -9,15 +9,17 @@
 // - Use element testID when selecting an element. Create one if none.
 // *******************************************************************
 
-import {User} from '@support/server_api';
+import {Team, User} from '@support/server_api';
 import {getSamlMobileCallback, keycloakSamlPatch} from '@support/sso_keycloak';
 import {
     patchSsoConfig,
     pickSsoConfigSections,
     runAllCleanupSteps,
+    logoutFromApp,
     saveSsoConfig,
     startSsoLogin,
     throwIfError,
+    waitForSsoLanding,
 } from '@support/sso_test_helper';
 import {
     hasKeycloak,
@@ -32,9 +34,8 @@ import {
     siteOneUrl,
     ssoCallbackScheme,
 } from '@support/test_config';
-import {ChannelListScreen} from '@support/ui/screen';
-import {timeouts} from '@support/utils';
-import {waitFor} from 'detox';
+import {ChannelListScreen, SelectTeamScreen} from '@support/ui/screen';
+import {expect} from 'detox';
 
 // SAML settings and the login options are server-wide, so this runs on its own server and only in the
 // SSO Detox configurations (detox/.detoxrc.json). It needs the Keycloak service of the E2E stack and is skipped (describe.skip) unless the KEYCLOAK_* variables are set.
@@ -42,9 +43,13 @@ const describeWithKeycloak = hasKeycloak ? describe : describe.skip;
 
 describeWithKeycloak('SSO - SAML login', () => {
     let originalConfig: Record<string, unknown>;
+    let team: any;
 
     beforeAll(async () => {
         originalConfig = await saveSsoConfig();
+
+        // The Keycloak user is new to the server, so the app asks it to pick a team
+        ({team} = await Team.apiCreateTeam(siteOneUrl, {type: 'O'}));
 
         // The login screen reads the SSO options when the app connects, so set them first.
         await patchSsoConfig(siteOneUrl, {
@@ -67,6 +72,9 @@ describeWithKeycloak('SSO - SAML login', () => {
                 throwIfError(await User.apiAdminLogin(siteOneUrl), 'admin login');
                 await patchSsoConfig(siteOneUrl, pickSsoConfigSections(originalConfig));
             },
+        }, {
+            name: 'delete the team',
+            run: async () => throwIfError(await Team.apiDeleteTeam(siteOneUrl, team.id), 'delete the team'),
         }]);
     });
 
@@ -83,7 +91,15 @@ describeWithKeycloak('SSO - SAML login', () => {
         );
         await device.openURL({url: callbackUrl});
 
+        // # Pick the team when the app asks a user without one to
+        if (await waitForSsoLanding() === 'selectTeam') {
+            await SelectTeamScreen.joinTeam(team.id);
+        }
+
         // * Verify the user is logged in and lands on the channel list
-        await waitFor(ChannelListScreen.channelListScreen).toBeVisible().withTimeout(timeouts.ONE_MIN);
+        await expect(ChannelListScreen.channelListScreen).toBeVisible();
+
+        // # Log out
+        await logoutFromApp();
     });
 });
