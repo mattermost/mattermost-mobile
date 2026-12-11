@@ -198,7 +198,6 @@ ensure_ios_simulator_healthy() {
   xcrun simctl shutdown "$udid" 2>/dev/null || true
   xcrun simctl boot "$udid" 2>/dev/null || true
   set +e
-  IOS_SIM_PREWARM="${IOS_SIM_PREWARM:-0}" \
     DEVICE_NAME="${E2E_IOS_DEVICE_NAME:-iPhone 18 Pro}" \
     DEVICE_OS_VERSION="${E2E_IOS_DEVICE_OS_VERSION:-iOS 27.2}" \
     bash detox/scripts/ios_sim_prep.sh
