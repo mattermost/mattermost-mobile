@@ -57,8 +57,14 @@ export const waitForMailboxBody = async (config: InbucketConfig, mailbox: string
     const deadline = Date.now() + (options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
     const name = encodeURIComponent(mailbox);
     for (;;) {
+        // A failed read (a 5xx while Inbucket restarts, say) is retried until the deadline, not fatal.
         // eslint-disable-next-line no-await-in-loop
-        const entries = await getJson<MailboxEntry[]>(config, `/api/v1/mailbox/${name}`);
+        const entries = await getJson<MailboxEntry[]>(config, `/api/v1/mailbox/${name}`).catch((error: Error) => {
+            if (Date.now() >= deadline) {
+                throw error;
+            }
+            return [] as MailboxEntry[];
+        });
         const newest = [...entries].sort((a, b) => Date.parse(b.date ?? '') - Date.parse(a.date ?? ''))[0];
         if (newest) {
             // eslint-disable-next-line no-await-in-loop

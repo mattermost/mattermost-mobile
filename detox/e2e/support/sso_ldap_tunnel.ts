@@ -25,6 +25,7 @@ export type LdapTunnel = {
 
 const LOOPBACK = '127.0.0.1';
 const DEFAULT_TIMEOUT_MS = 15000;
+const MAX_MESSAGE_BYTES = 64 * 1024;
 
 /**
  * @param env - the environment holding LDAP_TUNNEL_URL, LDAP_TUNNEL_USERNAME and LDAP_TUNNEL_PASSWORD
@@ -58,13 +59,22 @@ const pipe = (config: LdapTunnelConfig, socket: net.Socket) => {
         }
     };
 
+    // An idle timeout: the specs open one connection per LDAP operation, so a connection that stays quiet is dead.
     socket.setTimeout(timeoutMs);
     socket.on('timeout', end);
     socket.on('error', end);
     socket.on('close', end);
+
+    // The stack closes a tunnel on a message above 64 KiB, so every write is sent in pieces of at most that size.
+    const send = (chunk: Buffer) => {
+        for (let start = 0; start < chunk.length; start += MAX_MESSAGE_BYTES) {
+            ws.send(chunk.subarray(start, start + MAX_MESSAGE_BYTES), {binary: true});
+        }
+    };
+
     socket.on('data', (chunk: Buffer) => {
         if (open) {
-            ws.send(chunk, {binary: true});
+            send(chunk);
         } else {
             queued.push(chunk);
         }
@@ -73,7 +83,7 @@ const pipe = (config: LdapTunnelConfig, socket: net.Socket) => {
     ws.on('open', () => {
         open = true;
         for (const chunk of queued.splice(0)) {
-            ws.send(chunk, {binary: true});
+            send(chunk);
         }
     });
     ws.on('message', (data: WebSocket.RawData) => {
@@ -87,7 +97,9 @@ const pipe = (config: LdapTunnelConfig, socket: net.Socket) => {
         ws.terminate();
     });
     ws.on('error', () => socket.destroy(new Error('the LDAP tunnel connection failed')));
-    ws.on('close', () => socket.destroy());
+
+    // end() and not destroy(): the last LDAP answer may still be waiting in the socket's write buffer when the tunnel closes.
+    ws.on('close', () => socket.end());
 };
 
 /**
@@ -104,8 +116,15 @@ export const startLdapTunnel = (config: LdapTunnelConfig): Promise<LdapTunnel> =
     });
 
     return new Promise((resolve, reject) => {
-        server.once('error', () => reject(new Error('the LDAP tunnel could not listen on the loopback interface')));
+        // A listener stays for the server's whole life: an error after listening must not become an uncaught exception.
+        let listening = false;
+        server.on('error', () => {
+            if (!listening) {
+                reject(new Error('the LDAP tunnel could not listen on the loopback interface'));
+            }
+        });
         server.listen(0, LOOPBACK, () => {
+            listening = true;
             const address = server.address() as net.AddressInfo;
             resolve({
                 host: LOOPBACK,

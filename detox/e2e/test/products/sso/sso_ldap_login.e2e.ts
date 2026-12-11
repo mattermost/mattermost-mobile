@@ -51,7 +51,8 @@ import jestExpect from 'expect';
 // stack's OpenLDAP from the test runner, through the stack's WebSocket tunnel (LDAP_TUNNEL_URL) or else
 // directly (LDAP_SERVER and LDAP_PORT), with LDAP_BIND_PASSWORD, and is skipped (describe.skip) unless
 // that bind password is set. The server reaches the directory itself at LDAP_MM_SERVER:LDAP_MM_PORT.
-const describeWithOpenLdap = hasOpenLdap ? describe : describe.skip;
+// Both a bind password and a way to reach the directory (the stack's tunnel, or LDAP_SERVER) are needed.
+const describeWithOpenLdap = hasOpenLdap && (hasLdapTunnel || Boolean(process.env.LDAP_SERVER)) ? describe : describe.skip;
 
 describeWithOpenLdap('SSO - LDAP login', () => {
     let tunnel: LdapTunnel | undefined;

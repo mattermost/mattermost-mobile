@@ -94,6 +94,48 @@ describe('startLdapTunnel', () => {
         assert.equal(fake.authorizations.length, 2);
     });
 
+    it('should send no tunnel message above 64 KiB, however much one TCP write carries', async () => {
+        const sizes: number[] = [];
+        const server = http.createServer();
+        const wss = new WebSocketServer({noServer: true});
+        server.on('upgrade', (request, socket, head) => {
+            wss.handleUpgrade(request, socket, head, (ws: WebSocket) => {
+                ws.on('message', (data) => {
+                    sizes.push((data as Buffer).length);
+                });
+            });
+        });
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const {port} = server.address() as net.AddressInfo;
+        cleanups.push(async () => {
+            for (const client of wss.clients) {
+                client.terminate();
+            }
+            await new Promise<void>((resolve) => server.close(() => resolve()));
+        });
+        const tunnel = await startLdapTunnel({url: `ws://127.0.0.1:${port}/tunnel`, username: 'ldap', password: 'tok'});
+        cleanups.push(tunnel.close);
+
+        const total = 200 * 1024;
+        await new Promise<void>((resolve, reject) => {
+            const socket = net.connect({host: tunnel.host, port: tunnel.port});
+            socket.once('error', reject);
+            socket.write(Buffer.alloc(total, 1), () => {
+                const started = Date.now();
+                const wait = setInterval(() => {
+                    if (sizes.reduce((sum, size) => sum + size, 0) >= total || Date.now() - started > 5000) {
+                        clearInterval(wait);
+                        socket.destroy();
+                        resolve();
+                    }
+                }, 20);
+            });
+        });
+
+        assert.equal(sizes.reduce((sum, size) => sum + size, 0), total);
+        assert.ok(sizes.every((size) => size <= 64 * 1024));
+    });
+
     it('should close the TCP connection without echoing the credentials when the tunnel refuses them', async () => {
         const fake = await startFakeTunnel(basic('ldap', 'right'));
         cleanups.push(fake.close);
