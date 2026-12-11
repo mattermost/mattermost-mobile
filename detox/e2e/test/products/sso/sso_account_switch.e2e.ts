@@ -71,8 +71,9 @@ describeWithKeycloakOpenId('SSO - Account switch between email and OpenID', () =
         await LoginScreen.passwordInput.replaceText(emailUser.password);
         await LoginScreen.signinButton.tap();
 
-        // * Verify the login fails, tells the user to use OpenID and stays on the login screen
-        await waitFor(LoginScreen.passwordInputError).toHaveText('Please sign in using openid.').withTimeout(timeouts.TEN_SEC);
+        // * Verify the login fails with the server's generic invalid-credentials message, which does not reveal the
+        // account's sign-in method, and stays on the login screen
+        await waitFor(LoginScreen.passwordInputError).toHaveText('Enter a valid email or username and/or password, or sign in using another method.').withTimeout(timeouts.TEN_SEC);
         await expect(LoginScreen.loginScreen).toBeVisible();
 
         // # Sign in with OpenID as the Keycloak user
