@@ -1,6 +1,18 @@
 import { startBuilds } from "./build.ts";
 import type { Pull } from "./common.ts";
-import { LANES, PR_LANES, PR_NUMBER, REPO_NAME, SERVER_IMAGE, SHA, TRUSTED, firstBadLane, isLane, laneContext, repoPath } from "./common.ts";
+import {
+    LANES,
+    PR_LANES,
+    PR_NUMBER,
+    REPO_NAME,
+    SERVER_IMAGE,
+    SHA,
+    TRUSTED,
+    firstBadLane,
+    isLane,
+    laneContext,
+    repoPath,
+} from "./common.ts";
 import { GitHubError } from "./github.ts";
 import type { Gh } from "./github.ts";
 import { impact } from "./impact.ts";

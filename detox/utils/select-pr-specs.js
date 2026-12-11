@@ -10,8 +10,8 @@
 //
 //   node utils/select-pr-specs.js --config ios.sim.debug --pr 9272 --count 20
 
-const crypto = require('node:crypto');
 const {spawnSync} = require('node:child_process');
+const crypto = require('node:crypto');
 const path = require('node:path');
 
 const {parseArgs} = require('./cli-args');
