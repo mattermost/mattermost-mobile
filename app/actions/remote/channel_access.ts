@@ -41,6 +41,22 @@ const running = new Map<string, Promise<ChecksResult>>();
 // An archived channel is not brought back by the policy.
 const isRestorable = (channel: Channel) => channel.delete_at === 0;
 
+// Team passes in one run can prepare the same record: the default Direct Messages link of a restored
+// conversation can also be listed by another team's fetched categories. A batch creating one record
+// twice fails, so each is kept once, keyed by table and id because a channel and its my_channel record
+// share an id.
+const uniqueRecords = (models: Model[]) => {
+    const seen = new Set<string>();
+    return models.filter((model) => {
+        const key = `${model.collection.table}:${model.id}`;
+        if (seen.has(key)) {
+            return false;
+        }
+        seen.add(key);
+        return true;
+    });
+};
+
 // The request itself failed: the server refused it or could not be reached.
 const logRequestFailure = (serverUrl: string, description: string, error: unknown) => {
     logDebug(`error on ${description}`, getFullErrorMessage(error));
@@ -138,8 +154,9 @@ export async function removeDeniedChannels(serverUrl: string, operator: ServerDa
 // The server leaves denied and archived channels out of the team's channel list, so the list alone
 // tells which stored channels were denied and which were regained. It lists the direct and group
 // messages too, each left out when a read policy denies it. Memberships are only fetched to restore the
-// regained ones.
-async function checkTeam(serverUrl: string, operator: ServerDataOperator, teamId: string): Promise<{models: Model[]; failed: boolean}> {
+// regained ones. Every team lists the same direct and group messages, so one already restored by an
+// earlier team's pass of the run (restoredConversationIds, added to here) is not prepared again.
+async function checkTeam(serverUrl: string, operator: ServerDataOperator, teamId: string, restoredConversationIds: Set<string>): Promise<{models: Model[]; failed: boolean}> {
     const {database} = operator;
     const client = NetworkManager.getClient(serverUrl);
 
@@ -169,11 +186,14 @@ async function checkTeam(serverUrl: string, operator: ServerDataOperator, teamId
 
     const models: Model[] = [];
     const storedIds = new Set(allChannelIds);
-    const regained = channels.filter((c) => !storedIds.has(c.id) && isRestorable(c));
+    const regained = channels.filter((c) => !storedIds.has(c.id) && !restoredConversationIds.has(c.id) && isRestorable(c));
     if (regained.length) {
         try {
             const memberships = await client.getMyChannelMembers(teamId);
             models.push(...await prepareRestoredChannels(serverUrl, operator, regained, memberships));
+            for (const c of regained.filter(isDMorGM)) {
+                restoredConversationIds.add(c.id);
+            }
         } catch (error) {
             logRequestFailure(serverUrl, 'checkTeam memberships', error);
             return {models, failed: true};
@@ -216,14 +236,15 @@ async function runChecks(serverUrl: string, {teamIds, channelIds}: PendingChanne
         // catch a denial there.
         if (teamIds.size && isMinimumServerVersion(await getConfigValue(database, 'Version'), ...CHANNEL_READ_ACCESS_VERSION)) {
             const models: Model[] = [];
+            const restoredConversationIds = new Set<string>();
             for (const teamId of teamIds) {
                 // eslint-disable-next-line no-await-in-loop
-                const result = await checkTeam(serverUrl, operator, teamId);
+                const result = await checkTeam(serverUrl, operator, teamId, restoredConversationIds);
                 models.push(...result.models);
                 failed = failed || result.failed;
             }
             if (models.length) {
-                await operator.batchRecords(models, 'checkTeamChannelAccess', true);
+                await operator.batchRecords(uniqueRecords(models), 'checkTeamChannelAccess', true);
                 restored = true;
             }
         }

@@ -428,6 +428,46 @@ describe('channel access', () => {
             expect(dmLinks.map((c) => c._raw)).toEqual([expect.objectContaining({category_id: 'dmcategory', channel_id: 'dm1'})]);
         });
 
+        it('should restore a DM listed by two teams in one run once', async () => {
+            const otherTeamId = 'teamid2';
+            await enableFeature();
+            await operator.handleTeam({teams: [{id: teamId} as Team, {id: otherTeamId} as Team], prepareRecordsOnly: false});
+            await operator.handleMyTeam({myTeams: [{id: teamId, roles: 'team_user'}, {id: otherTeamId, roles: 'team_user'}], prepareRecordsOnly: false});
+            await operator.handleCategories({
+                categories: [
+                    {id: 'dmcategory', team_id: teamId, type: 'direct_messages'} as Category,
+                    {id: 'dmcategory2', team_id: otherTeamId, type: 'direct_messages'} as Category,
+                ],
+                prepareRecordsOnly: false,
+            });
+            await seed([channel('channel1'), channel('channel2', {team_id: otherTeamId})]);
+            const dm = channel('dm1', {type: 'D', team_id: ''});
+            const regained = channel('regained', {team_id: otherTeamId});
+            mockClient.getMyChannels.mockImplementation((id: string) => Promise.resolve(id === teamId ? [channel('channel1'), dm] : [channel('channel2', {team_id: otherTeamId}), regained, dm]));
+            mockClient.getMyChannelMembers.mockResolvedValue(['channel1', 'channel2', 'regained', 'dm1'].map(membership));
+            mockFetchDirectInfo.mockResolvedValue({directChannels: [dm], users: []});
+
+            // The other team's fetched categories list the DM too.
+            mockFetchCategories.mockResolvedValueOnce({categories: [
+                {...category(['channel2', 'regained']), id: 'categoryid2', team_id: otherTeamId},
+                {...category(['dm1']), id: 'dmcategory2', team_id: otherTeamId, type: 'direct_messages', display_name: 'Direct Messages'},
+            ]});
+
+            // A team switch while a run was in progress leaves both teams to check in one pass.
+            EphemeralStore.addPendingChannelAccessCheck(serverUrl, {teamId: otherTeamId});
+            const {error} = await reconcileChannelAccess(serverUrl);
+
+            expect(error).toBeUndefined();
+            expect(mockClient.getMyChannels).toHaveBeenCalledTimes(2);
+            expect(mockFetchDirectInfo).toHaveBeenCalledTimes(1);
+            expect(await storedChannelIds()).toEqual(['channel1', 'channel2', 'dm1', 'regained']);
+            const dmLinks = await database.get('CategoryChannel').query(Q.where('channel_id', 'dm1')).fetch();
+            expect(dmLinks.map((c) => c._raw).sort((a, b) => a.id.localeCompare(b.id))).toEqual([
+                expect.objectContaining({category_id: 'dmcategory', channel_id: 'dm1'}),
+                expect.objectContaining({category_id: 'dmcategory2', channel_id: 'dm1'}),
+            ]);
+        });
+
         it('should coalesce a burst of policy events into one trailing run', async () => {
             await enableFeature();
             await seed([channel('channel1')]);
