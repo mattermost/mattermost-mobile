@@ -16,7 +16,6 @@ import NetworkManager from '@managers/network_manager';
 import {navigateToScreen} from '@screens/navigation';
 import {renderWithIntl} from '@test/intl-test-helper';
 import {advanceTimers, disableFakeTimers, enableFakeTimers} from '@test/timer_helpers';
-import {isBetaApp} from '@utils/general';
 
 import SSOAuthentication from './sso_authentication';
 
@@ -73,7 +72,7 @@ describe('SSO with redirect url', () => {
 
 describe('SSO sign-in failures after the callback', () => {
     const serverUrl = 'https://example.mattermost.com';
-    const callbackUrl = `${isBetaApp ? Sso.REDIRECT_URL_SCHEME_DEV : Sso.REDIRECT_URL_SCHEME}callback`;
+    const callbackUrl = `${LocalConfig.AuthUrlSchemeDev}callback`;
     const forbidden = new ClientError(serverUrl, {
         message: 'You do not have the appropriate permissions.',
         url: '/api/v4/users/me',
