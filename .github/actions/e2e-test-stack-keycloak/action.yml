@@ -1,0 +1,150 @@
+---
+# Used by the SSO lanes (detox-ios-sso, detox-android-sso) of e2e-test-ci.yml, through the v2 Detox templates.
+name: E2E test stack Keycloak
+description: >-
+  Gives a Detox worker its own server's Keycloak, for the SSO specs. Opens the worker's server (index shard - 1) of
+  this run's batch with the toolkit's open action, which returns the server's Keycloak facts and credentials, and
+  writes the KEYCLOAK_* variables the mattermost-mobile SSO helpers read to GITHUB_ENV. Uploads the realm's SAML
+  signing certificate to the worker's server, which is where SamlSettings.IdpCertificateFile points. The stack gives no
+  Keycloak end user's password, so it creates one in the realm, with the Keycloak admin API, and exports that user.
+  Run it after e2e-test-stack-sites, which sets SITE_1_URL, ADMIN_USERNAME and ADMIN_PASSWORD, in a job with
+  actions: read. Secrets are masked and never printed.
+
+inputs:
+  batch:
+    description: The batch create named, e.g. dts-ios-pr
+    required: true
+  shard:
+    description: The worker's 1-based run id; its own server is index shard - 1
+    required: true
+  credentials-key:
+    description: The repository's credentials key, which opens the batch's sealed server credentials
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: setup-node
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+      with:
+        node-version: "26"
+        package-manager-cache: false
+
+    # Every ready server of the batch is in instances, index-aligned; the worker's own is picked from it below.
+    - name: open
+      id: open
+      uses: mattermost/mattermost-test-automation-toolkit/actions/e2e-test-stack/open@d6488ead2b451fe6f6ecf687c4d46467b896b514  # main
+      with:
+        caller-key: mobile
+        batch: ${{ inputs.batch }}
+        index: "0"
+        credentials-key: ${{ inputs.credentials-key }}
+
+    # The facts are the stack's: keycloak.realm, keycloak.public_url, keycloak.service_provider_identifier,
+    # keycloak.openid_client_id and keycloak.idp_certificate; the credentials are keycloak.admin_password and
+    # keycloak.openid_client_secret. Each server of the batch has its own Keycloak, signing key and client secret.
+    - name: export-keycloak
+      shell: bash
+      env:
+        SHARD: ${{ inputs.shard }}
+        INSTANCES: ${{ steps.open.outputs.instances }}
+      run: |
+        set -euo pipefail
+        if ! [[ "$SHARD" =~ ^[1-9][0-9]*$ ]]; then
+          echo "::error::shard must be a positive integer"
+          exit 1
+        fi
+        index=$((SHARD - 1))
+        instance=$(jq -c --argjson i "$index" '.[$i] // empty' <<< "$INSTANCES")
+        if [ -z "$instance" ]; then
+          echo "::error::the batch has no ready server ${index} for worker ${SHARD}"
+          exit 1
+        fi
+        fact() { jq -r --arg k "$1" '.facts[$k] // ""' <<< "$instance"; }
+        credential() { jq -r --arg k "$1" '.credentials[$k] // ""' <<< "$instance"; }
+        url=$(fact keycloak.public_url)
+        realm=$(fact keycloak.realm)
+        saml_client=$(fact keycloak.service_provider_identifier)
+        oidc_client=$(fact keycloak.openid_client_id)
+        certificate=$(fact keycloak.idp_certificate)
+        admin_user=$(fact keycloak.admin_user)
+        admin_password=$(credential keycloak.admin_password)
+        oidc_secret=$(credential keycloak.openid_client_secret)
+        for value in "$admin_password" "$oidc_secret"; do
+          [ -z "$value" ] || echo "::add-mask::${value}"
+        done
+        # No public_url means the instance routed no identity provider: the browser, and the emulator, could not reach it.
+        for name in url realm saml_client oidc_client certificate admin_user admin_password oidc_secret; do
+          if [ -z "${!name}" ]; then
+            echo "::error::server ${index} of the batch has no Keycloak ${name}; create the batch with the keycloak service"
+            exit 1
+          fi
+        done
+
+        # The server reads SamlSettings.IdpCertificateFile from its config directory, so the certificate goes up
+        # through the API as the batch's admin; the server stores it as saml-idp.crt and sets the setting.
+        work=$(mktemp -d)
+        chmod 700 "$work"
+        printf '%s\n' "$certificate" > "${work}/idp.crt"
+        jq -n --arg id "$ADMIN_USERNAME" --arg pw "$ADMIN_PASSWORD" '{login_id: $id, password: $pw}' \
+          | curl -fsS --max-time 60 --retry 3 -D "${work}/login.headers" -o /dev/null \
+            -H 'Content-Type: application/json' --data @- "${SITE_1_URL}/api/v4/users/login"
+        token=$(awk -F': ' 'tolower($1) == "token" { print $2 }' "${work}/login.headers" | tr -d '\r')
+        if [ -z "$token" ]; then
+          echo "::error::the server did not return a session token for the admin"
+          exit 1
+        fi
+        echo "::add-mask::${token}"
+        printf 'Authorization: Bearer %s\n' "$token" > "${work}/server.auth"
+        curl -fsS --max-time 60 --retry 3 -o /dev/null -H "@${work}/server.auth" \
+          -F "certificate=@${work}/idp.crt" "${SITE_1_URL}/api/v4/saml/certificate/idp"
+        echo "Uploaded the realm's SAML signing certificate to server ${index}"
+
+        # The realm's own users carry no known password (the export holds hashes), so this worker's Keycloak gets
+        # one test user with a random password. A re-run on the same batch finds it and sets a new password.
+        user_name=mobile-sso-user
+        user_password="Aa1-$(openssl rand -hex 12)"
+        echo "::add-mask::${user_password}"
+        jq -rn --arg u "$admin_user" --arg p "$admin_password" \
+          '"grant_type=password&client_id=admin-cli&username=\($u | @uri)&password=\($p | @uri)"' \
+          | curl -fsS --max-time 60 --retry 3 -o "${work}/kc-token.json" --data @- \
+            "${url}/realms/master/protocol/openid-connect/token"
+        kc_token=$(jq -r '.access_token // empty' "${work}/kc-token.json")
+        if [ -z "$kc_token" ]; then
+          echo "::error::Keycloak did not return an admin token"
+          exit 1
+        fi
+        echo "::add-mask::${kc_token}"
+        printf 'Authorization: Bearer %s\n' "$kc_token" > "${work}/kc.auth"
+        users="${url}/admin/realms/${realm}/users"
+        jq -n --arg u "$user_name" '{username: $u, email: "mobile-sso-user@sample.com", firstName: "Mobile", lastName: "Sso", enabled: true, emailVerified: true}' \
+          | curl -sS --max-time 60 -o /dev/null -w '%{http_code}' -H "@${work}/kc.auth" \
+            -H 'Content-Type: application/json' --data @- "$users" > "${work}/create.status"
+        status=$(cat "${work}/create.status")
+        if [ "$status" != 201 ] && [ "$status" != 409 ]; then
+          echo "::error::creating the Keycloak user returned HTTP ${status}"
+          exit 1
+        fi
+        user_id=$(curl -fsS --max-time 60 --retry 3 -H "@${work}/kc.auth" "${users}?username=${user_name}&exact=true" | jq -r '.[0].id // empty')
+        if [ -z "$user_id" ]; then
+          echo "::error::the Keycloak user could not be found after it was created"
+          exit 1
+        fi
+        jq -n --arg p "$user_password" '{type: "password", value: $p, temporary: false}' \
+          | curl -fsS --max-time 60 --retry 3 -o /dev/null -X PUT -H "@${work}/kc.auth" \
+            -H 'Content-Type: application/json' --data @- "${users}/${user_id}/reset-password"
+        echo "Keycloak user ready on server ${index}"
+
+        {
+          echo "KEYCLOAK_URL=${url}"
+          echo "KEYCLOAK_REALM=${realm}"
+          echo "KEYCLOAK_USERNAME=${user_name}"
+          echo "KEYCLOAK_PASSWORD=${user_password}"
+          echo "KEYCLOAK_SAML_CLIENT_ID=${saml_client}"
+          echo "KEYCLOAK_SAML_IDP_CERT_FILE=saml-idp.crt"
+          echo "KEYCLOAK_OIDC_CLIENT_ID=${oidc_client}"
+          echo "KEYCLOAK_OIDC_CLIENT_SECRET=${oidc_secret}"
+          echo "KEYCLOAK_ADMIN_USERNAME=${admin_user}"
+          echo "KEYCLOAK_ADMIN_PASSWORD=${admin_password}"
+        } >> "$GITHUB_ENV"
+        echo "Keycloak: server ${index}, realm ${realm}, SAML client ${saml_client}, OpenID Connect client ${oidc_client}"
