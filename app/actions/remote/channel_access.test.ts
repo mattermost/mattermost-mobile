@@ -3,7 +3,7 @@
 
 import {Q, type Database} from '@nozbe/watermelondb';
 
-import {removeCurrentUserFromChannel} from '@actions/local/channel';
+import * as LocalChannel from '@actions/local/channel';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import NetworkManager from '@managers/network_manager';
@@ -332,7 +332,7 @@ describe('channel access', () => {
             await enableFeature();
             await seed([channel('channel1'), channel('left')]);
             mockClient.getMyChannels.mockImplementationOnce(async () => {
-                await removeCurrentUserFromChannel(serverUrl, 'left');
+                await LocalChannel.removeCurrentUserFromChannel(serverUrl, 'left');
                 return [channel('channel1'), channel('left')];
             });
 
@@ -426,6 +426,54 @@ describe('channel access', () => {
             expect(await storedChannelIds()).toEqual(['channel1', 'dm1', 'regained']);
             const dmLinks = await database.get('CategoryChannel').query(Q.where('channel_id', 'dm1')).fetch();
             expect(dmLinks.map((c) => c._raw)).toEqual([expect.objectContaining({category_id: 'dmcategory', channel_id: 'dm1'})]);
+        });
+
+        it('should report a failed categories request, still restoring the regained DM', async () => {
+            await enableFeature();
+            await operator.handleTeam({teams: [{id: teamId} as Team], prepareRecordsOnly: false});
+            await operator.handleMyTeam({myTeams: [{id: teamId, roles: 'team_user'}], prepareRecordsOnly: false});
+            await operator.handleCategories({
+                categories: [{id: 'dmcategory', team_id: teamId, type: 'direct_messages'} as Category],
+                prepareRecordsOnly: false,
+            });
+            await seed([channel('channel1')]);
+            const dm = channel('dm1', {type: 'D', team_id: ''});
+            mockClient.getMyChannels.mockResolvedValueOnce([channel('channel1'), channel('regained'), dm]);
+            mockClient.getMyChannelMembers.mockResolvedValueOnce(['channel1', 'regained', 'dm1'].map(membership));
+            mockFetchDirectInfo.mockResolvedValueOnce({directChannels: [dm], users: []});
+            mockFetchCategories.mockResolvedValueOnce({error: new Error('network')});
+
+            const {error} = await reconcileChannelAccess(serverUrl);
+
+            // The team channel waits for a later run, which the error asks for.
+            expect(error).toBeDefined();
+            expect(await storedChannelIds()).toEqual(['channel1', 'dm1']);
+        });
+
+        it('should store no category link and announce nothing when the restored DM cannot be prepared', async () => {
+            await enableFeature();
+            await operator.handleTeam({teams: [{id: teamId} as Team], prepareRecordsOnly: false});
+            await operator.handleMyTeam({myTeams: [{id: teamId, roles: 'team_user'}], prepareRecordsOnly: false});
+            await operator.handleCategories({
+                categories: [{id: 'dmcategory', team_id: teamId, type: 'direct_messages'} as Category],
+                prepareRecordsOnly: false,
+            });
+            await seed([channel('channel1')]);
+            const dm = channel('dm1', {type: 'D', team_id: ''});
+            mockClient.getMyChannels.mockResolvedValueOnce([channel('channel1'), dm]);
+            mockClient.getMyChannelMembers.mockResolvedValueOnce(['channel1', 'dm1'].map(membership));
+            mockFetchDirectInfo.mockResolvedValueOnce({directChannels: [dm], users: []});
+            const storeChannels = jest.spyOn(LocalChannel, 'storeAllMyChannels').mockResolvedValueOnce({error: new Error('prepare'), models: undefined});
+            const notifyRestored = jest.spyOn(DmGmAccessStore, 'notifyConversationsRestored');
+
+            const {error} = await reconcileChannelAccess(serverUrl);
+
+            expect(error).toBeDefined();
+            expect(notifyRestored).not.toHaveBeenCalled();
+            notifyRestored.mockRestore();
+            storeChannels.mockRestore();
+            expect(await storedChannelIds()).toEqual(['channel1']);
+            expect(await database.get('CategoryChannel').query().fetchCount()).toBe(0);
         });
 
         it('should restore a DM listed by two teams in one run once', async () => {
