@@ -204,6 +204,22 @@ run_bounded() {
     wait "$pid"
 }
 
+# Maestro and Detox drive the booted device through the simulator UI host. Headless simctl boot is not enough for that.
+# Xcode 27.1+ ships DeviceHub.app (in the Xcode bundle) in place of Simulator.app. Open whichever the selected Xcode
+# has, and stop when neither opens: the first UI interaction would otherwise fail after the prep reported success.
+open_ui_host() {
+    local apps
+    apps="$(xcode-select -p)/../Applications"
+    if [ -d "$apps/DeviceHub.app" ]; then
+        log "Opening DeviceHub"
+        open -a "$apps/DeviceHub.app" || die "DeviceHub.app did not open"
+    elif open -a Simulator --args -CurrentDeviceUDID "$SIMULATOR_ID"; then
+        log "Opened Simulator.app"
+    else
+        die "neither DeviceHub.app nor Simulator.app opened"
+    fi
+}
+
 # --- Main ----------------------------------------------------------------------------------------------------------
 
 resolve_device
@@ -226,8 +242,7 @@ dismiss_keyboard_onboarding
 seed_password_defaults
 install_app
 grant_notification_permission
-# Maestro and Detox drive the booted device through Simulator.app. Headless simctl boot is not enough for that.
-open -a Simulator --args -CurrentDeviceUDID "$SIMULATOR_ID" || log "Warning: Simulator.app did not open"
+open_ui_host
 verify_autofill "after install"
 
 if [ -n "${GITHUB_ENV:-}" ]; then

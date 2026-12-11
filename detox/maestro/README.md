@@ -453,6 +453,9 @@ No Detox dependency is installed (see `android/settings.gradle`).
 
 ### Device setup in CI (matches Detox)
 
+This table is the v2 pipeline (`e2e-maestro-template-v2.yml`). The v1 template (`e2e-maestro-template.yml`) still runs
+`macos-26` with iPhone 17 Pro / iOS 26.2.
+
 | Platform | Runner | Bootstrap |
 |---|---|---|
 | iOS | `xcode-27` (Xcode 27.2), iPhone 18 Pro / iOS 27.2 | `ios_sim_prep.sh` |
@@ -460,7 +463,7 @@ No Detox dependency is installed (see `android/settings.gradle`).
 
 ### iOS CI runtime (optional parallelization)
 
-Maestro iOS currently runs ~8 sequential batches on one `xcode-27` runner (~60+ minutes).
+Maestro iOS (v2) currently runs ~8 sequential batches on one `xcode-27` runner (~60+ minutes).
 Each batch repeats `login.yml` with `clearState:true`, which dominates wall time.
 
 **Option A — matrix split (recommended if infra approves):** add a `batch-range` input to
