@@ -295,7 +295,7 @@ describe('WebSocket Channel Actions', () => {
             await handleChannelViewedEvent(serverUrl, msg);
 
             expect(getCurrentChannelId).toHaveBeenCalled();
-            expect(markChannelAsViewed).toHaveBeenCalledWith(serverUrl, channelId);
+            expect(markChannelAsViewed).toHaveBeenCalledWith(serverUrl, channelId, false, false, true);
         });
 
         it('should return if current channel ID is the same and not switching to channel', async () => {
@@ -320,8 +320,8 @@ describe('WebSocket Channel Actions', () => {
             await handleMultipleChannelsViewedEvent(serverUrl, msg);
 
             expect(getCurrentChannelId).toHaveBeenCalled();
-            expect(markChannelAsViewed).toHaveBeenCalledWith(serverUrl, 'channel_id_1', false, true);
-            expect(markChannelAsViewed).toHaveBeenCalledWith(serverUrl, 'channel_id_2', false, true);
+            expect(markChannelAsViewed).toHaveBeenCalledWith(serverUrl, 'channel_id_1', false, true, true);
+            expect(markChannelAsViewed).toHaveBeenCalledWith(serverUrl, 'channel_id_2', false, true, true);
         });
 
         it('should handle multiple channels viewed event - failed', async () => {
@@ -334,7 +334,7 @@ describe('WebSocket Channel Actions', () => {
             await handleMultipleChannelsViewedEvent(serverUrl, msg);
 
             expect(getCurrentChannelId).toHaveBeenCalled();
-            expect(markChannelAsViewed).toHaveBeenCalledWith(serverUrl, 'channel_id_1', false, true);
+            expect(markChannelAsViewed).toHaveBeenCalledWith(serverUrl, 'channel_id_1', false, true, true);
         });
 
         it('should return if current channel ID is the same and not switching to channel', async () => {
@@ -345,8 +345,8 @@ describe('WebSocket Channel Actions', () => {
 
             await handleMultipleChannelsViewedEvent(serverUrl, msg);
 
-            expect(markChannelAsViewed).not.toHaveBeenCalledWith(serverUrl, 'channel_id_1', false, true);
-            expect(markChannelAsViewed).toHaveBeenCalledWith(serverUrl, 'channel_id_2', false, true);
+            expect(markChannelAsViewed).not.toHaveBeenCalledWith(serverUrl, 'channel_id_1', false, true, true);
+            expect(markChannelAsViewed).toHaveBeenCalledWith(serverUrl, 'channel_id_2', false, true, true);
         });
     });
 
