@@ -452,6 +452,26 @@ export const syncPermalinkPreviewsForEditedPost = async (
     }
 };
 
+// Returns up to `limit` stored posts on each side of `post` in its channel, plus the post itself,
+// newest first. With collapsed threads, replies are left out as they are in the channel view.
+export const getStoredPostsAround = async (database: Database, post: PostModel, limit: number, collapsedThreads: boolean) => {
+    const conditions: Q.Where[] = [
+        Q.where('channel_id', post.channelId),
+        Q.where('delete_at', Q.eq(0)),
+    ];
+    if (collapsedThreads) {
+        conditions.push(Q.where('root_id', ''));
+    }
+
+    const collection = database.get<PostModel>(POST);
+    const [newer, olderAndPost] = await Promise.all([
+        collection.query(...conditions, Q.where('create_at', Q.gt(post.createAt)), Q.sortBy('create_at', Q.asc), Q.take(limit)).fetch(),
+        collection.query(...conditions, Q.where('create_at', Q.lte(post.createAt)), Q.sortBy('create_at', Q.desc), Q.take(limit + 1)).fetch(),
+    ]);
+
+    return [...newer.reverse(), ...olderAndPost];
+};
+
 // Returns the create_at of the nth post in channelId that is strictly older
 // than anchor (sorted descending). Returns undefined when fewer than n such
 // posts exist

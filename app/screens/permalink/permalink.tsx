@@ -24,6 +24,7 @@ import useAndroidHardwareBackHandler from '@hooks/android_back_handler';
 import {useIsTablet} from '@hooks/device';
 import {usePreventDoubleTap} from '@hooks/utils';
 import {getChannelById, getMyChannel} from '@queries/servers/channel';
+import {getPostById, getStoredPostsAround, queryPostReplies} from '@queries/servers/post';
 import {navigateBack} from '@screens/navigation';
 import {closePermalink} from '@utils/permalink';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
@@ -186,7 +187,12 @@ function Permalink({
                     data = await fetchPostsAround(serverUrl, channelId, postId, POSTS_LIMIT, isCRTEnabled);
                 }
                 if (data.error) {
-                    setError({unreachable: true});
+                    const storedPosts = await getStoredPermalinkPosts(database, postId, isCRTEnabled, rootId);
+                    if (storedPosts.length) {
+                        setPosts(storedPosts);
+                    } else {
+                        setError({unreachable: true});
+                    }
                 }
                 if (data.posts) {
                     const ids = data.posts.map(idExtractor);
@@ -298,7 +304,7 @@ function Permalink({
         })();
 
     // - serverUrl is stable from useServerUrl hook (doesn't need to be in deps)
-    // - postId, isTeamMember, currentTeamId are props that don't change for a given permalink screen
+    // - database, postId, isTeamMember, currentTeamId are props that don't change for a given permalink screen
     // - setError, setLoading, setChannelId, setPosts are stable setState functions
     // - We only need to re-run when channelId, rootId, isCRTEnabled, or teamName changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -476,6 +482,23 @@ function processThreadPosts(posts: PostModel[], postId: string) {
     const postIndex = posts.findIndex((p) => p.id === postId);
     const start = postIndex - POSTS_LIMIT;
     return posts.slice(start < 0 ? postIndex : start, postIndex + POSTS_LIMIT + 1);
+}
+
+async function getStoredPermalinkPosts(database: Database, postId: string, isCRTEnabled: boolean, rootId?: string) {
+    const post = await getPostById(database, postId);
+    if (!post) {
+        return [];
+    }
+
+    if (isCRTEnabled && rootId) {
+        const [root, replies] = await Promise.all([
+            getPostById(database, rootId),
+            queryPostReplies(database, rootId).fetch(),
+        ]);
+        return processThreadPosts(root ? [root, ...replies] : replies, postId);
+    }
+
+    return getStoredPostsAround(database, post, POSTS_LIMIT, isCRTEnabled);
 }
 
 export default Permalink;

@@ -1,5 +1,6 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
+/* eslint-disable max-lines */
 
 import {Database} from '@nozbe/watermelondb';
 import {firstValueFrom} from 'rxjs';
@@ -29,6 +30,7 @@ import {
     countUsersFromMentions,
     findPostsWithPermalinkReferences,
     createAtOfNthPostOlderThan,
+    getStoredPostsAround,
 } from './post';
 
 describe('Post Queries', () => {
@@ -623,6 +625,31 @@ describe('post query helpers', () => {
             });
 
             expect(await createAtOfNthPostOlderThan(database, channelId, anchor, 1)).toBe(anchor - 200);
+        });
+    });
+
+    describe('getStoredPostsAround', () => {
+        const savePosts = (posts: Post[]) => operator.handlePosts({posts, order: posts.map((p) => p.id), previousPostId: '', actionType: ActionType.POSTS.RECEIVED_NEW, prepareRecordsOnly: false});
+
+        it('should return the post with up to limit neighbors on each side, newest first', async () => {
+            await savePosts([100, 200, 300, 400, 500, 600, 700].map((t) => TestHelper.fakePost({id: `p${t}`, channel_id: 'c1', create_at: t})));
+            await savePosts([TestHelper.fakePost({channel_id: 'other-channel', create_at: 450})]);
+            const [focused] = await queryPostsById(database, ['p400']).fetch();
+
+            const result = await getStoredPostsAround(database, focused, 2, false);
+            expect(result.map((p) => p.id)).toEqual(['p600', 'p500', 'p400', 'p300', 'p200']);
+        });
+
+        it('should leave out replies when threads are collapsed', async () => {
+            await savePosts([
+                TestHelper.fakePost({id: 'root', channel_id: 'c1', create_at: 100}),
+                TestHelper.fakePost({id: 'reply', channel_id: 'c1', create_at: 200, root_id: 'root'}),
+                TestHelper.fakePost({id: 'next', channel_id: 'c1', create_at: 300}),
+            ]);
+            const [focused] = await queryPostsById(database, ['root']).fetch();
+
+            const result = await getStoredPostsAround(database, focused, 5, true);
+            expect(result.map((p) => p.id)).toEqual(['next', 'root']);
         });
     });
 });
