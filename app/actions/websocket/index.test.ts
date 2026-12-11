@@ -13,7 +13,6 @@ import {entry, handleEntryAfterLoadNavigation} from '@actions/remote/entry/commo
 import {deferredAppEntryActions} from '@actions/remote/entry/deferred';
 import {flushAuditQueue} from '@actions/remote/ephemeral_mode';
 import {fetchPostsForChannel, fetchPostThread} from '@actions/remote/post';
-import {getDMAndGMShowPreferences, openChannelsWithPostsSince} from '@actions/remote/preference';
 import {invalidateRedactionOnResync} from '@actions/websocket/access_control';
 import {loadConfigAndCalls} from '@calls/actions/calls';
 import {isSupportedServerCalls} from '@calls/utils';
@@ -23,7 +22,7 @@ import SessionAttributesManager from '@managers/session_attributes_manager';
 import {handlePlaybookReconnect} from '@playbooks/actions/websocket/reconnect';
 import {getActiveServerUrl} from '@queries/app/servers';
 import {getLastPostInThread} from '@queries/servers/post';
-import {getConfig, getCurrentChannelId, getCurrentTeamId, getLastFullSync, isRedactionEnforced, setLastFullSync} from '@queries/servers/system';
+import {getConfig, getCurrentChannelId, getCurrentTeamId, isRedactionEnforced, setLastFullSync} from '@queries/servers/system';
 import {getIsCRTEnabled} from '@queries/servers/thread';
 import {getCurrentUser} from '@queries/servers/user';
 import EphemeralStore from '@store/ephemeral_store';
@@ -189,30 +188,6 @@ describe('WebSocket Index Actions', () => {
             expect(SessionAttributesManager.refreshManifest).toHaveBeenCalledWith(serverUrl);
             expect(RNUtils.beginDatabaseActivity).toHaveBeenCalledWith(serverUrl, 'doReconnect');
             expect(RNUtils.endDatabaseActivity).toHaveBeenCalledWith('token-1');
-        });
-
-        it('should reopen conversations with new posts using the show preferences from before the sync', async () => {
-            const showPreferencesBeforeSync = new Map([['direct_channel_show:teammate', 'false']]);
-            jest.mocked(getLastFullSync).mockResolvedValue(1234);
-            jest.mocked(getDMAndGMShowPreferences).mockResolvedValue(showPreferencesBeforeSync);
-            jest.mocked(entry).mockResolvedValue({
-                models: [],
-                initialTeamId: currentTeamId,
-                initialChannelId: currentChannelId,
-                prefData: {preferences: []},
-                teamData: {memberships: [], teams: []},
-                chData: {memberships: [], channels: []},
-                gmConverted: false,
-            });
-            jest.mocked(getCurrentUser).mockResolvedValue(TestHelper.fakeUserModel({id: currentUserId}));
-
-            await handleReconnect(serverUrl);
-
-            expect(openChannelsWithPostsSince).toHaveBeenCalledWith(serverUrl, 1234, showPreferencesBeforeSync, 'WebSocket Reconnect');
-            expect(jest.mocked(getDMAndGMShowPreferences).mock.invocationCallOrder[0]).
-                toBeLessThan(jest.mocked(entry).mock.invocationCallOrder[0]);
-            expect(jest.mocked(entry).mock.invocationCallOrder[0]).
-                toBeLessThan(jest.mocked(openChannelsWithPostsSince).mock.invocationCallOrder[0]);
         });
 
         it('should still end the database activity when reconnect fails', async () => {

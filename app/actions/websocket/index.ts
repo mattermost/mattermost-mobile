@@ -17,7 +17,6 @@ import {
 import {deferredAppEntryActions} from '@actions/remote/entry/deferred';
 import {flushAuditQueue} from '@actions/remote/ephemeral_mode';
 import {fetchPostsForChannel, fetchPostThread} from '@actions/remote/post';
-import {getDMAndGMShowPreferences, openChannelsWithPostsSince} from '@actions/remote/preference';
 import {autoUpdateTimezone} from '@actions/remote/user';
 import {invalidateRedactionOnResync} from '@actions/websocket/access_control';
 import {checkIsAgentsPluginEnabled} from '@agents/actions/remote/agents_status';
@@ -79,7 +78,6 @@ async function doReconnect(serverUrl: string, groupLabel?: BaseRequestGroupLabel
 
         const lastFullSync = await getLastFullSync(database);
         const now = Date.now();
-        const showPreferencesBeforeSync = await getDMAndGMShowPreferences(database);
 
         const currentTeamId = await getCurrentTeamId(database);
         const currentChannelId = await getCurrentChannelId(database);
@@ -135,8 +133,6 @@ async function doReconnect(serverUrl: string, groupLabel?: BaseRequestGroupLabel
         await deferredAppEntryActions(serverUrl, lastFullSync, currentUserId, currentUserLocale, prefData.preferences, config, license, teamData, chData, meData, initialTeamId, undefined, groupLabel);
 
         await setLastFullSync(operator, now);
-
-        openChannelsWithPostsSince(serverUrl, lastFullSync, showPreferencesBeforeSync, groupLabel);
 
         doCleanup(serverUrl);
 

@@ -3,6 +3,7 @@
 
 import {fetchMyChannel, switchToChannelById} from '@actions/remote/channel';
 import {fetchPostById} from '@actions/remote/post';
+import {openChannelIfNeeded} from '@actions/remote/preference';
 import {fetchMyTeam} from '@actions/remote/team';
 import {fetchAndSwitchToThread} from '@actions/remote/thread';
 import {refetchCurrentUser} from '@actions/remote/user';
@@ -137,6 +138,7 @@ export async function pushNotificationEntry(serverUrl: string, notification: Not
             }
         } else {
             PerformanceMetricsManager.setLoadTarget('CHANNEL');
+            openChannelIfNeeded(serverUrl, channelId, groupLabel);
             await switchToChannelById(serverUrl, channelId, teamId, false, groupLabel);
         }
     }

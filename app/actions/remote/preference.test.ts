@@ -16,8 +16,6 @@ import {
     savePreference,
     deleteSavedPost,
     openChannelIfNeeded,
-    getDMAndGMShowPreferences,
-    openChannelsWithPostsSince,
     setDirectChannelVisible,
     savePreferredSkinTone,
 } from './preference';
@@ -211,83 +209,6 @@ describe('preferences', () => {
 
         const result = await openChannelIfNeeded(serverUrl, channelId);
         expect(result).toMatchObject({});
-    });
-
-    describe('openChannelsWithPostsSince', () => {
-        const lastFullSync = 1000;
-        const {DIRECT_CHANNEL_SHOW, GROUP_CHANNEL_SHOW} = Preferences.CATEGORIES;
-        const dm = TestHelper.fakeChannel({id: 'dm_new_posts', name: `${user1.id}__teammate`, team_id: '', type: 'D', total_msg_count: 3, last_post_at: 2000});
-        const gm = TestHelper.fakeChannel({id: 'gm_new_posts', name: 'gm_new_posts', team_id: '', type: 'G', total_msg_count: 2, last_post_at: 2000});
-        const oldDm = TestHelper.fakeChannel({id: 'dm_old_posts', name: `${user1.id}__old_teammate`, team_id: '', type: 'D', total_msg_count: 4, last_post_at: 500});
-
-        const setShowPreferences = (values: {teammate?: string; gm?: string; old?: string}) => {
-            const prefs = [
-                {category: DIRECT_CHANNEL_SHOW, name: 'teammate', value: values.teammate},
-                {category: GROUP_CHANNEL_SHOW, name: gm.id, value: values.gm},
-                {category: DIRECT_CHANNEL_SHOW, name: 'old_teammate', value: values.old},
-            ].filter((p) => p.value !== undefined).map((p) => ({...p, user_id: user1.id} as PreferenceType));
-            return operator.handlePreferences({preferences: prefs, prepareRecordsOnly: false, sync: true});
-        };
-
-        const reopened = () => mockClient.savePreferences.mock.calls.
-            flatMap((call) => call[1] as PreferenceType[]).
-            filter((p) => p.category !== Preferences.CATEGORIES.CHANNEL_OPEN_TIME).
-            map((p) => `${p.category}:${p.name}=${p.value}`);
-
-        beforeEach(async () => {
-            const actual = jest.requireActual('@queries/servers/preference');
-            (queryPreferencesByCategoryAndName as jest.Mock).mockImplementation(actual.queryPreferencesByCategoryAndName);
-
-            await operator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.CURRENT_USER_ID, value: user1.id}], prepareRecordsOnly: false});
-            const channels = [dm, gm, oldDm];
-            await operator.handleChannel({channels, prepareRecordsOnly: false});
-            await operator.handleMyChannel({
-                channels,
-                myChannels: channels.map((c) => TestHelper.fakeMyChannel({channel_id: c.id, user_id: user1.id, msg_count: 0})),
-                isCRTEnabled: false,
-                prepareRecordsOnly: false,
-            });
-        });
-
-        afterEach(() => {
-            (queryPreferencesByCategoryAndName as jest.Mock).mockReset();
-        });
-
-        it('reopens closed DMs and GMs that got posts while disconnected', async () => {
-            await setShowPreferences({teammate: 'false', gm: 'false', old: 'false'});
-            const before = await getDMAndGMShowPreferences(operator.database);
-
-            await openChannelsWithPostsSince(serverUrl, lastFullSync, before);
-
-            expect(reopened().sort()).toEqual([`${DIRECT_CHANNEL_SHOW}:teammate=true`, `${GROUP_CHANNEL_SHOW}:${gm.id}=true`]);
-        });
-
-        it('reopens new DMs that have no show preference yet', async () => {
-            const before = await getDMAndGMShowPreferences(operator.database);
-
-            await openChannelsWithPostsSince(serverUrl, lastFullSync, before);
-
-            expect(reopened().sort()).toEqual([`${DIRECT_CHANNEL_SHOW}:teammate=true`, `${GROUP_CHANNEL_SHOW}:${gm.id}=true`]);
-        });
-
-        it('keeps conversations closed elsewhere while disconnected closed', async () => {
-            await setShowPreferences({teammate: 'true', gm: 'true'});
-            const before = await getDMAndGMShowPreferences(operator.database);
-            await setShowPreferences({teammate: 'false', gm: 'false'});
-
-            await openChannelsWithPostsSince(serverUrl, lastFullSync, before);
-
-            expect(reopened()).toEqual([]);
-        });
-
-        it('does nothing without a previous sync', async () => {
-            await setShowPreferences({teammate: 'false', gm: 'false'});
-            const before = await getDMAndGMShowPreferences(operator.database);
-
-            await openChannelsWithPostsSince(serverUrl, 0, before);
-
-            expect(mockClient.savePreferences).not.toHaveBeenCalled();
-        });
     });
 
     it('setDirectChannelVisible - handle not found database', async () => {

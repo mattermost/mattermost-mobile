@@ -8,6 +8,7 @@ import {storeMyChannelsForTeam} from '@actions/local/channel';
 import {storePostsForChannel} from '@actions/local/post';
 import {fetchDirectChannelsInfo, fetchMyChannel, switchToChannelById} from '@actions/remote/channel';
 import {fetchPostsForChannel, fetchPostThread} from '@actions/remote/post';
+import {openChannelIfNeeded} from '@actions/remote/preference';
 import {forceLogoutIfNecessary} from '@actions/remote/session';
 import {fetchMyTeam} from '@actions/remote/team';
 import {fetchAndSwitchToThread} from '@actions/remote/thread';
@@ -253,6 +254,7 @@ export const openNotification = async (serverUrl: string, notification: Notifica
             if (isThreadNotification) {
                 return fetchAndSwitchToThread(serverUrl, rootId, true);
             }
+            openChannelIfNeeded(serverUrl, channelId);
             return switchToChannelById(serverUrl, channelId, teamId);
         }
 
@@ -264,6 +266,7 @@ export const openNotification = async (serverUrl: string, notification: Notifica
         if (isThreadNotification) {
             return fetchAndSwitchToThread(serverUrl, rootId, true);
         }
+        openChannelIfNeeded(serverUrl, channelId);
         return switchToChannelById(serverUrl, channelId, teamId);
     } catch (error) {
         forceLogoutIfNecessary(serverUrl, error);
