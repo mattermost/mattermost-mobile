@@ -45,6 +45,7 @@ const SUCCESS = 0;
 const ENTRY_ALREADY_EXISTS = 68;
 const NO_SUCH_OBJECT = 32;
 const DEFAULT_TIMEOUT_MS = 15000;
+const DEFAULT_LDAP_PORT = 389;
 const SHORT_LENGTH_LIMIT = 0x80;
 const BYTE = 0x100;
 
@@ -336,16 +337,17 @@ export const deleteLdapUser = async (config: LdapConnectionConfig, baseDn: strin
 
 /**
  * Settings patch that points the server's AD/LDAP at the users these helpers create. The address of
- * the directory is left alone: the E2E stack sets it on the server (MM_LDAPSETTINGS_LDAPSERVER and
- * MM_LDAPSETTINGS_LDAPPORT).
- * @param facts - the base DN and the admin to bind as
+ * the directory is set when the facts name a server (where the server itself reaches it, which is not
+ * where the runner does), and left alone otherwise.
+ * @param facts - the base DN, the admin to bind as, and optionally the server's address of the directory
  * @param overrides - settings to apply on top, e.g. a GuestFilter
  * @returns a config patch for LdapSettings
  */
-export const ldapSettingsPatch = (facts: {baseDn: string; bindDn: string; bindPassword: string}, overrides: Record<string, unknown> = {}) => {
+export const ldapSettingsPatch = (facts: {baseDn: string; bindDn: string; bindPassword: string; server?: string; port?: number}, overrides: Record<string, unknown> = {}) => {
     return {
         LdapSettings: {
             Enable: true,
+            ...(facts.server ? {LdapServer: facts.server, LdapPort: facts.port ?? DEFAULT_LDAP_PORT} : {}),
             BaseDN: facts.baseDn,
             BindUsername: facts.bindDn,
             BindPassword: facts.bindPassword,

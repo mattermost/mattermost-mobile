@@ -60,12 +60,26 @@ export const ldapPort = process.env.LDAP_PORT || 389;
 
 /**
  * What the LDAP specs need to add directory users from the test runner: the bind password of the
- * stack's OpenLDAP admin, and where the runner reaches that directory (LDAP_SERVER and LDAP_PORT above;
- * the server itself is pointed at it by the stack). The bind DN and base DN default to the stack's.
+ * stack's OpenLDAP admin, and where the runner reaches that directory: the WebSocket tunnel the stack
+ * publishes (LDAP_TUNNEL_URL, with LDAP_TUNNEL_USERNAME and LDAP_TUNNEL_PASSWORD), else LDAP_SERVER and
+ * LDAP_PORT above. The server reaches the directory on the stack's network, as LDAP_MM_SERVER and
+ * LDAP_MM_PORT. The bind DN defaults to the stack's.
  */
 export const ldapBindDn = process.env.LDAP_BIND_DN || 'cn=admin,dc=mm,dc=test,dc=com';
 export const ldapBindPassword = process.env.LDAP_BIND_PASSWORD || '';
-export const ldapBaseDn = process.env.LDAP_BASE_DN || 'ou=e2etest,dc=mm,dc=test,dc=com';
+const E2E_ORGANIZATIONAL_UNIT = 'ou=e2etest';
+const configuredBaseDn = process.env.LDAP_BASE_DN || 'dc=mm,dc=test,dc=com';
+
+/** The entry the specs' directory users live under: the stack's base DN, in an ou= the specs can create. */
+export const ldapBaseDn = (/^ou=/i).test(configuredBaseDn) ? configuredBaseDn : `${E2E_ORGANIZATIONAL_UNIT},${configuredBaseDn}`;
+export const ldapMmServer = process.env.LDAP_MM_SERVER || 'openldap';
+export const ldapMmPort = Number(process.env.LDAP_MM_PORT || 389);
+export const ldapTunnelUrl = process.env.LDAP_TUNNEL_URL || '';
+export const ldapTunnelUsername = process.env.LDAP_TUNNEL_USERNAME || 'ldap';
+export const ldapTunnelPassword = process.env.LDAP_TUNNEL_PASSWORD || '';
+export const hasLdapTunnel = Boolean(ldapTunnelUrl && ldapTunnelPassword);
+
+/** The LDAP specs run with the bind password, whether the runner reaches the directory through the tunnel or directly. */
 export const hasOpenLdap = Boolean(ldapBindPassword);
 export const webhookBaseUrl = (() => {
     // A soft-failed sidecar writes an empty WEBHOOK_BASE_URL. Do not fall back to localhost —

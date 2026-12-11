@@ -9,7 +9,7 @@
 // - Use element testID when selecting an element. Create one if none.
 // *******************************************************************
 
-import {Setup, System, Team, User} from '@support/server_api';
+import {Ldap, Setup, System, Team, User} from '@support/server_api';
 import {
     createLdapUser,
     deleteLdapUser,
@@ -18,6 +18,7 @@ import {
     type LdapConnectionConfig,
     type LdapUser,
 } from '@support/sso_ldap';
+import {ldapTunnelConfigFrom, startLdapTunnel, type LdapTunnel} from '@support/sso_ldap_tunnel';
 import {
     logoutFromApp,
     patchSsoConfig,
@@ -29,10 +30,13 @@ import {
     waitForSsoLanding,
 } from '@support/sso_test_helper';
 import {
+    hasLdapTunnel,
     hasOpenLdap,
     ldapBaseDn,
     ldapBindDn,
     ldapBindPassword,
+    ldapMmPort,
+    ldapMmServer,
     ldapPort,
     ldapServer,
     siteOneUrl,
@@ -44,12 +48,14 @@ import jestExpect from 'expect';
 
 // AD/LDAP settings and the accounts they create are server-wide, so this runs on its own server and
 // only in the SSO Detox configurations (detox/.detoxrc.json). It adds its own directory users to the
-// stack's OpenLDAP from the test runner (LDAP_SERVER and LDAP_PORT, with LDAP_BIND_PASSWORD) and is
-// skipped (describe.skip) unless LDAP_BIND_PASSWORD is set. The server is pointed at the directory by the stack.
+// stack's OpenLDAP from the test runner, through the stack's WebSocket tunnel (LDAP_TUNNEL_URL) or else
+// directly (LDAP_SERVER and LDAP_PORT), with LDAP_BIND_PASSWORD, and is skipped (describe.skip) unless
+// that bind password is set. The server reaches the directory itself at LDAP_MM_SERVER:LDAP_MM_PORT.
 const describeWithOpenLdap = hasOpenLdap ? describe : describe.skip;
 
 describeWithOpenLdap('SSO - LDAP login', () => {
-    const directory: LdapConnectionConfig = {host: ldapServer, port: Number(ldapPort), bindDn: ldapBindDn, bindPassword: ldapBindPassword};
+    let tunnel: LdapTunnel | undefined;
+    let directory: LdapConnectionConfig = {host: ldapServer, port: Number(ldapPort), bindDn: ldapBindDn, bindPassword: ldapBindPassword};
     const ldapUsernames: string[] = [];
     const switchedPassword = 'Sw1tched-Passw0rd';
     let originalConfig: Record<string, unknown>;
@@ -66,9 +72,12 @@ describeWithOpenLdap('SSO - LDAP login', () => {
     const patchLdap = async (overrides: Record<string, unknown> = {}) => {
         await User.apiAdminLogin(siteOneUrl);
         await patchSsoConfig(siteOneUrl, {
-            ...ldapSettingsPatch({baseDn: ldapBaseDn, bindDn: ldapBindDn, bindPassword: ldapBindPassword}, overrides),
+            ...ldapSettingsPatch({baseDn: ldapBaseDn, bindDn: ldapBindDn, bindPassword: ldapBindPassword, server: ldapMmServer, port: ldapMmPort}, overrides),
             GuestAccountsSettings: {Enable: true},
         });
+
+        // The server must reach the directory with these settings, or every login below fails for another reason
+        throwIfError(await Ldap.apiLDAPTest(siteOneUrl), 'test the LDAP settings');
     };
 
     const getRoles = async (username: string): Promise<string[]> => {
@@ -78,6 +87,12 @@ describeWithOpenLdap('SSO - LDAP login', () => {
     };
 
     beforeAll(async () => {
+        // The tunnel is up before anything changes on the server, so a failure here leaves it as it was
+        const tunnelConfig = hasLdapTunnel ? ldapTunnelConfigFrom(process.env) : undefined;
+        if (tunnelConfig) {
+            tunnel = await startLdapTunnel(tunnelConfig);
+            directory = {...directory, host: tunnel.host, port: tunnel.port};
+        }
         originalConfig = await saveSsoConfig();
         await System.apiRequireLicenseForFeature(siteOneUrl, 'LDAP');
         ({team} = await Team.apiCreateTeam(siteOneUrl, {type: 'O'}));
@@ -91,6 +106,7 @@ describeWithOpenLdap('SSO - LDAP login', () => {
                 run: () => deleteLdapUser(directory, ldapBaseDn, username),
             })),
             {name: 'restore the SSO config', run: () => restoreSsoConfig(originalConfig)},
+            {name: 'close the LDAP tunnel', run: async () => tunnel?.close()},
             {name: 'delete the team', run: async () => throwIfError(await Team.apiDeleteTeam(siteOneUrl, team.id), 'delete the team')},
         ]);
     });

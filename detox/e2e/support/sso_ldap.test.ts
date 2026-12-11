@@ -206,6 +206,14 @@ describe('ldapSettingsPatch', () => {
         assert.equal(LdapSettings.GuestFilter, '(uid=g)');
     });
 
+    it('should point the server at the directory when the facts name where it reaches it', () => {
+        const {LdapSettings} = ldapSettingsPatch({baseDn: 'ou=e2etest,dc=x', bindDn: 'cn=admin,dc=x', bindPassword: 'pw', server: 'openldap', port: 389});
+        assert.equal(LdapSettings.LdapServer, 'openldap');
+        assert.equal(LdapSettings.LdapPort, 389);
+        assert.equal(LdapSettings.UserFilter, '(objectClass=inetOrgPerson)');
+        assert.equal(LdapSettings.EmailAttribute, 'mail');
+    });
+
     it('should give each generated user a unique name, email and password', () => {
         const user = generateLdapUser('ldapadmin', 'k9x2');
         assert.deepEqual([user.username, user.email], ['ldapadmink9x2', 'ldapadmink9x2@sample.mattermost.com']);
