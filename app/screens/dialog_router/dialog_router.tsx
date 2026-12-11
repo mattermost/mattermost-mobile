@@ -140,17 +140,6 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
 
     // Create submit handler that converts AppForm values back to legacy format
     const handleSubmit = useCallback(async (values: AppFormValues): Promise<DoAppCallResult<FormResponseData>> => {
-        // Early return if no values to submit
-        if (Object.keys(values).length === 0 && Object.keys(accumulatedValues).length === 0) {
-            return {
-                error: {
-                    type: AppCallResponseTypes.ERROR,
-                    text: 'No values to submit',
-                    data: {errors: {}},
-                },
-            };
-        }
-
         // Merge current step values with accumulated values from previous steps
         const allValues = {...accumulatedValues, ...values};
 

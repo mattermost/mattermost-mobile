@@ -402,6 +402,35 @@ describe('DialogRouter', () => {
         });
     });
 
+    describe('submit with no elements', () => {
+        it('should submit a dialog without elements to the server', async () => {
+            mockInteractiveDialogAdapter.convertValuesToSubmission.mockReturnValue({} as any);
+            mockInteractiveDialogAdapter.convertResponseToAppCall.mockReturnValue({data: {}} as any);
+            mockSubmitInteractiveDialog.mockResolvedValue({data: {}});
+
+            const configWithoutElements = {
+                ...mockConfig,
+                dialog: {...mockConfig.dialog, elements: []},
+            };
+
+            renderWithIntl(
+                <DialogRouter
+                    config={configWithoutElements}
+                    channelId='channel-id-1'
+                />,
+            );
+
+            const props = mockAppsFormComponent.mock.calls.at(-1)[0];
+            await act(async () => {
+                await props.submit({});
+            });
+
+            expect(mockSubmitInteractiveDialog).toHaveBeenCalledTimes(1);
+            expect(mockInteractiveDialogAdapter.convertValuesToSubmission).toHaveBeenCalledWith({}, configWithoutElements);
+            expect(mockSubmitInteractiveDialog).toHaveBeenCalledWith(mockServerUrl, {});
+        });
+    });
+
     describe('multiform accumulation', () => {
         // Each step's server response REPLACES dialog.elements, and the submission
         // converter looks every value up by element name and drops what it cannot find.
