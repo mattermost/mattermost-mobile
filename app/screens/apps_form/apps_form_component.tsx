@@ -1,11 +1,12 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import {usePreventRemove} from '@react-navigation/native';
 import {useNavigation} from 'expo-router';
 import moment from 'moment-timezone';
 import React, {useCallback, useEffect, useMemo, useReducer, useRef, useState} from 'react';
 import {useIntl} from 'react-intl';
-import {Keyboard, View} from 'react-native';
+import {ActionSheetIOS, Alert, Keyboard, Platform, View} from 'react-native';
 import {KeyboardAwareScrollView, type KeyboardAwareScrollViewRef} from 'react-native-keyboard-controller';
 import {SafeAreaView} from 'react-native-safe-area-context';
 
@@ -18,6 +19,7 @@ import {AppCallResponseTypes, AppFieldTypes, DEFAULT_TIME_INTERVAL_MINUTES} from
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
 import useDidUpdate from '@hooks/did_update';
+import {getModalHeaderOptions} from '@hooks/navigation_header';
 import {navigateBack} from '@screens/navigation';
 import {filterEmptyOptions} from '@utils/apps';
 import {resolveRelativeDate, parseDateInTimezone} from '@utils/date_utils';
@@ -28,9 +30,12 @@ import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 import {secureGetFromRecord} from '@utils/types';
 import {typography} from '@utils/typography';
 
+import AppsFormCards from './apps_form_cards';
 import AppsFormField from './apps_form_field';
+import AppsFormRowDetail from './apps_form_row_detail';
 import CollapsibleSection from './collapsible_section';
 import DialogIntroductionText from './dialog_introduction_text';
+import useGridRow from './use_grid_row';
 
 const getStyleFromTheme = makeStyleSheetFromTheme((theme: Theme) => {
     return {
@@ -134,6 +139,11 @@ function sectionHasError(field: AppField, errors: Errors): boolean {
 // when unnamed. renderField must derive the path the same way (same unfiltered arrays).
 function sectionKeyFor(field: AppField, path: string): string {
     return field.name || path;
+}
+
+function containsGrid(fields?: AppField[]): boolean {
+    return Boolean(fields?.some((f) => f.type === AppFieldTypes.COLLAPSIBLE &&
+        (f.collapsible_config?.layout === 'grid' || containsGrid(f.collapsible_config?.fields))));
 }
 
 function childPath(parentPath: string, index: number): string {
@@ -266,6 +276,9 @@ function AppsFormComponent({
     const [errors, setErrors] = useState(emptyErrorsState);
     const [values, dispatchValues] = useReducer(valuesReducer, form.fields, initValues);
 
+    // Owns which grid row (if any) is open on its own screen.
+    const {openRow, setOpenRowName, closeRow, rowTitle} = useGridRow(form.fields, form.submit_buttons, values);
+
     // Tracks per-section expand triggers. Incrementing a key forces the named
     // CollapsibleSection to open even if the user previously collapsed it.
     const [expandVersions, setExpandVersions] = useState<Record<string, number>>({});
@@ -293,6 +306,11 @@ function AppsFormComponent({
     // on return so user input survives (including edits made while the refresh was in
     // flight) while untouched fields pick up new server values.
     const userValuesRef = useRef<AppFormValues>({});
+    const [edited, setEdited] = useState(false);
+
+    // Set while a field refresh is pending. The form it returns carries the
+    // user's unsubmitted edits, so they stay protected by the discard prompt.
+    const fieldRefreshPendingRef = useRef(false);
 
     // The fields as they were when a refresh on return started; set while one is pending.
     const refreshPreviousFieldsRef = useRef<Map<string, AppField> | undefined>(undefined);
@@ -306,6 +324,9 @@ function AppsFormComponent({
     }, []);
 
     useDidUpdate(() => {
+        const fromFieldRefresh = fieldRefreshPendingRef.current;
+        fieldRefreshPendingRef.current = false;
+
         const previousFields = refreshPreviousFieldsRef.current;
         if (previousFields) {
             refreshPreviousFieldsRef.current = undefined;
@@ -324,6 +345,9 @@ function AppsFormComponent({
         }
 
         userValuesRef.current = {};
+        if (!fromFieldRefresh) {
+            setEdited(false);
+        }
         dispatchValues({elements: form.fields});
     }, [form]);
 
@@ -379,13 +403,32 @@ function AppsFormComponent({
 
         const newValues = {...values, [name]: value};
         userValuesRef.current[name] = value;
+        if (values[name] !== value) {
+            setEdited(true);
+
+            // An edit answers the field's error, and a grid card counts the
+            // errors left in its row.
+            setErrors((prev) => {
+                if (!(name in prev)) {
+                    return prev;
+                }
+                const {[name]: _cleared, ...rest} = prev;
+                return rest;
+            });
+        }
 
         if (field.refresh) {
             cancelRefreshOnReturn();
+            fieldRefreshPendingRef.current = true;
             refreshOnSelect(field, newValues, value).then((res) => {
                 // Check if component is still mounted before updating state
                 if (!isMountedRef.current) {
                     return;
+                }
+
+                // Only a form response replaces the form; clear the flag otherwise.
+                if (res.error || res.data?.type !== AppCallResponseTypes.FORM) {
+                    fieldRefreshPendingRef.current = false;
                 }
 
                 if (res.error) {
@@ -426,6 +469,8 @@ function AppsFormComponent({
                         }));
                 }
             }).catch((err) => {
+                fieldRefreshPendingRef.current = false;
+
                 // Handle promise rejection gracefully
                 if (isMountedRef.current) {
                     logWarning('RefreshOnSelect failed:', err);
@@ -473,6 +518,7 @@ function AppsFormComponent({
         submittingRef.current = true;
         setSubmitting(true);
         cancelRefreshOnReturn();
+        fieldRefreshPendingRef.current = false;
 
         const res = await submit(submission);
 
@@ -565,7 +611,26 @@ function AppsFormComponent({
     // forms with their own submit_buttons keep those inline instead.
     const hasSubmitButtonsField = Boolean(submitButtons?.options?.length);
     const submitLabel = form.submit_label || intl.formatMessage({id: 'interactive_dialog.submit', defaultMessage: 'Submit'});
+    const rowDoneLabel = intl.formatMessage({id: 'interactive_dialog.grid.row_done', defaultMessage: 'Done'});
     useEffect(() => {
+        // Inside a grid row the header check means "done with this row" and
+        // returns to the cards. Submitting from here would send the whole
+        // form while one record is on screen.
+        if (openRow) {
+            navigation.setOptions({
+                headerRight: () => (
+                    <View testID='apps_form_row_detail.done'>
+                        <NavigationButton
+                            onPress={closeRow}
+                            iconName='check'
+                            iconSize={24}
+                            accessibilityLabel={rowDoneLabel}
+                        />
+                    </View>
+                ),
+            });
+            return;
+        }
         if (hasSubmitButtonsField) {
             navigation.setOptions({headerRight: undefined});
             return;
@@ -586,7 +651,60 @@ function AppsFormComponent({
                 </View>
             ),
         });
-    }, [navigation, hasSubmitButtonsField, submitting, uploadingFields, submitLabel, handleSubmit, style]);
+    }, [navigation, hasSubmitButtonsField, submitting, uploadingFields, submitLabel, handleSubmit, openRow, closeRow, rowDoneLabel]);
+
+    // A grid can hold many rows of edits, and a swipe down, the close button
+    // or Android back would drop them all. Ask first. A submit closes the
+    // dialog while submitting, so it is never asked about.
+    const hasGrid = useMemo(() => containsGrid(form.fields), [form.fields]);
+    usePreventRemove(hasGrid && edited && !submitting, ({data}) => {
+        Keyboard.dismiss();
+        const message = intl.formatMessage({id: 'interactive_dialog.discard.message', defaultMessage: 'Your edits have not been submitted and will be lost.'});
+        const keep = intl.formatMessage({id: 'interactive_dialog.discard.keep', defaultMessage: 'Keep editing'});
+        const discard = intl.formatMessage({id: 'interactive_dialog.discard.confirm', defaultMessage: 'Discard changes'});
+        const leave = () => navigation.dispatch(data.action);
+
+        // Each platform's own confirmation: an action sheet on iOS, a dialog
+        // on Android.
+        if (Platform.OS === 'ios') {
+            ActionSheetIOS.showActionSheetWithOptions(
+                {message, options: [discard, keep], destructiveButtonIndex: 0, cancelButtonIndex: 1},
+                (index) => index === 0 && leave(),
+            );
+            return;
+        }
+        Alert.alert(
+            intl.formatMessage({id: 'interactive_dialog.discard.title', defaultMessage: 'Discard changes?'}),
+            message,
+            [
+                {text: keep, style: 'cancel'},
+                {text: discard, style: 'destructive', onPress: leave},
+            ],
+        );
+    });
+
+    // Inside a row the corner close would discard the whole form, so it goes
+    // back to the cards instead, as any screen pushed inside a modal does, and
+    // the header names the row. Leaving the row restores the form's title; an
+    // undefined headerTitle would fall back to the route name.
+    const backToListLabel = intl.formatMessage({id: 'interactive_dialog.grid.back_to_list_label', defaultMessage: 'Back to list'});
+    const openRowTitle = openRow ? rowTitle(openRow) : '';
+    const formTitle = form.title || '';
+    useDidUpdate(() => {
+        navigation.setOptions({
+            headerTitle: openRow ? openRowTitle : formTitle,
+            headerLeft: openRow ? () => (
+                <View testID='apps_form_row_detail.back'>
+                    <NavigationButton
+                        onPress={closeRow}
+                        iconName='chevron-left'
+                        iconSize={24}
+                        accessibilityLabel={backToListLabel}
+                    />
+                </View>
+            ) : getModalHeaderOptions(theme, close, 'close.apps_form.button').headerLeft,
+        });
+    }, [Boolean(openRow), openRowTitle, formTitle]);
 
     const performLookup = useCallback(async (name: string, userInput: string): Promise<AppSelectOption[]> => {
         const field = flattenAppFields(form.fields || []).find((f) => f.name === name);
@@ -655,6 +773,25 @@ function AppsFormComponent({
     // force-expand keys line up; filtered-out children just render as null.
     const renderField = useCallback((field: AppField, path: string, depth = 0): React.ReactNode => {
         if (field.type === AppFieldTypes.COLLAPSIBLE) {
+            // A grid container lays its child sections out as summary cards; a
+            // card opens its row in its own view, where the fields are edited.
+            // See AppsFormCards and useGridRow.
+            if (field.collapsible_config?.layout === 'grid') {
+                return (
+                    <AppsFormCards
+                        key={sectionKeyFor(field, path)}
+                        field={field}
+                        gridPath={path}
+                        values={values}
+                        errors={errors}
+                        excludeName={form.submit_buttons}
+                        rowTitle={rowTitle}
+                        renderField={(f) => renderField(f, f.name || '')}
+                        onOpenRow={setOpenRowName}
+                    />
+                );
+            }
+
             const rawChildren = field.collapsible_config?.fields || [];
             const renderedChildren = rawChildren.map((child, i) => renderField(child, childPath(path, i), depth + 1));
 
@@ -697,7 +834,15 @@ function AppsFormComponent({
                 serverUrl={serverUrl}
             />
         );
-    }, [values, errors, expandVersions, performLookup, onChange, setFieldUploading, channelId, serverUrl, form.submit_buttons]);
+    }, [values, errors, expandVersions, performLookup, onChange, setFieldUploading, channelId, serverUrl, form.submit_buttons, rowTitle, setOpenRowName]);
+
+    // A grid row's fields render through the normal field path with full label,
+    // help text and error. An unnamed section among them is keyed by its
+    // position in the row so two of them don't collide.
+    const renderRowDetailField = useCallback(
+        (field: AppField, index: number): React.ReactNode => renderField(field, field.name || `row_detail/${index}`),
+        [renderField],
+    );
 
     return (
         <SafeAreaView
@@ -723,13 +868,19 @@ function AppsFormComponent({
                         />
                     </View>
                 )}
-                {form.header &&
+                {!openRow && form.header &&
                     <DialogIntroductionText
                         value={form.header}
                     />
                 }
-                {(form.fields || []).map((field, index) => renderField(field, childPath('', index)))}
-                {hasSubmitButtonsField && (
+                {openRow ? (
+                    <AppsFormRowDetail
+                        row={openRow}
+                        excludeName={form.submit_buttons}
+                        renderField={renderRowDetailField}
+                    />
+                ) : (form.fields || []).map((field, index) => renderField(field, childPath('', index)))}
+                {!openRow && hasSubmitButtonsField && (
                     <View
                         style={style.buttonsWrapper}
                     >

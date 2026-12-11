@@ -35,6 +35,7 @@ export const SNACK_BAR_TYPE = keyMirror({
     RESCHEDULED_POST: null,
     DELETE_SCHEDULED_POST_ERROR: null,
     PLAYBOOK_ERROR: null,
+    DIALOG_ACTION_ERROR: null,
     ENABLE_TRANSLATION: null,
     BOR_POST_EXPIRED: null,
     EPHEMERAL_MODE_ZERO_PERSISTENCE_ACTIVE: null,
@@ -149,6 +150,10 @@ const messages = defineMessages({
     PLAYBOOK_ERROR: {
         id: 'snack.bar.playbook.error',
         defaultMessage: 'Unable to perform action. Please try again later.',
+    },
+    DIALOG_ACTION_ERROR: {
+        id: 'snack.bar.dialog_action.error',
+        defaultMessage: 'Action failed. Please try again.',
     },
     ENABLE_TRANSLATION: {
         id: 'snack.bar.enable.translation',
@@ -318,6 +323,12 @@ export const SNACK_BAR_CONFIG: Record<string, SnackBarConfig> = {
     },
     PLAYBOOK_ERROR: {
         message: messages.PLAYBOOK_ERROR,
+        iconName: 'alert-outline',
+        hasAction: false,
+        type: MESSAGE_TYPE.ERROR,
+    },
+    DIALOG_ACTION_ERROR: {
+        message: messages.DIALOG_ACTION_ERROR,
         iconName: 'alert-outline',
         hasAction: false,
         type: MESSAGE_TYPE.ERROR,

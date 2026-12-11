@@ -577,6 +577,89 @@ describe('DialogRouter', () => {
                 confirmed: true,
             });
         });
+
+        const sectionElement = (name: string, children: DialogElement[]): DialogElement => ({
+            ...textElement(name),
+            type: 'collapsible',
+            collapsible_config: {elements: children},
+        } as DialogElement);
+
+        it('should keep values of fields nested in a section in the submission after a refresh', async () => {
+            const nestedConfig: InteractiveDialogConfig = {
+                ...mockConfig,
+                dialog: {...mockConfig.dialog, elements: [sectionElement('row_1', [textElement('row_1_weight')])]},
+            };
+
+            // The refresh adds a second row, as a grid's "add a row" does.
+            mockSubmitInteractiveDialog.mockResolvedValueOnce({
+                data: {
+                    type: 'form',
+                    form: {
+                        ...nestedConfig.dialog,
+                        elements: [
+                            sectionElement('row_1', [textElement('row_1_weight')]),
+                            sectionElement('row_2', [textElement('row_2_weight')]),
+                        ],
+                    },
+                },
+            });
+            mockInteractiveDialogAdapter.convertResponseToAppCall.mockReturnValueOnce({
+                data: {type: 'ok'},
+            } as any);
+
+            renderWithIntl(
+                <DialogRouter
+                    config={nestedConfig}
+                    channelId='channel-id-1'
+                />,
+            );
+
+            const refreshOnSelect = mockAppsFormComponent.mock.calls[0][0].refreshOnSelect;
+            await act(async () => {
+                await refreshOnSelect({name: 'add_row'} as AppField, {row_1_weight: '10'});
+            });
+
+            const submit = mockAppsFormComponent.mock.calls[mockAppsFormComponent.mock.calls.length - 1][0].submit;
+            await act(async () => {
+                await submit({row_1_weight: '42', row_2_weight: '7'});
+            });
+
+            const finalCall = mockSubmitInteractiveDialog.mock.calls[mockSubmitInteractiveDialog.mock.calls.length - 1];
+            expect(finalCall[1].submission).toEqual({
+                row_1_weight: '42',
+                row_2_weight: '7',
+            });
+        });
+
+        it('should keep the form in place when the server rejects a submit after a refresh', async () => {
+            mockSubmitInteractiveDialog.mockResolvedValueOnce({
+                data: {type: 'form', form: {...stepOneConfig.dialog}},
+            });
+            mockInteractiveDialogAdapter.convertResponseToAppCall.mockReturnValueOnce({
+                error: {type: 'error', text: 'Submission failed with validation errors', data: {errors: {first_name: 'Required'}}},
+            } as any);
+
+            renderWithIntl(
+                <DialogRouter
+                    config={stepOneConfig}
+                    channelId='channel-id-1'
+                />,
+            );
+
+            const refreshOnSelect = mockAppsFormComponent.mock.calls[0][0].refreshOnSelect;
+            await act(async () => {
+                await refreshOnSelect({name: 'first_name'} as AppField, {first_name: 'Ada'});
+            });
+
+            const before = mockAppsFormComponent.mock.calls[mockAppsFormComponent.mock.calls.length - 1][0];
+            await act(async () => {
+                await before.submit({first_name: '', nickname: 'Adie'});
+            });
+
+            // A new form object resets every value the user typed since the refresh.
+            const after = mockAppsFormComponent.mock.calls[mockAppsFormComponent.mock.calls.length - 1][0];
+            expect(after.form).toBe(before.form);
+        });
     });
 
     describe('refresh requests', () => {
