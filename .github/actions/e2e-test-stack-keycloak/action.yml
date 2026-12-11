@@ -117,10 +117,13 @@ runs:
         echo "::add-mask::${kc_token}"
         printf 'Authorization: Bearer %s\n' "$kc_token" > "${work}/kc.auth"
         users="${url}/admin/realms/${realm}/users"
-        jq -n --arg u "$user_name" '{username: $u, email: "mobile-sso-user@sample.com", firstName: "Mobile", lastName: "Sso", enabled: true, emailVerified: true}' \
+        user_email="${user_name}-${index}@sample.com"
+        jq -n --arg u "$user_name" --arg e "$user_email" '{username: $u, email: $e, firstName: "Mobile", lastName: "Sso", enabled: true, emailVerified: true}' \
           | curl -sS --max-time 60 -o /dev/null -w '%{http_code}' -H "@${work}/kc.auth" \
             -H 'Content-Type: application/json' --data @- "$users" > "${work}/create.status"
         status=$(cat "${work}/create.status")
+        # The email is unique per shard, so a 409 means this username already exists (a re-run), not that another
+        # user holds the email.
         if [ "$status" != 201 ] && [ "$status" != 409 ]; then
           echo "::error::creating the Keycloak user returned HTTP ${status}"
           exit 1
