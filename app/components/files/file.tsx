@@ -40,6 +40,9 @@ type FileProps = {
     showDate?: boolean;
     updateFileForGallery: (idx: number, file: FileInfo) => void;
     asCard?: boolean;
+
+    // Shows the file's icon instead of loading the image or video itself.
+    iconOnly?: boolean;
     isPressDisabled?: boolean;
 };
 
@@ -87,6 +90,7 @@ const File = ({
     showDate = false,
     updateFileForGallery,
     wrapperWidth = 300,
+    iconOnly = false,
     isPressDisabled = false,
 }: FileProps) => {
     const document = useRef<DocumentRef>(null);
@@ -150,7 +154,7 @@ const File = ({
     );
 
     let fileComponent;
-    if (isRejected) {
+    if (isRejected || iconOnly) {
         // Rejected files render as generic card regardless of file type
         fileComponent = renderCardWithImage(touchableWithPreview);
     } else if (isVideo(file)) {

@@ -81,8 +81,8 @@ export function convertAppFormValuesToDialogSubmission(
             return;
         }
 
-        // Action buttons have no value to submit - skip them entirely
-        if (element.type === DialogElementTypes.ACTION_BUTTON) {
+        // Action buttons and previews have no value to submit - skip them entirely
+        if (element.type === DialogElementTypes.ACTION_BUTTON || element.type === DialogElementTypes.PREVIEW) {
             return;
         }
 
@@ -243,6 +243,17 @@ export function convertDialogElementToAppField(element: DialogElement): AppField
             if (element.action_button.context) {
                 appField.action_button_context = element.action_button.context;
             }
+        }
+    }
+
+    // Previews are display-only, so they are never required.
+    if (element.type === DialogElementTypes.PREVIEW) {
+        appField.is_required = false;
+        appField.preview_file_id = element.preview_config?.file_id || undefined;
+        appField.subtype = element.subtype || undefined;
+        const maxHeight = element.preview_config?.max_height;
+        if (maxHeight && maxHeight > 0) {
+            appField.preview_max_height = maxHeight;
         }
     }
 

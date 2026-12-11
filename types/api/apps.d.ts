@@ -212,6 +212,10 @@ type AppField = {
     action_button_url?: string;
     action_button_context?: Record<string, string>;
 
+    // Preview props: ID of the file shown, and crop height in pixels (unset shows it whole)
+    preview_file_id?: string;
+    preview_max_height?: number;
+
     // Collapsible section props
     collapsible_config?: AppCollapsibleConfig;
 };

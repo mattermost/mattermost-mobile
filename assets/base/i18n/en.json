@@ -595,6 +595,8 @@
   "interactive_dialog.error.invalid_option": "Must be a valid option",
   "interactive_dialog.error.required": "This field is required.",
   "interactive_dialog.error.too_short": "Minimum input length is {minLength}.",
+  "interactive_dialog.preview.open": "Open {name}",
+  "interactive_dialog.preview.unavailable": "Preview unavailable",
   "interactive_dialog.radio.clear_selection": "Clear selection",
   "interactive_dialog.refresh_failed": "Failed to refresh form fields",
   "interactive_dialog.submission_failed": "Submission failed",

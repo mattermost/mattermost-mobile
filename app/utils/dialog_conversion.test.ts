@@ -1,6 +1,8 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import {AppFieldTypes} from '@constants/apps';
+
 import {
     collectFileIds,
     convertAppFormValuesToDialogSubmission,
@@ -509,6 +511,26 @@ describe('dialog_conversion', () => {
             expect(result.errors).toEqual([]);
         });
 
+        it('should exclude preview elements from the submission', () => {
+            const previewElement = {
+                name: 'preview_field',
+                type: DialogElementTypes.PREVIEW,
+                preview_config: {file_id: 'abcdefghijklmnopqrstuvwxyz'},
+            } as DialogElement;
+
+            const values: AppFormValues = {
+                text_field: 'user input text',
+                preview_field: 'abcdefghijklmnopqrstuvwxyz',
+            };
+
+            const result = convertAppFormValuesToDialogSubmission(values, [...mockElements, previewElement]);
+
+            expect(result.submission).toEqual({
+                text_field: 'user input text',
+            });
+            expect(result.errors).toEqual([]);
+        });
+
         it('should convert file element values to a comma-joined id string', () => {
             const fileElement: DialogElement = {
                 name: 'attachment',
@@ -783,6 +805,49 @@ describe('dialog_conversion', () => {
             expect(result.type).toBe('action_button');
             expect(result.action_button_url).toBe('/plugins/my-plugin/child-dialog');
             expect(result.action_button_context).toEqual({parent_id: '123'});
+        });
+
+        describe('preview elements', () => {
+            const preview = {
+                name: 'load_plan',
+                type: DialogElementTypes.PREVIEW,
+                preview_config: {file_id: 'abcdefghijklmnopqrstuvwxyz'},
+            } as DialogElement;
+
+            it('should carry the file ID as preview_file_id, not as a value to submit', () => {
+                const result = convertDialogElementToAppField(preview);
+
+                expect(result.type).toBe(AppFieldTypes.PREVIEW);
+                expect(result.preview_file_id).toBe('abcdefghijklmnopqrstuvwxyz');
+                expect(result.value).toBeUndefined();
+            });
+
+            it('should never mark a preview as required', () => {
+                expect(convertDialogElementToAppField({...preview, optional: false}).is_required).toBe(false);
+            });
+
+            it('should carry subtype and max_height', () => {
+                const result = convertDialogElementToAppField({
+                    ...preview,
+                    subtype: 'first_page',
+                    preview_config: {file_id: 'abcdefghijklmnopqrstuvwxyz', max_height: 250},
+                } as DialogElement);
+
+                expect(result.subtype).toBe('first_page');
+                expect(result.preview_max_height).toBe(250);
+            });
+
+            it('should leave out a max_height of 0, which means the default', () => {
+                expect(convertDialogElementToAppField({...preview, preview_config: {file_id: 'abcdefghijklmnopqrstuvwxyz', max_height: 0}}).preview_max_height).toBeUndefined();
+            });
+
+            it('should show nothing for a preview with no preview_config file_id', () => {
+                expect(convertDialogElementToAppField({...preview, preview_config: undefined}).preview_file_id).toBeUndefined();
+            });
+
+            it('should allow a preview without a display_name', () => {
+                expect(convertDialogElementToAppField(preview).label).toBeUndefined();
+            });
         });
 
         it('should not mark action_button elements as required when optional is omitted', () => {
