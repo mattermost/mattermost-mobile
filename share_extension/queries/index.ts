@@ -20,8 +20,13 @@ export const recordShareDestination = async (serverUrl: string, channelId: strin
         const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
         await database.write(async () => {
             const member = await getMyChannel(database, channelId);
-            await member?.update((m) => {
-                m.lastViewedAt = Math.max(m.lastViewedAt, Date.now());
+            const now = Date.now();
+            if (!member || member.lastViewedAt >= now) {
+                return;
+            }
+
+            await member.update((m) => {
+                m.lastViewedAt = now;
             });
         });
     } catch (error) {

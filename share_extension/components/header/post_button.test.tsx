@@ -97,6 +97,16 @@ describe('share extension post handoff', () => {
         expect(member.lastViewedAt).toBe(10);
     });
 
+    it('should hand off without rewriting a newer channel view', async () => {
+        const member = await seedChannel(database, channelId, Date.now() + 60_000);
+        const update = jest.spyOn(member, 'update');
+
+        await pressPost('A message', []);
+
+        expect(update).not.toHaveBeenCalled();
+        expect(MattermostShare.close).toHaveBeenCalledTimes(1);
+    });
+
     it('should still hand off the share if updating Recent fails', async () => {
         jest.spyOn(database, 'write').mockRejectedValueOnce(new Error('database unavailable'));
 
