@@ -1166,6 +1166,8 @@ var SSO_PATHS = [
   "app/utils/saml_challenge.ts",
   "app/constants/sso.ts",
   "app/actions/remote/session.ts",
+  "app/client/rest/users.ts",
+  "app/utils/server/**",
   "detox/e2e/test/products/sso/**",
   "detox/e2e/support/sso_*.ts",
   "detox/.detoxrc.json",

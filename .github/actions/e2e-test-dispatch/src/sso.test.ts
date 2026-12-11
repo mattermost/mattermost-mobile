@@ -10,6 +10,8 @@ test("touchesSso is true for the SSO screens, entry points, specs, configuration
         "app/routes/(unauthenticated)/sso.tsx",
         "app/utils/deep_link/index.ts",
         "app/actions/remote/session.ts",
+        "app/client/rest/users.ts",
+        "app/utils/server/index.ts",
         "detox/e2e/test/products/sso/sso_saml_login.e2e.ts",
         "detox/e2e/support/sso_keycloak.ts",
         "detox/.detoxrc.json",
