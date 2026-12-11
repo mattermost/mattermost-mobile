@@ -1371,7 +1371,8 @@ async function decide(env, gh, io) {
     const filtered = await filterPullRequest(gh, repo, pr, envValue(env, "PATHS"), changedFiles);
     decision = filtered.decision;
     reason = filtered.reason;
-    if (decision === "dispatch" && !hand && filtered.files !== void 0 && touchesSso(filtered.files)) {
+    if (!hand && filtered.files !== void 0 && touchesSso(filtered.files)) {
+      decision = "dispatch";
       lanes2 = addLanes(lanes2, ["detox-android-sso"]);
       sso = true;
     }
@@ -1384,7 +1385,7 @@ async function decide(env, gh, io) {
     }
   } else {
     reason = `ci passed on ${ref}`;
-    if (!hand && await pushTouchesSso(gh, repo, sha)) {
+    if (!hand && await pushTouchesSso(gh, repo, ref, sha)) {
       lanes2 = addLanes(lanes2, ["detox-ios-sso", "detox-android-sso"]);
       sso = true;
     }
@@ -1565,7 +1566,8 @@ async function filterPullRequest(gh, repo, pr, pathsJson, changedFiles) {
   }
   const tsv = files.map((file) => `${file.filename ?? ""}	${file.previous_filename ?? ""}`).join("\n");
   const result = impact(pathsJson, tsv);
-  if (result === "miss") return { decision: "skip", reason: `pull request ${pr} has no app-impacting files` };
+  if (result === "miss")
+    return { decision: "skip", reason: `pull request ${pr} has no app-impacting files`, files: tsv };
   if (result === "hit")
     return { decision: "dispatch", reason: `pull request ${pr} changes app-impacting files`, files: tsv };
   return { decision: "dispatch", reason: "the impact filter failed; running E2E", files: tsv };
@@ -1576,9 +1578,25 @@ function addLanes(lanes2, extra) {
   return chosen.join(",");
 }
 var COMMIT_FILE_LIMIT = 300;
-async function pushTouchesSso(gh, repo, sha) {
+async function pushBefore(gh, repo, branch, sha) {
   try {
-    const commit = await gh.json(`/repos/${repoPath(repo)}/commits/${sha}?per_page=${COMMIT_FILE_LIMIT}`);
+    const events = await gh.json(`/repos/${repoPath(repo)}/events?per_page=100`);
+    if (!Array.isArray(events)) return "";
+    for (const event of events) {
+      if (event?.type !== "PushEvent" || event.payload?.head !== sha || event.payload.ref !== `refs/heads/${branch}`)
+        continue;
+      const before = (event.payload.before ?? "").toLowerCase();
+      return SHA.test(before) && !/^0+$/.test(before) ? before : "";
+    }
+  } catch {
+  }
+  return "";
+}
+async function pushTouchesSso(gh, repo, branch, sha) {
+  try {
+    const before = await pushBefore(gh, repo, branch, sha);
+    const url = before ? `/repos/${repoPath(repo)}/compare/${before}...${sha}?per_page=${COMMIT_FILE_LIMIT}` : `/repos/${repoPath(repo)}/commits/${sha}?per_page=${COMMIT_FILE_LIMIT}`;
+    const commit = await gh.json(url);
     const files = commit.files;
     if (!Array.isArray(files) || files.length >= COMMIT_FILE_LIMIT) return true;
     return touchesSso(files.map((file) => `${file.filename ?? ""}	${file.previous_filename ?? ""}`).join("\n"));

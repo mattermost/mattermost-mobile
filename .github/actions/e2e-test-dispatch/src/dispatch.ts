@@ -216,8 +216,10 @@ export async function decide(env: Env, gh: Gh, io: Io): Promise<void> {
         const filtered = await filterPullRequest(gh, repo, pr, envValue(env, "PATHS"), changedFiles);
         decision = filtered.decision;
         reason = filtered.reason;
-        // Only the Android SSO lane runs on a pull request, and only when the pull request touches SSO.
-        if (decision === "dispatch" && !hand && filtered.files !== undefined && touchesSso(filtered.files)) {
+        // Only the Android SSO lane runs on a pull request, and only when the pull request touches SSO. That holds
+        // even when no changed file is app-impacting, so it is checked before the skip.
+        if (!hand && filtered.files !== undefined && touchesSso(filtered.files)) {
+            decision = "dispatch";
             lanes = addLanes(lanes, ["detox-android-sso"]);
             sso = true;
         }
@@ -232,7 +234,7 @@ export async function decide(env: Env, gh: Gh, io: Io): Promise<void> {
         reason = `ci passed on ${ref}`;
         // A push to main or a release branch runs both SSO lanes when the commit touches SSO. A commit whose
         // files cannot be read counts as touching it, as the pull request filter runs E2E on doubt.
-        if (!hand && (await pushTouchesSso(gh, repo, sha))) {
+        if (!hand && (await pushTouchesSso(gh, repo, ref, sha))) {
             lanes = addLanes(lanes, ["detox-ios-sso", "detox-android-sso"]);
             sso = true;
         }
@@ -469,7 +471,10 @@ async function filterPullRequest(
 
     const tsv = files.map((file) => `${file.filename ?? ""}\t${file.previous_filename ?? ""}`).join("\n");
     const result = impact(pathsJson, tsv);
-    if (result === "miss") return { decision: "skip", reason: `pull request ${pr} has no app-impacting files` };
+    // The files are always returned, so that a pull request touching only SSO paths, which paths.json does not
+    // treat as app-impacting, still runs the SSO lane.
+    if (result === "miss")
+        return { decision: "skip", reason: `pull request ${pr} has no app-impacting files`, files: tsv };
     if (result === "hit")
         return { decision: "dispatch", reason: `pull request ${pr} changes app-impacting files`, files: tsv };
     return { decision: "dispatch", reason: "the impact filter failed; running E2E", files: tsv };
@@ -485,10 +490,41 @@ function addLanes(lanes: string, extra: string[]): string {
 /** The most files GET /commits/{sha} lists, so a commit that reaches it may have more. */
 const COMMIT_FILE_LIMIT = 300;
 
-/** Whether the commit a push added touches SSO. Any doubt, a failed read or a full file list, says it does. */
-async function pushTouchesSso(gh: Gh, repo: string, sha: string): Promise<boolean> {
+/**
+ * The commit the push to branch started from, read from the repository's recent push events, or "" when it is not
+ * there (a new branch, an old push or a failed read).
+ */
+async function pushBefore(gh: Gh, repo: string, branch: string, sha: string): Promise<string> {
     try {
-        const commit = (await gh.json(`/repos/${repoPath(repo)}/commits/${sha}?per_page=${COMMIT_FILE_LIMIT}`)) as {
+        const events = await gh.json(`/repos/${repoPath(repo)}/events?per_page=100`);
+        if (!Array.isArray(events)) return "";
+        for (const event of events as { type?: string; payload?: { ref?: string; head?: string; before?: string } }[]) {
+            if (
+                event?.type !== "PushEvent" ||
+                event.payload?.head !== sha ||
+                event.payload.ref !== `refs/heads/${branch}`
+            )
+                continue;
+            const before = (event.payload.before ?? "").toLowerCase();
+            return SHA.test(before) && !/^0+$/.test(before) ? before : "";
+        }
+    } catch {
+        // No before commit, so the head commit alone is read.
+    }
+    return "";
+}
+
+/**
+ * Whether the push to branch touches SSO, over its whole before..after range when the before commit is found, else
+ * over the head commit. Any doubt, a failed read or a full file list, says it does.
+ */
+async function pushTouchesSso(gh: Gh, repo: string, branch: string, sha: string): Promise<boolean> {
+    try {
+        const before = await pushBefore(gh, repo, branch, sha);
+        const url = before
+            ? `/repos/${repoPath(repo)}/compare/${before}...${sha}?per_page=${COMMIT_FILE_LIMIT}`
+            : `/repos/${repoPath(repo)}/commits/${sha}?per_page=${COMMIT_FILE_LIMIT}`;
+        const commit = (await gh.json(url)) as {
             files?: { filename?: string; previous_filename?: string | null }[];
         };
         const files = commit.files;

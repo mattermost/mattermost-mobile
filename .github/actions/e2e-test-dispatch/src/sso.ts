@@ -2,7 +2,7 @@ import { compileGlob } from "./impact.ts";
 
 /**
  * What counts as touching SSO. A change to one of these paths adds the SSO lanes to an automatic run (see
- * ssoLanesFor in dispatch.ts): the sign-in and SSO screens, the routes and entry points that receive an SSO
+ * touchesSso below, and addLanes and pushTouchesSso in dispatch.ts): the sign-in and SSO screens, the routes and entry points that receive an SSO
  * callback or deep link, the session actions, the SSO specs and their helpers, the SSO Detox configurations, and
  * the E2E dispatcher and lane files themselves. Globs as in paths.json: ** crosses directories, * stays in one.
  */
