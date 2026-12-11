@@ -32,7 +32,7 @@ import {isDefaultChannel, isDMorGM, sortChannelsByDisplayName} from '@utils/chan
 import {getReadDenial} from '@utils/channel_policy';
 import {getFullErrorMessage} from '@utils/errors';
 import {isMinimumServerVersion, isTablet} from '@utils/helpers';
-import {logDebug, logError} from '@utils/log';
+import {logDebug, logError, logInfo} from '@utils/log';
 import {processIsCRTEnabled} from '@utils/thread';
 
 import type {Database, Model} from '@nozbe/watermelondb';
@@ -173,6 +173,9 @@ const entryRest = async (serverUrl: string, teamId?: string, channelId?: string,
         };
         if (initialTeamId) {
             chData = await fetchMyChannelsForTeam(serverUrl, initialTeamId, false, lastDisconnectedAt, true, false, isCRTEnabled, groupLabel);
+            if (chData.error) {
+                return {error: chData.error};
+            }
         }
 
         initialChannelId = await entryInitialChannelId(database, initialChannelId, teamId, initialTeamId, meData?.user?.locale || '', chData?.channels, chData?.memberships);
@@ -372,6 +375,7 @@ async function kickFromMissingChannel(serverUrl: string, database: Database, cha
             event = isDMorGM(channel) ? await getDmGmAccessRevokedEvent(serverUrl, error) : Events.CHANNEL_ACCESS_REVOKED;
         }
     }
+    logInfo('kickFromMissingChannel: kicking from channel', channelId, event ?? Events.LEAVE_CHANNEL);
     await handleKickFromChannel(serverUrl, channelId, event);
 }
 

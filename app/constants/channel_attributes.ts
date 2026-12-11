@@ -36,6 +36,13 @@ export const MAX_PROPERTY_VALUE_PATCH_ITEMS = 50;
 // Types whose stored value is an option id, so it can point at a renamed or removed option.
 export const OPTION_BACKED_FIELD_TYPES = new Set<string>(['select', 'multiselect', 'rank']);
 
+// Types the server has an editor for (its channelAttributeHasEditor). A missing
+// required value of any other type never blocks a change; the server skips it.
+export const SERVER_EDITOR_FIELD_TYPES = new Set<string>(['text', 'select', 'multiselect', 'rank', 'graph']);
+
+// attrs keys naming the identity provider that syncs a field's values.
+export const PROPERTY_SYNC_SOURCE_ATTRS = ['ldap', 'saml', 'openid'] as const;
+
 // Matches the server limit; longer input gets a 400, not a trim.
 export const PROPERTY_TEXT_VALUE_MAX_LENGTH = 64;
 
