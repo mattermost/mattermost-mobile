@@ -611,8 +611,8 @@ jobs:
       e2e_test_stack_account: ${{ needs.setup.outputs.account }}
       e2e_test_stack_channel: ${{ needs.setup.outputs.channel }}
       e2e_test_stack_server_image: ${{ needs.setup.outputs.server-image }}
-      # A run with a pr_number runs every spec on 40 workers; a run without one uses 32.
-      parallelism: ${{ inputs.pr_number != '' && '40' || '32' }}
+      # Every spec on 40 workers, so a pull request finishes in about 30 minutes.
+      parallelism: "40"
       e2e_test_stack_batch: ${{ fromJSON(needs.setup.outputs.batches)['detox-android'] }}
     secrets:
       E2E_TEST_STACK_CREDENTIALS_KEY: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
