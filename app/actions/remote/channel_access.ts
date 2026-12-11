@@ -30,9 +30,13 @@ import type {Database, Model} from '@nozbe/watermelondb';
 
 const BATCH_SIZE = 10;
 
+// What a run of checks came to: whether any of them could not finish, a failed request or write, so
+// a caller relying on the outcome knows to ask again.
+type ChecksResult = {failed: boolean};
+
 // One run at a time per server: work arriving mid-run is picked up by its next pass, so a burst of
 // events costs at most two passes and two passes never restore the same channel concurrently.
-const running = new Set<string>();
+const running = new Map<string, Promise<ChecksResult>>();
 
 // An archived channel is not brought back by the policy.
 const isRestorable = (channel: Channel) => channel.delete_at === 0;
@@ -63,13 +67,15 @@ async function fetchInBatches<T>(ids: string[], fetch: (id: string) => Promise<T
 }
 
 // Direct and group messages belong to no team: they go back to every team's Direct Messages category
-// without a request, and their display names and missing profiles are fetched in one batch.
-async function prepareRestoredConversations(serverUrl: string, database: Database, operator: ServerDataOperator, conversations: Channel[]): Promise<Model[]> {
+// without a request, and their display names and missing profiles are fetched in one batch. Teams whose
+// categories were fetched are skipped: those categories list the conversations, and preparing the same
+// link twice would fail the write.
+async function prepareRestoredConversations(serverUrl: string, database: Database, operator: ServerDataOperator, conversations: Channel[], categorizedTeamIds: Set<string>): Promise<Model[]> {
     const [user, teammateDisplayNameSetting] = await Promise.all([getCurrentUser(database), getTeammateNameDisplay(database)]);
 
     // Names the conversations in place, so they are stored named.
     const {users} = await fetchMissingDirectChannelsInfo(serverUrl, conversations, user?.locale, teammateDisplayNameSetting, user?.id, true);
-    const {models: categoryModels} = await addDirectChannelsToDefaultCategories(serverUrl, conversations.map((c) => c.id), true);
+    const {models: categoryModels} = await addDirectChannelsToDefaultCategories(serverUrl, conversations.map((c) => c.id), true, categorizedTeamIds);
     const userModels = users?.length ? await operator.handleUsers({users, prepareRecordsOnly: true}) : [];
     return [...(categoryModels ?? []), ...userModels];
 }
@@ -91,7 +97,7 @@ async function prepareRestoredChannels(serverUrl: string, operator: ServerDataOp
         return [];
     }
 
-    const models: Model[] = conversations.length ? await prepareRestoredConversations(serverUrl, database, operator, conversations) : [];
+    const models: Model[] = conversations.length ? await prepareRestoredConversations(serverUrl, database, operator, conversations, categorizedTeamIds) : [];
     const isCRTEnabled = await getIsCRTEnabled(database);
     const {models: channelModels} = await storeAllMyChannels(serverUrl, restored, memberships, isCRTEnabled, true);
     models.push(...(channelModels ?? []));
@@ -133,7 +139,7 @@ export async function removeDeniedChannels(serverUrl: string, operator: ServerDa
 // tells which stored channels were denied and which were regained. It lists the direct and group
 // messages too, each left out when a read policy denies it. Memberships are only fetched to restore the
 // regained ones.
-async function checkTeam(serverUrl: string, operator: ServerDataOperator, teamId: string): Promise<Model[]> {
+async function checkTeam(serverUrl: string, operator: ServerDataOperator, teamId: string): Promise<{models: Model[]; failed: boolean}> {
     const {database} = operator;
     const client = NetworkManager.getClient(serverUrl);
 
@@ -150,7 +156,7 @@ async function checkTeam(serverUrl: string, operator: ServerDataOperator, teamId
         channels = await client.getMyChannels(teamId);
     } catch (error) {
         logRequestFailure(serverUrl, 'checkTeam', error);
-        return [];
+        return {models: [], failed: true};
     }
 
     // An empty list means every stored channel was denied: a user with no memberships at all gets a
@@ -170,10 +176,11 @@ async function checkTeam(serverUrl: string, operator: ServerDataOperator, teamId
             models.push(...await prepareRestoredChannels(serverUrl, operator, regained, memberships));
         } catch (error) {
             logRequestFailure(serverUrl, 'checkTeam memberships', error);
+            return {models, failed: true};
         }
     }
 
-    return models;
+    return {models, failed: false};
 }
 
 async function checkChannels(serverUrl: string, operator: ServerDataOperator, channelIds: string[]): Promise<Model[]> {
@@ -196,12 +203,13 @@ async function checkChannels(serverUrl: string, operator: ServerDataOperator, ch
     return prepareRestoredChannels(serverUrl, operator, regained, fetched.map(([, membership]) => membership));
 }
 
-async function runChecks(serverUrl: string, {teamIds, channelIds}: PendingChannelAccessChecks) {
+async function runChecks(serverUrl: string, {teamIds, channelIds}: PendingChannelAccessChecks): Promise<ChecksResult> {
     let restored = false;
+    let failed = false;
     try {
         const {database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
         if (!(await isChannelAccessEnforced(database))) {
-            return;
+            return {failed: false};
         }
 
         // Older servers still list denied channels; the view call and the render decision are what
@@ -210,10 +218,12 @@ async function runChecks(serverUrl: string, {teamIds, channelIds}: PendingChanne
             const models: Model[] = [];
             for (const teamId of teamIds) {
                 // eslint-disable-next-line no-await-in-loop
-                models.push(...await checkTeam(serverUrl, operator, teamId));
+                const result = await checkTeam(serverUrl, operator, teamId);
+                models.push(...result.models);
+                failed = failed || result.failed;
             }
             if (models.length) {
-                await operator.batchRecords(models, 'checkTeamChannelAccess');
+                await operator.batchRecords(models, 'checkTeamChannelAccess', true);
                 restored = true;
             }
         }
@@ -223,35 +233,48 @@ async function runChecks(serverUrl: string, {teamIds, channelIds}: PendingChanne
         if (channelIds.size) {
             const models = await checkChannels(serverUrl, operator, [...channelIds]);
             if (models.length) {
-                await operator.batchRecords(models, 'checkChannelAccess');
+                await operator.batchRecords(models, 'checkChannelAccess', true);
                 restored = true;
             }
         }
     } catch (error) {
-        // A database read, a missing client or a bug; a failed request is handled where it is made.
+        // A failed write, a database read, a missing client or a bug; a failed request is handled where
+        // it is made.
         logError('error on reconcileChannelAccess', getFullErrorMessage(error));
+        failed = true;
     }
 
     // A start check settled before a conversation came back would otherwise keep refusing it.
     if (restored) {
         DmGmAccessStore.notifyConversationsRestored(serverUrl);
     }
+    return {failed};
 }
 
-async function drain(serverUrl: string) {
-    if (running.has(serverUrl)) {
-        return;
+// Joins the run in progress, whose loop takes this work in a later pass, or starts one. The result is
+// the whole run's, so a failed pass of someone else's work also reads as failed: asking again is safe.
+function drain(serverUrl: string): Promise<ChecksResult> {
+    const inProgress = running.get(serverUrl);
+    if (inProgress) {
+        return inProgress;
     }
 
-    running.add(serverUrl);
-    try {
-        for (let work = EphemeralStore.takePendingChannelAccessChecks(serverUrl); work; work = EphemeralStore.takePendingChannelAccessChecks(serverUrl)) {
-            // eslint-disable-next-line no-await-in-loop
-            await runChecks(serverUrl, work);
+    // Started after it is registered, so the cleanup in finally always finds it.
+    const run = Promise.resolve().then(async () => {
+        let failed = false;
+        try {
+            for (let work = EphemeralStore.takePendingChannelAccessChecks(serverUrl); work; work = EphemeralStore.takePendingChannelAccessChecks(serverUrl)) {
+                // eslint-disable-next-line no-await-in-loop
+                const result = await runChecks(serverUrl, work);
+                failed = failed || result.failed;
+            }
+        } finally {
+            running.delete(serverUrl);
         }
-    } finally {
-        running.delete(serverUrl);
-    }
+        return {failed};
+    });
+    running.set(serverUrl, run);
+    return run;
 }
 
 function schedule(serverUrl: string, check: {teamId?: string; channelId?: string}) {
@@ -260,13 +283,17 @@ function schedule(serverUrl: string, check: {teamId?: string; channelId?: string
 }
 
 // Only the current team, so a policy edit costs each client one request: other teams' denied channels
-// are dropped by the next sync, or when opened (the view call is refused).
+// are dropped by the next sync, or when opened (the view call is refused). An error when a check could
+// not finish, so the caller knows the stored channels may not match the policy yet.
 export async function reconcileChannelAccess(serverUrl: string): Promise<{error?: unknown}> {
     try {
         const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
         const teamId = await getCurrentTeamId(database);
         if (teamId) {
-            await schedule(serverUrl, {teamId});
+            const {failed} = await schedule(serverUrl, {teamId});
+            if (failed) {
+                return {error: new Error('channel access checks did not finish')};
+            }
         }
         return {};
     } catch (error) {

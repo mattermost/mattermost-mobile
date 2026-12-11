@@ -93,7 +93,11 @@ describe('channel_policy', () => {
         it('should pick the channel, every conversation or this conversation copy', () => {
             expect(intl.formatMessage(getWriteDeniedMessage(false, DmGmScope.PerConversation))).toBe('You do not have permission to post in this channel.');
             expect(intl.formatMessage(getWriteDeniedMessage(true, DmGmScope.PerConversation))).toBe(DM_GM_RECIPIENT_WRITE_DENIED_TEXT);
-            expect(intl.formatMessage(getWriteDeniedMessage(true, undefined))).toBe(DM_GM_WRITE_DENIED_TEXT);
+            expect(intl.formatMessage(getWriteDeniedMessage(true, DmGmScope.Denied))).toBe(DM_GM_WRITE_DENIED_TEXT);
+        });
+
+        it('should keep to this conversation when no session answer says the denial covers them all', () => {
+            expect(intl.formatMessage(getWriteDeniedMessage(true, undefined))).toBe("You can't send messages in this conversation.");
         });
     });
 });

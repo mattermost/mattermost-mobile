@@ -28,11 +28,13 @@ import type {AvailableScreens} from '@typings/screens/navigation';
 
 export type OptionsType = 'all' | 'message';
 
-// Whether messaging the user is offered: as usual, disabled because a conversation with them can't be
-// started, or not at all because direct and group messages can't be read.
+// Whether messaging the user is offered: as usual, disabled because no new conversation can be started,
+// disabled because a rule about this person refuses one, or not at all because direct and group
+// messages can't be read.
 export const SendMessageAvailability = {
     Enabled: 'enabled',
     Disabled: 'disabled',
+    DisabledForUser: 'disabled_for_user',
     Hidden: 'hidden',
 } as const;
 // eslint-disable-next-line @typescript-eslint/no-redeclare -- TypeScript supports same-name type/value pairs as enum alternative
@@ -45,8 +47,19 @@ export function getSendMessageAvailability(denial?: StartDenial): SendMessageAva
     if (!denial) {
         return SendMessageAvailability.Enabled;
     }
-    return denial === StartDenial.ReadEverywhere ? SendMessageAvailability.Hidden : SendMessageAvailability.Disabled;
+    switch (denial) {
+        case StartDenial.ReadEverywhere:
+            return SendMessageAvailability.Hidden;
+        case StartDenial.Recipient:
+            return SendMessageAvailability.DisabledForUser;
+        default:
+            return SendMessageAvailability.Disabled;
+    }
 }
+
+export const isSendMessageDisabled = (sendMessage: SendMessageAvailability) => {
+    return sendMessage === SendMessageAvailability.Disabled || sendMessage === SendMessageAvailability.DisabledForUser;
+};
 
 type Props = {
     location?: AvailableScreens;
@@ -146,10 +159,11 @@ const UserProfileOptions = ({location, sendMessage, type, userId, username, phon
         showUserCallOptions(intl, serverUrl, userId, phones, canStartCall ? startCall : undefined);
     }, [intl, serverUrl, userId, phones, startCall, sendMessage]);
 
-    const sendMessageDisabled = sendMessage === SendMessageAvailability.Disabled;
+    const sendMessageDisabled = isSendMessageDisabled(sendMessage);
+    const startDeniedCaption = sendMessage === SendMessageAvailability.DisabledForUser ? startDeniedMessages.person : startDeniedMessages.profile;
     const renderStartDeniedCaption = (underRow: boolean) => (sendMessageDisabled ? (
         <FormattedText
-            {...startDeniedMessages.profile}
+            {...startDeniedCaption}
             style={[captionStyle.caption, underRow && captionStyle.captionUnderRow]}
             testID='user_profile_options.send_message.start_denied'
         />

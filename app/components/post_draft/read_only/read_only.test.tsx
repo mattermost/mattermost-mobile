@@ -44,7 +44,19 @@ describe('components/post_draft/read_only', () => {
         expect(fetchDmGmDecisionsIfNeeded).toHaveBeenCalledTimes(1);
     });
 
-    it('should explain that direct and group messages are denied when the session answer is not known', () => {
+    it('should explain that direct and group messages are denied when the session answer denies them all', () => {
+        const {getByText} = renderWithIntlAndTheme(
+            <ReadOnly
+                writeDenied={true}
+                isDmGm={true}
+                dmGmWriteScope={DmGmScope.Denied}
+            />,
+        );
+
+        expect(getByText('You do not have permission to send direct or group messages.')).toBeTruthy();
+    });
+
+    it('should keep to this conversation when the session answer is not known', () => {
         const {getByText} = renderWithIntlAndTheme(
             <ReadOnly
                 writeDenied={true}
@@ -52,6 +64,6 @@ describe('components/post_draft/read_only', () => {
             />,
         );
 
-        expect(getByText('You do not have permission to send direct or group messages.')).toBeTruthy();
+        expect(getByText("You can't send messages in this conversation.")).toBeTruthy();
     });
 });

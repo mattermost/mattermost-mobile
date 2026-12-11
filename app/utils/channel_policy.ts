@@ -34,17 +34,29 @@ const dmGmWriteDeniedMessages = defineMessages({
         id: 'mobile.create_post.dm_gm_write_access_recipient_denied',
         defaultMessage: "You can't send messages to the people in this conversation.",
     },
+    conversation: {
+        id: 'mobile.create_post.dm_gm_write_access_conversation_denied',
+        defaultMessage: "You can't send messages in this conversation.",
+    },
 });
 
 /**
  * Why writing is denied, for the read-only notice: in a channel, in every direct and group message, or
- * in this conversation because of the people in it (the session answer depends on them).
+ * in this conversation because of the people in it (the session answer depends on them). Without a
+ * session answer that says which, the notice is about this conversation alone.
  */
 export function getWriteDeniedMessage(isDmGm: boolean, writeScope?: DmGmScope): MessageDescriptor {
     if (!isDmGm) {
         return writeDeniedMessage;
     }
-    return writeScope === DmGmScope.PerConversation ? dmGmWriteDeniedMessages.recipient : dmGmWriteDeniedMessages.everywhere;
+    switch (writeScope) {
+        case DmGmScope.Denied:
+            return dmGmWriteDeniedMessages.everywhere;
+        case DmGmScope.PerConversation:
+            return dmGmWriteDeniedMessages.recipient;
+        default:
+            return dmGmWriteDeniedMessages.conversation;
+    }
 }
 
 /**

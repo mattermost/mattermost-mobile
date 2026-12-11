@@ -85,6 +85,18 @@ describe('UserProfileOptions', () => {
         expect(sheet.getByTestId('user_call_options.phone.+15551234567')).toBeTruthy();
     });
 
+    it('should explain that a conversation with this person can\'t be started when a rule about them refuses it', () => {
+        const {getByTestId} = renderWithIntlAndTheme(
+            <UserProfileOptions
+                {...baseProps}
+                sendMessage={SendMessageAvailability.DisabledForUser}
+            />,
+        );
+
+        expect(getByTestId('user_profile_options.send_message.option')).toBeDisabled();
+        expect(getByTestId('user_profile_options.send_message.start_denied')).toHaveTextContent("You can't start a conversation with this person.");
+    });
+
     it('should hide Send a message when direct and group messages can\'t be read', () => {
         const {queryByTestId, getByTestId} = renderWithIntlAndTheme(
             <UserProfileOptions
@@ -112,7 +124,7 @@ describe('getSendMessageAvailability', () => {
     it.each([
         [undefined, SendMessageAvailability.Enabled],
         [StartDenial.Everywhere, SendMessageAvailability.Disabled],
-        [StartDenial.Recipient, SendMessageAvailability.Disabled],
+        [StartDenial.Recipient, SendMessageAvailability.DisabledForUser],
         [StartDenial.ReadEverywhere, SendMessageAvailability.Hidden],
     ])('should map %s to %s', (denial, expected) => {
         expect(getSendMessageAvailability(denial)).toBe(expected);

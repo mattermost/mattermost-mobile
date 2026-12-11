@@ -19,7 +19,7 @@ import {bottomSheetSnapPoint} from '@utils/helpers';
 import {getUserCustomStatus, getUserTimezone, isBot, isCustomStatusExpired, isDeactivated} from '@utils/user';
 
 import ManageUserOptions, {DIVIDER_MARGIN} from './manage_user_options';
-import UserProfileOptions, {getSendMessageAvailability, SendMessageAvailability, START_DENIED_CAPTION_HEIGHT, type OptionsType} from './options';
+import UserProfileOptions, {getSendMessageAvailability, isSendMessageDisabled, SendMessageAvailability, START_DENIED_CAPTION_HEIGHT, type OptionsType} from './options';
 import UserProfileTitle, {HEADER_TEXT_HEIGHT} from './title';
 import UserInfo from './user_info';
 
@@ -164,7 +164,7 @@ const UserProfile = ({
 
         if (showUserProfileOptions) {
             title += showOptions === 'all' ? OPTIONS_HEIGHT : SINGLE_OPTION_HEIGHT;
-            if (sendMessage === SendMessageAvailability.Disabled) {
+            if (isSendMessageDisabled(sendMessage)) {
                 title += START_DENIED_CAPTION_HEIGHT;
             }
         }

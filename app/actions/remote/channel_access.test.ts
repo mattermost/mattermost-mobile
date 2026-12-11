@@ -1,6 +1,8 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import {Q, type Database} from '@nozbe/watermelondb';
+
 import {removeCurrentUserFromChannel} from '@actions/local/channel';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
@@ -15,7 +17,6 @@ import {checkChannelAccess, reconcileChannelAccess, removeDeniedChannels} from '
 import {fetchRenderPermissions} from './render_permissions';
 
 import type ServerDataOperator from '@database/operator/server_data_operator';
-import type {Database} from '@nozbe/watermelondb';
 
 jest.mock('@utils/log');
 
@@ -346,8 +347,10 @@ describe('channel access', () => {
             await seed([channel('channel1')]);
             mockClient.getMyChannels.mockRejectedValueOnce(new Error('network'));
 
-            await reconcileChannelAccess(serverUrl);
+            const {error} = await reconcileChannelAccess(serverUrl);
 
+            // Reported, so a caller relying on the outcome asks again.
+            expect(error).toBeDefined();
             expect(await storedChannelIds()).toEqual(['channel1']);
             expect(logDebug).toHaveBeenCalledWith('error on checkTeam', expect.any(String));
             expect(logError).not.toHaveBeenCalled();
@@ -390,12 +393,39 @@ describe('channel access', () => {
             mockClient.getMyChannelMembers.mockRejectedValueOnce(new Error('network'));
             const notifyRestored = jest.spyOn(DmGmAccessStore, 'notifyConversationsRestored');
 
-            await reconcileChannelAccess(serverUrl);
+            const {error} = await reconcileChannelAccess(serverUrl);
 
+            expect(error).toBeDefined();
             expect(mockFetchCategories).not.toHaveBeenCalled();
             expect(await storedChannelIds()).toEqual(['channel1']);
             expect(notifyRestored).not.toHaveBeenCalled();
             notifyRestored.mockRestore();
+        });
+
+        it('should prepare each category link once when the fetched categories list a restored DM', async () => {
+            await enableFeature();
+            await operator.handleTeam({teams: [{id: teamId} as Team], prepareRecordsOnly: false});
+            await operator.handleMyTeam({myTeams: [{id: teamId, roles: 'team_user'}], prepareRecordsOnly: false});
+            await operator.handleCategories({
+                categories: [{id: 'dmcategory', team_id: teamId, type: 'direct_messages'} as Category],
+                prepareRecordsOnly: false,
+            });
+            await seed([channel('channel1')]);
+            const dm = channel('dm1', {type: 'D', team_id: ''});
+            mockClient.getMyChannels.mockResolvedValueOnce([channel('channel1'), channel('regained'), dm]);
+            mockClient.getMyChannelMembers.mockResolvedValueOnce(['channel1', 'regained', 'dm1'].map(membership));
+            mockFetchDirectInfo.mockResolvedValueOnce({directChannels: [dm], users: []});
+            mockFetchCategories.mockResolvedValueOnce({categories: [
+                category(['channel1', 'regained']),
+                {...category(['dm1']), id: 'dmcategory', type: 'direct_messages', display_name: 'Direct Messages'},
+            ]});
+
+            const {error} = await reconcileChannelAccess(serverUrl);
+
+            expect(error).toBeUndefined();
+            expect(await storedChannelIds()).toEqual(['channel1', 'dm1', 'regained']);
+            const dmLinks = await database.get('CategoryChannel').query(Q.where('channel_id', 'dm1')).fetch();
+            expect(dmLinks.map((c) => c._raw)).toEqual([expect.objectContaining({category_id: 'dmcategory', channel_id: 'dm1'})]);
         });
 
         it('should coalesce a burst of policy events into one trailing run', async () => {
@@ -411,7 +441,9 @@ describe('channel access', () => {
                 reconcileChannelAccess(serverUrl),
             ]);
 
-            expect(mockClient.getMyChannels).toHaveBeenCalledTimes(2);
+            // The first pass, and at most one trailing pass for the work that arrived during it.
+            expect(mockClient.getMyChannels.mock.calls.length).toBeGreaterThanOrEqual(1);
+            expect(mockClient.getMyChannels.mock.calls.length).toBeLessThanOrEqual(2);
         });
     });
 

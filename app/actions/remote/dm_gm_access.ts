@@ -27,6 +27,11 @@ const getSessionRequest = (serverUrl: string) => {
     return pending && DmGmAccessStore.holdsClaim(serverUrl, pending.claim) ? pending.request : undefined;
 };
 
+type DmGmAccessResult = {decisions?: Record<string, RenderPermissionDecision>; reconciled?: boolean; error?: unknown};
+
+// The run of fetchDmGmAccess in progress per server, which the next one waits for.
+const accessRuns: {[serverUrl: string]: Promise<DmGmAccessResult>} = {};
+
 /**
  * Fetches the session's direct and group message decisions and applies the read one to the stored
  * conversations. One answer covers every conversation unless it depends on the people in each:
@@ -35,12 +40,25 @@ const getSessionRequest = (serverUrl: string) => {
  *   each conversation the user can't read, is compared against the stored ones;
  * - allowed, as it was last applied: nothing to do.
  *
- * Deduplicated while in flight. A request that only stores the decisions is waited for, then asked
+ * One run at a time per server, each after the one before has applied its answer, so an older answer
+ * never lands after a newer one. A request that only stores the decisions is waited for, then asked
  * again, as it applies nothing. Skipped while the server does not enforce channel access or predates
  * the actions.
  * @returns the decisions, and whether the channel list was reconciled
  */
-export async function fetchDmGmAccess(serverUrl: string): Promise<{decisions?: Record<string, RenderPermissionDecision>; reconciled?: boolean; error?: unknown}> {
+export function fetchDmGmAccess(serverUrl: string): Promise<DmGmAccessResult> {
+    const run = (accessRuns[serverUrl] ?? Promise.resolve()).then(() => applyDmGmAccess(serverUrl));
+    accessRuns[serverUrl] = run;
+    const release = () => {
+        if (accessRuns[serverUrl] === run) {
+            delete accessRuns[serverUrl];
+        }
+    };
+    run.then(release, release);
+    return run;
+}
+
+async function applyDmGmAccess(serverUrl: string): Promise<DmGmAccessResult> {
     let claim = DmGmAccessStore.startFetch(serverUrl);
     const pending = claim ? undefined : getSessionRequest(serverUrl);
     if (pending) {
@@ -89,7 +107,11 @@ export async function fetchDmGmAccess(serverUrl: string): Promise<{decisions?: R
         }
 
         if (scope && !(scope === DmGmScope.Allowed && previousScope === DmGmScope.Allowed)) {
-            await reconcileChannelAccess(serverUrl);
+            // Applied only once the stored conversations match it, so the next answer tries again.
+            const {error} = await reconcileChannelAccess(serverUrl);
+            if (error) {
+                return {decisions, error};
+            }
             DmGmAccessStore.setAppliedReadScope(serverUrl, scope);
             return {decisions, reconciled: true};
         }
@@ -145,10 +167,14 @@ export function fetchDmGmDecisionsIfNeeded(serverUrl: string): Promise<void> {
 }
 
 /**
- * Fetches the session's direct and group message decisions after the entry sync when no conversation is
- * stored, or when the stored answer denies reading everywhere, without acting on them. Sync removes the
- * conversations the user can't read, so a stored one means reading isn't denied everywhere and an answer
- * saying so is stale; with none, the decisions tell an empty list apart from one a policy hides. Skipped while the server does not enforce channel access or predates the actions.
+ * Brings the session's direct and group message decisions up to date after the entry sync.
+ * - Reading denied everywhere, by the last answer applied or stored: asked again and applied, as a
+ *   policy change may have been missed while disconnected, and a cached denial would keep the
+ *   conversations away until it expires.
+ * - Otherwise, with no conversation stored: stored without acting on them, which tells an empty list
+ *   apart from one a policy hides.
+ * - Otherwise: nothing, as sync removes the conversations the user can't read.
+ * Skipped while the server does not enforce channel access or predates the actions.
  */
 export async function fetchDmGmDecisionsAfterSync(serverUrl: string) {
     try {
@@ -157,8 +183,16 @@ export async function fetchDmGmDecisionsAfterSync(serverUrl: string) {
         if (!enforced || !isMinimumServerVersion(version, ...DM_GM_ACCESS_VERSION)) {
             return;
         }
+
+        const deniedEverywhere = DmGmAccessStore.getAppliedReadScope(serverUrl) === DmGmScope.Denied ||
+            getDmGmReadScope(DmGmAccessStore.getEntry(serverUrl)) === DmGmScope.Denied;
+        if (deniedEverywhere) {
+            await fetchDmGmAccess(serverUrl);
+            return;
+        }
+
         const storedCount = await queryMyChannelsByTeam(database, '', true).fetchCount();
-        if (storedCount && getDmGmReadScope(DmGmAccessStore.getEntry(serverUrl)) !== DmGmScope.Denied) {
+        if (storedCount) {
             logDebug('fetchDmGmDecisionsAfterSync: conversations stored', storedCount);
             return;
         }

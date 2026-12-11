@@ -1,11 +1,13 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import {waitFor} from '@testing-library/react-native';
+
 import {DmGmAction} from '@constants/access_control';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import NetworkManager from '@managers/network_manager';
-import DmGmAccessStore from '@store/dm_gm_access_store';
+import DmGmAccessStore, {DmGmScope} from '@store/dm_gm_access_store';
 import {getGroupChannelName} from '@utils/channel';
 import {DmGmStartDecision, StartDenial} from '@utils/dm_gm_start';
 import {logDebug} from '@utils/log';
@@ -18,7 +20,7 @@ import type ServerDataOperator from '@database/operator/server_data_operator';
 jest.mock('@utils/log');
 
 jest.mock('./channel_access', () => ({
-    reconcileChannelAccess: jest.fn(),
+    reconcileChannelAccess: jest.fn().mockResolvedValue({}),
     removeDeniedChannels: jest.fn(),
 }));
 
@@ -98,13 +100,41 @@ describe('fetchDmGmAccess', () => {
         expect(mockClient.searchDmGmDecisions).not.toHaveBeenCalled();
     });
 
-    it('should share one request between concurrent calls', async () => {
+    it('should run concurrent calls one after the other, so an older answer never lands after a newer one', async () => {
         await enableFeature();
-        mockClient.searchDmGmDecisions.mockResolvedValue(perConversation);
+        await seed([channel('dm1', {})]);
+        let finishReconcile = () => {};
+        jest.mocked(reconcileChannelAccess).mockImplementationOnce(() => new Promise((resolve) => {
+            finishReconcile = () => resolve({});
+        }));
+        mockClient.searchDmGmDecisions.mockResolvedValueOnce(allowed).mockResolvedValueOnce(denied);
 
-        await Promise.all([fetchDmGmAccess(serverUrl), fetchDmGmAccess(serverUrl)]);
+        const older = fetchDmGmAccess(serverUrl);
+        const newer = fetchDmGmAccess(serverUrl);
+        await waitFor(() => expect(reconcileChannelAccess).toHaveBeenCalledTimes(1));
 
+        // The newer call has not asked yet: it waits for the older one to apply its answer.
         expect(mockClient.searchDmGmDecisions).toHaveBeenCalledTimes(1);
+        finishReconcile();
+        await Promise.all([older, newer]);
+
+        expect(mockClient.searchDmGmDecisions).toHaveBeenCalledTimes(2);
+        expect(removeDeniedChannels).toHaveBeenCalledTimes(1);
+        expect(DmGmAccessStore.getAppliedReadScope(serverUrl)).toBe(DmGmScope.Denied);
+    });
+
+    it('should apply an allowed answer again after a reconciliation that did not finish', async () => {
+        await enableFeature();
+        jest.mocked(reconcileChannelAccess).mockResolvedValueOnce({error: new Error('network')});
+        mockClient.searchDmGmDecisions.mockResolvedValue(allowed);
+
+        const failed = await fetchDmGmAccess(serverUrl);
+        const retried = await fetchDmGmAccess(serverUrl);
+
+        expect(failed.error).toBeDefined();
+        expect(retried.reconciled).toBe(true);
+        expect(reconcileChannelAccess).toHaveBeenCalledTimes(2);
+        expect(DmGmAccessStore.getAppliedReadScope(serverUrl)).toBe(DmGmScope.Allowed);
     });
 
     it('should remove every stored conversation, archived ones too, without a list request when denied everywhere', async () => {
@@ -273,18 +303,18 @@ describe('fetchDmGmDecisionsAfterSync', () => {
         expect(mockClient.searchDmGmDecisions).not.toHaveBeenCalled();
     });
 
-    it('should ask again when a conversation is stored but the stored answer denies reading everywhere', async () => {
+    it('should ask again and apply the answer while a current one denies reading everywhere', async () => {
         await enableFeature();
         await seed([channel('dm1', {})]);
         const claim = DmGmAccessStore.startFetch(serverUrl)!;
         DmGmAccessStore.finishFetch(serverUrl, claim, {decisions: denied.decisions});
-        DmGmAccessStore.expireServer(serverUrl);
         mockClient.searchDmGmDecisions.mockResolvedValueOnce(allowed);
 
         await fetchDmGmDecisionsAfterSync(serverUrl);
 
         expect(mockClient.searchDmGmDecisions).toHaveBeenCalledTimes(1);
         expect(DmGmAccessStore.getEntry(serverUrl)).toEqual({decisions: allowed.decisions});
+        expect(reconcileChannelAccess).toHaveBeenCalledWith(serverUrl);
     });
 
     it('should store the answer without acting on it when no conversation is stored', async () => {
