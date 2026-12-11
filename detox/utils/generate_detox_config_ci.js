@@ -4,8 +4,8 @@
 /* eslint-disable no-process-env */
 /* eslint-disable no-console */
 const fs = require('fs');
-const deviceName = process.env.DEVICE_NAME || 'iPhone 17 Pro';
-const deviceOSVersion = process.env.DEVICE_OS_VERSION || 'iOS 26.2';
+const deviceName = process.env.DEVICE_NAME || 'iPhone 18 Pro';
+const deviceOSVersion = process.env.DEVICE_OS_VERSION || 'iOS 27.2';
 const avdName = process.env.AVD_NAME || 'detox_pixel_8_api_35';
 const simulatorId = process.env.SIMULATOR_ID || '';
 

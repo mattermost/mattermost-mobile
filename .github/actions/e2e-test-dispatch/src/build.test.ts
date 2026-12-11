@@ -967,10 +967,10 @@ test("lanes names each lane's status with the required check and each build's af
         "maestro-android": "e2e-test/maestro-android",
     });
     assert.deepEqual(JSON.parse(out.outputs.labels), {
-        "detox-ios": "detox-ios, iPhone 17 Pro",
+        "detox-ios": "detox-ios, iPhone 18 Pro",
         "detox-ipad": "detox-ipad, iPad Pro 13-inch (M5)",
         "detox-android": "detox-android, Pixel 8 (API 35)",
-        "maestro-ios": "maestro-ios, iPhone 17 Pro",
+        "maestro-ios": "maestro-ios, iPhone 18 Pro",
         "maestro-android": "maestro-android, Pixel 8 (API 35)",
     });
     for (const lane of ["detox-ios", "detox-ipad", "detox-android", "maestro-ios", "maestro-android"] as const) {
@@ -980,7 +980,7 @@ test("lanes names each lane's status with the required check and each build's af
     const devices = JSON.parse(out.outputs.devices) as Record<string, Record<string, string>>;
     assert.deepEqual(devices["detox-ipad"], {
         ios_device_name: "iPad Pro 13-inch (M5)",
-        ios_device_os_name: "iOS 26.5",
+        ios_device_os_name: "iOS 27.2",
     });
     assert.deepEqual(devices["maestro-android"], {
         android_avd_name: "detox_pixel_8",

@@ -67,11 +67,11 @@ on:
       ios_device_name:
         description: "iOS simulator name"
         type: string
-        default: "iPhone 17 Pro"
+        default: "iPhone 18 Pro"
       ios_device_os_name:
         description: "iOS simulator OS version"
         type: string
-        default: "iOS 26.2"
+        default: "iOS 27.2"
       android_avd_name:
         description: "Android emulator name; the AVD is <name>_api_<level>"
         type: string
@@ -298,7 +298,7 @@ jobs:
       !cancelled() && inputs.platform == 'ios' &&
       needs.e2e-test-stack-create.result == 'success' &&
       needs.begin.result == 'success'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 150
     permissions:
       contents: read
@@ -309,6 +309,12 @@ jobs:
       matrix:
         worker: ${{ fromJSON(needs.prepare.outputs.workers) }}
     steps:
+      # The image's default is Xcode 27.1; the simulator runtime under test is iOS 27.2, which ships with Xcode 27.2.
+      - name: Select Xcode 27.2
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
+          xcodebuild -version
+
       - name: Checkout Repository
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -423,17 +429,7 @@ jobs:
         env:
           DEVICE_NAME: ${{ env.E2E_IOS_DEVICE_NAME }}
           DEVICE_OS_VERSION: ${{ env.E2E_IOS_DEVICE_OS_VERSION }}
-          IOS_SIM_PREWARM: "0"
         run: bash detox/scripts/ios_sim_prep.sh
-
-      # Old inline Maestro boot waited for SpringBoard via listapps before tests.
-      - name: Wait for Simulator UI readiness
-        run: |
-          for _ in $(seq 1 30); do
-            xcrun simctl listapps "$SIMULATOR_ID" &>/dev/null && exit 0
-            sleep 2
-          done
-          echo "Warning: listapps did not succeed within 60s"
 
       - name: Place test fixture file in app Documents (channel_bookmark_file flow)
         run: |

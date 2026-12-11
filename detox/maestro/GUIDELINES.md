@@ -323,7 +323,7 @@ Maestro runs via `detox/maestro/scripts/run_ci_batches.sh` (one flow per batch).
 
 Device targets (same as Detox):
 
-- iOS: iPhone 17 Pro, iOS 26.2 — `detox/scripts/ios_sim_prep.sh`
+- iOS: iPhone 18 Pro, iOS 27.2 — `detox/scripts/ios_sim_prep.sh`
 - Android: `detox_pixel_8_api_35` — `detox/create_android_emulator.sh` with `MAESTRO_ANDROID=true`
 
 See [README.md § CI Integration](./README.md#ci-integration) for the full diagram.

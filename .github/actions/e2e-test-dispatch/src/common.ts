@@ -30,7 +30,7 @@ export function firstBadLane(raw: string): string | undefined {
 export type Device =
     { platform: "ios"; name: string; os: string } | { platform: "android"; avd: string; apiLevel: string };
 
-const IPHONE: Device = { platform: "ios", name: "iPhone 17 Pro", os: "iOS 26.5" };
+const IPHONE: Device = { platform: "ios", name: "iPhone 18 Pro", os: "iOS 27.2" };
 const PIXEL: Device = { platform: "android", avd: "detox_pixel_8", apiLevel: "35" };
 
 /**
@@ -40,7 +40,7 @@ const PIXEL: Device = { platform: "android", avd: "detox_pixel_8", apiLevel: "35
  */
 export const LANE_DEVICE: Record<Lane, Device> = {
     "detox-ios": IPHONE,
-    "detox-ipad": { platform: "ios", name: "iPad Pro 13-inch (M5)", os: "iOS 26.5" },
+    "detox-ipad": { platform: "ios", name: "iPad Pro 13-inch (M5)", os: "iOS 27.2" },
     "detox-android": PIXEL,
     "maestro-ios": IPHONE,
     "maestro-android": PIXEL,
@@ -52,13 +52,13 @@ const slug = (text: string) =>
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-|-$/g, "");
 
-/** iphone-17-pro, ipad-pro-13-inch-m5, pixel-8-api-35. */
+/** iphone-18-pro, ipad-pro-13-inch-m5, pixel-8-api-35. */
 export function deviceSlug(device: Device): string {
     if (device.platform === "ios") return slug(device.name);
     return `${slug(device.avd.replace(/^detox_/, ""))}-api-${device.apiLevel}`;
 }
 
-/** The device a lane's status description names: "iPhone 17 Pro", "Pixel 8 (API 35)". */
+/** The device a lane's status description names: "iPhone 18 Pro", "Pixel 8 (API 35)". */
 export function deviceName(lane: Lane): string {
     const device = LANE_DEVICE[lane];
     if (device.platform === "ios") return device.name;

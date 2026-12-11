@@ -11,30 +11,25 @@
 #   4. The app in mobile-artifacts/ (or APP_PATH) is installed.
 #   5. The notification permission is granted, via applesimutils (simctl privacy has no notifications service).
 #      The script exits if that grant fails. Detox also passes it at every launch; Maestro does not.
-#   6. The app has been launched once, so the first launch Detox makes is not the slow one (IOS_SIM_PREWARM=0 skips).
 #
 # Not done here, because Detox does it: config generation and launching the app.
 #
-# Usage:  DEVICE_OS_VERSION="iOS 26.5" bash scripts/ios_sim_prep.sh        (npm run e2e:ios-sim-prep)
-# Env:    DEVICE_OS_VERSION   required, e.g. "iOS 26.5"
-#         DEVICE_NAME         default "iPhone 17 Pro"
+# Usage:  DEVICE_OS_VERSION="iOS 27.2" bash scripts/ios_sim_prep.sh        (npm run e2e:ios-sim-prep)
+# Env:    DEVICE_OS_VERSION   required, e.g. "iOS 27.2"
+#         DEVICE_NAME         default "iPhone 18 Pro"
 #         applesimutils       required (brew tap wix/brew && brew install applesimutils)
 #         APP_PATH            default: the first .app in ../mobile-artifacts
-#         IOS_SIM_PREWARM     default 1; IOS_SIM_PREWARM_SECS default 15
 # Output: the last line is SIMULATOR_ID=<udid>, also appended to $GITHUB_ENV when set.
 
 set -euo pipefail
 
 readonly BUNDLE_ID="com.mattermost.rnbeta"
-readonly DEVICE_NAME="${DEVICE_NAME:-iPhone 17 Pro}"
-readonly DEVICE_OS_VERSION="${DEVICE_OS_VERSION:?DEVICE_OS_VERSION is required, e.g. \"iOS 26.5\"}"
-readonly PREWARM="${IOS_SIM_PREWARM:-1}"
-readonly PREWARM_SECS="${IOS_SIM_PREWARM_SECS:-15}"
-readonly PREWARM_LAUNCH_TIMEOUT_SECS="${IOS_SIM_PREWARM_LAUNCH_TIMEOUT_SECS:-120}"
+readonly DEVICE_NAME="${DEVICE_NAME:-iPhone 18 Pro}"
+readonly DEVICE_OS_VERSION="${DEVICE_OS_VERSION:?DEVICE_OS_VERSION is required, e.g. \"iOS 27.2\"}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly REPO_ROOT
 
-# "iOS 26.5" -> com.apple.CoreSimulator.SimRuntime.iOS-26-5
+# "iOS 27.2" -> com.apple.CoreSimulator.SimRuntime.iOS-27-2
 OS_VERSION_DASHED="${DEVICE_OS_VERSION// /-}"
 readonly RUNTIME_ID="com.apple.CoreSimulator.SimRuntime.${OS_VERSION_DASHED//./-}"
 
@@ -188,8 +183,7 @@ grant_notification_permission() {
     die "notification grant failed or did not return within 60s"
 }
 
-# Run a command for at most $1 seconds. Returns 124 when it had to be killed. macOS has no timeout(1), and simctl launch
-# and terminate can hang on a slow iOS 26.x runner, which would hold the job until its own timeout.
+# Run a command for at most $1 seconds. Returns 124 when it had to be killed. macOS has no timeout(1).
 run_bounded() {
     local seconds="$1"
     shift
@@ -208,36 +202,6 @@ run_bounded() {
         ticks=$((ticks + 1))
     done
     wait "$pid"
-}
-
-# Kill the app through the simulator's launchd, which works when simctl terminate does not.
-# Best-effort and bounded: pre-warm is optional, so a hung simctl must not hold the prep.
-# The launchctl list is written to a file. Reading it through a pipe would wait until every
-# child closed stdout, which is the hang this is trying to escape.
-kill_app_via_launchd() {
-    local list_file pid
-    list_file=$(mktemp)
-    if ! run_bounded 15 xcrun simctl spawn "$SIMULATOR_ID" launchctl list > "$list_file" 2> /dev/null; then
-        log "Warning: launchctl list did not return; leaving the pre-warmed app"
-        rm -f "$list_file"
-        return 0
-    fi
-    pid=$(grep "$BUNDLE_ID" "$list_file" | awk '{print $1}' | grep -E '^[0-9]+$' || true)
-    rm -f "$list_file"
-    if [ -n "$pid" ]; then
-        run_bounded 15 xcrun simctl spawn "$SIMULATOR_ID" kill -9 "$pid" > /dev/null 2>&1 || log "Warning: could not kill the pre-warmed app"
-    fi
-}
-
-# An optimization, so a launch that fails or hangs is logged and does not fail the prep.
-prewarm_app() {
-    log "Launching the app once (${PREWARM_SECS}s) so Detox's first launch is not the slow one"
-    if run_bounded "$PREWARM_LAUNCH_TIMEOUT_SECS" xcrun simctl launch "$SIMULATOR_ID" "$BUNDLE_ID" > /dev/null; then
-        sleep "$PREWARM_SECS"
-    else
-        log "Warning: the pre-warm launch failed or did not return within ${PREWARM_LAUNCH_TIMEOUT_SECS}s; continuing"
-    fi
-    run_bounded 30 xcrun simctl terminate "$SIMULATOR_ID" "$BUNDLE_ID" > /dev/null 2>&1 || kill_app_via_launchd
 }
 
 # --- Main ----------------------------------------------------------------------------------------------------------
@@ -262,17 +226,9 @@ dismiss_keyboard_onboarding
 seed_password_defaults
 install_app
 grant_notification_permission
-if [ "$PREWARM" = "1" ]; then
-    prewarm_app
-fi
 # Maestro and Detox drive the booted device through Simulator.app. Headless simctl boot is not enough for that.
 open -a Simulator --args -CurrentDeviceUDID "$SIMULATOR_ID" || log "Warning: Simulator.app did not open"
-verify_autofill "after install and pre-warm"
-
-# Host tuning, CI only: keep Spotlight from indexing the simulator's files. -n: never prompt for a password.
-if [ -n "${CI:-}" ]; then
-    sudo -n mdutil -a -i off > /dev/null 2>&1 || true
-fi
+verify_autofill "after install"
 
 if [ -n "${GITHUB_ENV:-}" ]; then
     echo "SIMULATOR_ID=$SIMULATOR_ID" >> "$GITHUB_ENV"

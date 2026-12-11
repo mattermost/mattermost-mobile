@@ -301,8 +301,8 @@ async function main() {
     } else {
         // Automatically select simulator using env-configurable device name and OS prefix.
         // Priority: IOS_SIMULATOR_DEVICE > DEVICE_NAME > hardcoded default (and same for OS).
-        const defaultDeviceName = process.env.IOS_SIMULATOR_DEVICE || process.env.DEVICE_NAME || 'iPhone 17 Pro';
-        const defaultOsPrefix = process.env.IOS_SIMULATOR_OS_PREFIX || process.env.DEVICE_OS_VERSION || 'iOS 26.';
+        const defaultDeviceName = process.env.IOS_SIMULATOR_DEVICE || process.env.DEVICE_NAME || 'iPhone 18 Pro';
+        const defaultOsPrefix = process.env.IOS_SIMULATOR_OS_PREFIX || process.env.DEVICE_OS_VERSION || 'iOS 27.';
         selectedSimulator = simulators.find((sim) =>
             sim.name === defaultDeviceName &&
             sim.os.startsWith(defaultOsPrefix),

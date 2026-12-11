@@ -56,11 +56,11 @@ function firstBadLane(raw) {
   }
   return void 0;
 }
-var IPHONE = { platform: "ios", name: "iPhone 17 Pro", os: "iOS 26.5" };
+var IPHONE = { platform: "ios", name: "iPhone 18 Pro", os: "iOS 27.2" };
 var PIXEL = { platform: "android", avd: "detox_pixel_8", apiLevel: "35" };
 var LANE_DEVICE = {
   "detox-ios": IPHONE,
-  "detox-ipad": { platform: "ios", name: "iPad Pro 13-inch (M5)", os: "iOS 26.5" },
+  "detox-ipad": { platform: "ios", name: "iPad Pro 13-inch (M5)", os: "iOS 27.2" },
   "detox-android": PIXEL,
   "maestro-ios": IPHONE,
   "maestro-android": PIXEL

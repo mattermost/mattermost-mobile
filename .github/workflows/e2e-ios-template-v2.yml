@@ -68,11 +68,11 @@ on:
       ios_device_name:
         description: "Simulator name"
         type: string
-        default: "iPhone 17 Pro"
+        default: "iPhone 18 Pro"
       ios_device_os_name:
         description: "Simulator OS version"
         type: string
-        default: "iOS 26.5"
+        default: "iOS 27.2"
     outputs:
       report-url:
         description: "Test System IO report for this lane"
@@ -286,7 +286,7 @@ jobs:
       !cancelled() &&
       needs.e2e-test-stack-create.result == 'success' &&
       needs.begin.result == 'success'
-    runs-on: macos-26
+    runs-on: xcode-27
     # Setup and simulator boot (up to ~16 min), Start Metro (25), dispatch-run (150), and margin; the 4h batch TTL
     # still leaves time for the macOS runner queue.
     timeout-minutes: 210
@@ -299,6 +299,12 @@ jobs:
       matrix:
         worker: ${{ fromJSON(needs.prepare.outputs.workers) }}
     steps:
+      # The image's default is Xcode 27.1; the simulator runtime under test is iOS 27.2, which ships with Xcode 27.2.
+      - name: Select Xcode 27.2
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
+          xcodebuild -version
+
       - name: Checkout Repository
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -438,8 +444,8 @@ jobs:
             echo "WEBHOOK_SIDECAR=e2e-test-stack"
           } >> "$GITHUB_ENV"
 
-      - name: Boot iOS Simulator
-        run: bash detox/scripts/boot_ios_simulator_ci.sh
+      - name: Prepare iOS Simulator
+        run: bash detox/scripts/ios_sim_prep.sh
 
       # Pins Detox to the booted simulator (SIMULATOR_ID), which has the app installed.
       - name: ci/detox-config
