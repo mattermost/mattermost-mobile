@@ -18,6 +18,7 @@ import DatabaseManager from '@database/manager';
 import SessionAttributesManager from '@managers/session_attributes_manager';
 import {getCurrentUserId} from '@queries/servers/system';
 import {queryAllUsers} from '@queries/servers/user';
+import DmGmAccessStore from '@store/dm_gm_access_store';
 import RenderPermissionsStore from '@store/render_permissions_store';
 import {toMilliseconds} from '@utils/datetime';
 import {isMainActivity} from '@utils/helpers';
@@ -287,6 +288,7 @@ class WebsocketManagerSingleton {
             // Only servers that collect session attributes evaluate the device's network.
             for (const serverUrl of SessionAttributesManager.getEnabledServers()) {
                 RenderPermissionsStore.expireServer(serverUrl);
+                DmGmAccessStore.expireServer(serverUrl);
             }
         }
     };

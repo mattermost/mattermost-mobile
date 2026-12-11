@@ -7,6 +7,7 @@ import RNUtils from '@mattermost/rnutils';
 import {act} from '@testing-library/react-native';
 
 import {fetchMyChannelsForTeam, fetchMissingDirectChannelsInfo, type MyChannelsRequest} from '@actions/remote/channel';
+import {fetchDmGmDecisionsAfterSync} from '@actions/remote/dm_gm_access';
 import {fetchGroupsForMember} from '@actions/remote/groups';
 import {fetchPostsForUnreadChannels} from '@actions/remote/post';
 import {fetchRoles} from '@actions/remote/role';
@@ -20,6 +21,7 @@ import {processEntryModels, processEntryModelsForDeletion} from '@queries/server
 import {deferredAppEntryActions, restDeferredAppEntryActions, testExports} from './deferred';
 
 jest.mock('@actions/remote/channel');
+jest.mock('@actions/remote/dm_gm_access');
 jest.mock('@actions/remote/role');
 jest.mock('@actions/remote/scheduled_post');
 jest.mock('@actions/remote/team');
@@ -48,6 +50,7 @@ describe('actions/remote/entry/deferred', () => {
 
         // The automock returns undefined, which the real action never does.
         jest.mocked(fetchMyChannelsForTeam).mockResolvedValue({channels: [], memberships: []});
+        jest.mocked(processEntryModelsForDeletion).mockResolvedValue();
 
         DatabaseManager.getServerDatabaseAndOperator = jest.fn().mockReturnValue({
             database: {},
@@ -157,6 +160,7 @@ describe('actions/remote/entry/deferred', () => {
             expect(updateAllUsersSince).toHaveBeenCalledWith(serverUrl, since, false, undefined);
             expect(updateCanJoinTeams).toHaveBeenCalledWith(serverUrl);
             expect(processEntryModelsForDeletion).toHaveBeenCalledWith({serverUrl, operator: mockOperator, teamData: defaultTeamData, chData: defaultChData, channelsFetchComplete: true});
+            expect(fetchDmGmDecisionsAfterSync).toHaveBeenCalledWith(serverUrl);
             expect(fetchPostsForUnreadChannels).toHaveBeenCalled();
             expect(fetchGroupsForMember).toHaveBeenCalledWith(serverUrl, currentUserId, false, undefined);
             expect(fetchScheduledPosts).toHaveBeenCalledWith(serverUrl, initialTeamId, true, undefined);

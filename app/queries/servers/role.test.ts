@@ -217,12 +217,12 @@ describe('Role Queries', () => {
             expect(canRead).toBe(true);
         });
 
-        it('should not apply a policy in a DM', async () => {
+        it('should deny a write permission in a DM whose conversation decision denies it', async () => {
             const dm = TestHelper.fakeChannelModel({id: 'dm1', type: General.DM_CHANNEL, teamId: ''});
             storeDecisions(dm.id, writeDenied);
 
             const canPost = await firstValueFrom(observePermissionForChannel(database, dm, user, Permissions.CREATE_POST, false));
-            expect(canPost).toBe(true);
+            expect(canPost).toBe(false);
         });
 
         it('should not apply a policy below Enterprise Advanced', async () => {

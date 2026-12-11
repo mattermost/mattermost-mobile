@@ -13,6 +13,7 @@ type OptionBoxProps = {
     activeIconName?: CompassIconName;
     activeText?: string;
     containerStyle?: StyleProp<ViewStyle>;
+    disabled?: boolean;
     iconName: CompassIconName;
     isActive?: boolean;
     onPress: () => void;
@@ -35,6 +36,9 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
         justifyContent: 'center',
         minWidth: 60,
     },
+    disabled: {
+        opacity: 0.48,
+    },
     destructiveContainer: {
         backgroundColor: changeOpacity(theme.dndIndicator, 0.04),
     },
@@ -51,6 +55,7 @@ const OptionBox = ({
     activeIconName,
     activeText,
     containerStyle,
+    disabled = false,
     iconName,
     isActive,
     onPress,
@@ -65,7 +70,7 @@ const OptionBox = ({
     const styles = getStyleSheet(theme);
 
     const pressedStyle = useCallback(({pressed}: PressableStateCallbackType) => {
-        const style = [styles.container, containerStyle, isDestructive && styles.destructiveContainer];
+        const style = [styles.container, containerStyle, isDestructive && styles.destructiveContainer, disabled && styles.disabled];
         const baseBgColor = isDestructive ? theme.dndIndicator : theme.buttonBg;
 
         if (activated) {
@@ -81,7 +86,7 @@ const OptionBox = ({
         }
 
         return style;
-    }, [styles, containerStyle, isDestructive, theme.dndIndicator, theme.buttonBg, activated]);
+    }, [styles, containerStyle, isDestructive, disabled, theme.dndIndicator, theme.buttonBg, activated]);
 
     const handleOnPress = useCallback(() => {
         if (activeIconName || activeText) {
@@ -100,6 +105,7 @@ const OptionBox = ({
 
     return (
         <Pressable
+            disabled={disabled}
             onPress={handleOnPress}
             style={pressedStyle}
             testID={testID}

@@ -52,6 +52,7 @@ describe('Intro', () => {
                     channel={channel}
                     managementDenied={false}
                     roles={[]}
+                    writeDenied={false}
                 />
                 <StopLoadingBeforeSubscribe/>
             </>,
@@ -72,6 +73,7 @@ describe('Intro', () => {
                 channel={channel}
                 managementDenied={false}
                 roles={[]}
+                writeDenied={false}
             />,
         );
         act(() => {

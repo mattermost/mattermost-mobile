@@ -5,13 +5,13 @@ import {nativeApplicationVersion} from 'expo-application';
 import {RESULTS, checkNotifications} from 'react-native-permissions';
 
 import {deletePostsForChannel, deletePostsForChannelsWithAutotranslation} from '@actions/local/channel';
-import {fetchChannelById, fetchMyChannelsForTeam, handleKickFromChannel, type MyChannelsRequest} from '@actions/remote/channel';
+import {fetchChannelById, fetchMyChannelsForTeam, getDmGmAccessRevokedEvent, handleKickFromChannel, type MyChannelsRequest} from '@actions/remote/channel';
 import {type MyPreferencesRequest, fetchMyPreferences} from '@actions/remote/preference';
 import {fetchRoles} from '@actions/remote/role';
 import {fetchConfigAndLicense, fetchDataRetentionPolicy} from '@actions/remote/systems';
 import {fetchMyTeams, handleKickFromTeam, type MyTeamsRequest} from '@actions/remote/team';
 import {fetchMe, type MyUserRequest} from '@actions/remote/user';
-import {Events, General, Preferences, Screens, ServerErrors} from '@constants';
+import {Events, General, Preferences, Screens} from '@constants';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import {PUSH_PROXY_RESPONSE_NOT_AVAILABLE, PUSH_PROXY_RESPONSE_UNKNOWN, PUSH_PROXY_STATUS_NOT_AVAILABLE, PUSH_PROXY_STATUS_UNKNOWN, PUSH_PROXY_STATUS_VERIFIED} from '@constants/push_proxy';
 import DatabaseManager from '@database/manager';
@@ -29,7 +29,8 @@ import {getTeamChannelHistory} from '@queries/servers/team';
 import {getCurrentUser} from '@queries/servers/user';
 import {NavigationStore} from '@store/navigation_store';
 import {isDefaultChannel, isDMorGM, sortChannelsByDisplayName} from '@utils/channel';
-import {getFullErrorMessage, getServerError} from '@utils/errors';
+import {getReadDenial} from '@utils/channel_policy';
+import {getFullErrorMessage} from '@utils/errors';
 import {isMinimumServerVersion, isTablet} from '@utils/helpers';
 import {logDebug, logError, logInfo} from '@utils/log';
 import {processIsCRTEnabled} from '@utils/thread';
@@ -368,10 +369,10 @@ export async function verifyPushProxy(serverUrl: string, groupLabel?: RequestGro
 async function kickFromMissingChannel(serverUrl: string, database: Database, channelId: string) {
     let event: string | undefined;
     const channel = await getChannelById(database, channelId);
-    if (channel && !isDMorGM(channel) && await isChannelAccessEnforced(database)) {
+    if (channel && await isChannelAccessEnforced(database)) {
         const {error} = await fetchChannelById(serverUrl, channelId);
-        if (getServerError(error) === ServerErrors.CHANNEL_ACCESS_DENIED) {
-            event = Events.CHANNEL_ACCESS_REVOKED;
+        if (getReadDenial(error)) {
+            event = isDMorGM(channel) ? await getDmGmAccessRevokedEvent(serverUrl, error) : Events.CHANNEL_ACCESS_REVOKED;
         }
     }
     logInfo('kickFromMissingChannel: kicking from channel', channelId, event ?? Events.LEAVE_CHANNEL);

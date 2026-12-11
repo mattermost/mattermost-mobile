@@ -11,15 +11,17 @@ import {
     type RedactionReason,
 } from '@actions/local/redaction';
 import {checkChannelAccess, reconcileChannelAccess} from '@actions/remote/channel_access';
+import {fetchDmGmAccess} from '@actions/remote/dm_gm_access';
 import {fetchPostThread, fetchPostsForChannel} from '@actions/remote/post';
 import {Events, WebsocketEvents} from '@constants';
-import {DOWNLOAD_FILE_ATTACHMENT_ACTION, RenderPermissionAction} from '@constants/access_control';
+import {DM_GM_ACTIONS, DOWNLOAD_FILE_ATTACHMENT_ACTION, DmGmAction, RenderPermissionAction} from '@constants/access_control';
 import {CHANNEL_ATTRIBUTE_OBJECT_TYPE, USER_ATTRIBUTE_OBJECT_TYPE} from '@constants/channel_attributes';
 import {SESSION_ATTRIBUTES_OBJECT_TYPE} from '@constants/session_attributes';
 import DatabaseManager from '@database/manager';
 import {getPostById} from '@queries/servers/post';
 import {getAccessControlGroupId} from '@queries/servers/properties';
 import {getCurrentChannelId, getCurrentUserId, isRedactionEnforced} from '@queries/servers/system';
+import DmGmAccessStore from '@store/dm_gm_access_store';
 import EphemeralStore from '@store/ephemeral_store';
 import RenderPermissionsStore from '@store/render_permissions_store';
 import {getFullErrorMessage} from '@utils/errors';
@@ -58,7 +60,14 @@ const pendingInvalidations = new Map<string, PendingInvalidation>();
 const attributeViewRetries = new Map<string, ReturnType<typeof setTimeout>>();
 
 // Every connected client gets a policy update at once, so each one's channel list request is spread out.
-const pendingReconciles = new Map<string, ReturnType<typeof setTimeout>>();
+// A pending reconcile also asks for the direct and group message decisions first when a change touched
+// their read action; that request reconciles the list itself when its answer calls for it.
+type PendingReconcile = {
+    timeout: ReturnType<typeof setTimeout>;
+    channels: boolean;
+    conversations: boolean;
+};
+const pendingReconciles = new Map<string, PendingReconcile>();
 
 // A trigger awaits the feature predicate before registering anything, so a logout landing in that
 // window would leave a timer clearRedactionInvalidations never saw. The token lets the in-flight
@@ -253,20 +262,30 @@ export const scheduleRedactionInvalidation = async (
 };
 
 // A burst of policy updates inside the window costs one reconcile.
-const scheduleChannelAccessReconcile = (serverUrl: string) => {
-    if (pendingReconciles.has(serverUrl)) {
+const scheduleChannelAccessReconcile = (serverUrl: string, {channels, conversations}: {channels: boolean; conversations: boolean}) => {
+    const existing = pendingReconciles.get(serverUrl);
+    if (existing) {
+        existing.channels = existing.channels || channels;
+        existing.conversations = existing.conversations || conversations;
         return;
     }
 
-    const timeout = setTimeout(() => {
-        pendingReconciles.delete(serverUrl);
-        reconcileChannelAccess(serverUrl);
-    }, Math.floor(Math.random() * ATTRIBUTE_VIEW_RETRY_JITTER_MS));
-
-    pendingReconciles.set(serverUrl, timeout);
+    const pending: PendingReconcile = {
+        channels,
+        conversations,
+        timeout: setTimeout(async () => {
+            pendingReconciles.delete(serverUrl);
+            const {reconciled} = pending.conversations ? await fetchDmGmAccess(serverUrl) : {reconciled: false};
+            if (pending.channels && !reconciled) {
+                reconcileChannelAccess(serverUrl);
+            }
+        }, Math.floor(Math.random() * ATTRIBUTE_VIEW_RETRY_JITTER_MS)),
+    };
+    pendingReconciles.set(serverUrl, pending);
 };
 
-const RENDER_PERMISSION_ACTIONS: string[] = Object.values(RenderPermissionAction);
+// In a direct or group message, the channel access decisions are answered through the DM/GM actions.
+const RENDER_PERMISSION_ACTIONS: string[] = [...Object.values(RenderPermissionAction), ...DM_GM_ACTIONS];
 
 // A server that predates the action list leaves it out, and then any action may have changed.
 const policyActionsChanged = (actions: string[] | undefined, dependsOn: string[]) => {
@@ -289,8 +308,15 @@ export const handlePermissionPolicyUpdatedEvent = (serverUrl: string, msg: WebSo
         logDebug('handlePermissionPolicyUpdatedEvent: no action this client caches changed');
     }
 
-    if (policyActionsChanged(actions, [RenderPermissionAction.ChannelReadAccess])) {
-        scheduleChannelAccessReconcile(serverUrl);
+    // Also sent to one session alone when its own attributes flip a direct and group message decision.
+    if (policyActionsChanged(actions, DM_GM_ACTIONS)) {
+        DmGmAccessStore.expireServer(serverUrl);
+    }
+
+    const channels = policyActionsChanged(actions, [RenderPermissionAction.ChannelReadAccess]);
+    const conversations = policyActionsChanged(actions, [DmGmAction.ReadAccess]);
+    if (channels || conversations) {
+        scheduleChannelAccessReconcile(serverUrl, {channels, conversations});
     }
 };
 
@@ -460,7 +486,7 @@ export const clearRedactionInvalidations = (serverUrl: string) => {
 
     const reconcile = pendingReconciles.get(serverUrl);
     if (reconcile) {
-        clearTimeout(reconcile);
+        clearTimeout(reconcile.timeout);
         pendingReconciles.delete(serverUrl);
     }
 };
