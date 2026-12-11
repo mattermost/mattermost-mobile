@@ -10,7 +10,7 @@ import AppsFormRowActions from './apps_form_row_actions';
 
 type Props = {
 
-    // The row being edited: a collapsible whose children are its cells.
+    // The row being edited: a collapsible whose children are its fields.
     row: AppField;
 
     // Renders one field the way the form renders any other — label, help
@@ -21,16 +21,14 @@ type Props = {
 };
 
 /**
- * One row of a grid, edited on its own. The table it came from is for reading:
- * it shows every row at once but gives each field a fraction of a narrow
- * screen. Here a single row has the whole width, so the fields keep their
- * labels, their help text and room for a server's error message, and the
- * keyboard only ever has to make way for one of them.
+ * One row of a grid, edited on its own. The cards it came from only summarize
+ * each row; here a single row has the whole width, so the fields keep their
+ * labels, their help text and room for a server's error message.
  *
  * Nothing is saved or submitted from here. The fields write to the same form
- * values the table reads, so going back simply shows the table with what was
- * typed already in it, and the dialog is still submitted as a whole. The
- * header's back and Done buttons both return to the table.
+ * values the cards read, so going back shows the cards with what was typed
+ * already in them, and the dialog is still submitted as a whole. The header's
+ * back and Done buttons both return to the cards.
  */
 const AppsFormRowDetail = ({row, renderField, excludeName}: Props) => {
     // An unnamed section is kept: its own fields are named, and this view is

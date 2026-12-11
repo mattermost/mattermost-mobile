@@ -4,7 +4,7 @@
 import {withDatabase, withObservables} from '@nozbe/watermelondb/react';
 import React, {useCallback, useEffect, useState} from 'react';
 import {type IntlShape, useIntl} from 'react-intl';
-import {Text, View, type StyleProp, type TextStyle, type ViewStyle} from 'react-native';
+import {Text, View} from 'react-native';
 
 import CompassIcon from '@components/compass_icon';
 import Footer from '@components/settings/footer';
@@ -39,10 +39,6 @@ type AutoCompleteSelectorProps = {
     getDynamicOptions?: (userInput?: string) => Promise<DialogOption[]>;
     helpText?: string;
     label?: string;
-
-    // Names the selector for assistive tech when the visible label is
-    // suppressed (e.g. a grid cell, where the column header carries the name).
-    accessibilityLabel?: string;
     onSelected?: (value: SelectedDialogOption) => void;
     optional?: boolean;
     options?: DialogOption[];
@@ -58,10 +54,6 @@ type AutoCompleteSelectorProps = {
     // break any existing features that rely on it, until
     // we apply blocks in all integration surfaces.
     omitMargins?: boolean;
-
-    // Drops the margins and the field's own border so a container (a grid
-    // cell) can box it, and uses the cell's smaller text.
-    compact?: boolean;
 }
 
 const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
@@ -109,24 +101,6 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
             marginBottom: 0,
             marginRight: 0,
             marginTop: 0,
-        },
-        compactInput: {
-            height: 40,
-            justifyContent: 'center',
-            paddingLeft: 8,
-            paddingRight: 30,
-        },
-        compactText: {
-            ...typography('Body', 100),
-            color: theme.centerChannelColor,
-        },
-        compactPlaceholder: {
-            color: changeOpacity(theme.centerChannelColor, 0.48),
-        },
-        compactIcon: {
-            position: 'absolute',
-            top: 11,
-            right: 6,
         },
     };
 });
@@ -196,7 +170,6 @@ function AutoCompleteSelector({
     getDynamicOptions,
     helpText,
     label,
-    accessibilityLabel,
     onSelected,
     optional = false,
     options,
@@ -208,7 +181,6 @@ function AutoCompleteSelector({
     testID,
     location,
     omitMargins = false,
-    compact = false,
 }: AutoCompleteSelectorProps) {
     const intl = useIntl();
     const theme = useTheme();
@@ -265,15 +237,8 @@ function AutoCompleteSelector({
         });
     }, [dataSource, teammateNameDisplay, intl, options, selected, serverUrl]);
 
-    let inputStyle: StyleProp<ViewStyle> = roundedBorders ? style.roundedInput : style.input;
-    let textStyle: StyleProp<TextStyle> = itemText ? style.dropdownSelected : style.dropdownPlaceholder;
-    if (compact) {
-        inputStyle = style.compactInput;
-        textStyle = [style.compactText, !itemText && style.compactPlaceholder];
-    }
-
     return (
-        <View style={[style.container, (omitMargins || compact) && style.noMargins]}>
+        <View style={[style.container, omitMargins && style.noMargins]}>
             {Boolean(label) && (
                 <Label
                     label={label!}
@@ -282,29 +247,24 @@ function AutoCompleteSelector({
                 />
             )}
             <TouchableWithFeedback
-                accessibilityLabel={accessibilityLabel}
-
-                // With an explicit label the child text no longer names the
-                // control, so announce the current selection as the value.
-                accessibilityValue={accessibilityLabel ? {text: itemText || title} : undefined}
                 disabled={disabled}
                 onPress={goToSelectorScreen}
                 style={disabled ? style.disabled : null}
                 type='opacity'
                 testID={`${testID}.select.button`}
             >
-                <View style={inputStyle}>
+                <View style={roundedBorders ? style.roundedInput : style.input}>
                     <Text
                         numberOfLines={1}
-                        style={textStyle}
+                        style={itemText ? style.dropdownSelected : style.dropdownPlaceholder}
                     >
                         {itemText || title}
                     </Text>
                     <CompassIcon
                         name='chevron-down'
-                        size={compact ? 18 : 20}
-                        color={changeOpacity(theme.centerChannelColor, compact ? 0.48 : 0.5)}
-                        style={compact ? style.compactIcon : style.icon}
+                        size={20}
+                        color={changeOpacity(theme.centerChannelColor, 0.5)}
+                        style={style.icon}
                     />
                 </View>
             </TouchableWithFeedback>

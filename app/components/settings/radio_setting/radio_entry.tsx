@@ -49,7 +49,7 @@ type Props = {
     handleChange: (value: string) => void;
     value: string;
     text: string;
-    showSeparator: boolean;
+    isLast: boolean;
     isSelected: boolean;
     testID?: string;
     labelPosition?: 'before' | 'after';
@@ -58,7 +58,7 @@ function RadioEntry({
     handleChange,
     value,
     text,
-    showSeparator,
+    isLast,
     isSelected,
     testID,
     labelPosition,
@@ -104,7 +104,7 @@ function RadioEntry({
                     </>
                 )}
             </View>
-            {showSeparator && (
+            {!isLast && (
                 <View style={style.separator}/>
             )}
         </Pressable>

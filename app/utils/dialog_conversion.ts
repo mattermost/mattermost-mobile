@@ -158,8 +158,8 @@ export function convertDialogElementToAppField(element: DialogElement): AppField
                 bordered: !element.collapsible_config?.borderless,
 
                 // A grid container asks for its child sections to be laid out as
-                // rows of a table. Derived from subtype to match the webapp's own
-                // conversion; see apps_form_grid.tsx.
+                // rows. Derived from subtype to match the webapp's own
+                // conversion; see apps_form_cards.tsx.
                 layout: element.subtype === 'grid' ? 'grid' : 'stacked',
             },
         };

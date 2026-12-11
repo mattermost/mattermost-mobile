@@ -5,7 +5,7 @@ import moment from 'moment-timezone';
 
 import {AppFieldTypes} from '@constants/apps';
 
-import {displayCellValue} from './apps_form_grid';
+import {displayCellValue} from './apps_form_cards';
 
 describe('displayCellValue', () => {
     const value = '2026-01-16T01:00:00Z';

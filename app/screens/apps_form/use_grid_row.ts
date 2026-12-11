@@ -34,6 +34,10 @@ export function findCollapsible(fields: AppField[] | undefined, name: string): A
 // server-assigned element name does not use.
 const POSITIONAL_KEY_PREFIX = '::pos::';
 
+// Fields that hold no value to title or summarize a row by: an action runs
+// from the row view, and a markdown field is static text.
+export const VALUELESS_FIELD_TYPES = new Set<string>([AppFieldTypes.ACTION_BUTTON, AppFieldTypes.MARKDOWN]);
+
 export function isPositionalRowKey(key: string): boolean {
     return key.startsWith(POSITIONAL_KEY_PREFIX);
 }
@@ -133,14 +137,14 @@ export default function useGridRow(fields: AppField[] | undefined, submitButtons
     }, [fields]);
 
     /**
-     * The row's first cell is its name, the way the grid's first column is the
-     * row's identity. It tracks the value as it is typed, because a label the
-     * server baked in goes stale on the first keystroke and leaves no way to
-     * tell two new rows apart. The dialog's own label is the fallback while
-     * that cell is still empty.
+     * The row's first field that holds a value is its name, the way the grid's
+     * first column is the row's identity; an action or markdown has none. It
+     * tracks the value as it is typed, because a label the server baked in
+     * goes stale on the first keystroke and leaves no way to tell two new rows
+     * apart. The dialog's own label is the fallback while that field is empty.
      */
     const rowTitle = useCallback((row: AppField): string => {
-        const firstCell = (row.collapsible_config?.fields || []).find((f) => f.name && f.name !== submitButtons);
+        const firstCell = (row.collapsible_config?.fields || []).find((f) => f.name && f.name !== submitButtons && !VALUELESS_FIELD_TYPES.has(f.type || ''));
 
         // Never surface a password as the row's title: it would show as plain
         // text above the secure input on the row's own screen. Fall back to the

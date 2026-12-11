@@ -5,7 +5,7 @@ import {DatabaseProvider} from '@nozbe/watermelondb/react';
 import {usePreventRemove} from '@react-navigation/native';
 import {act, fireEvent, within} from '@testing-library/react-native';
 import React from 'react';
-import {ActionSheetIOS, Alert, Platform, StyleSheet, View} from 'react-native';
+import {ActionSheetIOS, Alert, Platform, StyleSheet} from 'react-native';
 
 import {executeDialogAction} from '@actions/remote/integrations';
 import {AppFieldTypes} from '@constants/apps';
@@ -13,7 +13,6 @@ import Preferences from '@constants/preferences';
 import {SNACK_BAR_TYPE} from '@constants/snack_bar';
 import {ThemeContext} from '@context/theme';
 import DatabaseManager from '@database/manager';
-import {bottomSheet, dismissBottomSheet} from '@screens/navigation';
 import {renderWithEverything, renderWithIntl} from '@test/intl-test-helper';
 import {showSnackBar} from '@utils/snack_bar';
 import {changeOpacity} from '@utils/theme';
@@ -91,8 +90,6 @@ const pressSubmit = (wrapper: any) => {
 
 jest.mock('@screens/navigation', () => ({
     navigateBack: jest.fn(),
-    bottomSheet: jest.fn(),
-    dismissBottomSheet: jest.fn(() => Promise.resolve()),
 }));
 
 jest.mock('@actions/remote/integrations', () => ({
@@ -107,7 +104,7 @@ jest.mock('@actions/remote/command', () => ({
     handleGotoLocation: jest.fn(),
 }));
 
-type MockFieldProps = {name: string; value: AppFormValue; onChange: (name: string, value: AppFormValue) => void; field: AppField; accessibilityLabel?: string; compact?: boolean; inSheet?: boolean; onFocusChange?: (name: string, focused: boolean) => void};
+type MockFieldProps = {name: string; value: AppFormValue; onChange: (name: string, value: AppFormValue) => void};
 
 // Latest props each field rendered with, keyed by field name.
 const mockFieldProps: Record<string, MockFieldProps> = {};
@@ -333,7 +330,7 @@ describe('AppsFormComponent grid layout', () => {
     let database: Database;
 
     // A grid container whose two child collapsibles are rows, each with an
-    // order and a weight cell.
+    // order and a weight field.
     const gridForm: Partial<AppForm> = {
         fields: [{
             name: 'orders',
@@ -363,9 +360,28 @@ describe('AppsFormComponent grid layout', () => {
         } as AppField],
     };
 
+    const oneRowForm = (fields: AppField[]): Partial<AppForm> => ({
+        fields: [{
+            name: 'orders',
+            type: 'collapsible',
+            label: 'Orders',
+            collapsible_config: {
+                layout: 'grid',
+                fields: [{name: 'row1', type: 'collapsible', label: 'Row 1', collapsible_config: {fields}} as AppField],
+            },
+        } as AppField],
+    });
+
+    const openRow = (getByTestId: ReturnType<typeof renderWithEverything>['getByTestId'], key = 'row1') => {
+        act(() => {
+            fireEvent.press(getByTestId(`apps_form_cards.row.${key}`));
+        });
+    };
+
     beforeEach(async () => {
         jest.clearAllMocks();
         mockSetOptions.mockClear();
+        Object.keys(mockFieldProps).forEach((k) => delete mockFieldProps[k]);
         await DatabaseManager.init([serverUrl]);
         database = DatabaseManager.getServerDatabaseAndOperator(serverUrl).database;
     });
@@ -375,153 +391,102 @@ describe('AppsFormComponent grid layout', () => {
         jest.restoreAllMocks();
     });
 
-    it('renders a grid-layout collapsible as a table with column headers, not a stacked section', () => {
+    it('should lay a grid out as one card per row, with no fields to edit in place', () => {
         const {getByTestId, queryByTestId} = renderWithEverything(<AppsFormComponent {...getProps(gridForm)}/>, {database, serverUrl});
 
-        expect(getByTestId('apps_form_grid.orders')).toBeTruthy();
-        expect(getByTestId('apps_form_grid.header.cell_order')).toBeTruthy();
-        expect(getByTestId('apps_form_grid.header.cell_weight')).toBeTruthy();
-
-        // A grid is not drawn as a normal stacked collapsible.
+        expect(getByTestId('apps_form_cards.orders')).toBeTruthy();
+        expect(getByTestId('apps_form_cards.row.row1')).toBeTruthy();
+        expect(getByTestId('apps_form_cards.row.row2')).toBeTruthy();
+        expect(mockFieldProps.cell_order).toBeUndefined();
         expect(queryByTestId('AppFormSection.orders')).toBeNull();
     });
 
-    it('edits a tall field (radio) from its cell in a sheet over the table', () => {
-        Object.keys(mockFieldProps).forEach((k) => delete mockFieldProps[k]);
+    it('should summarize a row by its first field, first select, and the next two fields', () => {
+        const form = oneRowForm([
+            {name: 'details', type: 'action_button', label: 'Details', action_button_url: '/details'},
+            {name: 'cell_order', type: 'text', label: 'Order', value: 'SO-1042'},
+            {name: 'cell_qty', type: 'text', label: 'Qty', value: '12'},
+            {name: 'cell_status', type: 'static_select', label: 'Status', value: {label: 'Shipped', value: 'shipped'}},
+            {name: 'cell_priority', type: 'radio', label: 'Priority', value: 'high', options: [{label: 'High', value: 'high'}]},
+            {name: 'cell_notes', type: 'text', label: 'Notes', value: 'Fragile'},
+        ]);
+        const {getByTestId, queryByText} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
 
-        const form: Partial<AppForm> = {
-            fields: [{
-                name: 'orders',
-                type: 'collapsible',
-                label: 'Orders',
-                collapsible_config: {
-                    layout: 'grid',
-                    fields: [{
-                        name: 'row1',
-                        type: 'collapsible',
-                        label: 'Row 1',
-                        collapsible_config: {fields: [
-                            {name: 'cell_order', type: 'text', label: 'Order'},
-                            {name: 'cell_status',
-                                type: 'radio',
-                                label: 'Status',
-                                value: 'shipped',
-                                options: [
-                                    {label: 'New', value: 'new'},
-                                    {label: 'Shipped', value: 'shipped'},
-                                ]},
-                        ]},
-                    } as AppField],
-                },
-            } as AppField],
-        };
-
-        const {getByTestId, queryByTestId, getByText} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
-
-        // The radio's cell shows its value; the control is not in the row.
-        expect(mockFieldProps.cell_order).toBeTruthy();
-        expect(mockFieldProps.cell_status).toBeUndefined();
-        expect(within(getByTestId('apps_form_grid.cell.cell_status')).queryByText('Shipped')).toBeTruthy();
-
-        act(() => {
-            fireEvent.press(getByTestId('apps_form_grid.cell.cell_status.edit'));
-        });
-
-        // The sheet's header names the field and the row, so the radio renders
-        // in its sheet form, without its own label. Done closes it.
-        expect(getByTestId('apps_form_cell_editor')).toBeTruthy();
-        expect(getByText('Edit Status')).toBeTruthy();
-        expect(within(getByTestId('apps_form_cell_editor')).getByText('Row 1')).toBeTruthy();
-        expect(mockFieldProps.cell_status.inSheet).toBe(true);
-
-        act(() => {
-            fireEvent.press(getByTestId('apps_form_cell_editor.done'));
-        });
-        expect(queryByTestId('apps_form_cell_editor')).toBeNull();
+        const card = getByTestId('apps_form_cards.row.row1');
+        expect(within(card).getByText('SO-1042')).toBeTruthy();
+        expect(within(getByTestId('apps_form_cards.row.row1.badge')).getByText('Shipped')).toBeTruthy();
+        expect(within(getByTestId('apps_form_cards.row.row1.cell_qty')).getByText('12')).toBeTruthy();
+        expect(within(getByTestId('apps_form_cards.row.row1.cell_priority')).getByText('High')).toBeTruthy();
+        expect(queryByText('Fragile')).toBeNull();
+        expect(queryByText('Details')).toBeNull();
+        expect(card.props.accessibilityLabel).toBe('Open SO-1042, Shipped, Qty: 12, Priority: High');
     });
 
-    it('should summarize a nested section cell from its fields', () => {
-        const form: Partial<AppForm> = {
-            fields: [{
-                name: 'orders',
-                type: 'collapsible',
-                label: 'Orders',
-                collapsible_config: {
-                    layout: 'grid',
-                    fields: [{
-                        name: 'row1',
-                        type: 'collapsible',
-                        label: 'Row 1',
-                        collapsible_config: {fields: [
-                            {name: 'cell_order', type: 'text', label: 'Order'},
-                            {name: 'cell_more',
-                                type: 'collapsible',
-                                label: 'More',
-                                collapsible_config: {fields: [
-                                    {name: 'cell_carrier', type: 'text', label: 'Carrier', value: 'Courier'},
-                                    {name: 'cell_signed', type: 'bool', label: 'Signed', value: true},
-                                    {name: 'cell_insured', type: 'bool', label: 'Insured', value: false},
-                                ]}},
-                        ]},
-                    } as AppField],
-                },
-            } as AppField],
-        };
-
+    it('should say what is unset rather than leave a blank', () => {
+        const form = oneRowForm([
+            {name: 'cell_order', type: 'text', label: 'Order', value: 'SO-1042'},
+            {name: 'cell_status', type: 'static_select', label: 'Status'},
+            {name: 'cell_qty', type: 'text', label: 'Qty'},
+        ]);
         const {getByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
 
-        expect(within(getByTestId('apps_form_grid.cell.cell_more')).queryByText('Courier, Signed')).toBeTruthy();
+        expect(within(getByTestId('apps_form_cards.row.row1.badge')).getByText('No status')).toBeTruthy();
+        expect(within(getByTestId('apps_form_cards.row.row1.cell_qty')).getByText('Not set')).toBeTruthy();
     });
 
-    it('should give the open cell sheet a refreshed field definition, and close it if the field is removed', () => {
-        const form = (options: AppSelectOption[] | undefined): Partial<AppForm> => ({
-            fields: [{
-                name: 'orders',
+    it('should summarize file and nested section fields in words', () => {
+        const form = oneRowForm([
+            {name: 'cell_order', type: 'text', label: 'Order'},
+            {name: 'cell_label', type: 'file', label: 'Label', value: 'id1,id2'},
+            {name: 'cell_more',
                 type: 'collapsible',
-                collapsible_config: {
-                    layout: 'grid',
-                    fields: [{
-                        name: 'row1',
-                        type: 'collapsible',
-                        collapsible_config: {fields: [
-                            {name: 'cell_order', type: 'text', label: 'Order'},
-                            ...(options ? [{name: 'cell_status', type: 'radio', label: 'Status', options} as AppField] : []),
-                        ]},
-                    } as AppField],
-                },
-            } as AppField],
-        });
-        const props = getProps(form([{label: 'New', value: 'new'}]));
-        const {getByTestId, queryByTestId, rerender} = renderWithEverything(<AppsFormComponent {...props}/>, {database, serverUrl});
+                label: 'More',
+                collapsible_config: {fields: [
+                    {name: 'cell_carrier', type: 'text', label: 'Carrier', value: 'Courier'},
+                    {name: 'cell_signed', type: 'bool', label: 'Signed', value: true},
+                    {name: 'cell_insured', type: 'bool', label: 'Insured', value: false},
+                ]}},
+        ]);
+        const {getByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
 
-        act(() => {
-            fireEvent.press(getByTestId('apps_form_grid.cell.cell_status.edit'));
-        });
-
-        const refreshed = [{label: 'New', value: 'new'}, {label: 'Held', value: 'held'}];
-        rerender(
-            <AppsFormComponent
-                {...props}
-                form={{...props.form, ...form(refreshed)}}
-            />,
-        );
-        expect(mockFieldProps.cell_status.field.options).toEqual(refreshed);
-
-        rerender(
-            <AppsFormComponent
-                {...props}
-                form={{...props.form, ...form(undefined)}}
-            />,
-        );
-        expect(queryByTestId('apps_form_cell_editor')).toBeNull();
+        expect(within(getByTestId('apps_form_cards.row.row1.cell_label')).getByText('2 files')).toBeTruthy();
+        expect(within(getByTestId('apps_form_cards.row.row1.cell_more')).getByText('Courier, Signed')).toBeTruthy();
     });
 
-    it('makes a cell of every field type editable', () => {
-        Object.keys(mockFieldProps).forEach((k) => delete mockFieldProps[k]);
+    it('should flag a card whose row has fields that failed validation, until they are edited', async () => {
+        const form = oneRowForm([
+            {name: 'cell_order', type: 'text', label: 'Order', value: 'SO-1042'},
+            {name: 'cell_weight', type: 'text', label: 'Weight', is_required: true},
+        ]);
+        const {getByTestId, queryByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
+        expect(queryByTestId('apps_form_cards.row.row1.error')).toBeNull();
 
-        // One cell per AppField type. A missing key fails when a type is added.
+        // The header's View wraps a NavigationButton; press it without
+        // rendering a second tree.
+        const pressHeaderRight = () => getHeaderSubmit()?.().props.children.props.onPress();
+        await act(async () => {
+            pressHeaderRight();
+        });
+
+        expect(within(getByTestId('apps_form_cards.row.row1.error')).getByText('1 field needs attention')).toBeTruthy();
+        expect(getByTestId('apps_form_cards.row.row1').props.accessibilityLabel).toBe('Open SO-1042, Weight: Not set, 1 field needs attention');
+
+        openRow(getByTestId);
+        act(() => {
+            mockFieldProps.cell_weight.onChange('cell_weight', '5');
+        });
+        act(() => {
+            pressHeaderRight();
+        });
+
+        expect(queryByTestId('apps_form_row_detail.row1')).toBeNull();
+        expect(queryByTestId('apps_form_cards.row.row1.error')).toBeNull();
+    });
+
+    it('should render every field type in a card without editing any of them', () => {
+        // One field per AppField type. A missing key fails when a type is added.
         const byType: Record<AppFieldType, AppField> = {
-            text: {name: 't_text', type: 'text', subtype: 'password'},
+            text: {name: 't_text', type: 'text', subtype: 'password', value: 'secret'},
             static_select: {name: 't_static', type: 'static_select'},
             dynamic_select: {name: 't_dynamic', type: 'dynamic_select'},
             bool: {name: 't_bool', type: 'bool'},
@@ -539,216 +504,14 @@ describe('AppsFormComponent grid layout', () => {
         };
         expect(Object.keys(byType).sort()).toEqual([...Object.values(AppFieldTypes)].sort());
 
-        const cells = [...Object.values(byType), {name: 't_textarea', type: 'text', subtype: 'textarea'} as AppField];
-        const form: Partial<AppForm> = {
-            fields: [{
-                name: 'orders',
-                type: 'collapsible',
-                label: 'Orders',
-                collapsible_config: {
-                    layout: 'grid',
-                    fields: [{name: 'row1', type: 'collapsible', label: 'Row 1', collapsible_config: {fields: cells}} as AppField],
-                },
-            } as AppField],
-        };
+        const {getByTestId, queryByText} = renderWithEverything(<AppsFormComponent {...getProps(oneRowForm(Object.values(byType)))}/>, {database, serverUrl});
 
-        const {queryByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
-
-        // Each cell is either its control in place or a button that opens it.
-        cells.forEach(({name = ''}) => {
-            expect(Boolean(mockFieldProps[name]) || Boolean(queryByTestId(`apps_form_grid.cell.${name}.edit`))).toBe(true);
-        });
-        expect(queryByTestId('apps_form_grid.cell.t_textarea.edit')).toBeTruthy();
-        expect(mockFieldProps.t_text).toBeTruthy();
+        expect(getByTestId('apps_form_cards.row.row1')).toBeTruthy();
+        expect(queryByText('secret')).toBeNull();
+        expect(Object.keys(mockFieldProps)).toHaveLength(0);
     });
 
-    describe('action buttons', () => {
-        const action = (name: string, label: string) => ({name, type: 'action_button', label, action_button_url: `/${name}`} as AppField);
-        const row = (name: string, actions: AppField[]) => ({
-            name,
-            type: 'collapsible',
-            label: name,
-            collapsible_config: {fields: [{name: `${name}_order`, type: 'text', label: 'Order'}, ...actions]},
-        } as AppField);
-        const actionsForm = (rows: AppField[]): Partial<AppForm> => ({
-            fields: [{name: 'orders', type: 'collapsible', label: 'Orders', collapsible_config: {layout: 'grid', fields: rows}} as AppField],
-        });
-
-        beforeEach(() => {
-            Object.keys(mockFieldProps).forEach((k) => delete mockFieldProps[k]);
-        });
-
-        it('puts every row\'s actions behind a menu when any row has several, and runs the one chosen', async () => {
-            const form = actionsForm([
-                row('row1', [action('r1_details', 'Details'), action('r1_track', 'Track')]),
-                row('row2', [action('r2_details', 'Details')]),
-            ]);
-            const {getByTestId, getByText} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
-
-            expect(getByText('Actions')).toBeTruthy();
-            expect(mockFieldProps.r1_details).toBeUndefined();
-            expect(mockFieldProps.r2_details).toBeUndefined();
-            expect(getByTestId('apps_form_grid.row.row2.actions')).toBeTruthy();
-
-            fireEvent.press(getByTestId('apps_form_grid.row.row1.actions'));
-            expect(bottomSheet).toHaveBeenCalledTimes(1);
-
-            const renderContent = jest.mocked(bottomSheet).mock.calls[0][0];
-            const menu = renderWithEverything(<>{renderContent()}</>, {database, serverUrl});
-            expect(menu.getByText('Details')).toBeTruthy();
-            jest.mocked(executeDialogAction).mockResolvedValueOnce({error: new Error('failed')});
-            await act(async () => {
-                fireEvent.press(menu.getByText('Track'));
-            });
-
-            expect(dismissBottomSheet).toHaveBeenCalled();
-            expect(executeDialogAction).toHaveBeenCalledWith(serverUrl, '/r1_track', undefined);
-            expect(showSnackBar).toHaveBeenCalledWith({barType: SNACK_BAR_TYPE.DIALOG_ACTION_ERROR});
-        });
-
-        it('should not run a readonly action from the menu', async () => {
-            const form = actionsForm([
-                row('row1', [action('r1_details', 'Details'), {...action('r1_track', 'Track'), readonly: true}]),
-            ]);
-            const {getByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
-
-            fireEvent.press(getByTestId('apps_form_grid.row.row1.actions'));
-            const renderContent = jest.mocked(bottomSheet).mock.calls[0][0];
-            const menu = renderWithEverything(<>{renderContent()}</>, {database, serverUrl});
-            await act(async () => {
-                fireEvent.press(menu.getByText('Track'));
-            });
-
-            expect(executeDialogAction).not.toHaveBeenCalled();
-            expect(dismissBottomSheet).not.toHaveBeenCalled();
-        });
-
-        it('shows the action itself when every row has just one', () => {
-            const form = actionsForm([
-                row('row1', [action('r1_details', 'Details')]),
-                row('row2', [action('r2_details', 'Details')]),
-            ]);
-            const {queryByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
-
-            expect(mockFieldProps.r1_details).toBeTruthy();
-            expect(mockFieldProps.r2_details).toBeTruthy();
-            expect(queryByTestId('apps_form_grid.row.row1.actions')).toBeNull();
-        });
-
-        it('lists an opened row\'s actions in their own section, apart from its fields', async () => {
-            const form = actionsForm([
-                row('row1', [action('r1_details', 'Details'), action('r1_track', 'Track')]),
-            ]);
-            const {getByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
-
-            act(() => {
-                fireEvent.press(getByTestId('apps_form_grid.row.row1.open'));
-            });
-
-            expect(mockFieldProps.row1_order).toBeTruthy();
-            expect(mockFieldProps.r1_details).toBeUndefined();
-            const section = getByTestId('apps_form_row_actions');
-            expect(within(section).getByText('Details')).toBeTruthy();
-
-            jest.mocked(executeDialogAction).mockResolvedValueOnce({error: new Error('failed')});
-            await act(async () => {
-                fireEvent.press(within(section).getByText('Track'));
-            });
-            expect(executeDialogAction).toHaveBeenCalledWith(serverUrl, '/r1_track', undefined);
-            expect(showSnackBar).toHaveBeenCalledWith({barType: SNACK_BAR_TYPE.DIALOG_ACTION_ERROR});
-        });
-    });
-
-    it('counts files in a file cell rather than showing their ids', () => {
-        const form: Partial<AppForm> = {
-            fields: [{
-                name: 'orders',
-                type: 'collapsible',
-                label: 'Orders',
-                collapsible_config: {
-                    layout: 'grid',
-                    fields: [{
-                        name: 'row1',
-                        type: 'collapsible',
-                        label: 'Row 1',
-                        collapsible_config: {fields: [
-                            {name: 'cell_order', type: 'text', label: 'Order'},
-                            {name: 'cell_label', type: 'file', label: 'Label', value: 'id1,id2'},
-                        ]},
-                    } as AppField],
-                },
-            } as AppField],
-        };
-
-        const {getByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
-
-        expect(within(getByTestId('apps_form_grid.cell.cell_label')).queryByText('2 files')).toBeTruthy();
-    });
-
-    it('edits cells inline and exposes an expand control to open the row', () => {
-        Object.keys(mockFieldProps).forEach((k) => delete mockFieldProps[k]);
-
-        const {getByTestId} = renderWithEverything(<AppsFormComponent {...getProps(gridForm)}/>, {database, serverUrl});
-
-        // Cells are live inputs, so each leaf field renders an AppsFormField.
-        expect(mockFieldProps.cell_order).toBeTruthy();
-        expect(mockFieldProps.cell_weight).toBeTruthy();
-
-        // The cell's rules bound the input, which draws no box of its own. The
-        // last row leaves its rule to the table's border.
-        const orderCell = getByTestId('apps_form_grid.cell.cell_order');
-        const boxed = orderCell.findAllByType(View).
-            map((node) => StyleSheet.flatten(node.props.style)).
-            filter((style) => style?.borderWidth === 1);
-        expect(boxed).toHaveLength(0);
-        expect(StyleSheet.flatten(orderCell.props.style).borderBottomWidth).toBe(1);
-        expect(StyleSheet.flatten(getByTestId('apps_form_grid.cell.cell_order2').props.style).borderBottomWidth).toBeUndefined();
-
-        // Each row also has its own expand control to open the single-row view.
-        expect(getByTestId('apps_form_grid.row.row1.open')).toBeTruthy();
-    });
-
-    it('strips a cell field label but names the input, and keeps an action_button label', () => {
-        Object.keys(mockFieldProps).forEach((k) => delete mockFieldProps[k]);
-
-        const form: Partial<AppForm> = {
-            fields: [{
-                name: 'orders',
-                type: 'collapsible',
-                label: 'Orders',
-                collapsible_config: {
-                    layout: 'grid',
-                    fields: [{
-                        name: 'row1',
-                        type: 'collapsible',
-                        label: 'Row 1',
-                        collapsible_config: {fields: [
-                            {name: 'cell_order', type: 'text', label: 'Order'},
-                            {name: 'cell_action', type: 'action_button', label: 'Details', action_button_url: '/x'},
-                        ]},
-                    } as AppField],
-                },
-            } as AppField],
-        };
-
-        renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
-
-        // A normal cell's visible label is stripped (the column header carries
-        // it), but the input is still named for screen readers and rendered
-        // compactly.
-        expect(mockFieldProps.cell_order.field.label).toBe('');
-        expect(mockFieldProps.cell_order.accessibilityLabel).toBe('Order');
-        expect(mockFieldProps.cell_order.compact).toBe(true);
-
-        // An action_button's label IS its button text, so it is kept.
-        expect(mockFieldProps.cell_action.field.label).toBe('Details');
-    });
-
-    it('falls back to rendering fields when a grid has no row cells to lay out', () => {
-        Object.keys(mockFieldProps).forEach((k) => delete mockFieldProps[k]);
-
-        // A grid container whose only child is a leaf (no row collapsibles) has
-        // no columns; it must render that field rather than crash on the header.
+    it('falls back to rendering fields when a grid has no rows to lay out', () => {
         const form: Partial<AppForm> = {
             fields: [{
                 name: 'orders',
@@ -765,44 +528,58 @@ describe('AppsFormComponent grid layout', () => {
 
         const {queryByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
 
-        // No table is drawn, but the stray field still renders.
-        expect(queryByTestId('apps_form_grid.orders')).toBeNull();
+        expect(queryByTestId('apps_form_cards.orders')).toBeNull();
         expect(mockFieldProps.stray).toBeTruthy();
     });
 
-    it('opens a row titled in the header, with back in place of close, which returns to the table', () => {
+    it('lists an opened row\'s actions in their own section, apart from its fields', async () => {
+        const action = (name: string, label: string) => ({name, type: 'action_button', label, action_button_url: `/${name}`} as AppField);
+        const form = oneRowForm([{name: 'row1_order', type: 'text', label: 'Order'}, action('r1_details', 'Details'), action('r1_track', 'Track')]);
+        const {getByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
+
+        openRow(getByTestId);
+
+        expect(mockFieldProps.row1_order).toBeTruthy();
+        expect(mockFieldProps.r1_details).toBeUndefined();
+        const section = getByTestId('apps_form_row_actions');
+        expect(within(section).getByText('Details')).toBeTruthy();
+
+        jest.mocked(executeDialogAction).mockResolvedValueOnce({error: new Error('failed')});
+        await act(async () => {
+            fireEvent.press(within(section).getByText('Track'));
+        });
+        expect(executeDialogAction).toHaveBeenCalledWith(serverUrl, '/r1_track', undefined);
+        expect(showSnackBar).toHaveBeenCalledWith({barType: SNACK_BAR_TYPE.DIALOG_ACTION_ERROR});
+    });
+
+    it('opens a row titled in the header, with back in place of close, which returns to the cards', () => {
         const submitMock = jest.fn().mockResolvedValue({data: {type: 'ok'}});
         const props = {...getProps(gridForm), submit: submitMock};
         const {getByTestId, queryByTestId} = renderWithEverything(<AppsFormComponent {...props}/>, {database, serverUrl});
 
         expect(queryByTestId('apps_form_row_detail.row1')).toBeNull();
-
-        act(() => {
-            fireEvent.press(getByTestId('apps_form_grid.row.row1.open'));
-        });
+        openRow(getByTestId);
 
         expect(getByTestId('apps_form_row_detail.row1')).toBeTruthy();
         expect(getLastHeaderOption('headerTitle')).toBe('Row 1');
 
         const header = renderWithEverything(<>{getLastHeaderOption('headerLeft')?.()}</>, {database, serverUrl});
         act(() => {
-            fireEvent.press(header.getByLabelText('Back to table'));
+            fireEvent.press(header.getByLabelText('Back to list'));
         });
 
         expect(queryByTestId('apps_form_row_detail.row1')).toBeNull();
-        expect(getByTestId('apps_form_grid.orders')).toBeTruthy();
+        expect(getByTestId('apps_form_cards.orders')).toBeTruthy();
         expect(getLastHeaderOption('headerTitle')).toBe('Test');
         expect(submitMock).not.toHaveBeenCalled();
     });
 
-    it('keeps edits made in a row when the header Done returns to the table, without submitting', () => {
+    it('keeps edits made in a row when the header Done returns to the cards, without submitting', () => {
         const submitMock = jest.fn().mockResolvedValue({data: {type: 'ok'}});
         const props = {...getProps(gridForm), submit: submitMock};
         const {getByTestId, queryByTestId} = renderWithEverything(<AppsFormComponent {...props}/>, {database, serverUrl});
 
-        act(() => {
-            fireEvent.press(getByTestId('apps_form_grid.row.row1.open'));
-        });
+        openRow(getByTestId);
         act(() => {
             mockFieldProps.cell_order.onChange('cell_order', 'SO-9');
         });
@@ -814,16 +591,17 @@ describe('AppsFormComponent grid layout', () => {
         });
 
         expect(queryByTestId('apps_form_row_detail.row1')).toBeNull();
-        expect(mockFieldProps.cell_order.value).toBe('SO-9');
+        expect(within(getByTestId('apps_form_cards.row.row1')).getByText('SO-9')).toBeTruthy();
         expect(submitMock).not.toHaveBeenCalled();
     });
 
-    describe('closing a table with unsubmitted edits', () => {
+    describe('closing a grid with unsubmitted edits', () => {
         const action = {type: 'GO_BACK'};
         const prevented = () => jest.mocked(usePreventRemove).mock.calls.at(-1);
         const editAndLeave = () => {
-            renderWithEverything(<AppsFormComponent {...getProps(gridForm)}/>, {database, serverUrl});
+            const {getByTestId} = renderWithEverything(<AppsFormComponent {...getProps(gridForm)}/>, {database, serverUrl});
             expect(prevented()?.[0]).toBe(false);
+            openRow(getByTestId);
             act(() => {
                 mockFieldProps.cell_order.onChange('cell_order', 'SO-9');
             });
@@ -865,23 +643,11 @@ describe('AppsFormComponent grid layout', () => {
         });
 
         it('should keep asking after a field refresh replaces the form', async () => {
-            const refreshForm: Partial<AppForm> = {
-                fields: [{
-                    name: 'orders',
-                    type: 'collapsible',
-                    collapsible_config: {
-                        layout: 'grid',
-                        fields: [{
-                            name: 'row1',
-                            type: 'collapsible',
-                            collapsible_config: {fields: [{name: 'cell_order', type: 'text', label: 'Order', refresh: true}]},
-                        } as AppField],
-                    },
-                } as AppField],
-            };
+            const refreshForm = oneRowForm([{name: 'cell_order', type: 'text', label: 'Order', refresh: true}]);
             const props = {...getProps(refreshForm), refreshOnSelect: jest.fn().mockResolvedValue({data: {type: 'form'}})};
-            const {rerender} = renderWithEverything(<AppsFormComponent {...props}/>, {database, serverUrl});
+            const {getByTestId, rerender} = renderWithEverything(<AppsFormComponent {...props}/>, {database, serverUrl});
 
+            openRow(getByTestId);
             await act(async () => {
                 mockFieldProps.cell_order.onChange('cell_order', 'SO-9');
             });
@@ -898,8 +664,9 @@ describe('AppsFormComponent grid layout', () => {
 
         it('should stop asking when the form is replaced by anything but a field refresh', () => {
             const props = getProps(gridForm);
-            const {rerender} = renderWithEverything(<AppsFormComponent {...props}/>, {database, serverUrl});
+            const {getByTestId, rerender} = renderWithEverything(<AppsFormComponent {...props}/>, {database, serverUrl});
 
+            openRow(getByTestId);
             act(() => {
                 mockFieldProps.cell_order.onChange('cell_order', 'SO-9');
             });
@@ -916,49 +683,31 @@ describe('AppsFormComponent grid layout', () => {
     });
 
     it('should show the fields of an unnamed section in the row view', () => {
-        const form: Partial<AppForm> = {
-            fields: [{
-                name: 'orders',
-                type: 'collapsible',
-                collapsible_config: {
-                    layout: 'grid',
-                    fields: [{
-                        name: 'row1',
-                        type: 'collapsible',
-                        collapsible_config: {fields: [
-                            {name: 'cell_order', type: 'text', label: 'Order'},
-                            {type: 'collapsible',
-                                label: 'Address',
-                                collapsible_config: {fields: [
-                                    {name: 'street', type: 'text', label: 'Street', is_required: true},
-                                ]}} as AppField,
-                        ]},
-                    } as AppField],
-                },
-            } as AppField],
-        };
-        Object.keys(mockFieldProps).forEach((k) => delete mockFieldProps[k]);
+        const form = oneRowForm([
+            {name: 'cell_order', type: 'text', label: 'Order'},
+            {type: 'collapsible',
+                label: 'Address',
+                collapsible_config: {fields: [
+                    {name: 'street', type: 'text', label: 'Street', is_required: true},
+                ]}} as AppField,
+        ]);
         const {getByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
         expect(mockFieldProps.street).toBeUndefined();
 
-        act(() => {
-            fireEvent.press(getByTestId('apps_form_grid.row.row1.open'));
-        });
+        openRow(getByTestId);
 
         expect(mockFieldProps.street).toBeTruthy();
     });
 
     it('keeps a nameless row in a nameless grid reachable by its tree path', () => {
         // Both the grid and its single row collapsible have no name. The row must
-        // still render and open so its cells are not silently dropped.
+        // still render and open so its fields are not silently dropped.
         const namelessForm: Partial<AppForm> = {
             fields: [{
                 type: 'collapsible',
                 label: 'Orders',
                 collapsible_config: {
                     layout: 'grid',
-                    expanded: true,
-                    bordered: true,
                     fields: [
                         {
                             type: 'collapsible',
@@ -975,11 +724,8 @@ describe('AppsFormComponent grid layout', () => {
         const {getByTestId} = renderWithEverything(<AppsFormComponent {...getProps(namelessForm)}/>, {database, serverUrl});
 
         // Grid at form path '0', row at index 0 -> namespaced path '::pos::0/0'.
-        act(() => {
-            fireEvent.press(getByTestId('apps_form_grid.row.::pos::0/0.open'));
-        });
+        openRow(getByTestId, '::pos::0/0');
 
-        // The row opened on its own screen, titled by its label.
         expect(getByTestId('apps_form_row_detail.undefined')).toBeTruthy();
         expect(getLastHeaderOption('headerTitle')).toBe('Row');
     });
@@ -987,29 +733,11 @@ describe('AppsFormComponent grid layout', () => {
     // The five core themes the PR checklist requires us to verify against.
     const CORE_THEME_KEYS = Object.keys(Preferences.THEMES) as Array<keyof typeof Preferences.THEMES>;
 
-    const themeForm: Partial<AppForm> = {
-        fields: [{
-            name: 'orders',
-            type: 'collapsible',
-            label: 'Orders',
-            collapsible_config: {
-                layout: 'grid',
-                fields: [{
-                    name: 'row1',
-                    type: 'collapsible',
-                    label: 'Row 1',
-                    collapsible_config: {fields: [
-                        {name: 'cell_order', type: 'text', label: 'Order'},
-                        {name: 'cell_status',
-                            type: 'radio',
-                            label: 'Status',
-                            value: 'shipped',
-                            options: [{label: 'Shipped', value: 'shipped'}]},
-                    ]},
-                } as AppField],
-            },
-        } as AppField],
-    };
+    const themeForm = oneRowForm([
+        {name: 'cell_order', type: 'text', label: 'Order', value: 'SO-1042'},
+        {name: 'cell_status', type: 'radio', label: 'Status', value: 'shipped', options: [{label: 'Shipped', value: 'shipped'}]},
+        {name: 'cell_weight', type: 'text', label: 'Weight', is_required: true},
+    ]);
 
     // renderWithEverything pins the default theme, so drive each theme through context.
     const renderGridInTheme = (theme: Theme) => renderWithIntl(
@@ -1024,31 +752,23 @@ describe('AppsFormComponent grid layout', () => {
         expect(CORE_THEME_KEYS).toEqual(['denim', 'sapphire', 'quartz', 'indigo', 'onyx']);
     });
 
-    it.each(CORE_THEME_KEYS)('paints the grid from the %s theme', (key) => {
+    it.each(CORE_THEME_KEYS)('paints the cards from the %s theme', (key) => {
         const theme = Preferences.THEMES[key];
         const {getByText, getByTestId} = renderGridInTheme(theme);
 
-        expect(StyleSheet.flatten(getByText('Order').props.style).color).toBe(changeOpacity(theme.centerChannelColor, 0.75));
+        const cardStyle = StyleSheet.flatten(getByTestId('apps_form_cards.row.row1').props.style);
+        expect(cardStyle.backgroundColor).toBe(theme.centerChannelBg);
+        expect(cardStyle.borderColor).toBe(changeOpacity(theme.centerChannelColor, 0.16));
 
-        const orderCell = getByTestId('apps_form_grid.cell.cell_order');
-        expect(StyleSheet.flatten(orderCell.props.style).backgroundColor).toBe(theme.centerChannelBg);
+        expect(StyleSheet.flatten(getByText('SO-1042').props.style).color).toBe(theme.centerChannelColor);
+        expect(StyleSheet.flatten(getByText('Shipped').props.style).color).toBe(theme.buttonBg);
+        expect(StyleSheet.flatten(getByText('Weight').props.style).color).toBe(changeOpacity(theme.centerChannelColor, 0.64));
+        expect(StyleSheet.flatten(getByText('Not set').props.style).color).toBe(changeOpacity(theme.centerChannelColor, 0.48));
 
-        // The cell being typed in is highlighted, and drops it on blur.
-        act(() => {
-            mockFieldProps.cell_order.onFocusChange?.('cell_order', true);
-        });
-        expect(StyleSheet.flatten(getByTestId('apps_form_grid.cell.cell_order').props.style).backgroundColor).toBe(changeOpacity(theme.buttonBg, 0.08));
-        act(() => {
-            mockFieldProps.cell_order.onFocusChange?.('cell_order', false);
-        });
-        expect(StyleSheet.flatten(getByTestId('apps_form_grid.cell.cell_order').props.style).backgroundColor).toBe(theme.centerChannelBg);
-
-        expect(StyleSheet.flatten(getByText('Shipped').props.style).color).toBe(theme.centerChannelColor);
-
-        const expandIcon = getByTestId('apps_form_grid.row.row1.open').findAll(
-            (node) => StyleSheet.flatten(node.props.style)?.color === theme.buttonBg,
+        const chevron = getByTestId('apps_form_cards.row.row1').findAll(
+            (node) => StyleSheet.flatten(node.props.style)?.color === theme.buttonBg && node.props.name === 'chevron-right',
         );
-        expect(expandIcon.length).toBeGreaterThan(0);
+        expect(chevron.length).toBeGreaterThan(0);
     });
 });
 
