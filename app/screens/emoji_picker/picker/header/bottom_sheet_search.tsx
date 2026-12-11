@@ -1,7 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {useBottomSheet} from '@gorhom/bottom-sheet';
+import {BottomSheetTextInput, useBottomSheet} from '@gorhom/bottom-sheet';
 import React, {useCallback} from 'react';
 
 import SearchBar, {type SearchProps} from '@components/search';
@@ -18,6 +18,7 @@ const BottomSheetSearch = ({onFocus, ...props}: SearchProps) => {
 
     return (
         <SearchBar
+            InputComponent={BottomSheetTextInput}
             onFocus={handleOnFocus}
             {...props}
         />

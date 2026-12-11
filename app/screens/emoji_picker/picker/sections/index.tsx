@@ -6,12 +6,11 @@ import {FlashList, type FlashListRef, type ListRenderItemInfo} from '@shopify/fl
 import {chunk} from 'lodash';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {View, StyleSheet} from 'react-native';
-import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {fetchCustomEmojis} from '@actions/remote/custom_emoji';
 import {EMOJI_CATEGORY_ICONS, EMOJIS_PER_PAGE, EMOJIS_PER_ROW, EMOJIS_PER_ROW_TABLET} from '@constants/emoji';
 import {useServerUrl} from '@context/server';
-import {useIsTablet, useKeyboardHeight} from '@hooks/device';
+import {useIsTablet} from '@hooks/device';
 import {setEmojiCategoryBarIcons, setEmojiCategoryBarSection, useEmojiCategoryBar} from '@hooks/emoji_category_bar';
 import {CategoryNames, EmojiIndicesByCategory, CategoryTranslations, CategoryMessage} from '@utils/emoji';
 import {fillEmoji} from '@utils/emoji/helpers';
@@ -70,11 +69,9 @@ export default function EmojiSectionList({customEmojis, customEmojisEnabled, fil
     const serverUrl = useServerUrl();
     const isTablet = useIsTablet();
     const {currentIndex, selectedIndex} = useEmojiCategoryBar();
-    const keyboardHeight = useKeyboardHeight();
-    const {bottom} = useSafeAreaInsets();
 
     const list = useRef<FlashListRef<SectionListItem> | null>(null);
-    const BottomSheetScrollable = useBottomSheetScrollableCreator();
+    const BottomSheetScrollable = useBottomSheetScrollableCreator({enableFooterMarginAdjustment: true});
 
     const sections: SectionListItem[] = useMemo(() => {
         const emojisPerRow = isTablet ? EMOJIS_PER_ROW_TABLET : EMOJIS_PER_ROW;
@@ -245,14 +242,9 @@ export default function EmojiSectionList({customEmojis, customEmojisEnabled, fil
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [selectedIndex]);
 
-    const containerStyle = useMemo(() => ({
-        paddingBottom: keyboardHeight > 0 ? undefined : bottom,
-    }), [bottom, keyboardHeight]);
-
     return (
         <View style={styles.container}>
             <FlashList
-                contentContainerStyle={containerStyle}
                 data={sections}
                 keyExtractor={keyExtractor}
                 ListFooterComponent={renderFooter}
