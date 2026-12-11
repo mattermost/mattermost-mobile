@@ -8,6 +8,7 @@ import * as ClientConstants from '@client/rest/constants';
 import {WebsocketEvents} from '@constants';
 import DatabaseManager from '@database/manager';
 import {getConfigValue} from '@queries/servers/system';
+import {isSessionExpiredCloseCode} from '@utils/auth_refusals';
 import {hasReliableWebsocket} from '@utils/config';
 import {toMilliseconds} from '@utils/datetime';
 import {getFullErrorMessage} from '@utils/errors';
@@ -62,6 +63,7 @@ export default class WebSocketClient {
     private reliableReconnectCallback?: () => void;
     private errorCallback?: Function;
     private closeCallback?: (connectFailCount: number) => void;
+    private sessionExpiredCallback?: () => void;
     private connectingCallback?: () => void;
 
     constructor(serverUrl: string, token: string, preauthSecret?: string) {
@@ -86,11 +88,13 @@ export default class WebSocketClient {
             return;
         }
 
-        const [websocketUrl, version, reliableWebsocketConfig] = await Promise.all([
+        const [websocketUrl, version, reliableWebsocketConfig, multiAuthPolicyConfig] = await Promise.all([
             getConfigValue(database, 'WebsocketURL'),
             getConfigValue(database, 'Version'),
             getConfigValue(database, 'EnableReliableWebSockets'),
+            getConfigValue(database, 'FeatureFlagMultiAuthPolicy'),
         ]);
+        const multiAuthPolicyEnabled = multiAuthPolicyConfig === 'true';
 
         // Bail if teardown started while we were awaiting config values
         if (this.stop) {
@@ -266,6 +270,14 @@ export default class WebSocketClient {
                 return;
             }
 
+            if (ev.message && typeof ev.message === 'object' && 'code' in ev.message && isSessionExpiredCloseCode(ev.message.code, multiAuthPolicyEnabled)) {
+                logInfo('websocket closed due to expired session', this.url);
+                this.stop = true;
+                this.closeCallback?.(this.connectFailCount);
+                this.sessionExpiredCallback?.();
+                return;
+            }
+
             if (this.connectFailCount === 0) {
                 logInfo('websocket closed', this.url);
             }
@@ -403,6 +415,10 @@ export default class WebSocketClient {
 
     public setCloseCallback(callback: (connectFailCount: number) => void) {
         this.closeCallback = callback;
+    }
+
+    public setSessionExpiredCallback(callback: () => void) {
+        this.sessionExpiredCallback = callback;
     }
 
     public close(stop = false) {

@@ -218,6 +218,59 @@ describe('WebSocketClient', () => {
         expect(logDebug).toHaveBeenCalledWith('websocket did not connect', 'wss://example.com/api/v4/websocket', message.reason);
     });
 
+    it('should stop reconnecting and notify session expired on close code 4002 when MultiAuthPolicy is enabled', async () => {
+        enableFakeTimers();
+        mockedGetConfigValue.mockImplementation(async (_db, key) => {
+            if (key === 'FeatureFlagMultiAuthPolicy') {
+                return 'true';
+            }
+            return '';
+        });
+
+        const closeCallback = jest.fn();
+        const sessionExpiredCallback = jest.fn();
+        const connectingCallback = jest.fn();
+        client.setCloseCallback(closeCallback);
+        client.setSessionExpiredCallback(sessionExpiredCallback);
+        client.setConnectingCallback(connectingCallback);
+
+        await client.initialize();
+        expect(connectingCallback).toHaveBeenCalledTimes(1);
+
+        mockConn.onClose.mock.calls[0][0]({message: {code: 4002, reason: 'session_expired'}});
+        await advanceTimers(10000);
+
+        expect(sessionExpiredCallback).toHaveBeenCalledTimes(1);
+        expect(closeCallback).toHaveBeenCalledTimes(1);
+        expect(connectingCallback).toHaveBeenCalledTimes(1);
+        disableFakeTimers();
+    });
+
+    it('should reconnect normally on close code 4002 when MultiAuthPolicy is disabled', async () => {
+        enableFakeTimers();
+        mockedGetConfigValue.mockImplementation(async (_db, key) => {
+            if (key === 'FeatureFlagMultiAuthPolicy') {
+                return 'false';
+            }
+            return '';
+        });
+
+        const sessionExpiredCallback = jest.fn();
+        const connectingCallback = jest.fn();
+        client.setSessionExpiredCallback(sessionExpiredCallback);
+        client.setConnectingCallback(connectingCallback);
+
+        await client.initialize();
+        expect(connectingCallback).toHaveBeenCalledTimes(1);
+
+        mockConn.onClose.mock.calls[0][0]({message: {code: 4002, reason: 'session_expired'}});
+        await advanceTimers(6000);
+
+        expect(sessionExpiredCallback).not.toHaveBeenCalled();
+        expect(connectingCallback).toHaveBeenCalledTimes(2);
+        disableFakeTimers();
+    });
+
     it('should handle WebSocket error event', async () => {
         const errorCallback = jest.fn();
         client.setErrorCallback(errorCallback);

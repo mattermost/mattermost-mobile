@@ -2,7 +2,7 @@
 // See LICENSE.txt for license information.
 
 import NetInfo, {NetInfoStateType, type NetInfoState, type NetInfoSubscription} from '@react-native-community/netinfo';
-import {AppState, type AppStateStatus, type NativeEventSubscription} from 'react-native';
+import {AppState, type AppStateStatus, DeviceEventEmitter, type NativeEventSubscription} from 'react-native';
 import {BackgroundTimer} from 'react-native-nitro-bg-timer-plus';
 import {BehaviorSubject} from 'rxjs';
 import {distinctUntilChanged} from 'rxjs/operators';
@@ -13,7 +13,7 @@ import {handleFirstConnect, handleReconnect} from '@actions/websocket';
 import {handleWebSocketEvent} from '@actions/websocket/event';
 import {hasActiveNativeCall} from '@calls/native_call_mappings';
 import WebSocketClient from '@client/websocket';
-import {General} from '@constants';
+import {Events, General} from '@constants';
 import DatabaseManager from '@database/manager';
 import SessionAttributesManager from '@managers/session_attributes_manager';
 import {getCurrentUserId} from '@queries/servers/system';
@@ -115,6 +115,7 @@ class WebsocketManagerSingleton {
         client.setReconnectCallback(() => isCurrentClient() && this.onReconnect(serverUrl));
         client.setReliableReconnectCallback(() => isCurrentClient() && this.onReliableReconnect(serverUrl));
         client.setCloseCallback((connectFailCount: number) => isCurrentClient() && this.onWebsocketClose(serverUrl, connectFailCount));
+        client.setSessionExpiredCallback(() => isCurrentClient() && this.onSessionExpired(serverUrl));
 
         this.clients[serverUrl] = client;
 
@@ -218,6 +219,12 @@ class WebsocketManagerSingleton {
             await setCurrentUserStatus(serverUrl, General.OFFLINE);
             this.stopPeriodicStatusUpdates(serverUrl);
         }
+    };
+
+    private onSessionExpired = (serverUrl: string) => {
+        this.getConnectedSubject(serverUrl).next('not_connected');
+        this.stopPeriodicStatusUpdates(serverUrl);
+        DeviceEventEmitter.emit(Events.SESSION_EXPIRED, serverUrl);
     };
 
     private startPeriodicStatusUpdates(serverUrl: string) {

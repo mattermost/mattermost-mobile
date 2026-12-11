@@ -16,6 +16,7 @@ import IntuneManager from '@managers/intune_manager';
 import Background from '@screens/background';
 import {navigateBack, navigateToScreen} from '@screens/navigation';
 import EphemeralStore from '@store/ephemeral_store';
+import {formatSignInRefusalError} from '@utils/auth_refusals';
 import {getFullErrorMessage, isErrorWithUrl} from '@utils/errors';
 import {getIntuneErrorMessage} from '@utils/intune_errors';
 
@@ -103,12 +104,18 @@ const SSO = ({
             return;
         }
 
+        const refusalMessage = formatSignInRefusalError(e, intl, config);
+        if (refusalMessage) {
+            setLoginError(refusalMessage);
+            return;
+        }
+
         let errorMessage = getFullErrorMessage(e);
         if (isErrorWithUrl(e) && e.url) {
             errorMessage += `\nURL: ${e.url}`;
         }
         setLoginError(errorMessage);
-    }, [intl]);
+    }, [config, intl]);
 
     const goToHome = useCallback((error?: unknown) => {
         const hasError = launchError || Boolean(error);

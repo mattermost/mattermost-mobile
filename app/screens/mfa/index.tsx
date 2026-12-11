@@ -18,6 +18,7 @@ import {useScreenTransitionAnimation} from '@hooks/screen_transition_animation';
 import {usePreventDoubleTap} from '@hooks/utils';
 import Background from '@screens/background';
 import {navigateBack, navigateToScreen} from '@screens/navigation';
+import {formatSignInRefusalError} from '@utils/auth_refusals';
 import {getErrorMessage} from '@utils/errors';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 import {typography} from '@utils/typography';
@@ -118,7 +119,7 @@ const MFA = ({config, extra, launchError, launchType, license, loginId, password
         const result: LoginActionResponse = await login(serverUrl, {loginId, password, mfaToken: token, config, license, serverDisplayName});
         setIsLoading(false);
         if (result?.error && result.failed) {
-            setError(getErrorMessage(result.error, intl));
+            setError(formatSignInRefusalError(result.error, intl, config) ?? getErrorMessage(result.error, intl));
             return;
         }
         goToHome(result.error);

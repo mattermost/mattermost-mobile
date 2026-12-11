@@ -2,13 +2,14 @@
 // See LICENSE.txt for license information.
 
 import NetInfo from '@react-native-community/netinfo';
-import {AppState} from 'react-native';
+import {AppState, DeviceEventEmitter} from 'react-native';
 import {BackgroundTimer} from 'react-native-nitro-bg-timer-plus';
 
 import {fetchStatusByIds} from '@actions/remote/user';
 import {handleFirstConnect, handleReconnect} from '@actions/websocket';
 import {hasActiveNativeCall} from '@calls/native_call_mappings';
 import WebSocketClient from '@client/websocket';
+import {Events} from '@constants';
 import DatabaseManager from '@database/manager';
 import SessionAttributesManager from '@managers/session_attributes_manager';
 import {getCurrentUserId} from '@queries/servers/system';
@@ -72,6 +73,9 @@ describe('WebsocketManager', () => {
             setReliableReconnectCallback: jest.fn(),
             setCloseCallback: jest.fn((cb) => {
                 mockCallbacks.close = cb;
+            }),
+            setSessionExpiredCallback: jest.fn((cb) => {
+                mockCallbacks.sessionExpired = cb;
             }),
             initialize: jest.fn(),
             isConnected: jest.fn().mockReturnValue(true),
@@ -443,6 +447,14 @@ describe('WebsocketManager', () => {
 
             // Close the websocket to stop the periodic updates
             mockCallbacks.close(0);
+        });
+
+        it('should emit SESSION_EXPIRED when WebSocket closes with expired session', () => {
+            const emitSpy = jest.spyOn(DeviceEventEmitter, 'emit');
+            mockCallbacks.sessionExpired();
+
+            expect(emitSpy).toHaveBeenCalledWith(Events.SESSION_EXPIRED, mockServerUrl);
+            emitSpy.mockRestore();
         });
     });
 });

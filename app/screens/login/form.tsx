@@ -16,6 +16,7 @@ import {Screens} from '@constants';
 import {LOGIN_TYPE} from '@constants/sso';
 import {usePreventDoubleTap} from '@hooks/utils';
 import {navigateToScreen} from '@screens/navigation';
+import {formatSignInRefusalError} from '@utils/auth_refusals';
 import {getFullErrorMessage, getServerError, isErrorWithMessage, isServerError} from '@utils/errors';
 import {logError} from '@utils/log';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
@@ -158,6 +159,11 @@ const LoginForm = ({
     }, [serverUrl, loginId, intl]);
 
     const getLoginErrorMessage = useCallback((loginError: unknown) => {
+        const refusalMessage = formatSignInRefusalError(loginError, intl, config);
+        if (refusalMessage) {
+            return refusalMessage;
+        }
+
         if (isServerError(loginError)) {
             const errorId = loginError.server_error_id;
             if (errorId === 'api.user.login.invalid_credentials_email_username' || (!isErrorWithMessage(loginError) && typeof loginError !== 'string')) {
@@ -169,7 +175,7 @@ const LoginForm = ({
         }
 
         return getFullErrorMessage(loginError);
-    }, [intl]);
+    }, [config, intl]);
 
     const checkLoginResponse = useCallback((data: LoginActionResponse) => {
         const {failed, error: loginError} = data;

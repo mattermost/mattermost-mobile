@@ -690,6 +690,7 @@
   "login.magic_link.request.error": "Failed to check user login type",
   "login.or": "or",
   "login.password": "Password",
+  "login.refusal.unknown_fallback": "Unable to sign in. Please sign in again or contact your administrator.",
   "login.signIn": "Log In",
   "login.signingIn": "Logging In",
   "login.username": "Username",

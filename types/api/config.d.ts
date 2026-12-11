@@ -137,6 +137,7 @@ interface ClientConfig {
     FeatureFlagChannelPermissionActions?: string;
     FeatureFlagCustomProfileAttributes?: string;
     FeatureFlagMmBlocksEnabled?: string;
+    FeatureFlagMultiAuthPolicy?: string;
     FeatureFlagPermissionPolicies?: string;
     FeatureFlagRecurringScheduledPosts?: string;
     FeatureFlagSessionAttributes?: string;
