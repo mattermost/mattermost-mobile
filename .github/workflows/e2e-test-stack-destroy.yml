@@ -348,3 +348,45 @@ jobs:
           role-arn: ${{ env.ROLE_ARN }}
           channel: ${{ inputs.channel }}
           credentials-key: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+
+      - name: ci/logs-detox-ios-sso
+        if: cancelled() && contains(fromJSON(inputs.lanes), 'detox-ios-sso')
+        continue-on-error: true
+        uses: mattermost/mattermost-test-automation-toolkit/actions/e2e-test-stack/logs@d6488ead2b451fe6f6ecf687c4d46467b896b514 # main
+        with:
+          caller-key: ${{ env.CALLER_KEY }}
+          batch: ${{ fromJSON(inputs.batches)['detox-ios-sso'] || 'unused' }}
+          role-arn: ${{ env.ROLE_ARN }}
+          channel: ${{ inputs.channel }}
+          credentials-key: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+
+      - name: ci/destroy-detox-ios-sso
+        if: always() && cancelled() && contains(fromJSON(inputs.lanes), 'detox-ios-sso')
+        uses: mattermost/mattermost-test-automation-toolkit/actions/e2e-test-stack/destroy@d6488ead2b451fe6f6ecf687c4d46467b896b514 # main
+        with:
+          caller-key: ${{ env.CALLER_KEY }}
+          batch: ${{ fromJSON(inputs.batches)['detox-ios-sso'] || 'unused' }}
+          role-arn: ${{ env.ROLE_ARN }}
+          channel: ${{ inputs.channel }}
+          credentials-key: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+
+      - name: ci/logs-detox-android-sso
+        if: cancelled() && contains(fromJSON(inputs.lanes), 'detox-android-sso')
+        continue-on-error: true
+        uses: mattermost/mattermost-test-automation-toolkit/actions/e2e-test-stack/logs@d6488ead2b451fe6f6ecf687c4d46467b896b514 # main
+        with:
+          caller-key: ${{ env.CALLER_KEY }}
+          batch: ${{ fromJSON(inputs.batches)['detox-android-sso'] || 'unused' }}
+          role-arn: ${{ env.ROLE_ARN }}
+          channel: ${{ inputs.channel }}
+          credentials-key: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+
+      - name: ci/destroy-detox-android-sso
+        if: always() && cancelled() && contains(fromJSON(inputs.lanes), 'detox-android-sso')
+        uses: mattermost/mattermost-test-automation-toolkit/actions/e2e-test-stack/destroy@d6488ead2b451fe6f6ecf687c4d46467b896b514 # main
+        with:
+          caller-key: ${{ env.CALLER_KEY }}
+          batch: ${{ fromJSON(inputs.batches)['detox-android-sso'] || 'unused' }}
+          role-arn: ${{ env.ROLE_ARN }}
+          channel: ${{ inputs.channel }}
+          credentials-key: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}

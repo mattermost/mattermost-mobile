@@ -1,5 +1,5 @@
 ---
-# Mobile E2E by hand, on e2e-test-stack servers, for any of the five lanes. Run it from main or a
+# Mobile E2E by hand, on e2e-test-stack servers, for any of the seven lanes. Run it from main or a
 # release-<major>.<minor> branch, the refs the e2e-test-stack CI role trusts, with the commit to test.
 #
 #   setup    validates the inputs, names each lane's batch and posts each lane's pending status
@@ -23,6 +23,12 @@
 #              detox-android    e2e-android-template-v2.yml  dt-andr-<type>
 #              maestro-ios      e2e-maestro-template-v2.yml  ms-ios-<type>
 #              maestro-android  e2e-maestro-template-v2.yml  ms-andr-<type>
+#              detox-ios-sso      e2e-ios-template-v2.yml      dts-ios-<type>
+#              detox-android-sso  e2e-android-template-v2.yml  dts-andr-<type>
+#            The SSO lanes run detox/.detoxrc.json's ios.sim.sso.debug and android.emu.sso.debug, which hold only
+#            the specs under detox/e2e/test/products/sso, on servers that also run Keycloak and OpenLDAP. They share
+#            the Detox lanes' builds, are never required checks and have no iPad lane, so E2E Tests Dispatch adds them
+#            by path (see its sso.ts) and a hand run names them. A fork pull request never runs them.
 #            <type> is pr with pr_number, else main on main and rel on a release branch.
 #   results  picks the batches to destroy
 #   lane-status  posts each lane's status, except one triage already set
@@ -41,7 +47,8 @@
 # System IO result and runs no test. The batch's TTL (4h from create) bounds the kept batch, including time queued
 # for a macOS runner, and is the backstop when destroy does not run. After it, only "Re-run all jobs" creates a new
 # batch. Each chosen lane's result is posted on the required check for that lane: e2e-test/detox-ios,
-# e2e-test/detox-ipad, e2e-test/detox-android, e2e-test/maestro-ios, e2e-test/maestro-android. The device is
+# e2e-test/detox-ipad, e2e-test/detox-android, e2e-test/maestro-ios, e2e-test/maestro-android (the SSO lanes:
+# e2e-test/detox-ios-sso, e2e-test/detox-android-sso, not required). The device is
 # in the description. setup still passes each lane's device to its template. Every lane reports to Test
 # System IO. A failed lane is triaged by its template's triage job as soon as the lane ends; in enforce mode
 # (vars.E2E_TRIAGE_MODE, default enforce) the verdict is the lane's status, which the status job keeps. The run
@@ -62,7 +69,7 @@ on:
         type: string
         default: ""
       lanes:
-        description: "Comma-separated lanes: detox-ios, detox-ipad, detox-android, maestro-ios, maestro-android"
+        description: "Comma-separated lanes: detox-ios, detox-ipad, detox-android, maestro-ios, maestro-android, detox-ios-sso, detox-android-sso"
         required: false
         type: string
         default: "detox-ios,detox-ipad,detox-android"
@@ -612,6 +619,79 @@ jobs:
       E2E_TEST_STACK_CREDENTIALS_KEY: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
+  # The SSO lanes: the Detox lanes' template and build, the SSO Detox configuration, and Keycloak and OpenLDAP on every
+  # server (the template exports each worker's own Keycloak as the KEYCLOAK_* variables). Three workers, the least
+  # the specs' SITE_2 and SITE_3 allow. Never required checks.
+  detox-ios-sso:
+    name: Detox iOS SSO
+    needs: [setup, build-ios, restore-build]
+    if: >-
+      !cancelled() && needs.setup.result == 'success' &&
+      (needs.build-ios.result == 'success' || needs.setup.outputs.build-source == 'run' ||
+        (needs.setup.outputs.build-source == 'cache' && needs.restore-build.result == 'success')) &&
+      contains(fromJSON(needs.setup.outputs.lanes), 'detox-ios-sso')
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      pull-requests: read
+      statuses: write
+    uses: ./.github/workflows/e2e-ios-template-v2.yml
+    with:
+      lane: detox-ios-sso
+      status_context: ${{ fromJSON(needs.setup.outputs.contexts)['detox-ios-sso'] }}
+      ios_device_name: ${{ fromJSON(needs.setup.outputs.devices)['detox-ios-sso'].ios_device_name }}
+      ios_device_os_name: ${{ fromJSON(needs.setup.outputs.devices)['detox-ios-sso'].ios_device_os_name }}
+      commit_sha: ${{ needs.setup.outputs.commit-sha }}
+      pr_number: ${{ inputs.pr_number }}
+      artifact_run_id: ${{ needs.setup.outputs.artifact-run-id }}
+      parallelism: "3"
+      detox_config: "ios.sim.sso.debug"
+      services: "keycloak,openldap"
+      fork: ${{ needs.setup.outputs.fork == 'true' }}
+      e2e_test_stack_account: ${{ needs.setup.outputs.account }}
+      e2e_test_stack_channel: ${{ needs.setup.outputs.channel }}
+      e2e_test_stack_server_image: ${{ needs.setup.outputs.server-image }}
+      e2e_test_stack_batch: ${{ fromJSON(needs.setup.outputs.batches)['detox-ios-sso'] }}
+    secrets:
+      E2E_TEST_STACK_CREDENTIALS_KEY: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
+  detox-android-sso:
+    name: Detox Android SSO
+    needs: [setup, build-android-detox, restore-build]
+    if: >-
+      !cancelled() && needs.setup.result == 'success' &&
+      (needs.build-android-detox.result == 'success' || needs.setup.outputs.build-source == 'run' ||
+        (needs.setup.outputs.build-source == 'cache' && needs.restore-build.result == 'success')) &&
+      contains(fromJSON(needs.setup.outputs.lanes), 'detox-android-sso')
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      pull-requests: read
+      statuses: write
+    uses: ./.github/workflows/e2e-android-template-v2.yml
+    with:
+      lane: detox-android-sso
+      status_context: ${{ fromJSON(needs.setup.outputs.contexts)['detox-android-sso'] }}
+      android_avd_name: ${{ fromJSON(needs.setup.outputs.devices)['detox-android-sso'].android_avd_name }}
+      android_api_level: ${{ fromJSON(needs.setup.outputs.devices)['detox-android-sso'].android_api_level }}
+      commit_sha: ${{ needs.setup.outputs.commit-sha }}
+      pr_number: ${{ inputs.pr_number }}
+      artifact_run_id: ${{ needs.setup.outputs.artifact-run-id }}
+      parallelism: "3"
+      detox_config: "android.emu.sso.debug"
+      services: "keycloak,openldap"
+      fork: ${{ needs.setup.outputs.fork == 'true' }}
+      e2e_test_stack_account: ${{ needs.setup.outputs.account }}
+      e2e_test_stack_channel: ${{ needs.setup.outputs.channel }}
+      e2e_test_stack_server_image: ${{ needs.setup.outputs.server-image }}
+      e2e_test_stack_batch: ${{ fromJSON(needs.setup.outputs.batches)['detox-android-sso'] }}
+    secrets:
+      E2E_TEST_STACK_CREDENTIALS_KEY: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
   # The Maestro lanes report to Test System IO, one flow per lease, and post no commit status: results posts the
   # lane's status and links the report. They load local actions and scripts from the commit under test, so setup
   # refuses a Maestro lane for a fork pull request.
@@ -718,6 +798,8 @@ jobs:
       - detox-android
       - maestro-ios
       - maestro-android
+      - detox-ios-sso
+      - detox-android-sso
     if: always() && needs.setup.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -734,7 +816,9 @@ jobs:
           RESULTS: >-
             {"detox-ios": "${{ needs.detox-ios.result }}", "detox-ipad": "${{ needs.detox-ipad.result }}",
             "detox-android": "${{ needs.detox-android.result }}", "maestro-ios": "${{ needs.maestro-ios.result }}",
-            "maestro-android": "${{ needs.maestro-android.result }}"}
+            "maestro-android": "${{ needs.maestro-android.result }}",
+            "detox-ios-sso": "${{ needs.detox-ios-sso.result }}",
+            "detox-android-sso": "${{ needs.detox-android-sso.result }}"}
         run: |
           set -euo pipefail
           destroy='[]'
@@ -771,6 +855,8 @@ jobs:
       - detox-android
       - maestro-ios
       - maestro-android
+      - detox-ios-sso
+      - detox-android-sso
     if: always() && needs.setup.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -818,7 +904,9 @@ jobs:
           RESULTS: >-
             {"detox-ios": "${{ needs.detox-ios.result }}", "detox-ipad": "${{ needs.detox-ipad.result }}",
             "detox-android": "${{ needs.detox-android.result }}", "maestro-ios": "${{ needs.maestro-ios.result }}",
-            "maestro-android": "${{ needs.maestro-android.result }}"}
+            "maestro-android": "${{ needs.maestro-android.result }}",
+            "detox-ios-sso": "${{ needs.detox-ios-sso.result }}",
+            "detox-android-sso": "${{ needs.detox-android-sso.result }}"}
           COMMIT_SHA: ${{ needs.setup.outputs.commit-sha }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
@@ -831,13 +919,17 @@ jobs:
             "detox-ipad": "${{ needs.detox-ipad.outputs.report-url }}",
             "detox-android": "${{ needs.detox-android.outputs.report-url }}",
             "maestro-ios": "${{ needs.maestro-ios.outputs.report-url }}",
-            "maestro-android": "${{ needs.maestro-android.outputs.report-url }}"}
+            "maestro-android": "${{ needs.maestro-android.outputs.report-url }}",
+            "detox-ios-sso": "${{ needs.detox-ios-sso.outputs.report-url }}",
+            "detox-android-sso": "${{ needs.detox-android-sso.outputs.report-url }}"}
           TRIAGED: >-
             {"detox-ios": "${{ needs.detox-ios.outputs.triage-published }}",
             "detox-ipad": "${{ needs.detox-ipad.outputs.triage-published }}",
             "detox-android": "${{ needs.detox-android.outputs.triage-published }}",
             "maestro-ios": "${{ needs.maestro-ios.outputs.triage-published }}",
-            "maestro-android": "${{ needs.maestro-android.outputs.triage-published }}"}
+            "maestro-android": "${{ needs.maestro-android.outputs.triage-published }}",
+            "detox-ios-sso": "${{ needs.detox-ios-sso.outputs.triage-published }}",
+            "detox-android-sso": "${{ needs.detox-android-sso.outputs.triage-published }}"}
           SOURCE: ${{ needs.setup.outputs.build-source }}
           RESTORE: ${{ needs.restore-build.result }}
           REBUILDING: ${{ needs.restore-status.outputs.rebuilding }}
@@ -874,7 +966,7 @@ jobs:
             lane_context=$(jq -er --arg l "$lane" '.[$l]' <<< "$CONTEXTS")
             label=$(jq -er --arg l "$lane" '.[$l]' <<< "$LABELS")
             case "$lane" in
-              detox-android) build=android-detox ;;
+              detox-android | detox-android-sso) build=android-detox ;;
               maestro-android) build=android-maestro ;;
               *) build=ios ;;
             esac
