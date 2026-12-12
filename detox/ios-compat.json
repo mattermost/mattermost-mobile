@@ -1,0 +1,7 @@
+{
+  "spec_count": 10,
+  "targets": [
+    {"id": "ios26", "runner": "macos-26", "device": "iPhone 17 Pro", "os": "iOS 26.5"},
+    {"id": "ios18", "runner": "macos-15", "device": "iPhone 16 Pro", "os": "iOS 18.6"}
+  ]
+}

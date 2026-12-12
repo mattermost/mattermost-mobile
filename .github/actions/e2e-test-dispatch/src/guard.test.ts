@@ -21,6 +21,7 @@ const NEW_WORKFLOWS = [
     "e2e-test-build.yml",
     "e2e-test-app-build.yml",
     "e2e-test-stack-cache.yml",
+    "e2e-ios-compat.yml",
 ];
 const CACHE_WORKFLOW = "e2e-test-stack-cache.yml";
 

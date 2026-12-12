@@ -1,0 +1,293 @@
+---
+# iOS compatibility, on e2e-test-stack: a subset of the Detox iPhone specs on older iOS versions and devices than the
+# one the E2E lanes test. The app is built once, with the Xcode and iOS SDK that e2e-test-build.yml uses; only the
+# simulator that runs it differs. Not a pull request check: it runs weekly and by hand, from main or a
+# release-<major>.<minor> branch, the refs the e2e-test-stack CI role trusts.
+#
+#   plan     picks the commit and the targets of detox/ios-compat.json (an id, the runner image that ships the runtime, a
+#            device and an OS), and names each target's batch
+#   build    the iOS simulator app, as E2E Tests builds it
+#   detox    one e2e-ios-template-v2.yml run per target, on that target's runner (ios_runner), with pr_spec_count specs
+#            picked from the week number, so a week's runs use the same specs and the weeks together cover more
+#   status   posts one commit status, e2e-test/ios-compat; each target's failure is also triaged on
+#            e2e-test/ios-compat-<id>
+#   destroy  a passed run's batches; a failed target's batch is kept until its TTL for "Re-run failed jobs"
+#   cancel   destroys the batches if the run is cancelled
+#
+# To add or drop an iOS version, edit detox/ios-compat.json: the runner must ship that runtime (see the runner-images
+# readmes for macos-15, macos-26 and xcode-27). select_xcode.sh picks the Xcode that matches the OS.
+name: E2E iOS Compatibility
+run-name: "E2E iOS Compatibility · ${{ github.ref_name }} · ${{ inputs.commit_sha || github.sha }}"
+
+on:
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: "The commit to test, a full 40-character SHA; empty tests this ref's head"
+        required: false
+        type: string
+        default: ""
+      targets:
+        description: "Comma-separated target ids of detox/ios-compat.json; empty runs them all"
+        required: false
+        type: string
+        default: ""
+      spec_count:
+        description: "Specs per target; empty uses detox/ios-compat.json"
+        required: false
+        type: string
+        default: ""
+      parallelism:
+        description: "Workers per target, each with its own server; at least 3"
+        required: false
+        type: string
+        default: "3"
+      e2e_test_stack_account:
+        description: "The AWS account of the e2e-test-stack control plane"
+        required: false
+        type: choice
+        options: ["prod", "dev"]
+        default: "prod"
+      e2e_test_stack_channel:
+        description: "The control plane channel"
+        required: false
+        type: choice
+        options: ["v1", "edge"]
+        default: "v1"
+      e2e_test_stack_server_image:
+        description: "The server under test: master, latest, esr, or an image by tag"
+        required: false
+        type: string
+        default: "master"
+
+permissions: {}
+
+concurrency:
+  group: e2e-ios-compat-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  check-ref:
+    name: Check ref
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: e2e-tests/check-ref
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" = refs/heads/main ] || [[ "$REF" =~ ^refs/heads/release-[0-9]+\.[0-9]+$ ]]; then
+            echo "Running from ${REF}"
+            exit 0
+          fi
+          echo "::error::E2E iOS Compatibility runs only from main or a release-<major>.<minor> branch, the refs the e2e-test-stack CI role trusts; this run is from ${REF}."
+          exit 1
+
+  plan:
+    name: Plan
+    needs: check-ref
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      commit-sha: ${{ steps.plan.outputs.commit-sha }}
+      targets: ${{ steps.plan.outputs.targets }}
+      lanes: ${{ steps.plan.outputs.lanes }}
+      batches: ${{ steps.plan.outputs.batches }}
+      batch-list: ${{ steps.plan.outputs.batch-list }}
+      seed: ${{ steps.plan.outputs.seed }}
+      spec-count: ${{ steps.plan.outputs.spec-count }}
+    steps:
+      # This run's commit: the target list is the workflow's, not the commit under test's.
+      - name: Checkout targets
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: detox/ios-compat.json
+          sparse-checkout-cone-mode: false
+
+      - name: e2e-tests/plan
+        id: plan
+        env:
+          INPUT_SHA: ${{ inputs.commit_sha }}
+          INPUT_TARGETS: ${{ inputs.targets }}
+          INPUT_SPEC_COUNT: ${{ inputs.spec_count }}
+          INPUT_PARALLELISM: ${{ inputs.parallelism }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          sha="${INPUT_SHA:-$GITHUB_SHA}"
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::commit_sha must be a full 40-character SHA, got '${sha}'"
+            exit 1
+          fi
+          parallelism="${INPUT_PARALLELISM:-3}"
+          if ! [[ "$parallelism" =~ ^[3-9]$|^[1-9][0-9]$ ]] || [ "$parallelism" -gt 32 ]; then
+            echo "::error::parallelism must be 3 to 32, got '${parallelism}'"
+            exit 1
+          fi
+          count="${INPUT_SPEC_COUNT:-$(jq -er '.spec_count' detox/ios-compat.json)}"
+          if ! [[ "$count" =~ ^[1-9][0-9]{0,3}$ ]]; then
+            echo "::error::spec_count must be a positive integer, got '${count}'"
+            exit 1
+          fi
+          # The ISO year and week, e.g. 202650: one subset of specs for the week, a different one the next.
+          seed="$(date -u +%G%V | sed 's/^0*//')"
+
+          want=$(jq -cn --arg t "$INPUT_TARGETS" '$t | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))')
+          targets=$(jq -c --argjson want "$want" '
+            .targets | map(select(($want | length) == 0 or (.id as $id | $want | index($id))))' detox/ios-compat.json)
+          if [ "$(jq 'length' <<< "$targets")" = 0 ]; then
+            echo "::error::no target of detox/ios-compat.json matches '${INPUT_TARGETS}'"
+            exit 1
+          fi
+          # Every field lands in a runner label, a batch name or a simulator lookup.
+          if ! jq -e 'all(.[]; (.id | test("^[a-z0-9]{1,8}$")) and (.runner | test("^[a-z0-9-]+$"))
+                and (.device | test("^[A-Za-z0-9 ()-]+$")) and (.os | test("^iOS [0-9]+(\\.[0-9]+)*$")))' <<< "$targets" >/dev/null; then
+            echo "::error::a target of detox/ios-compat.json has an id, runner, device or os in an unexpected form"
+            exit 1
+          fi
+          if [ "$(jq '[.[].id] | length != (unique | length)' <<< "$targets")" = true ]; then
+            echo "::error::detox/ios-compat.json repeats a target id"
+            exit 1
+          fi
+
+          # A batch is <dt>-<id>-cmp, e.g. dt-ios26-cmp; a lane is compat-<id>, the name the template reports under.
+          lanes=$(jq -c 'map("compat-\(.id)")' <<< "$targets")
+          batches=$(jq -c 'map({key: "compat-\(.id)", value: "dt-\(.id)-cmp"}) | from_entries' <<< "$targets")
+          batch_list=$(jq -c 'map("dt-\(.id)-cmp")' <<< "$targets")
+          targets=$(jq -c 'map(. + {lane: "compat-\(.id)", batch: "dt-\(.id)-cmp"})' <<< "$targets")
+          {
+            echo "commit-sha=${sha}"
+            echo "targets=${targets}"
+            echo "lanes=${lanes}"
+            echo "batches=${batches}"
+            echo "batch-list=${batch_list}"
+            echo "seed=${seed}"
+            echo "spec-count=${count}"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Targets"
+            jq -r '.[] | "- `\(.id)`: \(.device), \(.os) on `\(.runner)`"' <<< "$targets"
+            echo "Commit ${sha}; ${count} specs per target, picked from week ${seed}."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Build iOS simulator app
+    needs: plan
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e-test-build.yml
+    with:
+      target: ios
+      commit_sha: ${{ needs.plan.outputs.commit-sha }}
+
+  detox:
+    name: Detox ${{ matrix.target.id }}
+    needs: [plan, build]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      pull-requests: read
+      statuses: write
+    uses: ./.github/workflows/e2e-ios-template-v2.yml
+    with:
+      lane: ${{ matrix.target.lane }}
+      status_context: e2e-test/ios-compat-${{ matrix.target.id }}
+      commit_sha: ${{ needs.plan.outputs.commit-sha }}
+      artifact_run_id: ${{ github.run_id }}
+      ios_runner: ${{ matrix.target.runner }}
+      ios_device_name: ${{ matrix.target.device }}
+      ios_device_os_name: ${{ matrix.target.os }}
+      parallelism: ${{ inputs.parallelism || '3' }}
+      pr_spec_count: ${{ needs.plan.outputs.spec-count }}
+      spec_seed: ${{ needs.plan.outputs.seed }}
+      e2e_test_stack_account: ${{ inputs.e2e_test_stack_account || 'prod' }}
+      e2e_test_stack_channel: ${{ inputs.e2e_test_stack_channel || 'v1' }}
+      e2e_test_stack_server_image: ${{ inputs.e2e_test_stack_server_image || 'master' }}
+      e2e_test_stack_batch: ${{ matrix.target.batch }}
+    secrets:
+      E2E_TEST_STACK_CREDENTIALS_KEY: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
+  # One status for the run. Each target's own failure is also posted by its triage on e2e-test/ios-compat-<id>.
+  status:
+    name: Status
+    needs: [plan, build, detox]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      statuses: write
+    steps:
+      - name: e2e-tests/status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ needs.plan.outputs.commit-sha }}
+          BUILD: ${{ needs.build.result }}
+          DETOX: ${{ needs.detox.result }}
+          TARGETS: ${{ needs.plan.outputs.targets }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          ids=$(jq -r 'map(.id) | join(", ")' <<< "$TARGETS")
+          case "$DETOX" in
+            success) state=success; description="iOS compatibility (${ids}): passed" ;;
+            failure) state=failure; description="iOS compatibility (${ids}): failed" ;;
+            cancelled) state=error; description="iOS compatibility (${ids}): cancelled" ;;
+            *) state=error; description="iOS compatibility (${ids}): not run, build ${BUILD}" ;;
+          esac
+          gh api "repos/${GITHUB_REPOSITORY}/statuses/${COMMIT_SHA}" \
+            -f state="$state" -f context="e2e-test/ios-compat" -f description="$description" -f target_url="$RUN_URL" >/dev/null
+          echo "e2e-test/ios-compat: ${state}"
+
+  cancel:
+    name: Destroy on cancel
+    needs: plan
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/e2e-test-stack-destroy.yml
+    with:
+      batch: on-cancel
+      account: ${{ inputs.e2e_test_stack_account || 'prod' }}
+      channel: ${{ inputs.e2e_test_stack_channel || 'v1' }}
+      on_cancel: true
+      lanes: ${{ needs.plan.outputs.lanes }}
+      batches: ${{ needs.plan.outputs.batches }}
+    secrets:
+      E2E_TEST_STACK_CREDENTIALS_KEY: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+
+  # Every target's batch when the whole run passed. After a failure they are kept until their TTL, for "Re-run failed
+  # jobs", which runs this job again with the re-run's result; failed specs need "Re-run all jobs".
+  destroy:
+    name: Destroy ${{ matrix.batch }}
+    needs: [plan, detox]
+    if: always() && needs.detox.result == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        batch: ${{ fromJSON(needs.plan.outputs.batch-list) }}
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/e2e-test-stack-destroy.yml
+    with:
+      batch: ${{ matrix.batch }}
+      account: ${{ inputs.e2e_test_stack_account || 'prod' }}
+      channel: ${{ inputs.e2e_test_stack_channel || 'v1' }}
+    secrets:
+      E2E_TEST_STACK_CREDENTIALS_KEY: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
