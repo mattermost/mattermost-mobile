@@ -89,6 +89,9 @@ on:
       report-url:
         description: "Test System IO report for this lane"
         value: ${{ jobs.summary.outputs.report-url || jobs.begin.outputs.report-url }}
+      device:
+        description: "The simulator and iOS version the lane ran on, read from the commit's detox/.detoxrc.json unless an input named them, formatted as device, then iOS version"
+        value: ${{ jobs.prepare.outputs.ios-device }}
       triage-published:
         description: "Whether triage wrote its verdict to the lane's status"
         value: ${{ jobs.triage.outputs.published }}
@@ -110,8 +113,6 @@ env:
   IOS: "true"
   HEADLESS: "true"
   RUNNING_E2E: "true"
-  DEVICE_NAME: ${{ inputs.ios_device_name }}
-  DEVICE_OS_VERSION: ${{ inputs.ios_device_os_name }}
   ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id || github.run_id }}
 
 jobs:
@@ -128,6 +129,9 @@ jobs:
       workers: ${{ steps.plan.outputs.workers }}
       stack-count: ${{ steps.plan.outputs.stack-count }}
       webhook: ${{ steps.plan.outputs.webhook }}
+      ios-device-name: ${{ steps.ios-target.outputs.name }}
+      ios-device-os: ${{ steps.ios-target.outputs.os }}
+      ios-device: ${{ steps.ios-target.outputs.label }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -135,6 +139,36 @@ jobs:
           ref: ${{ inputs.commit_sha }}
           persist-credentials: false
           fetch-depth: 1
+
+      # The simulator is the commit's detox/.detoxrc.json (ios.ipad for the iPad lane, else ios.simulator) unless an input
+      # names one, so an iOS bump is an edit of that file and nothing in the dispatcher. The values reach labels, an
+      # Xcode lookup and a simulator lookup, and a fork's commit can write them, so they must look like a device and an OS.
+      - name: ci/ios-target
+        id: ios-target
+        env:
+          INPUT_NAME: ${{ inputs.ios_device_name }}
+          INPUT_OS: ${{ inputs.ios_device_os_name }}
+          DETOX_RC_KEY: ${{ inputs.detox_config == 'ios.ipad.debug' && 'ios.ipad' || 'ios.simulator' }}
+        run: |
+          set -euo pipefail
+          name="$INPUT_NAME"
+          os="$INPUT_OS"
+          if [ -z "$name" ]; then
+            name=$(jq -er --arg k "$DETOX_RC_KEY" '.devices[$k].device.type' detox/.detoxrc.json)
+          fi
+          if [ -z "$os" ]; then
+            os=$(jq -er --arg k "$DETOX_RC_KEY" '.devices[$k].device.os' detox/.detoxrc.json)
+          fi
+          if ! [[ "$name" =~ ^[A-Za-z0-9\ ()-]{1,64}$ ]] || ! [[ "$os" =~ ^iOS\ [0-9]+(\.[0-9]+)*$ ]]; then
+            echo "::error::the iOS target '${name}', '${os}' is not a device name and an iOS version"
+            exit 1
+          fi
+          {
+            echo "name=${name}"
+            echo "os=${os}"
+            echo "label=${name}, ${os}"
+          } >> "$GITHUB_OUTPUT"
+          echo "iOS target: ${name}, ${os}"
 
       # A server per worker, and at least 3 so every worker has a SITE_2 and SITE_3 among servers 0-2; iPad has
       # exactly one per worker, since no iPad spec signs in to either.
@@ -334,6 +368,9 @@ jobs:
       contents: read
       actions: read
       id-token: write
+    env:
+      DEVICE_NAME: ${{ needs.prepare.outputs.ios-device-name }}
+      DEVICE_OS_VERSION: ${{ needs.prepare.outputs.ios-device-os }}
     strategy:
       fail-fast: false
       matrix:

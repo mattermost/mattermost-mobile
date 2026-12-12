@@ -88,6 +88,9 @@ on:
       report-url:
         description: "Test System IO report for this lane"
         value: ${{ jobs.summary.outputs.report-url || jobs.begin.outputs.report-url }}
+      device:
+        description: "The iOS simulator and version the lane ran on, read from the commit's detox/.detoxrc.json unless an input named them, formatted as device, then iOS version; empty for Android"
+        value: ${{ jobs.prepare.outputs.ios-device }}
       triage-published:
         description: "Whether triage wrote its verdict to the lane's status"
         value: ${{ jobs.triage.outputs.published }}
@@ -106,10 +109,6 @@ defaults:
 
 env:
   ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id || github.run_id }}
-  # e2e-test-ci.yml passes the lane's device, which also names its commit status. Keep the defaults identical to
-  # detox/.detoxrc.json and e2e-*-template.yml.
-  E2E_IOS_DEVICE_NAME: ${{ inputs.ios_device_name }}
-  E2E_IOS_DEVICE_OS_VERSION: ${{ inputs.ios_device_os_name }}
   E2E_ANDROID_AVD_NAME: ${{ inputs.android_avd_name }}
   E2E_ANDROID_API_LEVEL: ${{ inputs.android_api_level }}
   RUNNING_E2E: "true"
@@ -126,6 +125,9 @@ jobs:
       branch: ${{ steps.plan.outputs.branch }}
       identity: ${{ steps.plan.outputs.identity }}
       workers: ${{ steps.plan.outputs.workers }}
+      ios-device-name: ${{ steps.ios-target.outputs.name }}
+      ios-device-os: ${{ steps.ios-target.outputs.os }}
+      ios-device: ${{ steps.ios-target.outputs.label }}
     steps:
       - name: ci/check-inputs
         env:
@@ -166,8 +168,41 @@ jobs:
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           ref: ${{ inputs.commit_sha }}
-          sparse-checkout: detox/maestro
+          sparse-checkout: |
+            /detox/maestro/
+            /detox/.detoxrc.json
+          sparse-checkout-cone-mode: false
           persist-credentials: false
+
+      # The simulator is the commit's detox/.detoxrc.json (ios.simulator) unless an input names one, so an iOS bump is an
+      # edit of that file and nothing in the dispatcher. The values reach labels, an Xcode lookup and a simulator lookup,
+      # and a fork's commit can write them, so they must look like a device and an OS.
+      - name: ci/ios-target
+        id: ios-target
+        if: inputs.platform == 'ios'
+        env:
+          INPUT_NAME: ${{ inputs.ios_device_name }}
+          INPUT_OS: ${{ inputs.ios_device_os_name }}
+        run: |
+          set -euo pipefail
+          name="$INPUT_NAME"
+          os="$INPUT_OS"
+          if [ -z "$name" ]; then
+            name=$(jq -er '.devices["ios.simulator"].device.type' detox/.detoxrc.json)
+          fi
+          if [ -z "$os" ]; then
+            os=$(jq -er '.devices["ios.simulator"].device.os' detox/.detoxrc.json)
+          fi
+          if ! [[ "$name" =~ ^[A-Za-z0-9\ ()-]{1,64}$ ]] || ! [[ "$os" =~ ^iOS\ [0-9]+(\.[0-9]+)*$ ]]; then
+            echo "::error::the iOS target '${name}', '${os}' is not a device name and an iOS version"
+            exit 1
+          fi
+          {
+            echo "name=${name}"
+            echo "os=${os}"
+            echo "label=${name}, ${os}"
+          } >> "$GITHUB_OUTPUT"
+          echo "iOS target: ${name}, ${os}"
 
       # Before any server is created: code under test without it would run its flows on a server nothing set up, or
       # could not run one leased flow at a time.
@@ -308,6 +343,9 @@ jobs:
       contents: read
       actions: read
       id-token: write
+    env:
+      E2E_IOS_DEVICE_NAME: ${{ needs.prepare.outputs.ios-device-name }}
+      E2E_IOS_DEVICE_OS_VERSION: ${{ needs.prepare.outputs.ios-device-os }}
     strategy:
       fail-fast: false
       matrix:

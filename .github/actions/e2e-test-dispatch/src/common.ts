@@ -1,5 +1,3 @@
-import detoxrc from "../../../../detox/.detoxrc.json" with { type: "json" };
-
 export const LANES = ["detox-ios", "detox-ipad", "detox-android", "maestro-ios", "maestro-android"] as const;
 export type Lane = (typeof LANES)[number];
 /**
@@ -35,53 +33,36 @@ export function firstBadLane(raw: string): string | undefined {
     return undefined;
 }
 
-export type Device =
-    { platform: "ios"; name: string; os: string } | { platform: "android"; avd: string; apiLevel: string };
+export type AndroidDevice = { avd: string; apiLevel: string };
 
-/** The iPhone and iPad are detox/.detoxrc.json's ios.simulator and ios.ipad: bump the iOS version there. */
-function detoxrcDevice(key: "ios.simulator" | "ios.ipad"): Device {
-    const { type, os } = detoxrc.devices[key].device;
-    return { platform: "ios", name: type, os };
-}
-const IPHONE = detoxrcDevice("ios.simulator");
-const PIXEL: Device = { platform: "android", avd: "detox_pixel_8", apiLevel: "35" };
+const PIXEL: AndroidDevice = { avd: "detox_pixel_8", apiLevel: "35" };
 
 /**
- * Each lane's simulator or emulator. E2E Tests passes it to the lane's template. The commit status keeps the
- * required name (laneContext); the device is only in the description. detox-ios and maestro-ios match
- * detox/.detoxrc.json's ios.simulator; the Android templates create the AVD <avd>_api_<level>.
+ * The Android lanes' emulator, which E2E Tests passes to their templates; the Android templates create the AVD
+ * <avd>_api_<level>. The iOS lanes have none here: their templates read the simulator and iOS version from the commit
+ * under test's detox/.detoxrc.json (ios.simulator, ios.ipad), so bumping iOS never changes this action.
  */
-export const LANE_DEVICE: Record<Lane, Device> = {
-    "detox-ios": IPHONE,
-    "detox-ipad": detoxrcDevice("ios.ipad"),
+export const LANE_DEVICE: Partial<Record<Lane, AndroidDevice>> = {
     "detox-android": PIXEL,
-    "maestro-ios": IPHONE,
     "maestro-android": PIXEL,
 };
 
-const slug = (text: string) =>
-    text
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-|-$/g, "");
-
-/** iphone-18-pro, ipad-pro-13-inch-m5, pixel-8-api-35. */
-export function deviceSlug(device: Device): string {
-    if (device.platform === "ios") return slug(device.name);
-    return `${slug(device.avd.replace(/^detox_/, ""))}-api-${device.apiLevel}`;
-}
-
-/** The device a lane's status description names: "iPhone 18 Pro", "Pixel 8 (API 35)". */
+/** The device a lane's status description names: "Pixel 8 (API 35)"; empty for an iOS lane, whose template reports it. */
 export function deviceName(lane: Lane): string {
     const device = LANE_DEVICE[lane];
-    if (device.platform === "ios") return device.name;
+    if (!device) return "";
     const model = device.avd.replace(/^detox_/, "").replace(/_/g, " ");
     return `${model.replace(/\b[a-z]/g, (letter) => letter.toUpperCase())} (API ${device.apiLevel})`;
 }
 
-/** Lane and device, for a commit status description. The context stays laneContext. */
-export function laneLabel(lane: Lane): string {
-    return `${lane}, ${deviceName(lane)}`;
+/**
+ * Lane and device, for a commit status description. An iOS lane's device is known once its template has read
+ * detox/.detoxrc.json, so pass it as ios; without it the label is the lane.
+ * The context stays laneContext.
+ */
+export function laneLabel(lane: Lane, ios = ""): string {
+    const device = deviceName(lane) || ios;
+    return device ? `${lane}, ${device}` : lane;
 }
 
 /** The lane's commit status. These are the required checks: e2e-test/detox-ios, e2e-test/detox-ipad, and so on. */
@@ -89,11 +70,10 @@ export function laneContext(lane: Lane): string {
     return `e2e-test/${lane}`;
 }
 
-/** The template inputs that pick the lane's device. */
+/** The template inputs that pick the lane's device: the Android emulator; none for an iOS lane. */
 export function deviceInputs(lane: Lane): Record<string, string> {
     const device = LANE_DEVICE[lane];
-    if (device.platform === "ios") return { ios_device_name: device.name, ios_device_os_name: device.os };
-    return { android_avd_name: device.avd, android_api_level: device.apiLevel };
+    return device ? { android_avd_name: device.avd, android_api_level: device.apiLevel } : {};
 }
 
 export function repoPath(repo: string): string {
