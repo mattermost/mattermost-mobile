@@ -19,7 +19,7 @@ export const ssoRestoreFields: Record<string, readonly string[]> = {
     EmailSettings: ['EnableSignInWithEmail', 'EnableSignInWithUsername'],
     NativeAppSettings: ['MobileExternalBrowser'],
     GuestAccountsSettings: ['Enable'],
-    LdapSettings: ['Enable', 'BaseDN', 'BindUsername', 'UserFilter', 'GuestFilter', 'EnableAdminFilter', 'AdminFilter', 'IdAttribute', 'LoginIdAttribute', 'UsernameAttribute', 'EmailAttribute', 'FirstNameAttribute', 'LastNameAttribute'],
+    LdapSettings: ['Enable', 'LdapServer', 'LdapPort', 'BaseDN', 'BindUsername', 'UserFilter', 'GuestFilter', 'EnableAdminFilter', 'AdminFilter', 'IdAttribute', 'LoginIdAttribute', 'UsernameAttribute', 'EmailAttribute', 'FirstNameAttribute', 'LastNameAttribute'],
 };
 
 /**
