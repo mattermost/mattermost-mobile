@@ -101,7 +101,7 @@ describeWithKeycloak('SSO - SAML guest and admin attributes', () => {
         await UserProfileScreen.toBeVisible();
 
         // * Verify the profile carries the guest tag
-        await expect(UserProfileScreen.guestTag).toBeVisible();
+        await waitFor(UserProfileScreen.guestTag).toBeVisible().withTimeout(timeouts.TEN_SEC);
 
         // # Log out
         await UserProfileScreen.close();

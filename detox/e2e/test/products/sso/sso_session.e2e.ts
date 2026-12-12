@@ -24,7 +24,7 @@ import {
     waitForSsoLanding,
 } from '@support/sso_test_helper';
 import {hasKeycloakAdmin, siteOneUrl} from '@support/test_config';
-import {ChannelListScreen, ChannelScreen, ServerScreen} from '@support/ui/screen';
+import {ChannelListScreen, ServerScreen} from '@support/ui/screen';
 import {timeouts, waitForFirstPresent} from '@support/utils';
 import {expect, waitFor} from 'detox';
 import jestExpect from 'expect';
@@ -116,7 +116,9 @@ describeWithKeycloak('SSO - SAML session', () => {
         // # Make the app send a request when it has not noticed the revoked session yet
         let landed = await waitForFirstPresent([['server', ServerScreen.serverScreen]], timeouts.TEN_SEC);
         if (!landed) {
-            await ChannelScreen.open('channels', 'town-square');
+            // Tap the channel without waiting for it to open: the request it sends ends the session, and the
+            // app can show the server screen before the channel does
+            await ChannelListScreen.getChannelItemDisplayName('channels', 'town-square').tap();
             landed = await waitForFirstPresent([['server', ServerScreen.serverScreen]], timeouts.ONE_MIN);
         }
 

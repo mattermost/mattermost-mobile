@@ -109,6 +109,7 @@ export const goBack = async () => {
  */
 export const goToServerScreen = async () => {
     let broughtBack = false;
+    let pressedBack = false;
     /* eslint-disable no-await-in-loop -- one screen at a time */
     for (let step = 0; step < 4; step++) {
         const landed = await waitForFirstPresent([
@@ -126,11 +127,17 @@ export const goToServerScreen = async () => {
         if (!landed) {
             // A failed case can leave the system browser in front of the app, and no screen of the app is
             // visible then. Bring the app back once and look again before giving up.
-            if (broughtBack) {
+            if (pressedBack) {
                 throw new Error('goToServerScreen: no known screen is showing');
             }
-            broughtBack = true;
-            await bringAppBack();
+            if (broughtBack) {
+                // A bottom sheet of a failed case (a user profile) can still cover the screens: close it
+                pressedBack = true;
+                await goBack();
+            } else {
+                broughtBack = true;
+                await bringAppBack();
+            }
             step--;
             continue;
         }
