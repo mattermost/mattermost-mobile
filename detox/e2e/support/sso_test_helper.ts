@@ -108,8 +108,10 @@ export const goBack = async () => {
  * and reads the server's current login options.
  */
 export const goToServerScreen = async () => {
-    let broughtBack = false;
-    let pressedBack = false;
+    // What a failed case can leave in front of the SSO screens, tried in this order, each once: the system
+    // browser (bring the app back), a bottom sheet such as a user profile (the back key closes it), and a
+    // signed-in app on a channel or the channel list (log out).
+    const recoveries = [bringAppBack, goBack, logoutFromApp];
     /* eslint-disable no-await-in-loop -- one screen at a time */
     for (let step = 0; step < 4; step++) {
         const landed = await waitForFirstPresent([
@@ -125,19 +127,11 @@ export const goToServerScreen = async () => {
             return;
         }
         if (!landed) {
-            // A failed case can leave the system browser in front of the app, and no screen of the app is
-            // visible then. Bring the app back once and look again before giving up.
-            if (pressedBack) {
+            const recover = recoveries.shift();
+            if (!recover) {
                 throw new Error('goToServerScreen: no known screen is showing');
             }
-            if (broughtBack) {
-                // A bottom sheet of a failed case (a user profile) can still cover the screens: close it
-                pressedBack = true;
-                await goBack();
-            } else {
-                broughtBack = true;
-                await bringAppBack();
-            }
+            await recover();
             step--;
             continue;
         }
@@ -417,6 +411,26 @@ export const submitLoginForm = async (loginId: string, password: string) => {
     await LoginScreen.passwordInput.replaceText(password);
     await LoginScreen.loginFormInfoText.tap();
     await LoginScreen.signinButton.tap();
+};
+
+/**
+ * Says which of the named elements the app exposes right now and how, for a failure message that has to tell an
+ * element that is missing from one that is there but not visible. It reads nothing else and changes nothing.
+ * @param probes - a name and a matcher for each element
+ */
+export const describeElements = async (probes: Record<string, Detox.NativeElement>) => {
+    const parts: string[] = [];
+    for (const [name, probe] of Object.entries(probes)) {
+        try {
+            // eslint-disable-next-line no-await-in-loop -- one element at a time
+            const attributes = await probe.getAttributes();
+            const one = 'elements' in attributes ? attributes.elements : attributes;
+            parts.push(`${name}: found ${JSON.stringify(one).slice(0, 300)}`);
+        } catch {
+            parts.push(`${name}: not found`);
+        }
+    }
+    return parts.join('; ');
 };
 
 /**

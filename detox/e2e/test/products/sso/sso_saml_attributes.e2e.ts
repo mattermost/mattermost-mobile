@@ -14,6 +14,7 @@ import {inbucketConfigFrom, waitForMailboxBody, type InbucketConfig} from '@supp
 import {findInviteToken} from '@support/sso_invite';
 import {
     deliverKeycloakCallback,
+    describeElements,
     enableKeycloakSaml,
     getSsoUserId,
     joinTeamAfterSsoLogin,
@@ -101,7 +102,19 @@ describeWithKeycloak('SSO - SAML guest and admin attributes', () => {
         await UserProfileScreen.toBeVisible();
 
         // * Verify the profile carries the guest tag
-        await waitFor(UserProfileScreen.guestTag).toBeVisible().withTimeout(timeouts.TEN_SEC);
+        try {
+            await waitFor(UserProfileScreen.guestTag).toBeVisible().withTimeout(timeouts.TEN_SEC);
+        } catch (error) {
+            // The profile shows the guest tag on screen yet the id is not matched: say what the app exposes
+            const found = await describeElements({
+                guestTag: UserProfileScreen.guestTag,
+                displayName: UserProfileScreen.userDisplayName,
+                username: UserProfileScreen.username,
+                guestText: element(by.text('GUEST')),
+                guestTextMixedCase: element(by.text('Guest')),
+            });
+            throw new Error(`${String(error)} Elements: ${found}`);
+        }
 
         // # Log out
         await UserProfileScreen.close();
