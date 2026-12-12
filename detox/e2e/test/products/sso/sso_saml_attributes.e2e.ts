@@ -14,7 +14,6 @@ import {inbucketConfigFrom, waitForMailboxBody, type InbucketConfig} from '@supp
 import {findInviteToken} from '@support/sso_invite';
 import {
     deliverKeycloakCallback,
-    describeElements,
     enableKeycloakSaml,
     getSsoUserId,
     joinTeamAfterSsoLogin,
@@ -102,19 +101,7 @@ describeWithKeycloak('SSO - SAML guest and admin attributes', () => {
         await UserProfileScreen.toBeVisible();
 
         // * Verify the profile carries the guest tag
-        try {
-            await waitFor(UserProfileScreen.guestTag).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        } catch (error) {
-            // The profile shows the guest tag on screen yet the id is not matched: say what the app exposes
-            const found = await describeElements({
-                guestTag: UserProfileScreen.guestTag,
-                displayName: UserProfileScreen.userDisplayName,
-                username: UserProfileScreen.username,
-                guestText: element(by.text('GUEST')),
-                guestTextMixedCase: element(by.text('Guest')),
-            });
-            throw new Error(`${String(error)} Elements: ${found}`);
-        }
+        await expect(UserProfileScreen.guestTag).toBeVisible();
 
         // # Log out
         await UserProfileScreen.close();
@@ -158,22 +145,30 @@ describeWithKeycloak('SSO - SAML guest and admin attributes', () => {
         await logoutFromApp();
     });
 
-    itWithMail('should add a user invited as a guest to the invited team and channel on first SAML login', async () => {
+    // The server adds a user to the team of an invite only when the SAML login is a sign-up (action=signup). The
+    // app's login is action=mobile, so the invite token it could carry is ignored: the account is made, as a guest,
+    // and has no team until it joins one.
+    itWithMail('should not add a user invited by email to the invited team when the SAML login is made by the app', async () => {
         // # Make the new user a guest by SAML attribute and invite their email to the team and one channel
         const {user} = await keycloakUsers.create('samlinvited');
         await patchGuests(`username=${user.username}`);
         const {error} = await Team.apiInviteGuestsToTeam(siteOneUrl, team.id, {emails: [user.email], channels: [channel.id]});
         jestExpect(error).toBeUndefined();
 
-        // # Take the invite token from the email and sign in with SAML as the app does for a link
+        // # Take the invite token from the email and sign in with SAML with it
         const inviteToken = findInviteToken(await waitForMailboxBody(inbucket as InbucketConfig, user.email.split('@')[0] ?? ''));
         jestExpect(inviteToken).toBeDefined();
         await startSsoLogin('SAML');
         await deliverKeycloakCallback('SAML', user, {inviteToken});
 
-        // * Verify the login lands on the channel list without asking for a team, with the invited channel
-        jestExpect(await waitForSsoLanding()).toBe('channelList');
-        await expect(ChannelListScreen.getChannelItemDisplayName(channelsCategory, channel.name)).toExist();
+        // * Verify the app has no team to show for the new guest
+        jestExpect(await waitForSsoLanding()).toBe('noTeam');
+
+        // * Verify the account exists as a guest and belongs to no team, so the invite was not applied
+        jestExpect(await getRoles(user.username)).toContain('system_guest');
+        await User.apiAdminLogin(siteOneUrl);
+        const {teams} = await Team.apiGetTeamsForUser(siteOneUrl, await getSsoUserId(user.username));
+        jestExpect(teams).toHaveLength(0);
 
         // # Log out
         await logoutFromApp();

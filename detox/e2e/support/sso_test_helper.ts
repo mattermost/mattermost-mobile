@@ -414,26 +414,6 @@ export const submitLoginForm = async (loginId: string, password: string) => {
 };
 
 /**
- * Says which of the named elements the app exposes right now and how, for a failure message that has to tell an
- * element that is missing from one that is there but not visible. It reads nothing else and changes nothing.
- * @param probes - a name and a matcher for each element
- */
-export const describeElements = async (probes: Record<string, Detox.NativeElement>) => {
-    const parts: string[] = [];
-    for (const [name, probe] of Object.entries(probes)) {
-        try {
-            // eslint-disable-next-line no-await-in-loop -- one element at a time
-            const attributes = await probe.getAttributes();
-            const one = 'elements' in attributes ? attributes.elements : attributes;
-            parts.push(`${name}: found ${JSON.stringify(one).slice(0, 300)}`);
-        } catch {
-            parts.push(`${name}: not found`);
-        }
-    }
-    return parts.join('; ');
-};
-
-/**
  * Logs out from wherever a logged-in user is: a channel, the channel list, the team selection, or the no-team placeholder.
  */
 export const logoutFromApp = async () => {
