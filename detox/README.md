@@ -104,45 +104,41 @@ mkdir mobile-artifacts
 ```
 
 ### Configure your local
-Update `detox/.detoxrc.json` to specify which device you want to run it. Change:
+`detox/.detoxrc.json` names the simulators under test, and it is the one place the iOS version is set:
+
 ```json
- "device": {
-     "type": "__DEVICE_NAME__",
-     "os": "__DEVICE_OS_VERSION__"
- },
-```
-to something like:
-```json
- "device": {
-     "type": "iPhone 17 Pro",
-     "os": "iOS 26.4"
- },
+"ios.simulator": {"type": "ios.simulator", "device": {"type": "iPhone 18 Pro", "os": "iOS 27.2"}},
+"ios.ipad":      {"type": "ios.simulator", "device": {"type": "iPad Pro 13-inch (M5)", "os": "iOS 27.2"}}
 ```
 
-To get your values run `xcrun simctl list devices` to find both the device and iOS version.
+To run on another simulator locally, change `type` and `os` to a device and runtime from `xcrun simctl list devices`.
+CI reads the same values: the v2 iOS templates (their `prepare` job, from the commit under test), `ios_sim_prep.sh`, `select_xcode.sh` (which picks the Xcode
+that ships the runtime) and the Maestro scripts. So **to bump the iOS version, edit the two `os` values** (and the
+device names if the new runtime drops them); nothing else changes, and the dispatch action's bundle holds no iOS
+version. Each lane's template reads the file from the commit under test and reports the device it used. The
+v2 iOS templates take an `ios_runner` input (`xcode-27`, `macos-26` or `macos-15`) for a runner whose image ships the
+runtime under test.
 
 ### Prepare the simulator
 
-Maestro CI prepares its simulator with `scripts/ios_sim_prep.sh`. Detox CI still prepares the simulator in its own
-workflow. Run the script locally to get that Maestro starting state, so a system alert covering the app shows up
+Detox and Maestro CI prepare their simulator with `scripts/ios_sim_prep.sh`. Run the script locally to get that starting state, so a system alert covering the app shows up
 before CI:
 
 ```sh
 # Needs the app in ../mobile-artifacts/*.app, and applesimutils on PATH
 # (brew tap wix/brew && brew install applesimutils).
-DEVICE_OS_VERSION="iOS 26.5" npm run e2e:ios-sim-prep   # DEVICE_NAME defaults to "iPhone 17 Pro"
+npm run e2e:ios-sim-prep   # the device and OS default to ios.simulator in .detoxrc.json; set DEVICE_NAME and DEVICE_OS_VERSION to override
 ```
 
 It owns the state of the simulator itself: it finds (or creates) the device, restricts Password AutoFill while the
 device is shut down (otherwise the AutoFill keyboard bar covers the app), boots it, dismisses the keyboard
-onboarding, seeds Passwords defaults, installs the app, grants it the notification permission and launches it once so
-the first launch is not the slow one. It fails if the AutoFill restriction did not hold or the notification grant
+onboarding, seeds Passwords defaults, installs the app and grants it the notification permission. It fails if the AutoFill restriction did not hold or the notification grant
 failed. The "Save Password?" sheet is a separate prompt; the login flow dismisses it when the defaults do not.
 The script prints `SIMULATOR_ID` and, outside GitHub Actions, does not export it. Pass that value and the same OS
 version into config generation, or Detox picks a device by name and can land on a different runtime:
 
 ```sh
-export DEVICE_OS_VERSION="iOS 26.5"
+export DEVICE_OS_VERSION="iOS 27.2"
 export SIMULATOR_ID=<udid printed by ios_sim_prep>
 npm run detox:config-gen
 ```
@@ -241,3 +237,13 @@ The script always exits 0 — it exports `WEBHOOK_SIDECAR_READY` and
 fail fast on their own health check. A quick tunnel passes outbound health checks
 but does not reliably deliver server-to-sidecar callbacks, so it reports
 `WEBHOOK_CALLBACKS_REACHABLE=false`.
+
+### iOS compatibility runs
+
+`E2E iOS Compatibility` (`.github/workflows/e2e-test-ios-compat.yml`) runs a subset of the Detox iPhone specs on older iOS
+versions and devices than the E2E lanes. The app is built once, as the lanes build it; each target only changes the
+simulator and the runner image that ships its runtime. It runs weekly (Monday 05:00 UTC) and by hand from `main` or a
+release branch (`gh workflow run e2e-test-ios-compat.yml --ref main -f targets=ios18`). Its targets are in
+`detox/ios-compat.json`: an `id`, the `runner` (`macos-15` has iOS 18 and 26.0–26.2, `macos-26` has 26.x, `xcode-27` has
+27.x only), the `device` and the `os`. Add or drop a version by editing that file. Each target runs `spec_count` specs,
+picked from the ISO week number, and reports on `e2e-test/ios-compat-<id>` (failures) and `e2e-test/ios-compat`.

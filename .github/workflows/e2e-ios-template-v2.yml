@@ -62,25 +62,36 @@ on:
         type: string
         default: "32"
       pr_spec_count:
-        description: "With pr_number, run only this many specs, picked from the pull request number so every push to it runs the same ones; empty runs them all"
+        description: "With pr_number or spec_seed, run only this many specs, picked from that number so the same number runs the same ones; empty runs them all"
+        type: string
+        default: ""
+      spec_seed:
+        description: "Without a pull request, the positive integer pr_spec_count picks specs from, e.g. the week number for a rotating subset"
         type: string
         default: ""
       detox_config:
         description: "Detox configuration, ios.sim.debug or ios.ipad.debug"
         type: string
         default: "ios.sim.debug"
+      ios_runner:
+        description: "Runner label of the iOS jobs: xcode-27, macos-26 or macos-15, whichever ships the simulator runtime under test"
+        type: string
+        default: "xcode-27"
       ios_device_name:
-        description: "Simulator name"
+        description: "Simulator name; empty uses ios.simulator in detox/.detoxrc.json"
         type: string
-        default: "iPhone 17 Pro"
+        default: ""
       ios_device_os_name:
-        description: "Simulator OS version"
+        description: "Simulator OS version; empty uses ios.simulator in detox/.detoxrc.json"
         type: string
-        default: "iOS 26.5"
+        default: ""
     outputs:
       report-url:
         description: "Test System IO report for this lane"
         value: ${{ jobs.summary.outputs.report-url || jobs.begin.outputs.report-url }}
+      device:
+        description: "The simulator and iOS version the lane ran on, read from the commit's detox/.detoxrc.json unless an input named them, formatted as device, then iOS version"
+        value: ${{ jobs.prepare.outputs.ios-device }}
       triage-published:
         description: "Whether triage wrote its verdict to the lane's status"
         value: ${{ jobs.triage.outputs.published }}
@@ -102,8 +113,6 @@ env:
   IOS: "true"
   HEADLESS: "true"
   RUNNING_E2E: "true"
-  DEVICE_NAME: ${{ inputs.ios_device_name }}
-  DEVICE_OS_VERSION: ${{ inputs.ios_device_os_name }}
   ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id || github.run_id }}
 
 jobs:
@@ -120,13 +129,65 @@ jobs:
       workers: ${{ steps.plan.outputs.workers }}
       stack-count: ${{ steps.plan.outputs.stack-count }}
       webhook: ${{ steps.plan.outputs.webhook }}
+      ios-device-name: ${{ steps.ios-target.outputs.name }}
+      ios-device-os: ${{ steps.ios-target.outputs.os }}
+      ios-device: ${{ steps.ios-target.outputs.label }}
     steps:
+      # runs-on takes ios_runner only from a fixed map (see dispatch-run); name a bad value here, before anything is queued.
+      - name: ci/check-runner
+        env:
+          IOS_RUNNER: ${{ inputs.ios_runner }}
+        run: |
+          case "$IOS_RUNNER" in
+            xcode-27 | macos-26 | macos-15) ;;
+            *) echo "::error::ios_runner must be xcode-27, macos-26 or macos-15, got '${IOS_RUNNER}'"; exit 1 ;;
+          esac
+
       - name: Checkout Repository
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           ref: ${{ inputs.commit_sha }}
           persist-credentials: false
           fetch-depth: 1
+
+      # The workers run the commit's detox/scripts/select_xcode.sh, so a commit that predates it fails here, with the
+      # reason, instead of in the target step or on every worker.
+      - name: ci/check-xcode-helper
+        run: |
+          if [ ! -f detox/scripts/select_xcode.sh ]; then
+            echo "::error::the code under test predates the Xcode selection helper (detox/scripts/select_xcode.sh); merge main into it"
+            exit 1
+          fi
+
+      # The simulator is the commit's detox/.detoxrc.json (ios.ipad for the iPad lane, else ios.simulator) unless an input
+      # names one, so an iOS bump is an edit of that file and nothing in the dispatcher. The values reach labels, an
+      # Xcode lookup and a simulator lookup, and a fork's commit can write them, so they must look like a device and an OS.
+      - name: ci/ios-target
+        id: ios-target
+        env:
+          INPUT_NAME: ${{ inputs.ios_device_name }}
+          INPUT_OS: ${{ inputs.ios_device_os_name }}
+          DETOX_RC_KEY: ${{ inputs.detox_config == 'ios.ipad.debug' && 'ios.ipad' || 'ios.simulator' }}
+        run: |
+          set -euo pipefail
+          name="$INPUT_NAME"
+          os="$INPUT_OS"
+          if [ -z "$name" ]; then
+            name=$(jq -er --arg k "$DETOX_RC_KEY" '.devices[$k].device.type' detox/.detoxrc.json)
+          fi
+          if [ -z "$os" ]; then
+            os=$(jq -er --arg k "$DETOX_RC_KEY" '.devices[$k].device.os' detox/.detoxrc.json)
+          fi
+          if ! [[ "$name" =~ ^[A-Za-z0-9\ ()-]{1,64}$ ]] || ! [[ "$os" =~ ^iOS\ [0-9]+(\.[0-9]+)*$ ]]; then
+            echo "::error::the iOS target '${name}', '${os}' is not a device name and an iOS version"
+            exit 1
+          fi
+          {
+            echo "name=${name}"
+            echo "os=${os}"
+            echo "label=${name}, ${os}"
+          } >> "$GITHUB_OUTPUT"
+          echo "iOS target: ${name}, ${os}"
 
       # A server per worker, and at least 3 so every worker has a SITE_2 and SITE_3 among servers 0-2; iPad has
       # exactly one per worker, since no iPad spec signs in to either.
@@ -268,21 +329,26 @@ jobs:
       # specs unless it changes which specs the pull request adds.
       - name: ci/select-pr-specs
         id: pr-specs
-        if: inputs.pr_spec_count != '' && inputs.pr_number != ''
+        if: inputs.pr_spec_count != '' && (inputs.pr_number != '' || inputs.spec_seed != '')
         working-directory: detox
         env:
           GH_TOKEN: ${{ github.token }}
           DETOX_CONFIG: ${{ inputs.detox_config }}
           PR_NUMBER: ${{ inputs.pr_number }}
+          SPEC_SEED: ${{ inputs.spec_seed }}
           SPEC_COUNT: ${{ inputs.pr_spec_count }}
         run: |
           set -euo pipefail
           # Specs the pull request adds are always run, up to the count. The files come from the base repository's API,
           # so a fork's own code does not decide them.
-          # A failed request stops the step, and a pull request that adds no spec leaves the list empty.
-          added=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate \
-            --jq '.[] | select((.status == "added" or .status == "renamed") and (.filename | endswith(".e2e.ts"))) | .filename')
-          specs=$(node utils/select-pr-specs.js --config "$DETOX_CONFIG" --pr "$PR_NUMBER" --count "$SPEC_COUNT" --required "$added")
+          # A failed request stops the step, and a pull request that adds no spec leaves the list empty. A run with
+          # no pull request has no added specs and picks from the seed.
+          added=""
+          if [ -n "$PR_NUMBER" ]; then
+            added=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate \
+              --jq '.[] | select((.status == "added" or .status == "renamed") and (.filename | endswith(".e2e.ts"))) | .filename')
+          fi
+          specs=$(node utils/select-pr-specs.js --config "$DETOX_CONFIG" --pr "${PR_NUMBER:-$SPEC_SEED}" --count "$SPEC_COUNT" --required "$added")
           echo "specs=${specs}" >> "$GITHUB_OUTPUT"
 
       - name: ci/dispatch-begin
@@ -313,7 +379,10 @@ jobs:
       !cancelled() &&
       needs.e2e-test-stack-create.result == 'success' &&
       needs.begin.result == 'success'
-    runs-on: macos-26
+    # The runner is one of the last three macOS images GitHub offers (macos-15, macos-26 and xcode-27, which has Xcode 27),
+    # picked from this fixed map and never passed through: any other ios_runner leaves runs-on empty and the job fails
+    # to start, instead of queuing on a label that matches some other runner. prepare checks the same three names.
+    runs-on: ${{ fromJSON('{"xcode-27":"xcode-27","macos-26":"macos-26","macos-15":"macos-15"}')[inputs.ios_runner] }}
     # Setup and simulator boot (up to ~16 min), Start Metro (25), dispatch-run (150), and margin; the 4h batch TTL
     # still leaves time for the macOS runner queue.
     timeout-minutes: 210
@@ -321,6 +390,9 @@ jobs:
       contents: read
       actions: read
       id-token: write
+    env:
+      DEVICE_NAME: ${{ needs.prepare.outputs.ios-device-name }}
+      DEVICE_OS_VERSION: ${{ needs.prepare.outputs.ios-device-os }}
     strategy:
       fail-fast: false
       matrix:
@@ -332,6 +404,10 @@ jobs:
           ref: ${{ inputs.commit_sha }}
           persist-credentials: false
           fetch-depth: 1
+
+      # The Xcode that ships the simulator runtime under test: the image's default is not always it.
+      - name: Select Xcode
+        run: bash detox/scripts/select_xcode.sh "$DEVICE_OS_VERSION"
 
       # This run's commit, not the commit under test. A fork run loads every local action, nested ones too, from it.
       - name: ci/e2e-test-stack-actions
@@ -465,8 +541,8 @@ jobs:
             echo "WEBHOOK_SIDECAR=e2e-test-stack"
           } >> "$GITHUB_ENV"
 
-      - name: Boot iOS Simulator
-        run: bash detox/scripts/boot_ios_simulator_ci.sh
+      - name: Prepare iOS Simulator
+        run: bash detox/scripts/ios_sim_prep.sh
 
       # Pins Detox to the booted simulator (SIMULATOR_ID), which has the app installed.
       - name: ci/detox-config
