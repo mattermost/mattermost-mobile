@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import {buildSsoCallbackUrl, parseSsoCallbackQuery, s256Challenge} from './sso_callback';
+import {buildSsoCallbackUrl, parseSsoCallbackQuery, s256Challenge, withCallbackServer} from './sso_callback';
 
 describe('buildSsoCallbackUrl', () => {
     it('should join the scheme, the callback path and the query', () => {
@@ -29,6 +29,19 @@ describe('parseSsoCallbackQuery', () => {
 
     it('should return no parameters for a link without a query', () => {
         assert.deepEqual(parseSsoCallbackQuery('mmauthbeta://callback'), {});
+    });
+});
+
+describe('withCallbackServer', () => {
+    it('should replace only the srv parameter with the server the app uses', () => {
+        assert.equal(
+            withCallbackServer('mmauthbeta://callback?MMAUTHTOKEN=abc&srv=http%3A%2F%2Flocalhost%3A8065&MMCSRF=x', 'http://10.0.2.2:8065'),
+            'mmauthbeta://callback?MMAUTHTOKEN=abc&srv=http%3A%2F%2F10.0.2.2%3A8065&MMCSRF=x',
+        );
+    });
+
+    it('should leave a link without srv unchanged', () => {
+        assert.equal(withCallbackServer('mmauthbeta://callback?MMAUTHTOKEN=abc', 'http://10.0.2.2:8065'), 'mmauthbeta://callback?MMAUTHTOKEN=abc');
     });
 });
 

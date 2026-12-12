@@ -2,6 +2,7 @@
 // See LICENSE.txt for license information.
 
 import {Channel, System, Team, User} from '@support/server_api';
+import {withCallbackServer} from '@support/sso_callback';
 import {runAllCleanupSteps, throwIfError, type CleanupStep} from '@support/sso_cleanup';
 import {pickSsoConfigSections, ssoProviderPatch} from '@support/sso_config';
 import {
@@ -242,7 +243,7 @@ export const restoreSsoConfig = async (originalConfig: Record<string, unknown>) 
 };
 
 /**
- * Keeps track of the Keycloak users a spec creates so afterAll can remove them.
+ * Keeps track of the Keycloak users a test creates so its afterEach can remove them.
  * @returns create and removeAll
  */
 export const trackKeycloakUsers = () => {
@@ -294,9 +295,13 @@ export const startSsoLogin = async (type: 'SAML' | 'OPENID') => {
  * @returns the callback link, which holds a session token: do not log it
  */
 export const deliverKeycloakCallback = async (type: 'SAML' | 'OPENID', credentials: KeycloakCredentials, samlOptions?: SamlStartOptions) => {
-    const callbackUrl = type === 'SAML' ?
+    const hostCallbackUrl = type === 'SAML' ?
         await getSamlMobileCallback(siteOneUrl, credentials, ssoCallbackScheme, undefined, samlOptions) :
         await getOpenIdMobileCallback(siteOneUrl, credentials, ssoCallbackScheme);
+
+    // The server reports its configured site URL as srv, which the app compares with the URL it connected with: on a
+    // local Android run the host reaches the server at localhost and the emulator at 10.0.2.2.
+    const callbackUrl = withCallbackServer(hostCallbackUrl, serverOneUrl);
     await device.openURL({url: callbackUrl});
 
     return callbackUrl;

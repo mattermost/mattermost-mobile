@@ -24,6 +24,18 @@ export const parseSsoCallbackQuery = (callbackUrl: string): Record<string, strin
 };
 
 /**
+ * Points the srv parameter of a callback link at the server URL the app uses, for a run where the host reaches the
+ * server at another address than the emulator does. The other parameters are kept as they are, and a link without srv
+ * (an older server) is returned unchanged.
+ * @param callbackUrl - a link built by the server's login complete page
+ * @param serverUrl - the server URL the app connected with
+ * @returns the link with srv set to serverUrl
+ */
+export const withCallbackServer = (callbackUrl: string, serverUrl: string): string => {
+    return callbackUrl.replace(/([?&]srv=)[^&]*/, (_match, prefix: string) => `${prefix}${encodeURIComponent(serverUrl)}`);
+};
+
+/**
  * Computes the S256 code challenge the server compares a code verifier against, as the app does.
  * @param verifier - a code verifier
  * @returns the base64url-encoded SHA-256 of the verifier, without padding
