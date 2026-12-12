@@ -171,7 +171,9 @@ describeWithOpenLdap('SSO - LDAP login', () => {
     });
 
     it('should refuse a user whom the LDAP user filter excludes', async () => {
-        // # Exclude one directory user with the user filter and sign in as that user
+        // # Exclude one directory user with the user filter and sign in as that user. Another directory user stays
+        // visible to the filter, because the server refuses LDAP settings that match no user at all
+        await addLdapUser('ldapvisible');
         const ldapUser = await addLdapUser('ldapfiltered');
         await patchLdap({UserFilter: `(&(objectClass=inetOrgPerson)(!(uid=${ldapUser.username})))`});
         await submitLoginForm(ldapUser.username, ldapUser.password);
