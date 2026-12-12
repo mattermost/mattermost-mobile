@@ -1377,18 +1377,21 @@ async function decide(env, gh, io) {
     const filtered = await filterPullRequest(gh, repo, pr, envValue(env, "PATHS"), changedFiles);
     decision = filtered.decision;
     reason = filtered.reason;
-    const ssoTouched = !hand && filtered.files !== void 0 && touchesSso(filtered.files);
-    if (decision === "skip") {
+    const ssoTouched = !hand && (filtered.files === void 0 ? decision === "dispatch" : touchesSso(filtered.files));
+    let skipStands = decision === "skip";
+    if (skipStands) {
       const blocker = await skipBlocker(gh, repo, pr, sha);
       if (blocker) {
         decision = "dispatch";
         reason = blocker;
+        skipStands = false;
       } else if (ssoTouched) {
         postSkip = true;
         lanes2 = "detox-android-sso";
         sso = true;
       }
-    } else if (ssoTouched) {
+    }
+    if (!skipStands && ssoTouched) {
       lanes2 = addLanes(lanes2, ["detox-android-sso"]);
       sso = true;
     }
@@ -1614,8 +1617,8 @@ async function pushBefore(gh, repo, branch, sha) {
 async function pushTouchesSso(gh, repo, branch, sha) {
   try {
     const before = await pushBefore(gh, repo, branch, sha);
-    if (before === void 0) return true;
-    const url = before ? `/repos/${repoPath(repo)}/compare/${before}...${sha}?per_page=${COMMIT_FILE_LIMIT}` : `/repos/${repoPath(repo)}/commits/${sha}?per_page=${COMMIT_FILE_LIMIT}`;
+    if (!before) return true;
+    const url = `/repos/${repoPath(repo)}/compare/${before}...${sha}?per_page=${COMMIT_FILE_LIMIT}`;
     const commit = await gh.json(url);
     const files = commit.files;
     if (!Array.isArray(files) || files.length >= COMMIT_FILE_LIMIT) return true;

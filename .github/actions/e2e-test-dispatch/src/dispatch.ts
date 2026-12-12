@@ -226,18 +226,24 @@ export async function decide(env: Env, gh: Gh, io: Io): Promise<void> {
         // Only the Android SSO lane runs on a pull request, and only when the pull request touches SSO. That holds
         // even when no changed file is app-impacting: the skip stands for the required lanes, whose skipped statuses
         // are still posted, and only the SSO lane starts.
-        const ssoTouched = !hand && filtered.files !== undefined && touchesSso(filtered.files);
-        if (decision === "skip") {
+        // A dispatch without a file list (labels or files unreadable) counts as touching SSO, as the filter runs E2E on
+        // doubt.
+        const ssoTouched =
+            !hand && (filtered.files === undefined ? decision === "dispatch" : touchesSso(filtered.files));
+        let skipStands = decision === "skip";
+        if (skipStands) {
             const blocker = await skipBlocker(gh, repo, pr, sha);
             if (blocker) {
                 decision = "dispatch";
                 reason = blocker;
+                skipStands = false;
             } else if (ssoTouched) {
                 postSkip = true;
                 lanes = "detox-android-sso";
                 sso = true;
             }
-        } else if (ssoTouched) {
+        }
+        if (!skipStands && ssoTouched) {
             lanes = addLanes(lanes, ["detox-android-sso"]);
             sso = true;
         }
@@ -539,16 +545,15 @@ async function pushBefore(gh: Gh, repo: string, branch: string, sha: string): Pr
 
 /**
  * Whether the push to branch touches SSO, over its whole before..after range when the before commit is found. When it
- * is unknown the push may hold several commits, so it counts as touching SSO. Any doubt, a failed read or a full file
- * list, says it does. A new branch (an all-zero before commit) reads the head commit alone.
+ * is unknown, or the push starts a new branch (an all-zero before commit), it may hold several commits, so it counts
+ * as touching SSO. Any doubt, a failed read or a full file list, says it does.
  */
 async function pushTouchesSso(gh: Gh, repo: string, branch: string, sha: string): Promise<boolean> {
     try {
         const before = await pushBefore(gh, repo, branch, sha);
-        if (before === undefined) return true;
-        const url = before
-            ? `/repos/${repoPath(repo)}/compare/${before}...${sha}?per_page=${COMMIT_FILE_LIMIT}`
-            : `/repos/${repoPath(repo)}/commits/${sha}?per_page=${COMMIT_FILE_LIMIT}`;
+        // A new branch (an empty before) may hold several commits that the head commit alone does not show.
+        if (!before) return true;
+        const url = `/repos/${repoPath(repo)}/compare/${before}...${sha}?per_page=${COMMIT_FILE_LIMIT}`;
         const commit = (await gh.json(url)) as {
             files?: { filename?: string; previous_filename?: string | null }[];
         };

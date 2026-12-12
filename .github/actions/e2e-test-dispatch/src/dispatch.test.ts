@@ -523,8 +523,7 @@ const pushRun = (over: Env = {}): Env => ({
 const WITH_SSO = "detox-ios,detox-ipad,detox-android,maestro-ios,maestro-android,detox-ios-sso,detox-android-sso";
 
 test("a push adds both SSO lanes only when its commit touches SSO, and on doubt", async () => {
-    // The push event is found with a new branch's all-zero before commit, so the head commit is the whole push.
-    const events = [{ type: "PushEvent", payload: { ref: "refs/heads/main", head: SHA, before: "0".repeat(40) } }];
+    const events = [{ type: "PushEvent", payload: { ref: "refs/heads/main", head: SHA, before: "c".repeat(40) } }];
     const commit = (files: string[]) =>
         client({
             json: (path) => (path.includes("/events") ? events : { files: files.map((filename) => ({ filename })) }),
@@ -610,7 +609,8 @@ test("a push reads its whole before..after range when the push event is found", 
     );
     assert.equal(failed.outputs.lanes, WITH_SSO);
 
-    // A new branch has an all-zero before commit, so the head commit is the whole push.
+    // A new branch has an all-zero before commit, so its push may hold several commits: it counts as touching SSO
+    // without reading the head commit alone.
     const created = io();
     paths.length = 0;
     await decide(
@@ -627,8 +627,8 @@ test("a push reads its whole before..after range when the push event is found", 
         }),
         created,
     );
-    assert.equal(created.outputs.lanes, "detox-ios,detox-ipad,detox-android,maestro-ios,maestro-android");
-    assert.ok(paths.some((path) => path.includes(`/commits/${SHA}`)));
+    assert.equal(created.outputs.lanes, WITH_SSO);
+    assert.equal(paths.length, 1);
 
     const full = io();
     await decide(pushRun(), ranged(Array.from({ length: 300 }, (_, i) => `docs/${i}.md`)), full);
@@ -704,6 +704,43 @@ test("a pull request adds only the Android SSO lane, and only when it touches SS
         docsOnly,
     );
     assert.equal(docsOnly.outputs.decision, "skip");
+
+    // A skip blocked by another pull request with the same head becomes a dispatch, which still adds the SSO lane.
+    const blocked = io();
+    await decide(
+        base,
+        client({
+            json: () => pull,
+            pages: (path) => {
+                if (path.includes("/labels")) return [];
+                if (path.includes("/commits/"))
+                    return [
+                        { ...pull, number: 4 },
+                        { ...pull, number: 5 },
+                    ];
+                return [{ filename: ".github/actions/e2e-test-dispatch/src/x.ts", previous_filename: null }];
+            },
+        }),
+        blocked,
+    );
+    assert.equal(blocked.outputs.decision, "dispatch");
+    assert.equal(blocked.outputs.lanes, "detox-ios,detox-android,detox-android-sso");
+
+    // Labels that cannot be read fail open to E2E, which includes the SSO lane.
+    const unreadable = io();
+    await decide(
+        base,
+        client({
+            json: () => pull,
+            pages: (path) => {
+                if (path.includes("/labels")) throw new TypeError("fetch failed");
+                return [];
+            },
+        }),
+        unreadable,
+    );
+    assert.equal(unreadable.outputs.decision, "dispatch");
+    assert.equal(unreadable.outputs.lanes, "detox-ios,detox-android,detox-android-sso");
 
     const fork = io();
     await decide(
