@@ -37,7 +37,7 @@ import {
 } from '@support/test_config';
 import {Alert} from '@support/ui/component';
 import {AccountScreen, ChannelListScreen, ChannelScreen, LoginScreen, SelectTeamScreen, ServerScreen, SsoScreen} from '@support/ui/screen';
-import {isAndroid, tapNativeBackButton, timeouts, wait, waitForFirstPresent} from '@support/utils';
+import {disableSynchronization, enableSynchronization, isAndroid, isIos, tapNativeBackButton, timeouts, wait, waitForFirstPresent} from '@support/utils';
 import {waitFor} from 'detox';
 
 import {logWarn} from '../../provision/log';
@@ -63,6 +63,7 @@ export const bringAppBack = async () => {
  * @param attempts - how many times to bring the app back before giving up
  */
 export const returnFromBrowser = async (attempts = 3) => {
+    await disableSynchronizationAfterBrowser();
     let lastError: unknown;
     /* eslint-disable no-await-in-loop -- each attempt depends on the one before */
     for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -79,6 +80,25 @@ export const returnFromBrowser = async (attempts = 3) => {
     }
     /* eslint-enable no-await-in-loop */
     throw lastError;
+};
+
+// On iOS, once the app comes back from Safari, a native timer keeps re-arming on the SSO screen, so Detox
+// never sees the app idle and every synchronized waitFor/expect stalls for minutes. So synchronization stays
+// off from the return until the next case starts (restoreSynchronization, from goToServerScreen).
+let synchronizationOffAfterBrowser = false;
+
+const disableSynchronizationAfterBrowser = async () => {
+    if (isIos() && !synchronizationOffAfterBrowser) {
+        await disableSynchronization();
+        synchronizationOffAfterBrowser = true;
+    }
+};
+
+const restoreSynchronization = async () => {
+    if (synchronizationOffAfterBrowser) {
+        await enableSynchronization();
+        synchronizationOffAfterBrowser = false;
+    }
 };
 
 /**
@@ -109,6 +129,8 @@ export const goBack = async () => {
  * and reads the server's current login options.
  */
 export const goToServerScreen = async () => {
+    await restoreSynchronization();
+
     // What a failed case can leave in front of the SSO screens, tried in this order, each once: the system
     // browser (bring the app back), a bottom sheet such as a user profile (the back key closes it), and a
     // signed-in app on a channel or the channel list (log out).
