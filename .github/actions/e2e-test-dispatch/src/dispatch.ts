@@ -2,6 +2,7 @@ import { startBuilds } from "./build.ts";
 import type { Pull } from "./common.ts";
 import {
     DEFAULT_LANES,
+    PR_LANES,
     PR_NUMBER,
     REPO_NAME,
     SERVER_IMAGE,
@@ -10,6 +11,7 @@ import {
     firstBadLane,
     isLane,
     isSsoLane,
+    laneContext,
     repoPath,
 } from "./common.ts";
 import { GitHubError } from "./github.ts";
@@ -177,6 +179,9 @@ export async function decide(env: Env, gh: Gh, io: Io): Promise<void> {
         ref = base;
         changedFiles = pull.changed_files == null ? "" : String(pull.changed_files);
     }
+    // A pull request runs only its own lanes. A hand run names its lanes, so that choice stands.
+    const prLanes = !hand && pr !== "";
+    if (prLanes) lanes = PR_LANES.join(",");
     if (fork) {
         // The Maestro lanes run the existing template, which is not fork-safe, and the SSO lanes hand the
         // identity provider's admin credentials to the code under test.
@@ -257,6 +262,8 @@ export async function decide(env: Env, gh: Gh, io: Io): Promise<void> {
     io.output("sha", sha);
     io.output("pr", pr);
     io.output("lanes", lanes);
+    // The required lanes this pull request does not run, whose statuses statuses settles.
+    io.output("unrun-lanes", prLanes ? DEFAULT_LANES.filter((lane) => !lanes.split(",").includes(lane)).join(",") : "");
     io.output("account", account);
     io.output("channel", channel);
     io.output("server", server);
@@ -320,15 +327,24 @@ export async function statuses(env: Env, gh: Gh, io: Io): Promise<void> {
     const reason = envValue(env, "REASON");
     const repo = envValue(env, "REPO");
     const url = envValue(env, "URL");
+    const only = envValue(env, "ONLY_LANES");
     if (!pr) {
         io.log("no pull request, so no required status to settle");
         return;
     }
     if (!SHA.test(sha)) return refuseStart(io, `refusing to post a status for ${sha}`);
-    const description = reason.includes("E2E/Override")
+    let contexts: readonly string[] = REQUIRED;
+    let description = reason.includes("E2E/Override")
         ? "E2E tests skipped — E2E/Override"
         : "E2E tests skipped — no app-impacting changes";
-    for (const context of REQUIRED) {
+    if (only) {
+        // Lanes a pull request does not run: main and release branches run them.
+        const bad = firstBadLane(only);
+        if (bad !== undefined) return refuseStart(io, `refusing lane ${bad}`);
+        contexts = only.split(",").filter(isLane).map(laneContext);
+        description = "E2E lane not run on pull requests — runs on main and release branches";
+    }
+    for (const context of contexts) {
         await gh.post(`/repos/${repoPath(repo)}/statuses/${sha}`, {
             state: "success",
             context,

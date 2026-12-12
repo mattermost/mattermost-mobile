@@ -19,6 +19,7 @@ import ChannelConfigurationScreen from './channel_configuration';
 import ChannelDropdownMenuScreen from './channel_dropdown_menu';
 import ChannelInfoScreen from './channel_info';
 import ChannelListScreen from './channel_list';
+import ChannelRequiredAttributesScreen from './channel_required_attributes';
 import ChannelSettingsScreen from './channel_settings';
 import ClockDisplaySettingsScreen from './clock_display_settings';
 import CodeScreen from './code';
@@ -81,6 +82,7 @@ export {
     ChannelInfoScreen,
     ChannelListScreen,
     ChannelConfigurationScreen,
+    ChannelRequiredAttributesScreen,
     ChannelSettingsScreen,
     ClockDisplaySettingsScreen,
     CodeScreen,

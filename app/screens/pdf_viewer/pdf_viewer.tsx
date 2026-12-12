@@ -25,7 +25,7 @@ import {getFileById} from '@queries/servers/file';
 import {navigateBack} from '@screens/navigation';
 import CallbackStore from '@store/callback_store';
 import EphemeralStore from '@store/ephemeral_store';
-import {deleteFile} from '@utils/file';
+import {deleteFile, isCacheFilePath} from '@utils/file';
 import {logError} from '@utils/log';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 import {openLink} from '@utils/url/links';
@@ -100,7 +100,9 @@ const PdfViewer = ({allowPdfLinkNavigation, fileId, filePath, siteURL}: Props) =
     const onLoadError = useCallback((event: OnLoadErrorEvent) => {
         logError('Error loading PDF', event.nativeEvent.message);
         setErrorMessage(event.nativeEvent.message);
-        deleteFile(filePath);
+        if (isCacheFilePath(filePath)) {
+            deleteFile(filePath);
+        }
     }, [filePath]);
 
     const onPasswordFailed = useCallback((event: OnPasswordFailedEvent) => {

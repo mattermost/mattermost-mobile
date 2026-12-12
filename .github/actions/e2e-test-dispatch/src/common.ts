@@ -8,7 +8,6 @@ export const LANES = [
     "detox-android-sso",
 ] as const;
 export type Lane = (typeof LANES)[number];
-
 /**
  * The SSO lanes run detox/.detoxrc.json's ios.sim.sso.debug and android.emu.sso.debug on servers with Keycloak and
  * OpenLDAP. They are never required checks and are not in the default lanes: the dispatcher adds them by path
@@ -23,6 +22,13 @@ export function isSsoLane(name: string): name is SsoLane {
 
 /** The lanes an automatic run starts, before the SSO lanes are added by path. */
 export const DEFAULT_LANES: readonly Lane[] = LANES.filter((lane) => !isSsoLane(lane));
+
+/**
+ * The lanes a pull request runs, to keep its E2E under about 30 minutes: Android in full and a deterministic subset of
+ * iOS. Main and release branches run every lane. A hand run runs the lanes it names; e2e-test-ci.yml sizes any run that has
+ * a pr_number like a pull request, so full coverage of a commit is a hand run from main with no pr_number.
+ */
+export const PR_LANES: readonly Lane[] = ["detox-ios", "detox-android"];
 export const SHA = /^[0-9a-f]{40}$/;
 export const PR_NUMBER = /^[1-9][0-9]{0,6}$/;
 export const TRUSTED = /^(?:main|release-[0-9]+\.[0-9]+)$/;

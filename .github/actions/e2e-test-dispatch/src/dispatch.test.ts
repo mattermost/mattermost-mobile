@@ -112,7 +112,8 @@ test("a fork pull request dispatches only the Detox lanes and skips the path fil
     assert.equal(out.outputs.decision, "dispatch");
     assert.equal(out.outputs.pr, "9");
     assert.equal(out.outputs.start, "true");
-    assert.equal(out.outputs.lanes, "detox-ios,detox-ipad,detox-android");
+    assert.equal(out.outputs.lanes, "detox-ios,detox-android");
+    assert.equal(out.outputs["unrun-lanes"], "detox-ipad,maestro-ios,maestro-android");
     assert.equal(out.outputs.fork, "true");
     assert.equal(out.outputs.account, "prod");
     assert.equal(out.outputs.channel, "v1");
@@ -135,6 +136,12 @@ test("a ci run calls prod on the v1 channel unless the account and channel input
     assert.equal(unset.outputs.decision, "dispatch");
     assert.equal(unset.outputs.account, "prod");
     assert.equal(unset.outputs.channel, "v1");
+    // This client cannot read the push's files, which counts as touching SSO, so both SSO lanes run too.
+    assert.equal(
+        unset.outputs.lanes,
+        "detox-ios,detox-ipad,detox-android,maestro-ios,maestro-android,detox-ios-sso,detox-android-sso",
+    );
+    assert.equal(unset.outputs["unrun-lanes"], "");
 
     const dev = io();
     await decide({ ...base, INPUT_ACCOUNT: "Dev", INPUT_CHANNEL: "" }, client({}), dev);
@@ -203,6 +210,61 @@ test("E2E/Override skips and asks for the required statuses only when the variab
     assert.equal(skipped.outputs.decision, "skip");
     assert.equal(skipped.outputs.post, "true");
     assert.equal(skipped.outputs.start, "false");
+});
+
+test("a same-repo pull request runs only the iOS and Android Detox lanes and settles the others", async () => {
+    const pull = {
+        state: "open",
+        changed_files: 1,
+        head: { sha: SHA, ref: "branch", repo: { full_name: "mattermost/mattermost-mobile" } },
+        base: { ref: "main" },
+    };
+    const out = io();
+    await decide(
+        {
+            EVENT: "workflow_run",
+            DRY_RUN: "false",
+            ENABLED: "true",
+            REPO: "mattermost/mattermost-mobile",
+            RUN_SHA: SHA,
+            RUN_BRANCH: "branch",
+            RUN_REPO: "mattermost/mattermost-mobile",
+            RUN_EVENT: "pull_request",
+            RUN_PRS: JSON.stringify([{ number: 4, head: { sha: SHA, ref: "branch" } }]),
+            PATHS: JSON.stringify({ fingerprintShared: ["app/"], fingerprintByPlatform: {}, triggerExtra: [] }),
+        },
+        client({
+            json: () => pull,
+            pages: (path) => (path.includes("/labels") ? [] : [{ filename: "app/index.ts", previous_filename: null }]),
+        }),
+        out,
+    );
+    assert.equal(out.outputs.decision, "dispatch");
+    assert.equal(out.outputs.lanes, "detox-ios,detox-android");
+    assert.equal(out.outputs["unrun-lanes"], "detox-ipad,maestro-ios,maestro-android");
+});
+
+test("a hand run for a pull request keeps the lanes it names", async () => {
+    const pull = {
+        state: "open",
+        changed_files: 1,
+        head: { sha: SHA, ref: "branch", repo: { full_name: "mattermost/mattermost-mobile" } },
+        base: { ref: "main" },
+    };
+    const out = io();
+    await decide(
+        hand({ INPUT_PR: "4", INPUT_LANES: "maestro-ios,detox-ipad", PATHS: paths }),
+        client({
+            json: (path) =>
+                path.includes("/workflows/ci.yml/runs")
+                    ? { workflow_runs: [{ status: "completed", conclusion: "success" }] }
+                    : pull,
+            pages: () => [{ filename: "app/index.ts", previous_filename: null }],
+        }),
+        out,
+    );
+    assert.equal(out.outputs.lanes, "maestro-ios,detox-ipad");
+    assert.equal(out.outputs["unrun-lanes"], "");
 });
 
 test("a documentation-only pull request skips, and a short file list does not", async () => {
@@ -341,6 +403,27 @@ test("start posts the workflow dispatch and statuses posts the five required con
             "e2e-test/maestro-android",
         ],
     );
+});
+
+test("statuses settles only the lanes it is given as not run on pull requests", async () => {
+    const gh = client({});
+    await statuses(
+        {
+            PR: "4",
+            SHA,
+            ONLY_LANES: "detox-ipad,maestro-ios,maestro-android",
+            REPO: "mattermost/mattermost-mobile",
+            URL: "https://example.test/run",
+        },
+        gh,
+        io(),
+    );
+    assert.deepEqual(
+        gh.posts.map((post) => (post.body as { context: string }).context),
+        ["e2e-test/detox-ipad", "e2e-test/maestro-ios", "e2e-test/maestro-android"],
+    );
+    assert.ok(gh.posts.every((post) => (post.body as { state: string }).state === "success"));
+    assert.match((gh.posts[0].body as { description: string }).description, /not run on pull requests/);
 });
 
 test("an empty path list still dispatches", async () => {
@@ -580,12 +663,12 @@ test("a pull request adds only the Android SSO lane, and only when it touches SS
     const sso = io();
     await decide(base, changing("app/screens/login/form.tsx"), sso);
     assert.equal(sso.outputs.decision, "dispatch");
-    assert.equal(sso.outputs.lanes, "detox-ios,detox-ipad,detox-android,maestro-ios,maestro-android,detox-android-sso");
+    assert.equal(sso.outputs.lanes, "detox-ios,detox-android,detox-android-sso");
     assert.match(sso.outputs.reason, /touches SSO/);
 
     const other = io();
     await decide(base, changing("app/screens/home/index.tsx"), other);
-    assert.equal(other.outputs.lanes, "detox-ios,detox-ipad,detox-android,maestro-ios,maestro-android");
+    assert.equal(other.outputs.lanes, "detox-ios,detox-android");
 
     const dispatcherOnly = io();
     await decide(

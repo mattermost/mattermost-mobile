@@ -546,6 +546,10 @@ jobs:
       e2e_test_stack_account: ${{ needs.setup.outputs.account }}
       e2e_test_stack_channel: ${{ needs.setup.outputs.channel }}
       e2e_test_stack_server_image: ${{ needs.setup.outputs.server-image }}
+      # A run with a pr_number (a pull request, or a hand run that names one) runs 20 specs on 5 workers to finish in about
+      # 30 minutes. Main and release branches, and a hand run from main with no pr_number, run all of them.
+      parallelism: ${{ inputs.pr_number != '' && '5' || '32' }}
+      pr_spec_count: ${{ inputs.pr_number != '' && '20' || '' }}
       e2e_test_stack_batch: ${{ fromJSON(needs.setup.outputs.batches)['detox-ios'] }}
     secrets:
       E2E_TEST_STACK_CREDENTIALS_KEY: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
@@ -614,6 +618,8 @@ jobs:
       e2e_test_stack_account: ${{ needs.setup.outputs.account }}
       e2e_test_stack_channel: ${{ needs.setup.outputs.channel }}
       e2e_test_stack_server_image: ${{ needs.setup.outputs.server-image }}
+      # Every spec on 40 workers, so a pull request finishes in about 30 minutes.
+      parallelism: "40"
       e2e_test_stack_batch: ${{ fromJSON(needs.setup.outputs.batches)['detox-android'] }}
     secrets:
       E2E_TEST_STACK_CREDENTIALS_KEY: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}

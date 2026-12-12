@@ -67,6 +67,8 @@ on:
         default: ""
       server_env:
         description: "Server settings as a JSON object of strings, merged over mobile's E2E server settings by e2e-test-stack-create.yml; empty keeps just those. The SSO lanes set the mobile SSO code exchange flag and the mail settings."
+      pr_spec_count:
+        description: "With pr_number, run only this many specs, picked from the pull request number so every push to it runs the same ones; empty runs them all"
         type: string
         default: ""
       detox_config:
@@ -269,6 +271,28 @@ jobs:
       - name: ci/install-detox-deps
         run: cd detox && npm ci --ignore-scripts
 
+      # A pull request lane runs a fixed number of specs to stay inside its time budget: the specs the pull request adds,
+      # then specs picked from the pull request number, up to the count. A new push to the same pull request runs the same
+      # specs unless it changes which specs the pull request adds.
+      - name: ci/select-pr-specs
+        id: pr-specs
+        if: inputs.pr_spec_count != '' && inputs.pr_number != ''
+        working-directory: detox
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DETOX_CONFIG: ${{ inputs.detox_config }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          SPEC_COUNT: ${{ inputs.pr_spec_count }}
+        run: |
+          set -euo pipefail
+          # Specs the pull request adds are always run, up to the count. The files come from the base repository's API,
+          # so a fork's own code does not decide them.
+          # A failed request stops the step, and a pull request that adds no spec leaves the list empty.
+          added=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate \
+            --jq '.[] | select((.status == "added" or .status == "renamed") and (.filename | endswith(".e2e.ts"))) | .filename')
+          specs=$(node utils/select-pr-specs.js --config "$DETOX_CONFIG" --pr "$PR_NUMBER" --count "$SPEC_COUNT" --required "$added")
+          echo "specs=${specs}" >> "$GITHUB_OUTPUT"
+
       - name: ci/dispatch-begin
         id: begin
         uses: mattermost/mattermost-test-system-io/.github/actions/test-system-io-dispatch-begin@main # main during development
@@ -284,7 +308,8 @@ jobs:
           idle-timeout-ms: "5400000"
           lease-timeout-ms: "1800000"
           detox-dir: detox
-          detox-list-tests: "true"
+          detox-list-tests: ${{ steps.pr-specs.outputs.specs == '' && 'true' || 'false' }}
+          detox-specs: ${{ steps.pr-specs.outputs.specs }}
           detox-config: ${{ inputs.detox_config }}
           detox-sort-first: "@multi_server"
           detox-sort-last: "@server_mutation"

@@ -110,7 +110,8 @@ export const observeClassificationBannerState = (database: Database) => {
  *
  * Gated on the ChannelAttributes flag and an Enterprise Advanced licence. A
  * server that predates the flag does not send it, so the flag read doubles as
- * the version gate and no version constant is needed.
+ * the version gate for the feature itself. Later API contracts, such as
+ * required values on privacy change and restore, still need a version check.
  *
  * Note this is stricter than the server, which gates the access_control group at
  * Enterprise tier. The tighter tier is a product decision; making the two agree

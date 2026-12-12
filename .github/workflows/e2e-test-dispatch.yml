@@ -263,6 +263,18 @@ jobs:
           pr: ${{ steps.decide.outputs.pr }}
           reason: ${{ steps.decide.outputs.reason }}
 
+      # A pull request runs fewer lanes than main, so the required lanes it does not run are settled here, or they
+      # would stay pending.
+      - name: e2e-dispatch/unrun-lane-statuses
+        if: >-
+          steps.decide.outputs.start == 'true' && steps.decide.outputs.unrun-lanes != '' &&
+          vars.E2E_TEST_STACK_ENABLED == 'true'
+        uses: ./.github/actions/e2e-test-dispatch/statuses
+        with:
+          sha: ${{ steps.decide.outputs.sha }}
+          pr: ${{ steps.decide.outputs.pr }}
+          only-lanes: ${{ steps.decide.outputs.unrun-lanes }}
+
   # The three lookups, one per build. Each runs only for a build the lanes need, whose fingerprint the gate computed, so
   # a fork, a skipped run or a build with no fingerprint has none. They call the one workflow the cache role trusts, and
   # hold no secret. A failed lookup is a miss: start reads each one's result and outcome.
