@@ -33,7 +33,7 @@ const describeWithKeycloakAndTwoServers = hasKeycloakAdmin && hasSecondServer ? 
 describeWithKeycloakAndTwoServers('SSO - Email on one server and SAML on another', () => {
     const serverOneDisplayName = 'Server 1';
     const serverTwoDisplayName = 'Server 2';
-    const keycloakUsers = trackKeycloakUsers();
+    let keycloakUsers: ReturnType<typeof trackKeycloakUsers>;
     let originalConfig: Record<string, unknown>;
     let team: any;
 
@@ -43,12 +43,20 @@ describeWithKeycloakAndTwoServers('SSO - Email on one server and SAML on another
         await enableKeycloakSaml();
     });
 
+    beforeEach(() => {
+        // Each test tracks, and removes, the Keycloak users it creates
+        keycloakUsers = trackKeycloakUsers();
+    });
+
+    afterEach(async () => {
+        await keycloakUsers.removeAll();
+    });
+
     afterAll(async () => {
         // Every step runs, so a failed logout or deletion cannot leave the server config changed
         await runAllCleanupSteps([
             {name: 'log out of the first server', run: () => HomeScreen.logout()},
             {name: 'log out of the second server', run: () => HomeScreen.logout()},
-            {name: 'delete the Keycloak users', run: keycloakUsers.removeAll},
             {name: 'restore the SSO config', run: () => restoreSsoConfig(originalConfig)},
             {name: 'delete the team', run: async () => throwIfError(await Team.apiDeleteTeam(siteOneUrl, team.id), 'delete the team')},
         ]);

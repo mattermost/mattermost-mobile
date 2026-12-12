@@ -58,7 +58,7 @@ const describeWithOpenLdap = hasOpenLdap && (hasLdapTunnel || Boolean(process.en
 describeWithOpenLdap('SSO - LDAP login', () => {
     let tunnel: LdapTunnel | undefined;
     let directory: LdapConnectionConfig = {host: ldapServer, port: Number(ldapPort), bindDn: ldapBindDn, bindPassword: ldapBindPassword};
-    const ldapUsernames: string[] = [];
+    let ldapUsernames: string[];
     const switchedPassword = 'Sw1tched-Passw0rd';
     let originalConfig: Record<string, unknown>;
     let team: any;
@@ -100,13 +100,21 @@ describeWithOpenLdap('SSO - LDAP login', () => {
         ({team} = await Team.apiCreateTeam(siteOneUrl, {type: 'O'}));
     });
 
+    beforeEach(() => {
+        // Each test tracks, and removes, the directory users it creates
+        ldapUsernames = [];
+    });
+
+    afterEach(async () => {
+        await runAllCleanupSteps(ldapUsernames.map((username) => ({
+            name: 'delete an LDAP user',
+            run: () => deleteLdapUser(directory, ldapBaseDn, username),
+        })));
+    });
+
     afterAll(async () => {
         // Every step runs, so a failed LDAP deletion cannot leave the server config changed
         await runAllCleanupSteps([
-            ...ldapUsernames.splice(0).map((username) => ({
-                name: 'delete an LDAP user',
-                run: () => deleteLdapUser(directory, ldapBaseDn, username),
-            })),
             {name: 'restore the SSO config', run: () => restoreSsoConfig(originalConfig)},
             {name: 'close the LDAP tunnel', run: async () => tunnel?.close()},
             {name: 'delete the team', run: async () => throwIfError(await Team.apiDeleteTeam(siteOneUrl, team.id), 'delete the team')},

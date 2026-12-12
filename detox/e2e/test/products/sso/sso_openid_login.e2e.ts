@@ -41,7 +41,7 @@ import jestExpect from 'expect';
 const describeWithKeycloakOpenId = hasKeycloakOpenId ? describe : describe.skip;
 
 describeWithKeycloakOpenId('SSO - OpenID login', () => {
-    const keycloakUsers = trackKeycloakUsers();
+    let keycloakUsers: ReturnType<typeof trackKeycloakUsers>;
     let originalConfig: Record<string, unknown>;
     let team: any;
 
@@ -53,10 +53,18 @@ describeWithKeycloakOpenId('SSO - OpenID login', () => {
         await enableKeycloakOpenId();
     });
 
+    beforeEach(() => {
+        // Each test tracks, and removes, the Keycloak users it creates
+        keycloakUsers = trackKeycloakUsers();
+    });
+
+    afterEach(async () => {
+        await keycloakUsers.removeAll();
+    });
+
     afterAll(async () => {
         // Every step runs, so a failed deletion cannot leave the server config changed
         await runAllCleanupSteps([
-            {name: 'delete the Keycloak users', run: keycloakUsers.removeAll},
             {name: 'restore the SSO config', run: () => restoreSsoConfig(originalConfig)},
             {name: 'delete the team', run: async () => throwIfError(await Team.apiDeleteTeam(siteOneUrl, team.id), 'delete the team')},
         ]);

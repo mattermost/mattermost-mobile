@@ -45,7 +45,7 @@ const inbucket = inbucketConfigFrom(process.env);
 const itWithMail = inbucket ? it : it.skip;
 
 describeWithKeycloak('SSO - SAML guest and admin attributes', () => {
-    const keycloakUsers = trackKeycloakUsers();
+    let keycloakUsers: ReturnType<typeof trackKeycloakUsers>;
     const channelsCategory = 'channels';
     let originalConfig: Record<string, unknown>;
     let team: any;
@@ -69,10 +69,18 @@ describeWithKeycloak('SSO - SAML guest and admin attributes', () => {
         ({channel} = await Channel.apiCreateChannel(siteOneUrl, {teamId: team.id, type: 'O'}));
     });
 
+    beforeEach(() => {
+        // Each test tracks, and removes, the Keycloak users it creates
+        keycloakUsers = trackKeycloakUsers();
+    });
+
+    afterEach(async () => {
+        await keycloakUsers.removeAll();
+    });
+
     afterAll(async () => {
         // Every step runs, so a failed deletion cannot leave the server config changed
         await runAllCleanupSteps([
-            {name: 'delete the Keycloak users', run: keycloakUsers.removeAll},
             {name: 'restore the SSO config', run: () => restoreSsoConfig(originalConfig)},
             {name: 'delete the team', run: async () => throwIfError(await Team.apiDeleteTeam(siteOneUrl, team.id), 'delete the team')},
         ]);

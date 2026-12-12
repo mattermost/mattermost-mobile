@@ -40,7 +40,7 @@ import jestExpect from 'expect';
 const describeWithKeycloak = hasKeycloakAdmin ? describe : describe.skip;
 
 describeWithKeycloak('SSO - SAML one-time login code', () => {
-    const keycloakUsers = trackKeycloakUsers();
+    let keycloakUsers: ReturnType<typeof trackKeycloakUsers>;
     let originalConfig: Record<string, unknown>;
     let originalCodeExchange: boolean;
 
@@ -57,10 +57,18 @@ describeWithKeycloak('SSO - SAML one-time login code', () => {
         }
     });
 
+    beforeEach(() => {
+        // Each test tracks, and removes, the Keycloak users it creates
+        keycloakUsers = trackKeycloakUsers();
+    });
+
+    afterEach(async () => {
+        await keycloakUsers.removeAll();
+    });
+
     afterAll(async () => {
         // Every step runs, so a failed deletion cannot leave the server config changed
         await runAllCleanupSteps([
-            {name: 'delete the Keycloak users', run: keycloakUsers.removeAll},
             {
                 name: 'restore the code exchange feature flag',
                 run: async () => {
