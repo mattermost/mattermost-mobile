@@ -112,9 +112,10 @@ mkdir mobile-artifacts
 ```
 
 To run on another simulator locally, change `type` and `os` to a device and runtime from `xcrun simctl list devices`.
-CI reads the same values: the dispatcher (`LANE_DEVICE`), `ios_sim_prep.sh`, `select_xcode.sh` (which picks the Xcode
+CI reads the same values: the v2 iOS templates (their `prepare` job, from the commit under test), `ios_sim_prep.sh`, `select_xcode.sh` (which picks the Xcode
 that ships the runtime) and the Maestro scripts. So **to bump the iOS version, edit the two `os` values** (and the
-device names if the new runtime drops them), then rebuild `.github/actions/e2e-test-dispatch` (`npm run build`). The
+device names if the new runtime drops them); nothing else changes, and the dispatch action's bundle holds no iOS
+version. Each lane's template reads the file from the commit under test and reports the device it used. The
 v2 iOS templates take an `ios_runner` input (`xcode-27`, `macos-26` or `macos-15`) for a runner whose image ships the
 runtime under test.
 
