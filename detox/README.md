@@ -104,22 +104,19 @@ mkdir mobile-artifacts
 ```
 
 ### Configure your local
-Update `detox/.detoxrc.json` to specify which device you want to run it. Change:
+`detox/.detoxrc.json` names the simulators under test, and it is the one place the iOS version is set:
+
 ```json
- "device": {
-     "type": "__DEVICE_NAME__",
-     "os": "__DEVICE_OS_VERSION__"
- },
-```
-to something like:
-```json
- "device": {
-     "type": "iPhone 18 Pro",
-     "os": "iOS 27.2"
- },
+"ios.simulator": {"type": "ios.simulator", "device": {"type": "iPhone 18 Pro", "os": "iOS 27.2"}},
+"ios.ipad":      {"type": "ios.simulator", "device": {"type": "iPad Pro 13-inch (M5)", "os": "iOS 27.2"}}
 ```
 
-To get your values run `xcrun simctl list devices` to find both the device and iOS version.
+To run on another simulator locally, change `type` and `os` to a device and runtime from `xcrun simctl list devices`.
+CI reads the same values: the dispatcher (`LANE_DEVICE`), `ios_sim_prep.sh`, `select_xcode.sh` (which picks the Xcode
+that ships the runtime) and the Maestro scripts. So **to bump the iOS version, edit the two `os` values** (and the
+device names if the new runtime drops them), then rebuild `.github/actions/e2e-test-dispatch` (`npm run build`). The
+v2 iOS templates take an `ios_runner` input (`xcode-27`, `macos-26` or `macos-15`) for a runner whose image ships the
+runtime under test.
 
 ### Prepare the simulator
 
@@ -129,7 +126,7 @@ before CI:
 ```sh
 # Needs the app in ../mobile-artifacts/*.app, and applesimutils on PATH
 # (brew tap wix/brew && brew install applesimutils).
-DEVICE_OS_VERSION="iOS 27.2" npm run e2e:ios-sim-prep   # DEVICE_NAME defaults to "iPhone 18 Pro"
+npm run e2e:ios-sim-prep   # the device and OS default to ios.simulator in .detoxrc.json; set DEVICE_NAME and DEVICE_OS_VERSION to override
 ```
 
 It owns the state of the simulator itself: it finds (or creates) the device, restricts Password AutoFill while the

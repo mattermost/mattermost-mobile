@@ -40,6 +40,159 @@ import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { promisify } from "util";
 
+// ../../../detox/.detoxrc.json
+var detoxrc_default = {
+  testRunner: {
+    $0: "jest",
+    args: {
+      config: "e2e/config.js"
+    }
+  },
+  apps: {
+    "ios.debug": {
+      type: "ios.app",
+      binaryPath: "../mobile-artifacts/Mattermost.app"
+    },
+    "ios.release": {
+      type: "ios.app",
+      binaryPath: "../ios/Build/Products/Release-iphonesimulator/Mattermost.app",
+      build: "cd .. && npm run build:ios-sim && cd detox"
+    },
+    "android.debug": {
+      type: "android.apk",
+      binaryPath: "../android/app/build/outputs/apk/debug/app-debug.apk",
+      build: "./scripts/run_android_gradle_build.sh debug"
+    },
+    "android.release": {
+      type: "android.apk",
+      binaryPath: "../android/app/build/outputs/apk/release/app-release.apk",
+      build: "./scripts/run_android_gradle_build.sh release"
+    }
+  },
+  devices: {
+    "ios.simulator": {
+      type: "ios.simulator",
+      device: {
+        type: "iPhone 18 Pro",
+        os: "iOS 27.2"
+      }
+    },
+    "ios.ipad": {
+      type: "ios.simulator",
+      device: {
+        type: "iPad Pro 13-inch (M5)",
+        os: "iOS 27.2"
+      }
+    },
+    "android.emulator": {
+      type: "android.emulator",
+      device: {
+        avdName: "detox_pixel_8_api_35"
+      }
+    }
+  },
+  configurations: {
+    "ios.sim.debug": {
+      device: "ios.simulator",
+      app: "ios.debug",
+      testRunner: {
+        args: {
+          testPathIgnorePatterns: [
+            "\\.ipad\\.e2e\\.ts$",
+            "\\.android\\.e2e\\.ts$"
+          ]
+        }
+      }
+    },
+    "ios.sim.release": {
+      device: "ios.simulator",
+      app: "ios.release",
+      testRunner: {
+        args: {
+          testPathIgnorePatterns: [
+            "\\.ipad\\.e2e\\.ts$",
+            "\\.android\\.e2e\\.ts$"
+          ]
+        }
+      }
+    },
+    "ios.ipad.debug": {
+      device: "ios.ipad",
+      app: "ios.debug",
+      testRunner: {
+        args: {
+          _: [
+            "\\.ipad\\.e2e\\.ts$"
+          ]
+        }
+      }
+    },
+    "ios.ipad.release": {
+      device: "ios.ipad",
+      app: "ios.release",
+      testRunner: {
+        args: {
+          _: [
+            "\\.ipad\\.e2e\\.ts$"
+          ]
+        }
+      }
+    },
+    "android.emu.debug": {
+      device: "android.emulator",
+      app: "android.debug",
+      testRunner: {
+        args: {
+          testPathIgnorePatterns: [
+            "\\.ipad\\.e2e\\.ts$",
+            "\\.ios\\.e2e\\.ts$"
+          ]
+        }
+      }
+    },
+    "android.emu.release": {
+      device: "android.emulator",
+      app: "android.release",
+      testRunner: {
+        args: {
+          testPathIgnorePatterns: [
+            "\\.ipad\\.e2e\\.ts$",
+            "\\.ios\\.e2e\\.ts$"
+          ]
+        }
+      }
+    }
+  },
+  artifacts: {
+    pathBuilder: "./e2e/path_builder.js",
+    plugins: {
+      screenshot: {
+        shouldTakeAutomaticSnapshots: true,
+        keepOnlyFailedTestsArtifacts: true
+      },
+      video: {
+        enabled: false
+      },
+      log: {
+        enabled: true
+      }
+    }
+  },
+  behavior: {
+    init: {
+      reinstallApp: false,
+      launchApp: false
+    },
+    cleanup: {
+      shutdownDevice: false
+    }
+  },
+  session: {
+    debugSynchronization: 2e4,
+    autoStart: true
+  }
+};
+
 // src/common.ts
 var LANES = ["detox-ios", "detox-ipad", "detox-android", "maestro-ios", "maestro-android"];
 var PR_LANES = ["detox-ios", "detox-android"];
@@ -57,11 +210,15 @@ function firstBadLane(raw) {
   }
   return void 0;
 }
-var IPHONE = { platform: "ios", name: "iPhone 18 Pro", os: "iOS 27.2" };
+function detoxrcDevice(key) {
+  const { type, os } = detoxrc_default.devices[key].device;
+  return { platform: "ios", name: type, os };
+}
+var IPHONE = detoxrcDevice("ios.simulator");
 var PIXEL = { platform: "android", avd: "detox_pixel_8", apiLevel: "35" };
 var LANE_DEVICE = {
   "detox-ios": IPHONE,
-  "detox-ipad": { platform: "ios", name: "iPad Pro 13-inch (M5)", os: "iOS 27.2" },
+  "detox-ipad": detoxrcDevice("ios.ipad"),
   "detox-android": PIXEL,
   "maestro-ios": IPHONE,
   "maestro-android": PIXEL

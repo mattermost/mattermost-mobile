@@ -64,14 +64,18 @@ on:
         description: "Workers, each with its own server"
         type: string
         default: "3"
+      ios_runner:
+        description: "Runner label of the iOS jobs: xcode-27, macos-26 or macos-15, whichever ships the simulator runtime under test"
+        type: string
+        default: "xcode-27"
       ios_device_name:
-        description: "iOS simulator name"
+        description: "Simulator name; empty uses ios.simulator in detox/.detoxrc.json"
         type: string
-        default: "iPhone 18 Pro"
+        default: ""
       ios_device_os_name:
-        description: "iOS simulator OS version"
+        description: "Simulator OS version; empty uses ios.simulator in detox/.detoxrc.json"
         type: string
-        default: "iOS 27.2"
+        default: ""
       android_avd_name:
         description: "Android emulator name; the AVD is <name>_api_<level>"
         type: string
@@ -298,7 +302,7 @@ jobs:
       !cancelled() && inputs.platform == 'ios' &&
       needs.e2e-test-stack-create.result == 'success' &&
       needs.begin.result == 'success'
-    runs-on: xcode-27
+    runs-on: ${{ inputs.ios_runner }}
     timeout-minutes: 150
     permissions:
       contents: read
@@ -309,17 +313,15 @@ jobs:
       matrix:
         worker: ${{ fromJSON(needs.prepare.outputs.workers) }}
     steps:
-      # The image's default is Xcode 27.1; the simulator runtime under test is iOS 27.2, which ships with Xcode 27.2.
-      - name: Select Xcode 27.2
-        run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
-          xcodebuild -version
-
       - name: Checkout Repository
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           ref: ${{ inputs.commit_sha }}
           persist-credentials: false
+
+      # The Xcode that ships the simulator runtime under test: the image's default is not always it.
+      - name: Select Xcode
+        run: bash detox/scripts/select_xcode.sh "$E2E_IOS_DEVICE_OS_VERSION"
 
       # This run's commit, not the commit under test, as in the Detox v2 templates.
       - name: ci/e2e-test-stack-actions

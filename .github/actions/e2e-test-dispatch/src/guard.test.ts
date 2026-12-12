@@ -421,3 +421,25 @@ test("lane status jobs pass staging under the env name report-url-cli reads", ()
         assert.doesNotMatch(text, /USE_STAGING:/);
     }
 });
+
+test("the iOS version under test is set only in detox/.detoxrc.json", () => {
+    // Bumping the iOS version, device or Xcode means editing ios.simulator and ios.ipad in detox/.detoxrc.json. The v2
+    // iOS templates and the scripts they run read it from there, so none may carry a version of its own.
+    const repo = join(ACTION, "..", "..", "..");
+    const files = [
+        join(WORKFLOWS, "e2e-ios-template-v2.yml"),
+        join(WORKFLOWS, "e2e-maestro-template-v2.yml"),
+        join(repo, "detox", "scripts", "ios_sim_prep.sh"),
+        join(repo, "detox", "scripts", "select_xcode.sh"),
+        join(repo, "detox", "maestro", "scripts", "run_ci_batches.sh"),
+        join(repo, "detox", "utils", "generate_detox_config_ci.js"),
+    ];
+    const pinned = /iOS 1[0-9]\.\d|iOS 2[0-9]\.\d|iPhone 1[0-9]( Pro)?|Xcode_\d|xcode-select -s \/Applications\/Xcode_/;
+    for (const file of files) {
+        const code = readFileSync(file, "utf8")
+            .split("\n")
+            .filter((line) => !/^\s*#/.test(line))
+            .join("\n");
+        assert.doesNotMatch(code, pinned, `${relative(repo, file)} hard-codes an iOS version, device or Xcode`);
+    }
+});

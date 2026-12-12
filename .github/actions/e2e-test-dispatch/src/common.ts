@@ -1,3 +1,5 @@
+import detoxrc from "../../../../detox/.detoxrc.json" with { type: "json" };
+
 export const LANES = ["detox-ios", "detox-ipad", "detox-android", "maestro-ios", "maestro-android"] as const;
 export type Lane = (typeof LANES)[number];
 /**
@@ -36,7 +38,12 @@ export function firstBadLane(raw: string): string | undefined {
 export type Device =
     { platform: "ios"; name: string; os: string } | { platform: "android"; avd: string; apiLevel: string };
 
-const IPHONE: Device = { platform: "ios", name: "iPhone 18 Pro", os: "iOS 27.2" };
+/** The iPhone and iPad are detox/.detoxrc.json's ios.simulator and ios.ipad: bump the iOS version there. */
+function detoxrcDevice(key: "ios.simulator" | "ios.ipad"): Device {
+    const { type, os } = detoxrc.devices[key].device;
+    return { platform: "ios", name: type, os };
+}
+const IPHONE = detoxrcDevice("ios.simulator");
 const PIXEL: Device = { platform: "android", avd: "detox_pixel_8", apiLevel: "35" };
 
 /**
@@ -46,7 +53,7 @@ const PIXEL: Device = { platform: "android", avd: "detox_pixel_8", apiLevel: "35
  */
 export const LANE_DEVICE: Record<Lane, Device> = {
     "detox-ios": IPHONE,
-    "detox-ipad": { platform: "ios", name: "iPad Pro 13-inch (M5)", os: "iOS 27.2" },
+    "detox-ipad": detoxrcDevice("ios.ipad"),
     "detox-android": PIXEL,
     "maestro-ios": IPHONE,
     "maestro-android": PIXEL,

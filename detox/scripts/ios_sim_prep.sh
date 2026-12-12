@@ -15,8 +15,8 @@
 # Not done here, because Detox does it: config generation and launching the app.
 #
 # Usage:  DEVICE_OS_VERSION="iOS 27.2" bash scripts/ios_sim_prep.sh        (npm run e2e:ios-sim-prep)
-# Env:    DEVICE_OS_VERSION   required, e.g. "iOS 27.2"
-#         DEVICE_NAME         default "iPhone 18 Pro"
+# Env:    DEVICE_OS_VERSION   default: ios.simulator's os in detox/.detoxrc.json, e.g. "iOS 27.2"
+#         DEVICE_NAME         default: ios.simulator's type in detox/.detoxrc.json
 #         applesimutils       required (brew tap wix/brew && brew install applesimutils)
 #         APP_PATH            default: the first .app in ../mobile-artifacts
 # Output: the last line is SIMULATOR_ID=<udid>, also appended to $GITHUB_ENV when set.
@@ -24,10 +24,15 @@
 set -euo pipefail
 
 readonly BUNDLE_ID="com.mattermost.rnbeta"
-readonly DEVICE_NAME="${DEVICE_NAME:-iPhone 18 Pro}"
-readonly DEVICE_OS_VERSION="${DEVICE_OS_VERSION:?DEVICE_OS_VERSION is required, e.g. \"iOS 27.2\"}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly REPO_ROOT
+# The target is detox/.detoxrc.json's ios.simulator unless the caller names one (an iPad lane, a compatibility run).
+detoxrc_device() {
+    jq -er --arg field "$1" '.devices["ios.simulator"].device[$field]' "$REPO_ROOT/detox/.detoxrc.json"
+}
+DEVICE_NAME="${DEVICE_NAME:-$(detoxrc_device type)}"
+DEVICE_OS_VERSION="${DEVICE_OS_VERSION:-$(detoxrc_device os)}"
+readonly DEVICE_NAME DEVICE_OS_VERSION
 
 # "iOS 27.2" -> com.apple.CoreSimulator.SimRuntime.iOS-27-2
 OS_VERSION_DASHED="${DEVICE_OS_VERSION// /-}"
