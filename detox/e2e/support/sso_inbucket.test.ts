@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {afterEach, describe, it} from 'node:test';
+import {describe, it} from 'node:test';
 
 import {inbucketConfigFrom, waitForMailboxBody, type InbucketConfig} from './sso_inbucket';
 
@@ -30,28 +30,23 @@ const startInbucket = async (mailboxes: () => Record<string, unknown[]>) => {
 };
 
 describe('waitForMailboxBody', () => {
-    const cleanups: Array<() => Promise<void>> = [];
-    afterEach(async () => {
-        await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
-    });
-
-    it('should return the text and HTML of the newest message, sending Basic auth', async () => {
+    it('should return the text and HTML of the newest message, sending Basic auth', async (t) => {
         const inbucket = await startInbucket(() => ({
             alice: [
                 {id: 'old', date: '2026-01-01T00:00:00Z', body: {text: 'old', html: ''}},
                 {id: 'new', date: '2026-01-02T00:00:00Z', body: {text: 'join ', html: '<a>now</a>'}},
             ],
         }));
-        cleanups.push(inbucket.close);
+        t.after(inbucket.close);
 
         assert.equal(await waitForMailboxBody(inbucket.config, 'alice'), 'join <a>now</a>');
         assert.deepEqual(inbucket.seen.map((request) => request.path), ['/api/v1/mailbox/alice', '/api/v1/mailbox/alice/new']);
     });
 
-    it('should keep looking until a message arrives', async () => {
+    it('should keep looking until a message arrives', async (t) => {
         let arrived = false;
         const inbucket = await startInbucket(() => ({bob: arrived ? [{id: '1', date: '2026-01-01T00:00:00Z', body: {text: 'hi'}}] : []}));
-        cleanups.push(inbucket.close);
+        t.after(inbucket.close);
         setTimeout(() => {
             arrived = true;
         }, 50);
@@ -59,7 +54,7 @@ describe('waitForMailboxBody', () => {
         assert.equal(await waitForMailboxBody(inbucket.config, 'bob', {intervalMs: 20}), 'hi');
     });
 
-    it('should retry when the message body read fails with a 5xx', async () => {
+    it('should retry when the message body read fails with a 5xx', async (t) => {
         let bodyReads = 0;
         const server = http.createServer((request, response) => {
             if ((request.url ?? '').endsWith('/api/v1/mailbox/carol')) {
@@ -74,25 +69,25 @@ describe('waitForMailboxBody', () => {
             response.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({body: {text: 'ok'}}));
         });
         await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-        cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+        t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
         const config: InbucketConfig = {url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, username: 'inbucket', password: 'secret-token'};
 
         assert.equal(await waitForMailboxBody(config, 'carol', {intervalMs: 10}), 'ok');
         assert.equal(bodyReads, 2);
     });
 
-    it('should give up with an error that names the mailbox but not the credentials', async () => {
+    it('should give up with an error that names the mailbox but not the credentials', async (t) => {
         const inbucket = await startInbucket(() => ({}));
-        cleanups.push(inbucket.close);
+        t.after(inbucket.close);
 
         await assert.rejects(waitForMailboxBody(inbucket.config, 'nobody', {timeoutMs: 50, intervalMs: 10}), (error: Error) => error.message.includes('nobody') && !error.message.includes('secret-token'));
     });
 
-    it('should report only the status when Inbucket refuses the credentials', async () => {
+    it('should report only the status when Inbucket refuses the credentials', async (t) => {
         const inbucket = await startInbucket(() => ({}));
-        cleanups.push(inbucket.close);
+        t.after(inbucket.close);
 
-        await assert.rejects(waitForMailboxBody({...inbucket.config, password: 'wrong-secret'}, 'x'), (error: Error) => error.message === 'Inbucket request failed with HTTP 401');
+        await assert.rejects(waitForMailboxBody({...inbucket.config, password: 'wrong-secret'}, 'x', {timeoutMs: 50, intervalMs: 10}), (error: Error) => error.message === 'Inbucket request failed with HTTP 401');
     });
 });
 

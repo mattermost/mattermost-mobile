@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import net from 'node:net';
-import {afterEach, describe, it} from 'node:test';
+import {describe, it, type TestContext} from 'node:test';
 
 import {
     berTlv,
@@ -72,10 +72,8 @@ describe('LDAP response parsing', () => {
 });
 
 describe('directory users', () => {
-    const servers: net.Server[] = [];
-
     // A directory that records the request tags and the DNs it is asked about and answers with the given codes.
-    const startDirectory = async (codes: Record<number, number>) => {
+    const startDirectory = async (t: TestContext, codes: Record<number, number>) => {
         const seen: Array<{tag: number; text: string}> = [];
         const server = net.createServer((socket) => {
             socket.on('data', (data) => {
@@ -89,20 +87,16 @@ describe('directory users', () => {
                 socket.write(answer(data[id.start] ?? 0, operation.tag, codes[operation.tag] ?? 0));
             });
         });
-        servers.push(server);
+        t.after(() => new Promise((resolve) => {
+            server.close(resolve);
+        }));
         await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
         const config: LdapConnectionConfig = {host: '127.0.0.1', port: (server.address() as net.AddressInfo).port, bindDn: 'cn=admin', bindPassword: 'pw', timeoutMs: 2000};
         return {config, seen};
     };
 
-    afterEach(async () => {
-        await Promise.all(servers.splice(0).map((server) => new Promise((resolve) => {
-            server.close(resolve);
-        })));
-    });
-
-    it('should bind, create the organizational unit and add the user', async () => {
-        const {config, seen} = await startDirectory({});
+    it('should bind, create the organizational unit and add the user', async (t) => {
+        const {config, seen} = await startDirectory(t, {});
         const user = generateLdapUser('ldapuser', 'abc123');
 
         await createLdapUser(config, 'ou=e2etest,dc=mm,dc=test,dc=com', user);
@@ -112,8 +106,8 @@ describe('directory users', () => {
         assert.ok(seen[2]?.text.includes('uid=ldapuserabc123,ou=e2etest'));
     });
 
-    it('should accept an organizational unit that already exists but not a user that does', async () => {
-        const {config} = await startDirectory({[ADD_REQUEST]: 68});
+    it('should accept an organizational unit that already exists but not a user that does', async (t) => {
+        const {config} = await startDirectory(t, {[ADD_REQUEST]: 68});
 
         await assert.rejects(
             createLdapUser(config, 'ou=e2etest,dc=mm,dc=test,dc=com', generateLdapUser('u', 'x')),
@@ -121,8 +115,8 @@ describe('directory users', () => {
         );
     });
 
-    it('should fail on a refused bind without naming the password', async () => {
-        const {config} = await startDirectory({[BIND_REQUEST]: 49});
+    it('should fail on a refused bind without naming the password', async (t) => {
+        const {config} = await startDirectory(t, {[BIND_REQUEST]: 49});
 
         await assert.rejects(
             deleteLdapUser(config, 'ou=e2etest,dc=mm,dc=test,dc=com', 'gone'),
@@ -130,8 +124,8 @@ describe('directory users', () => {
         );
     });
 
-    it('should not fail when the user to delete is already gone', async () => {
-        const {config, seen} = await startDirectory({[DELETE_REQUEST]: 32});
+    it('should not fail when the user to delete is already gone', async (t) => {
+        const {config, seen} = await startDirectory(t, {[DELETE_REQUEST]: 32});
 
         await deleteLdapUser(config, 'ou=e2etest,dc=mm,dc=test,dc=com', 'gone');
 
