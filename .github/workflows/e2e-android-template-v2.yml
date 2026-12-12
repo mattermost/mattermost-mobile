@@ -656,3 +656,5 @@ jobs:
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           mode: ${{ vars.E2E_TRIAGE_MODE || 'enforce' }}
           use-staging: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
+          rerun-attempts: ${{ inputs.pr_number != '' && '1' || '0' }}
+          lane-start-job: prepare
