@@ -129,6 +129,16 @@ jobs:
       ios-device-os: ${{ steps.ios-target.outputs.os }}
       ios-device: ${{ steps.ios-target.outputs.label }}
     steps:
+      # runs-on takes ios_runner only from a fixed map (see dispatch-run); name a bad value here, before anything is queued.
+      - name: ci/check-runner
+        env:
+          IOS_RUNNER: ${{ inputs.ios_runner }}
+        run: |
+          case "$IOS_RUNNER" in
+            xcode-27 | macos-26 | macos-15) ;;
+            *) echo "::error::ios_runner must be xcode-27, macos-26 or macos-15, got '${IOS_RUNNER}'"; exit 1 ;;
+          esac
+
       - name: Checkout Repository
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -351,7 +361,10 @@ jobs:
       !cancelled() &&
       needs.e2e-test-stack-create.result == 'success' &&
       needs.begin.result == 'success'
-    runs-on: ${{ inputs.ios_runner }}
+    # The runner is one of the last three macOS images GitHub offers (macos-15, macos-26 and xcode-27, which has Xcode 27),
+    # picked from this fixed map and never passed through: any other ios_runner leaves runs-on empty and the job fails
+    # to start, instead of queuing on a label that matches some other runner. prepare checks the same three names.
+    runs-on: ${{ fromJSON('{"xcode-27":"xcode-27","macos-26":"macos-26","macos-15":"macos-15"}')[inputs.ios_runner] }}
     # Setup and simulator boot (up to ~16 min), Start Metro (25), dispatch-run (150), and margin; the 4h batch TTL
     # still leaves time for the macOS runner queue.
     timeout-minutes: 210
