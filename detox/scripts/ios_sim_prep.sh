@@ -7,7 +7,8 @@
 #      off the AutoFill keyboard bar, which otherwise covers the app and makes taps fail with "View is not hittable".
 #      The separate "Save Password?" sheet is only seeded best-effort (Passwords.app defaults); the login flow
 #      dismisses it when it still appears.
-#   3. Keyboard onboarding ("Slide to Type") is dismissed.
+#   3. Keyboard onboarding ("Slide to Type") is dismissed, and system tips (such as Safari's "View Bookmarks, Share
+#      Menu, and Open Tabs" bubble over the page of an SSO login) are turned off.
 #   4. The app in mobile-artifacts/ (or APP_PATH) is installed.
 #   5. The notification permission is granted, via applesimutils (simctl privacy has no notifications service).
 #      The script exits if that grant fails. Detox also passes it at every launch; Maestro does not.
@@ -168,6 +169,12 @@ seed_password_defaults() {
     xcrun simctl spawn "$SIMULATOR_ID" defaults write com.apple.springboard AutoFillPasswords -bool NO 2> /dev/null || true
 }
 
+# iOS 26 shows TipKit tips on first use, and Safari's tip bubble covers the identity provider's page when an SSO login
+# opens it in the system browser. HideAllTips in the global domain turns every TipKit tip off, in every app.
+hide_system_tips() {
+    xcrun simctl spawn "$SIMULATOR_ID" defaults write -g com.apple.TipKit.HideAllTips -bool YES
+}
+
 install_app() {
     local app="${APP_PATH:-}"
     [ -n "$app" ] || app=$(find "$REPO_ROOT/mobile-artifacts" -maxdepth 1 -name '*.app' -print -quit 2> /dev/null)
@@ -259,6 +266,7 @@ sleep 5
 verify_autofill "after boot"
 
 dismiss_keyboard_onboarding
+hide_system_tips
 seed_password_defaults
 install_app
 grant_notification_permission
