@@ -67,6 +67,8 @@ on:
         default: ""
       server_env:
         description: "Server settings as a JSON object of strings, merged over mobile's E2E server settings by e2e-test-stack-create.yml; empty keeps just those. The SSO lanes set the mobile SSO code exchange flag and the mail settings."
+        type: string
+        default: ""
       pr_spec_count:
         description: "With pr_number, run only this many specs, picked from the pull request number so every push to it runs the same ones; empty runs them all"
         type: string
