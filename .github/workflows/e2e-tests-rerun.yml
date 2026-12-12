@@ -1,12 +1,13 @@
 # Re-runs an E2E run's failed jobs when a lane's triage asked for it: the lane was red only on
 # infrastructure (a dead job, missing reports), never on a test. Triage decides and leaves a marker
-# artifact in the run (rerun-attempts on the tsio-triage job in e2e-detox-pr.yml); the toolkit's
-# e2e-test-rerun action reads it and re-runs the failed jobs once, so the new attempt is triaged again.
+# artifact in the run (rerun-attempts on the tsio-triage job in e2e-detox-pr.yml and on each v2
+# lane template's triage job in e2e-test-ci.yml); the toolkit's e2e-test-rerun action reads it and
+# re-runs the failed jobs once, so the new attempt is triaged again.
 # It checks out and runs no code from the run it re-runs.
 name: E2E re-run on infrastructure failure
 on:
   workflow_run:
-    workflows: ["E2E"]
+    workflows: ["E2E", "E2E Tests"]
     types: [completed]
 
 permissions: {}
