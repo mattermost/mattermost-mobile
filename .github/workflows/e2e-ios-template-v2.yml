@@ -150,6 +150,15 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
+      # The workers run the commit's detox/scripts/select_xcode.sh, so a commit that predates it fails here, with the
+      # reason, instead of in the target step or on every worker.
+      - name: ci/check-xcode-helper
+        run: |
+          if [ ! -f detox/scripts/select_xcode.sh ]; then
+            echo "::error::the code under test predates the Xcode selection helper (detox/scripts/select_xcode.sh); merge main into it"
+            exit 1
+          fi
+
       # The simulator is the commit's detox/.detoxrc.json (ios.ipad for the iPad lane, else ios.simulator) unless an input
       # names one, so an iOS bump is an edit of that file and nothing in the dispatcher. The values reach labels, an
       # Xcode lookup and a simulator lookup, and a fork's commit can write them, so they must look like a device and an OS.

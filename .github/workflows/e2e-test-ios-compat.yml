@@ -152,6 +152,11 @@ jobs:
             echo "::error::a target of detox/ios-compat.json has an id, runner, device or os in an unexpected form"
             exit 1
           fi
+          # The destroy workflow cleans up at most three extra batches when a run is cancelled.
+          if [ "$(jq 'length' <<< "$targets")" -gt 3 ]; then
+            echo "::error::at most three targets run at once, got $(jq 'length' <<< "$targets")"
+            exit 1
+          fi
           if [ "$(jq '[.[].id] | length != (unique | length)' <<< "$targets")" = true ]; then
             echo "::error::detox/ios-compat.json repeats a target id"
             exit 1
@@ -223,8 +228,9 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
   # One status for the run. Each target's own failure is also posted by its triage on e2e-test/ios-compat-<id>.
+  # Named Results: the destroy workflow's cancel watcher ends its wait when a job of this name completes.
   status:
-    name: Status
+    name: Results
     needs: [plan, build, detox]
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-24.04
@@ -268,6 +274,8 @@ jobs:
       on_cancel: true
       lanes: ${{ needs.plan.outputs.lanes }}
       batches: ${{ needs.plan.outputs.batches }}
+      # The compat batches are not one of the fixed lanes the destroy workflow knows, so they are passed as extra batches.
+      extra_batches: ${{ needs.plan.outputs.batch-list }}
     secrets:
       E2E_TEST_STACK_CREDENTIALS_KEY: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
 
