@@ -45,8 +45,23 @@ const RESTORE_FIELDS: Record<string, string[]> = {
 
 type Section = Record<string, unknown>;
 type Config = Record<string, Section>;
+type Snapshot = {server: string; saved: Config; flags: Section};
 
 const siteUrl = (): string => required('SITE_1_URL').replace(/\/$/, '');
+
+// A snapshot kept in MAESTRO_SSO_STATE_FILE has no server hash in its name, so it records its own server and refuses
+// to be applied over, or restored onto, another one.
+const readSnapshot = (): Snapshot | undefined => {
+    if (!fs.existsSync(STATE_FILE)) {
+        return undefined;
+    }
+    const snapshot = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) as Snapshot;
+    if (snapshot.server !== siteUrl()) {
+        throw new Error('sso_server_config: the state file was saved for another server; restore that server first or use another MAESTRO_SSO_STATE_FILE');
+    }
+
+    return snapshot;
+};
 
 const api = async (method: string, apiPath: string, body?: unknown): Promise<Config> => {
     const response = await fetch(`${siteUrl()}/api/v4${apiPath}`, {
@@ -92,10 +107,13 @@ const patchFor = (variant: Variant): Config => {
 };
 
 const apply = async (variant: Variant) => {
+    // Checked before anything is read from or changed on the server
+    const existing = readSnapshot();
     const config = await api('GET', '/config');
     const flags = config.FeatureFlags ?? {};
-    if (!fs.existsSync(STATE_FILE)) {
-        fs.writeFileSync(STATE_FILE, JSON.stringify({saved: pick(config), flags}), {mode: 0o600});
+    if (!existing) {
+        const snapshot: Snapshot = {server: siteUrl(), saved: pick(config), flags};
+        fs.writeFileSync(STATE_FILE, JSON.stringify(snapshot), {mode: 0o600});
     }
 
     // FeatureFlags are plain bools, so a patch with one flag sets every other flag to false: patch them back in full.
@@ -108,12 +126,13 @@ const apply = async (variant: Variant) => {
 };
 
 const restore = async () => {
-    if (!fs.existsSync(STATE_FILE)) {
+    const snapshot = readSnapshot();
+    if (!snapshot) {
         console.log('[sso_server_config] nothing to restore');
         return;
     }
 
-    const {saved, flags} = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) as {saved: Config; flags: Section};
+    const {saved, flags} = snapshot;
     await api('PUT', '/config/patch', {...saved, FeatureFlags: flags});
 
     // Kept until the restore succeeded, so a failed one can be retried

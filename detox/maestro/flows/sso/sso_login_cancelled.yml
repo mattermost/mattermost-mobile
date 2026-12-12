@@ -22,6 +22,7 @@
 #   - mobile.oauth.switch_to_browser.error_title
 #   - mobile.oauth.try_again
 #   - login_form.forgot_password.button
+#   - com.android.chrome:id/.* (Android: Chrome's own views, which have no app testID)
 tags:
   - sso
 appId: ${MAESTRO_APP_ID}
@@ -69,11 +70,17 @@ appId: ${MAESTRO_APP_ID}
           text: "Cancel"
 
 # # Android: close the Custom Tab with Back once Chrome is in front.
+# Chrome's views are the only ones with its resource ids, so they show once the Custom Tab is in front.
 # Dismiss Chrome first-run dialogs first, as they would take the Back press.
 - runFlow:
     when:
       platform: Android
     commands:
+      # * Verify the Custom Tab is in front, so Back does not reach the app
+      - extendedWaitUntil:
+          visible:
+            id: "com.android.chrome:id/.*"
+          timeout: 30000
       - runFlow: ../../subflows/browser/dismiss_chrome_interstitial.yml
       - pressKey: Back
 
