@@ -145,8 +145,9 @@ jobs:
             echo "::error::no target of detox/ios-compat.json matches '${INPUT_TARGETS}'"
             exit 1
           fi
-          # Every field lands in a runner label, a batch name or a simulator lookup.
-          if ! jq -e 'all(.[]; (.id | test("^[a-z0-9]{1,8}$")) and (.runner | test("^[a-z0-9-]+$"))
+          # Every field lands in a runner label, a batch name or a simulator lookup. The runner is one of the last three
+          # macOS images GitHub offers, the list e2e-ios-template-v2.yml takes (its runs-on map and ci/check-runner).
+          if ! jq -e 'all(.[]; (.id | test("^[a-z0-9]{1,8}$")) and (.runner | IN("xcode-27", "macos-26", "macos-15"))
                 and (.device | test("^[A-Za-z0-9 ()-]+$")) and (.os | test("^iOS [0-9]+(\\.[0-9]+)*$")))' <<< "$targets" >/dev/null; then
             echo "::error::a target of detox/ios-compat.json has an id, runner, device or os in an unexpected form"
             exit 1

@@ -469,6 +469,10 @@ test("the iOS runner is one of a fixed list, in every place that names it, and r
     const options = /ios_runner:[^\n]*\n(?:\s+[a-z]+: [^\n]*\n)*?\s+options: \[([^\]]*)\]/.exec(ci);
     assert.ok(options, "e2e-test-ci.yml has no choice of ios_runner options");
     lists["e2e-test-ci.yml options"] = sorted(options[1].split(",").map((name) => name.trim().replaceAll('"', "")));
+    const compat = readFileSync(join(WORKFLOWS, "e2e-test-ios-compat.yml"), "utf8");
+    const plan = /\(\.runner \| IN\(([^)]*)\)\)/.exec(compat);
+    assert.ok(plan, "e2e-test-ios-compat.yml does not check each target's runner against a list");
+    lists["e2e-test-ios-compat.yml plan"] = sorted(plan[1].split(",").map((name) => name.trim().replaceAll('"', "")));
     const [first, ...rest] = Object.entries(lists);
     assert.equal(first[1].length, 3, `${first[0]} lists ${first[1].join(", ")}`);
     for (const [place, names] of rest) assert.deepEqual(names, first[1], `${place} differs from ${first[0]}`);
