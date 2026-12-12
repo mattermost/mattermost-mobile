@@ -39,12 +39,15 @@ validate_flow() {
   header="$(extract_header "${file}")"
   checked=$((checked + 1))
 
-  # Ticket line: # MM-T1234: or # MM-T67856_1:
-  local ticket
-  ticket="$(printf '%s\n' "${header}" | grep -E '^# MM-T[0-9]+(_[0-9]+)?(\([^)]*\))?:' | head -1 | sed -E 's/^# (MM-T[0-9]+(_[0-9]+)?).*/\1/' || true)"
-  if [[ -z "${ticket}" ]]; then
-    fail "${rel}" "Missing ticket line (# MM-TXXXX: <behavior summary>)"
-    return
+  # Ticket line: # MM-T1234: or # MM-T67856_1:. Flows under flows/sso/ have no Zephyr key (and no made-up id),
+  # so their header starts with a plain summary line and their tags carry no id.
+  local ticket=""
+  if [[ "${rel}" != flows/sso/* ]]; then
+    ticket="$(printf '%s\n' "${header}" | grep -E '^# MM-T[0-9]+(_[0-9]+)?(\([^)]*\))?:' | head -1 | sed -E 's/^# (MM-T[0-9]+(_[0-9]+)?).*/\1/' || true)"
+    if [[ -z "${ticket}" ]]; then
+      fail "${rel}" "Missing ticket line (# MM-TXXXX: <behavior summary>)"
+      return
+    fi
   fi
 
   for section in 'PRE-CONDITIONS:' 'REQUIRED ENV VARS:' 'ASSERTIONS:' 'testIDs:'; do
@@ -57,7 +60,7 @@ validate_flow() {
     fail "${rel}" 'appId must be exactly: appId: ${MAESTRO_APP_ID}'
   fi
 
-  if ! printf '%s\n' "${header}" | grep -qE "^[[:space:]]*-[[:space:]]+${ticket}[[:space:]]*$"; then
+  if [[ -n "${ticket}" ]] && ! printf '%s\n' "${header}" | grep -qE "^[[:space:]]*-[[:space:]]+${ticket}[[:space:]]*$"; then
     fail "${rel}" "tags must include Zephyr id ${ticket} (tags: [${ticket}])"
   fi
 

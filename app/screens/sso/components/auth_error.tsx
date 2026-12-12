@@ -55,7 +55,10 @@ const AuthError = ({error, retry, theme}: AuthErrorProps) => {
                 defaultMessage='Sign in error'
                 style={style.infoTitle}
             />
-            <Text style={style.errorText}>
+            <Text
+                style={style.errorText}
+                testID='mobile.oauth.switch_to_browser.error_message'
+            >
                 {`${error}${error.endsWith('.') ? '' : '.'}`}
             </Text>
             <View style={style.buttonContainer}>

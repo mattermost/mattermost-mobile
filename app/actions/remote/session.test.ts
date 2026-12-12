@@ -25,6 +25,7 @@ import {
     scheduleSessionNotification,
     sendPasswordResetEmail,
     ssoLogin,
+    ssoLoginWithCodeExchange,
 } from './session';
 
 import type ServerDataOperator from '@database/operator/server_data_operator';
@@ -329,6 +330,17 @@ describe('Session Actions', () => {
             expect(result).toBeDefined();
             expect(result.error).toBeUndefined();
             expect(result.failed).toBe(false);
+        });
+
+        it('ssoLoginWithCodeExchange - should report a failed login when the server refuses the code', async () => {
+            const exchangeSsoLoginCode = jest.fn(throwFunc);
+            (mockClient as unknown as {exchangeSsoLoginCode: jest.Mock}).exchangeSsoLoginCode = exchangeSsoLoginCode;
+
+            const result = await ssoLoginWithCodeExchange(serverUrl, 'servername', 'diagnosticid', 'code', {codeVerifier: 'verifier', state: 'state'});
+
+            expect(exchangeSsoLoginCode).toHaveBeenCalledWith('code', 'verifier', 'state');
+            expect(result.error).toBeDefined();
+            expect(result.failed).toBe(true);
         });
 
         it('ssoLogin - handle throw after login request', async () => {

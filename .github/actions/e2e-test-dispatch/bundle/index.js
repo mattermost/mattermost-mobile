@@ -41,7 +41,20 @@ import { dirname, join } from "path";
 import { promisify } from "util";
 
 // src/common.ts
-var LANES = ["detox-ios", "detox-ipad", "detox-android", "maestro-ios", "maestro-android"];
+var LANES = [
+  "detox-ios",
+  "detox-ipad",
+  "detox-android",
+  "maestro-ios",
+  "maestro-android",
+  "detox-ios-sso",
+  "detox-android-sso"
+];
+var SSO_LANES = ["detox-ios-sso", "detox-android-sso"];
+function isSsoLane(name) {
+  return SSO_LANES.includes(name);
+}
+var DEFAULT_LANES = LANES.filter((lane) => !isSsoLane(lane));
 var PR_LANES = ["detox-ios", "detox-android"];
 var SHA = /^[0-9a-f]{40}$/;
 var PR_NUMBER = /^[1-9][0-9]{0,6}$/;
@@ -64,7 +77,9 @@ var LANE_DEVICE = {
   "detox-ipad": { platform: "ios", name: "iPad Pro 13-inch (M5)", os: "iOS 26.5" },
   "detox-android": PIXEL,
   "maestro-ios": IPHONE,
-  "maestro-android": PIXEL
+  "maestro-android": PIXEL,
+  "detox-ios-sso": IPHONE,
+  "detox-android-sso": PIXEL
 };
 function deviceName(lane) {
   const device = LANE_DEVICE[lane];
@@ -223,7 +238,9 @@ var LANE_TARGET = {
   "detox-ipad": "ios",
   "maestro-ios": "ios",
   "detox-android": "android-detox",
-  "maestro-android": "android-maestro"
+  "maestro-android": "android-maestro",
+  "detox-ios-sso": "ios",
+  "detox-android-sso": "android-detox"
 };
 var BUILD_JOB = {
   ios: "build-ios-simulator",
@@ -232,8 +249,8 @@ var BUILD_JOB = {
 };
 var FINGERPRINT_JOB = "Compute build fingerprint";
 var BUILD_NAME = {
-  ios: "iOS simulator app for detox-ios, detox-ipad, maestro-ios",
-  "android-detox": "Android Detox debug APKs",
+  ios: "iOS simulator app for detox-ios, detox-ipad, maestro-ios, detox-ios-sso",
+  "android-detox": "Android Detox debug APKs for detox-android, detox-android-sso",
   "android-maestro": "Android Maestro release APK"
 };
 function artifactName(target, runId) {
@@ -1137,8 +1154,45 @@ function asList(value) {
   return Array.isArray(value) ? value : [];
 }
 
+// src/sso.ts
+var SSO_PATHS = [
+  "app/screens/sso/**",
+  "app/screens/login/**",
+  "app/routes/(unauthenticated)/sso.tsx",
+  "app/routes/(unauthenticated)/login.tsx",
+  "app/routes/(modals)/(add-server)/sso.ts",
+  "app/routes/(modals)/(add-server)/login.ts",
+  "app/routes/+native-intent.ts",
+  "app/utils/deep_link/**",
+  "app/utils/saml_challenge.ts",
+  "app/constants/sso.ts",
+  "app/actions/remote/session.ts",
+  "app/client/rest/users.ts",
+  "app/utils/server/**",
+  "detox/e2e/test/products/sso/**",
+  "detox/e2e/support/sso_*.ts",
+  "detox/.detoxrc.json",
+  ".github/actions/e2e-test-dispatch/**",
+  ".github/actions/e2e-test-stack-keycloak/**",
+  ".github/workflows/e2e-test-ci.yml",
+  ".github/workflows/e2e-test-dispatch.yml",
+  ".github/workflows/e2e-test-setup.yml",
+  ".github/workflows/e2e-test-stack-destroy.yml",
+  ".github/workflows/e2e-android-template-v2.yml",
+  ".github/workflows/e2e-ios-template-v2.yml"
+];
+var MATCHERS = SSO_PATHS.map(compileGlob);
+function touchesSso(filesTsv) {
+  for (const line of filesTsv.split("\n")) {
+    for (const name of line.split("	")) {
+      if (name && MATCHERS.some((matcher) => matcher.test(name))) return true;
+    }
+  }
+  return false;
+}
+
 // src/dispatch.ts
-var DEFAULT_LANES = LANES.join(",");
+var DEFAULT_LANE_LIST = DEFAULT_LANES.join(",");
 var REQUIRED = [
   "e2e-test/detox-ios",
   "e2e-test/detox-android",
@@ -1170,7 +1224,7 @@ async function decide(env, gh, io) {
   } else {
     sha = envValue(env, "RUN_SHA").toLowerCase();
     pr = "";
-    lanes2 = DEFAULT_LANES;
+    lanes2 = DEFAULT_LANE_LIST;
     account = (envValue(env, "INPUT_ACCOUNT") || "prod").toLowerCase();
     channel = (envValue(env, "INPUT_CHANNEL") || "v1").toLowerCase();
     server = "master";
@@ -1291,7 +1345,7 @@ async function decide(env, gh, io) {
   const prLanes = !hand && pr !== "";
   if (prLanes) lanes2 = PR_LANES.join(",");
   if (fork) {
-    lanes2 = lanes2.split(",").filter((lane) => !lane.startsWith("maestro-")).join(",");
+    lanes2 = lanes2.split(",").filter((lane) => !lane.startsWith("maestro-") && !isSsoLane(lane)).join(",");
     if (!lanes2)
       return finish(
         io,
@@ -1315,24 +1369,42 @@ async function decide(env, gh, io) {
   }
   let decision = "dispatch";
   let reason;
+  let sso = false;
+  let postSkip = false;
   if (fork) {
     reason = `pull request ${pr} is from a fork; running ${lanes2}`;
   } else if (pr) {
     const filtered = await filterPullRequest(gh, repo, pr, envValue(env, "PATHS"), changedFiles);
     decision = filtered.decision;
     reason = filtered.reason;
-    if (decision === "skip") {
+    const ssoTouched = !hand && (filtered.files === void 0 ? decision === "dispatch" : touchesSso(filtered.files));
+    let skipStands = decision === "skip";
+    if (skipStands) {
       const blocker = await skipBlocker(gh, repo, pr, sha);
       if (blocker) {
         decision = "dispatch";
         reason = blocker;
+        skipStands = false;
+      } else if (ssoTouched) {
+        postSkip = true;
+        lanes2 = "detox-android-sso";
+        sso = true;
       }
+    }
+    if (!skipStands && ssoTouched) {
+      lanes2 = addLanes(lanes2, ["detox-android-sso"]);
+      sso = true;
     }
   } else {
     reason = `ci passed on ${ref}`;
+    if (!hand && await pushTouchesSso(gh, repo, ref, sha)) {
+      lanes2 = addLanes(lanes2, ["detox-ios-sso", "detox-android-sso"]);
+      sso = true;
+    }
   }
-  const start2 = decision === "dispatch" && !dryRun;
-  const post = decision === "skip" && enabled && !dryRun && pr !== "";
+  if (sso) reason = `${reason}; it touches SSO, so the SSO lanes run`;
+  const start2 = (decision === "dispatch" || postSkip) && !dryRun;
+  const post = (decision === "skip" || postSkip) && enabled && !dryRun && pr !== "";
   io.output("decision", decision);
   io.output("reason", reason);
   io.output("start", String(start2));
@@ -1341,7 +1413,7 @@ async function decide(env, gh, io) {
   io.output("sha", sha);
   io.output("pr", pr);
   io.output("lanes", lanes2);
-  io.output("unrun-lanes", prLanes ? LANES.filter((lane) => !lanes2.split(",").includes(lane)).join(",") : "");
+  io.output("unrun-lanes", prLanes ? DEFAULT_LANES.filter((lane) => !lanes2.split(",").includes(lane)).join(",") : "");
   io.output("account", account);
   io.output("channel", channel);
   io.output("server", server);
@@ -1515,9 +1587,45 @@ async function filterPullRequest(gh, repo, pr, pathsJson, changedFiles) {
   }
   const tsv = files.map((file) => `${file.filename ?? ""}	${file.previous_filename ?? ""}`).join("\n");
   const result = impact(pathsJson, tsv);
-  if (result === "miss") return { decision: "skip", reason: `pull request ${pr} has no app-impacting files` };
-  if (result === "hit") return { decision: "dispatch", reason: `pull request ${pr} changes app-impacting files` };
-  return { decision: "dispatch", reason: "the impact filter failed; running E2E" };
+  if (result === "miss")
+    return { decision: "skip", reason: `pull request ${pr} has no app-impacting files`, files: tsv };
+  if (result === "hit")
+    return { decision: "dispatch", reason: `pull request ${pr} changes app-impacting files`, files: tsv };
+  return { decision: "dispatch", reason: "the impact filter failed; running E2E", files: tsv };
+}
+function addLanes(lanes2, extra) {
+  const chosen = lanes2.split(",");
+  for (const lane of extra) if (!chosen.includes(lane)) chosen.push(lane);
+  return chosen.join(",");
+}
+var COMMIT_FILE_LIMIT = 300;
+async function pushBefore(gh, repo, branch, sha) {
+  try {
+    const events = await gh.json(`/repos/${repoPath(repo)}/events?per_page=100`);
+    if (!Array.isArray(events)) return void 0;
+    for (const event of events) {
+      if (event?.type !== "PushEvent" || event.payload?.head !== sha || event.payload.ref !== `refs/heads/${branch}`)
+        continue;
+      const before = (event.payload.before ?? "").toLowerCase();
+      if (/^0+$/.test(before)) return "";
+      return SHA.test(before) ? before : void 0;
+    }
+  } catch {
+  }
+  return void 0;
+}
+async function pushTouchesSso(gh, repo, branch, sha) {
+  try {
+    const before = await pushBefore(gh, repo, branch, sha);
+    if (!before) return true;
+    const url = `/repos/${repoPath(repo)}/compare/${before}...${sha}?per_page=${COMMIT_FILE_LIMIT}`;
+    const commit = await gh.json(url);
+    const files = commit.files;
+    if (!Array.isArray(files) || files.length >= COMMIT_FILE_LIMIT) return true;
+    return touchesSso(files.map((file) => `${file.filename ?? ""}	${file.previous_filename ?? ""}`).join("\n"));
+  } catch {
+    return true;
+  }
 }
 async function skipBlocker(gh, repo, pr, sha) {
   let pulls;

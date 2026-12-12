@@ -1,0 +1,103 @@
+# Closing the system browser without signing in shows the login-failed screen with a
+# retry on iOS, and leaves the SSO redirect screen on Android.
+#
+# PRE-CONDITIONS:
+#   - Server configured by `npx tsx detox/maestro/fixtures/sso_server_config.ts apply saml` (Keycloak
+#     SAML, default login mode: MobileExternalBrowser off), restored afterwards with
+#     `... sso_server_config.ts restore`
+#   - Selected only by the `sso` tag; flows/sso is not part of the default batch
+#
+# REQUIRED ENV VARS:
+#   - MAESTRO_APP_ID, SITE_1_URL
+#
+# ASSERTIONS:
+#   - iOS: after Cancel on the system prompt, the login-failed message and Try again show
+#   - iOS: Try again opens the system prompt again
+#   - Android: after Back in the Custom Tab, the app is on the SSO redirect screen with no error
+#   - Android: Back from there returns to the login screen
+#
+# testIDs:
+#   - login.sso_button.SAML
+#   - sso.redirect_url
+#   - mobile.oauth.switch_to_browser.error_title
+#   - mobile.oauth.try_again
+#   - login_form.forgot_password.button
+#   - com.android.chrome:id/.* (Android: Chrome's own views, which have no app testID)
+tags:
+  - sso
+appId: ${MAESTRO_APP_ID}
+---
+# # Install fresh, connect to the server and tap the SAML button.
+- runFlow:
+    file: ../../subflows/sso/open_sso_login.yml
+    env:
+      SSO_TYPE: SAML
+
+# # iOS: tap Cancel on the "Wants to Use ... to Sign In" system prompt.
+# The prompt is OS-owned, so its label is the only locator.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible:
+            text: "Cancel"
+          timeout: 30000
+      - tapOn:
+          text: "Cancel"
+
+      # * Verify the login-failed message and Try again show
+      - extendedWaitUntil:
+          visible:
+            id: "mobile.oauth.switch_to_browser.error_title"
+          timeout: 30000
+      - assertVisible:
+          id: "mobile.oauth.try_again"
+      - takeScreenshot: sso-cancelled-ios-error
+
+      # # Tap Try again.
+      - tapOn:
+          id: "mobile.oauth.try_again"
+
+      # * Verify the system prompt shows again
+      - extendedWaitUntil:
+          visible:
+            text: "Cancel"
+          timeout: 30000
+
+      # # Cancel again so the browser session does not outlive the flow.
+      - tapOn:
+          text: "Cancel"
+
+# # Android: close the Custom Tab with Back once Chrome is in front.
+# Chrome's views are the only ones with its resource ids, so they show once the Custom Tab is in front.
+# Dismiss Chrome first-run dialogs first, as they would take the Back press.
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      # * Verify the Custom Tab is in front, so Back does not reach the app
+      - extendedWaitUntil:
+          visible:
+            id: "com.android.chrome:id/.*"
+          timeout: 30000
+      - runFlow: ../../subflows/browser/dismiss_chrome_interstitial.yml
+      - pressKey: Back
+
+      # * Verify the app is back on the SSO redirect screen with no error
+      - extendedWaitUntil:
+          visible:
+            id: "sso.redirect_url"
+          timeout: 30000
+      - assertNotVisible:
+          id: "mobile.oauth.switch_to_browser.error_title"
+      - takeScreenshot: sso-cancelled-android-redirect
+
+      # # Go back to the login screen.
+      - pressKey: Back
+
+      # * Verify the login screen shows
+      - extendedWaitUntil:
+          visible:
+            id: "login_form.forgot_password.button"
+          timeout: 30000

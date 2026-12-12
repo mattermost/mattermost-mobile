@@ -325,6 +325,9 @@ keep_display_awake() {
 configure_chrome_for_ci() {
     adb shell 'mkdir -p /data/local/tmp' 2>/dev/null || true
     adb shell 'echo "chrome --disable-fre --no-first-run --no-default-browser-check" > /data/local/tmp/chrome-command-line' 2>/dev/null || true
+    # Chrome opens on a "Chrome notifications make things easier" dialog until it holds the notification permission,
+    # and that dialog covers the identity provider's page when an SSO login opens Chrome, so the app cannot come back.
+    adb shell pm grant com.android.chrome android.permission.POST_NOTIFICATIONS 2>/dev/null || true
     # Chrome only reads /data/local/tmp/chrome-command-line at process start, so it
     # has to be started once for the flags to stick.
     adb shell am start -n com.android.chrome/com.google.android.apps.chrome.Main 2>/dev/null || true
