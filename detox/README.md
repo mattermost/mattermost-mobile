@@ -239,10 +239,10 @@ but does not reliably deliver server-to-sidecar callbacks, so it reports
 
 ### iOS compatibility runs
 
-`E2E iOS Compatibility` (`.github/workflows/e2e-ios-compat.yml`) runs a subset of the Detox iPhone specs on older iOS
+`E2E iOS Compatibility` (`.github/workflows/e2e-test-ios-compat.yml`) runs a subset of the Detox iPhone specs on older iOS
 versions and devices than the E2E lanes. The app is built once, as the lanes build it; each target only changes the
 simulator and the runner image that ships its runtime. It runs weekly (Monday 05:00 UTC) and by hand from `main` or a
-release branch (`gh workflow run e2e-ios-compat.yml --ref main -f targets=ios18`). Its targets are in
+release branch (`gh workflow run e2e-test-ios-compat.yml --ref main -f targets=ios18`). Its targets are in
 `detox/ios-compat.json`: an `id`, the `runner` (`macos-15` has iOS 18 and 26.0–26.2, `macos-26` has 26.x, `xcode-27` has
 27.x only), the `device` and the `os`. Add or drop a version by editing that file. Each target runs `spec_count` specs,
 picked from the ISO week number, and reports on `e2e-test/ios-compat-<id>` (failures) and `e2e-test/ios-compat`.
