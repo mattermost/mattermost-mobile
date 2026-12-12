@@ -14,6 +14,7 @@ import ServerScreen from './server';
 class SelectTeamScreen {
     testID = {
         serverDisplayName: 'select_team.server_display_name',
+        teamList: 'select_team.team_list.flat_list',
         logoutButton: 'select_team.logout.button',
         teamItemPrefix: 'team_sidebar.team_list.team_list_item.',
     };
@@ -34,11 +35,12 @@ class SelectTeamScreen {
     };
 
     /**
-     * Joins the team by tapping it in the list and waits for the channel list.
+     * Joins the team by tapping it in the list and waits for the channel list. The list is scrolled until the team
+     * shows, because the first page of a shared server's open teams can hold more rows than the screen.
      * @param teamId - the team id
      */
     joinTeam = async (teamId: string) => {
-        await waitFor(this.getTeamDisplayName(teamId)).toBeVisible().withTimeout(timeouts.TEN_SEC);
+        await waitFor(this.getTeamDisplayName(teamId)).toBeVisible().whileElement(by.id(this.testID.teamList)).scroll(300, 'down');
         await this.getTeamDisplayName(teamId).tap();
         await waitFor(ChannelListScreen.channelListScreen).toBeVisible().withTimeout(timeouts.ONE_MIN);
     };
