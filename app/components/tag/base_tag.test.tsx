@@ -36,6 +36,17 @@ describe('Tag', () => {
         expect(queryByTestId('test-tag.icon')).toBeNull();
     });
 
+    it('should put the testID on the outer Text, which is the one that has a native view on Android', () => {
+        const {getByTestId} = renderWithIntlAndTheme(
+            <Tag
+                {...defaultProps}
+                testID='test-tag'
+            />,
+        );
+
+        expect(getByTestId('test-tag')).toHaveProp('numberOfLines', 1);
+    });
+
     it('should render uppercase correctly', () => {
         const {getByText} = renderWithIntlAndTheme(
             <Tag
