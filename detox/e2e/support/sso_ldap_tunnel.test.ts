@@ -4,17 +4,18 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
-import {afterEach, describe, it} from 'node:test';
+import {describe, it} from 'node:test';
 
 import {WebSocketServer, type WebSocket} from 'ws';
 
 import {ldapTunnelConfigFrom, startLdapTunnel, type LdapTunnel} from './sso_ldap_tunnel';
 
-type FakeTunnel = {url: string; authorizations: Array<string | undefined>; close: () => Promise<void>};
+type FakeTunnel = {url: string; authorizations: Array<string | undefined>; upstreamsClosed: Array<Promise<void>>; close: () => Promise<void>};
 
 // A tunnel that echoes every frame back upper-cased, and refuses any Authorization but the expected one.
 const startFakeTunnel = async (expectedAuthorization: string): Promise<FakeTunnel> => {
     const authorizations: Array<string | undefined> = [];
+    const upstreamsClosed: Array<Promise<void>> = [];
     const server = http.createServer();
     const wss = new WebSocketServer({noServer: true});
     server.on('upgrade', (request, socket, head) => {
@@ -24,6 +25,7 @@ const startFakeTunnel = async (expectedAuthorization: string): Promise<FakeTunne
             return;
         }
         wss.handleUpgrade(request, socket, head, (ws: WebSocket) => {
+            upstreamsClosed.push(new Promise<void>((resolve) => ws.once('close', () => resolve())));
             ws.on('message', (data, isBinary) => {
                 assert.equal(isBinary, true);
                 ws.send(Buffer.from(data as Buffer).toString('latin1').toUpperCase(), {binary: true});
@@ -35,6 +37,7 @@ const startFakeTunnel = async (expectedAuthorization: string): Promise<FakeTunne
     return {
         url: `ws://127.0.0.1:${port}/tunnel`,
         authorizations,
+        upstreamsClosed,
         close: async () => {
             for (const client of wss.clients) {
                 client.terminate();
@@ -63,18 +66,13 @@ const roundTrip = (tunnel: LdapTunnel, payload: string): Promise<string> => {
 };
 
 describe('startLdapTunnel', () => {
-    const cleanups: Array<() => Promise<void>> = [];
-    afterEach(async () => {
-        await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
-    });
-
     const basic = (user: string, password: string) => `Basic ${Buffer.from(`${user}:${password}`).toString('base64')}`;
 
-    it('should carry bytes both ways over a tunnel that needs Basic auth, on a loopback ephemeral port', async () => {
+    it('should carry bytes both ways over a tunnel that needs Basic auth, on a loopback ephemeral port', async (t) => {
         const fake = await startFakeTunnel(basic('ldap', 'tok'));
-        cleanups.push(fake.close);
+        t.after(fake.close);
         const tunnel = await startLdapTunnel({url: fake.url, username: 'ldap', password: 'tok'});
-        cleanups.push(tunnel.close);
+        t.after(tunnel.close);
 
         assert.equal(tunnel.host, '127.0.0.1');
         assert.ok(tunnel.port > 0);
@@ -82,11 +80,11 @@ describe('startLdapTunnel', () => {
         assert.deepEqual(fake.authorizations, [basic('ldap', 'tok')]);
     });
 
-    it('should open one tunnel connection for each TCP connection', async () => {
+    it('should open one tunnel connection for each TCP connection', async (t) => {
         const fake = await startFakeTunnel(basic('ldap', 'tok'));
-        cleanups.push(fake.close);
+        t.after(fake.close);
         const tunnel = await startLdapTunnel({url: fake.url, username: 'ldap', password: 'tok'});
-        cleanups.push(tunnel.close);
+        t.after(tunnel.close);
 
         const answers = await Promise.all([roundTrip(tunnel, 'a'), roundTrip(tunnel, 'b')]);
 
@@ -94,7 +92,7 @@ describe('startLdapTunnel', () => {
         assert.equal(fake.authorizations.length, 2);
     });
 
-    it('should send no tunnel message above 64 KiB, however much one TCP write carries', async () => {
+    it('should send no tunnel message above 64 KiB, however much one TCP write carries', async (t) => {
         const sizes: number[] = [];
         const server = http.createServer();
         const wss = new WebSocketServer({noServer: true});
@@ -107,14 +105,14 @@ describe('startLdapTunnel', () => {
         });
         await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
         const {port} = server.address() as net.AddressInfo;
-        cleanups.push(async () => {
+        t.after(async () => {
             for (const client of wss.clients) {
                 client.terminate();
             }
             await new Promise<void>((resolve) => server.close(() => resolve()));
         });
         const tunnel = await startLdapTunnel({url: `ws://127.0.0.1:${port}/tunnel`, username: 'ldap', password: 'tok'});
-        cleanups.push(tunnel.close);
+        t.after(tunnel.close);
 
         const total = 200 * 1024;
         await new Promise<void>((resolve, reject) => {
@@ -136,11 +134,11 @@ describe('startLdapTunnel', () => {
         assert.ok(sizes.every((size) => size <= 64 * 1024));
     });
 
-    it('should close the TCP connection without echoing the credentials when the tunnel refuses them', async () => {
+    it('should close the TCP connection without echoing the credentials when the tunnel refuses them', async (t) => {
         const fake = await startFakeTunnel(basic('ldap', 'right'));
-        cleanups.push(fake.close);
+        t.after(fake.close);
         const tunnel = await startLdapTunnel({url: fake.url, username: 'ldap', password: 'wrong-secret'});
-        cleanups.push(tunnel.close);
+        t.after(tunnel.close);
 
         const outcome = await new Promise<string>((resolve) => {
             const socket = net.connect({host: tunnel.host, port: tunnel.port});
@@ -153,9 +151,21 @@ describe('startLdapTunnel', () => {
         assert.equal(outcome.includes('wrong-secret'), false);
     });
 
-    it('should stop listening on close', async () => {
+    it('should close the upstream tunnel connections, not only the local server, when it closes', async (t) => {
         const fake = await startFakeTunnel(basic('ldap', 'tok'));
-        cleanups.push(fake.close);
+        t.after(fake.close);
+        const tunnel = await startLdapTunnel({url: fake.url, username: 'ldap', password: 'tok'});
+        assert.equal(await roundTrip(tunnel, 'x'), 'X');
+        assert.equal(fake.upstreamsClosed.length, 1);
+
+        await tunnel.close();
+
+        await Promise.all(fake.upstreamsClosed);
+    });
+
+    it('should stop listening on close', async (t) => {
+        const fake = await startFakeTunnel(basic('ldap', 'tok'));
+        t.after(fake.close);
         const tunnel = await startLdapTunnel({url: fake.url, username: 'ldap', password: 'tok'});
         await tunnel.close();
 

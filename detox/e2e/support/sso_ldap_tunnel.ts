@@ -41,12 +41,14 @@ export const ldapTunnelConfigFrom = (env: Record<string, string | undefined>): L
 
 const basicAuth = (username: string, password: string) => `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
 
-const pipe = (config: LdapTunnelConfig, socket: net.Socket) => {
+const pipe = (config: LdapTunnelConfig, socket: net.Socket, upstreams: Set<WebSocket>) => {
     const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const ws = new WebSocket(config.url, {
         headers: {Authorization: basicAuth(config.username, config.password)},
         handshakeTimeout: timeoutMs,
     });
+    upstreams.add(ws);
+    ws.on('close', () => upstreams.delete(ws));
     const queued: Buffer[] = [];
     let open = false;
 
@@ -109,10 +111,11 @@ const pipe = (config: LdapTunnelConfig, socket: net.Socket) => {
  */
 export const startLdapTunnel = (config: LdapTunnelConfig): Promise<LdapTunnel> => {
     const sockets = new Set<net.Socket>();
+    const upstreams = new Set<WebSocket>();
     const server = net.createServer((socket) => {
         sockets.add(socket);
         socket.on('close', () => sockets.delete(socket));
-        pipe(config, socket);
+        pipe(config, socket, upstreams);
     });
 
     return new Promise((resolve, reject) => {
@@ -129,12 +132,21 @@ export const startLdapTunnel = (config: LdapTunnelConfig): Promise<LdapTunnel> =
             resolve({
                 host: LOOPBACK,
                 port: address.port,
-                close: () => new Promise<void>((done) => {
-                    for (const socket of sockets) {
-                        socket.destroy();
-                    }
-                    server.close(() => done());
-                }),
+                close: () => {
+                    // A peer that does not answer the closing handshake keeps a closing WebSocket alive for ws's close
+                    // timeout, so every upstream still open is terminated and awaited as well as the local server.
+                    const upstreamsClosed = [...upstreams].map((ws) => new Promise<void>((done) => {
+                        ws.once('close', () => done());
+                        ws.terminate();
+                    }));
+                    const serverClosed = new Promise<void>((done) => {
+                        for (const socket of sockets) {
+                            socket.destroy();
+                        }
+                        server.close(() => done());
+                    });
+                    return Promise.all([serverClosed, ...upstreamsClosed]).then(() => undefined);
+                },
             });
         });
     });
