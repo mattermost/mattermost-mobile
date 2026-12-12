@@ -1,0 +1,42 @@
+diff --git a/node_modules/@react-navigation/native-stack/lib/module/views/useHeaderConfigProps.js b/node_modules/@react-navigation/native-stack/lib/module/views/useHeaderConfigProps.js
+index a42477a..bbefd1d 100644
+--- a/node_modules/@react-navigation/native-stack/lib/module/views/useHeaderConfigProps.js
++++ b/node_modules/@react-navigation/native-stack/lib/module/views/useHeaderConfigProps.js
+@@ -277,6 +277,7 @@ export function useHeaderConfigProps({
+         }
+         return null;
+       }) : headerLeftElement != null ? /*#__PURE__*/_jsx(ScreenStackHeaderLeftView, {
++        hidesSharedBackground: true,
+         children: headerLeftElement
+       }) : null, headerTitleElement != null ? /*#__PURE__*/_jsx(ScreenStackHeaderCenterView, {
+         children: headerTitleElement
+@@ -326,6 +327,7 @@ export function useHeaderConfigProps({
+       }
+       return null;
+     }) : headerRightElement != null ? /*#__PURE__*/_jsx(ScreenStackHeaderRightView, {
++      hidesSharedBackground: true,
+       children: headerRightElement
+     }) : null, hasHeaderSearchBar ? /*#__PURE__*/_jsx(ScreenStackHeaderSearchBarView, {
+       children: /*#__PURE__*/_jsx(SearchBar, {
+diff --git a/node_modules/@react-navigation/native-stack/src/views/useHeaderConfigProps.tsx b/node_modules/@react-navigation/native-stack/src/views/useHeaderConfigProps.tsx
+index 6f74856..efc4d07 100644
+--- a/node_modules/@react-navigation/native-stack/src/views/useHeaderConfigProps.tsx
++++ b/node_modules/@react-navigation/native-stack/src/views/useHeaderConfigProps.tsx
+@@ -402,7 +402,7 @@ export function useHeaderConfigProps({
+               return null;
+             })
+           ) : headerLeftElement != null ? (
+-            <ScreenStackHeaderLeftView>
++            <ScreenStackHeaderLeftView hidesSharedBackground>
+               {headerLeftElement}
+             </ScreenStackHeaderLeftView>
+           ) : null}
+@@ -476,7 +476,7 @@ export function useHeaderConfigProps({
+           return null;
+         })
+       ) : headerRightElement != null ? (
+-        <ScreenStackHeaderRightView>
++        <ScreenStackHeaderRightView hidesSharedBackground>
+           {headerRightElement}
+         </ScreenStackHeaderRightView>
+       ) : null}
