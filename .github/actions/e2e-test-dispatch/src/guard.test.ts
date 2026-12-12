@@ -447,3 +447,38 @@ test("the iOS version under test is set only in detox/.detoxrc.json", () => {
         assert.doesNotMatch(code, pinned, `${relative(repo, file)} hard-codes an iOS version, device or Xcode`);
     }
 });
+
+test("the iOS runner is one of a fixed list, in every place that names it, and runs-on never takes an input as is", () => {
+    // The last three macOS images GitHub offers. runs-on takes ios_runner only through a fixed map, so a value outside the
+    // list cannot reach the scheduler (it would queue on any runner group with that label), and prepare and the hand
+    // run's choice name the same list. Adding a runner means editing each place; this test says which one differs.
+    const sorted = (names: string[]) => [...names].sort();
+    const lists: Record<string, string[]> = {};
+    for (const file of ["e2e-ios-template-v2.yml", "e2e-maestro-template-v2.yml"]) {
+        const text = readFileSync(join(WORKFLOWS, file), "utf8");
+        const map = /runs-on: \$\{\{ fromJSON\('(\{[^']*\})'\)\[inputs\.ios_runner\] \}\}/.exec(text);
+        assert.ok(map, `${file} does not take runs-on from the fixed ios_runner map`);
+        const entries = JSON.parse(map[1]) as Record<string, string>;
+        for (const [key, value] of Object.entries(entries)) assert.equal(value, key, `${file} maps ${key} to ${value}`);
+        lists[`${file} runs-on`] = sorted(Object.keys(entries));
+        const check = /case "\$IOS_RUNNER" in\n\s+([^)]+)\) ;;/.exec(text);
+        assert.ok(check, `${file} has no ci/check-runner case`);
+        lists[`${file} check`] = sorted(check[1].split("|").map((name) => name.trim()));
+    }
+    const ci = readFileSync(join(WORKFLOWS, "e2e-test-ci.yml"), "utf8");
+    const options = /ios_runner:[^\n]*\n(?:\s+[a-z]+: [^\n]*\n)*?\s+options: \[([^\]]*)\]/.exec(ci);
+    assert.ok(options, "e2e-test-ci.yml has no choice of ios_runner options");
+    lists["e2e-test-ci.yml options"] = sorted(options[1].split(",").map((name) => name.trim().replaceAll('"', "")));
+    const [first, ...rest] = Object.entries(lists);
+    assert.equal(first[1].length, 3, `${first[0]} lists ${first[1].join(", ")}`);
+    for (const [place, names] of rest) assert.deepEqual(names, first[1], `${place} differs from ${first[0]}`);
+
+    for (const file of readdirSync(WORKFLOWS).filter((name) => name.endsWith(".yml"))) {
+        const text = readFileSync(join(WORKFLOWS, file), "utf8");
+        assert.doesNotMatch(
+            text,
+            /runs-on:\s*\$\{\{\s*(?:inputs|github\.event\.inputs)\./,
+            `${file} passes an input to runs-on`,
+        );
+    }
+});
