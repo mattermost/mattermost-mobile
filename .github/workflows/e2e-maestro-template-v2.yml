@@ -1218,12 +1218,12 @@ jobs:
           fi
           echo "==> ${PASSED} flow(s) passed of ${TOTAL}"
 
-  # Judges this lane as soon as its summary fails, while other lanes may still run. In enforce mode the verdict is
+  # Judges this lane as soon as create, begin, or summary fails, while other lanes may still run. In enforce mode the verdict is
   # the lane's status, which E2E Tests' results then leaves as it is. A triage failure never changes the lane's result.
   triage:
     name: triage
-    needs: [prepare, summary]
-    if: ${{ !cancelled() && needs.summary.result == 'failure' }}
+    needs: [prepare, e2e-test-stack-create, begin, summary]
+    if: ${{ !cancelled() && (needs.summary.result == 'failure' || needs.begin.result == 'failure' || needs.e2e-test-stack-create.result == 'failure') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # Same queue as the label manager, setup's pending write, and the lane status,
