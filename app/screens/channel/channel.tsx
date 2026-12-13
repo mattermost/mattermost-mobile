@@ -15,6 +15,7 @@ import {useServerUrl} from '@context/server';
 import useAndroidHardwareBackHandler from '@hooks/android_back_handler';
 import {useChannelSwitch} from '@hooks/channel_switch';
 import {useIsTablet} from '@hooks/device';
+import useDidUpdate from '@hooks/did_update';
 import {useDefaultHeaderHeight} from '@hooks/header';
 import {useTeamSwitch} from '@hooks/team_switch';
 import {navigateBack} from '@screens/navigation';
@@ -139,6 +140,16 @@ const Channel = ({
 
     const showFloatingCallContainer = showJoinCallBanner || isInACall || showIncomingCalls;
 
+    // A hidden call container has no height; a stale one would misplace the notice when it comes back.
+    useDidUpdate(() => {
+        if (!showFloatingCallContainer) {
+            setFloatingCallHeight(0);
+        }
+    }, [showFloatingCallContainer]);
+
+    // Until the call container is measured the notice would draw over it for a frame.
+    const waitingForCallHeight = showFloatingCallContainer && floatingCallHeight === 0;
+
     // Same top as the floating call container: under the header and whichever bars sit below it.
     const floatingTop = defaultHeight + (includeBookmarkBar ? BOOKMARKS_BAR_HEIGHT : 0) + (includeChannelBanner ? CHANNEL_BANNER_HEIGHT : 0) + FLOATING_TOP_MARGIN;
     const noticeTop = showFloatingCallContainer ? floatingTop + floatingCallHeight + FLOATING_TOP_MARGIN : floatingTop;
@@ -167,7 +178,7 @@ const Channel = ({
                     enabled={isVisible}
                 />
             )}
-            {shouldRender &&
+            {shouldRender && !waitingForCallHeight &&
             <ChannelAttributesMissingNotice
                 channelId={channelId}
                 groupCallsAllowed={groupCallsAllowed}

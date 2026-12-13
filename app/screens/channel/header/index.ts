@@ -19,7 +19,7 @@ import {observeChannelBookmarksEnabled, observeCustomProfileAttributesEnabled} f
 import {observeChannelAttributesEnabled, observeResolvedChannelAttributes} from '@queries/servers/properties';
 import {observeConfigBooleanValue, observeCurrentTeamId, observeCurrentUserId} from '@queries/servers/system';
 import {observeIsUserLanguageSupportedByAutotranslation, observeUser} from '@queries/servers/user';
-import {selectAttributesForAction, selectFieldsForAction, type ResolvedChannelAttribute} from '@utils/channel_attributes';
+import {creatableFieldsSignature, selectAttributesForAction, selectFieldsForAction, type ResolvedChannelAttribute} from '@utils/channel_attributes';
 import {
     convertProfileAttributesToCustomAttributes,
     getUserCustomStatus,
@@ -172,6 +172,11 @@ const enhanced = withObservables(['channelId'], ({channelId, database}: OwnProps
         channelAttributes,
         missingAttributeFields: observeFixableMissingChannelAttributes(database, channelId).pipe(
             map((fields) => selectFieldsForAction(fields, DISPLAY_LABEL_HEADER)),
+
+            // Upstream re-emits for any fixable field; only the header's own placeholders matter here.
+            map((fields) => ({fields, signature: creatableFieldsSignature(fields)})),
+            distinctUntilChanged((a, b) => a.signature === b.signature),
+            map(({fields}) => fields),
         ),
         canCallDMUser,
         dmPhoneUserId,
