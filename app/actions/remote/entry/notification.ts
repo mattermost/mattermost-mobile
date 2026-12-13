@@ -118,6 +118,7 @@ export async function pushNotificationEntry(serverUrl: string, notification: Not
     const isThreadNotification = isCRTEnabled && Boolean(rootId);
 
     if (myChannel && myTeam) {
+        openChannelIfNeeded(serverUrl, channelId, groupLabel);
         if (isThreadNotification) {
             let post: PostModel | Post | undefined = await getPostById(database, rootId);
             if (!post) {
@@ -138,7 +139,6 @@ export async function pushNotificationEntry(serverUrl: string, notification: Not
             }
         } else {
             PerformanceMetricsManager.setLoadTarget('CHANNEL');
-            openChannelIfNeeded(serverUrl, channelId, groupLabel);
             await switchToChannelById(serverUrl, channelId, teamId, false, groupLabel);
         }
     }

@@ -251,10 +251,10 @@ export const openNotification = async (serverUrl: string, notification: Notifica
         const myTeam = await getMyTeamById(database, teamId);
 
         if (myChannel && myTeam) {
+            openChannelIfNeeded(serverUrl, channelId);
             if (isThreadNotification) {
                 return fetchAndSwitchToThread(serverUrl, rootId, true);
             }
-            openChannelIfNeeded(serverUrl, channelId);
             return switchToChannelById(serverUrl, channelId, teamId);
         }
 
@@ -263,10 +263,10 @@ export const openNotification = async (serverUrl: string, notification: Notifica
             return {error: result.error};
         }
 
+        openChannelIfNeeded(serverUrl, channelId);
         if (isThreadNotification) {
             return fetchAndSwitchToThread(serverUrl, rootId, true);
         }
-        openChannelIfNeeded(serverUrl, channelId);
         return switchToChannelById(serverUrl, channelId, teamId);
     } catch (error) {
         forceLogoutIfNecessary(serverUrl, error);

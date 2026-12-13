@@ -20,6 +20,7 @@ import {
     openNotification,
     sendTestNotification,
 } from './notifications';
+import * as ThreadActions from './thread';
 
 import type ServerDataOperator from '@database/operator/server_data_operator';
 
@@ -262,6 +263,48 @@ describe('notifications', () => {
         ));
         expect(switchToChannelByIdSpy).toHaveBeenCalledWith(serverUrl, channelId, teamId);
 
+        switchToChannelByIdSpy.mockRestore();
+    });
+
+    it('openNotification - should reopen a closed DM on a thread reply notification', async () => {
+        const teammateId = 'userid2';
+        const rootId = 'rootid1';
+        const dmChannel = {...channel, type: 'D', name: `${user1.id}__${teammateId}`} as Channel;
+        await operator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.CURRENT_USER_ID, value: user1.id}, {id: SYSTEM_IDENTIFIERS.CURRENT_TEAM_ID, value: teamId}], prepareRecordsOnly: false});
+        await operator.handleConfigs({
+            configs: [
+                {id: 'CollapsedThreads', value: 'default_on'},
+                {id: 'FeatureFlagCollapsedThreads', value: 'true'},
+            ],
+            configsToDelete: [],
+            prepareRecordsOnly: false,
+        });
+        await operator.handleChannel({channels: [dmChannel], prepareRecordsOnly: false});
+        await operator.handleMyChannel({
+            channels: [dmChannel],
+            myChannels: [{id: channelId, user_id: user1.id, channel_id: channelId, roles: '', last_viewed_at: 0, msg_count: 0, mention_count: 0, notify_props: {}, last_update_at: 0} as ChannelMembership],
+            prepareRecordsOnly: false,
+        });
+        await operator.handleMyTeam({myTeams: [{id: teamId, team_id: teamId, roles: ''} as MyTeam], prepareRecordsOnly: false});
+        await operator.handlePreferences({
+            preferences: [{user_id: user1.id, category: Preferences.CATEGORIES.DIRECT_CHANNEL_SHOW, name: teammateId, value: 'false'}],
+            prepareRecordsOnly: false,
+        });
+        const fetchAndSwitchToThreadSpy = jest.spyOn(ThreadActions, 'fetchAndSwitchToThread').mockResolvedValue({});
+        const switchToChannelByIdSpy = jest.spyOn(ChannelActions, 'switchToChannelById').mockResolvedValue({});
+        mockClient.savePreferences.mockClear();
+
+        await openNotification(serverUrl, {payload: {...notificationData, root_id: rootId}} as NotificationWithData);
+
+        await waitFor(() => expect(mockClient.savePreferences).toHaveBeenCalledWith(
+            user1.id,
+            expect.arrayContaining([{user_id: user1.id, category: Preferences.CATEGORIES.DIRECT_CHANNEL_SHOW, name: teammateId, value: 'true'}]),
+            undefined,
+        ));
+        expect(fetchAndSwitchToThreadSpy).toHaveBeenCalledWith(serverUrl, rootId, true);
+        expect(switchToChannelByIdSpy).not.toHaveBeenCalled();
+
+        fetchAndSwitchToThreadSpy.mockRestore();
         switchToChannelByIdSpy.mockRestore();
     });
 });
