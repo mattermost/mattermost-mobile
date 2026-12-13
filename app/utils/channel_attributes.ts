@@ -384,7 +384,7 @@ export function getRequiredAttributesToAskForChannel(
     fields: ChannelAttributeField[],
     values: ChannelAttributeValue[],
     setter: ExistingChannelAttributeSetter,
-    requiredEnforced: boolean,
+    {requiredEnforced, classificationAvailable}: ExistingChannelAttributeFlags,
 ): RequiredAttributesToAsk {
     if (!requiredEnforced) {
         return EMPTY_TO_ASK;
@@ -398,6 +398,11 @@ export function getRequiredAttributesToAskForChannel(
     for (const field of fields) {
         // Types without a server editor (date, user) are always skipped by the server.
         if (!isPropertyFieldRequired(field) || isPropertyValueSet(valueByFieldId.get(field.id)) || !SERVER_EDITOR_FIELD_TYPES.has(field.type)) {
+            continue;
+        }
+
+        // The server doesn't require a field whose own feature is off (classification behind its flag).
+        if (!isFieldAvailable(field, classificationAvailable)) {
             continue;
         }
 
@@ -451,9 +456,12 @@ export function getFixableMissingAttributes(
     return fixable.length ? fixable : NO_FIXABLE_FIELDS;
 }
 
-export type ChannelAttributeCreateFlags = {
+export type ExistingChannelAttributeFlags = {
     requiredEnforced: boolean;
     classificationAvailable: boolean;
+};
+
+export type ChannelAttributeCreateFlags = ExistingChannelAttributeFlags & {
     pendingChannelRulesSupported: boolean;
 };
 
@@ -461,8 +469,8 @@ function isClassificationField(field: ChannelAttributeField): boolean {
     return field.name === CLASSIFICATIONS_FIELD_NAME;
 }
 
-// The server refuses a classification value while its feature flag is off.
-function isFieldAvailableOnCreate(field: ChannelAttributeField, classificationAvailable: boolean): boolean {
+// The server refuses a classification value, and doesn't require one, while its feature flag is off.
+function isFieldAvailable(field: ChannelAttributeField, classificationAvailable: boolean): boolean {
     return classificationAvailable || !isClassificationField(field);
 }
 
@@ -490,7 +498,7 @@ export function getCreatableChannelAttributeFields(
     canManageSystem: boolean,
     {requiredEnforced, classificationAvailable, pendingChannelRulesSupported}: ChannelAttributeCreateFlags,
 ): ChannelAttributeField[] {
-    const available = fields.filter((field) => isFieldAvailableOnCreate(field, classificationAvailable) && isOfferableOnCreate(field, canManageSystem, pendingChannelRulesSupported));
+    const available = fields.filter((field) => isFieldAvailable(field, classificationAvailable) && isOfferableOnCreate(field, canManageSystem, pendingChannelRulesSupported));
 
     if (!requiredEnforced) {
         return available.filter(isClassificationField).map(asOptionalField);
@@ -522,7 +530,7 @@ export function getRequiredAttributesToAskForPendingChannel(
 
     for (const field of fields) {
         const settable = isPropertyFieldRequired(field) &&
-            isFieldAvailableOnCreate(field, classificationAvailable) &&
+            isFieldAvailable(field, classificationAvailable) &&
             SERVER_EDITOR_FIELD_TYPES.has(field.type) &&
             !isChannelAttributeSourceManaged(field) &&
             canSetChannelAttributeOnCreate(field, canManageSystem, pendingChannelRulesSupported);
@@ -558,7 +566,7 @@ export function hasCreationBlockingChannelAttribute(
     }
 
     return fields.some((field) => isPropertyFieldRequired(field) &&
-        isFieldAvailableOnCreate(field, classificationAvailable) &&
+        isFieldAvailable(field, classificationAvailable) &&
         !hasAttributeEditor(field) &&
         canSetChannelAttributeOnCreate(field, canManageSystem, pendingChannelRulesSupported));
 }

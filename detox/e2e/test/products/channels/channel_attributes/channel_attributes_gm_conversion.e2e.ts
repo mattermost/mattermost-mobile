@@ -202,21 +202,22 @@ async function createGroupMessage(userIds: string[]) {
         await ChannelScreen.open(directMessagesCategory, groupMessage.name);
         await ConvertGmToChannelScreen.open();
 
-        // * Both required attributes are asked for, and Convert is disabled.
+        // * Both required attributes are asked for.
         await waitFor(ChannelAttributeForm.getNotSet(ADMIN_FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
         await waitFor(ChannelAttributeForm.getNotSet(CREATOR_FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await ConvertGmToChannelScreen.expectConvertEnabled(false);
 
-        // # Type a name and pick both values; Convert is enabled.
+        // # Type a name; with the required values still missing, Convert does nothing yet.
         const displayName = `gmconverted${getRandomId(6)}`;
         await ConvertGmToChannelScreen.nameInput.replaceText(displayName);
+        await ConvertGmToChannelScreen.expectConvertBlocked();
+
+        // # Pick both values.
         await ChannelAttributeForm.openEditor(ADMIN_FIELD_NAME);
         await ChannelAttributeForm.selectOption(ADMIN_FIELD_NAME, ADMIN_OPTION_IDS.high);
         await waitFor(ChannelAttributeForm.getChipValue(ADMIN_FIELD_NAME)).toHaveText('HIGH').withTimeout(timeouts.TEN_SEC);
         await ChannelAttributeForm.openEditor(CREATOR_FIELD_NAME);
         await ChannelAttributeForm.selectOption(CREATOR_FIELD_NAME, CREATOR_OPTION_IDS.blue);
         await waitFor(ChannelAttributeForm.getChipValue(CREATOR_FIELD_NAME)).toHaveText('BLUE').withTimeout(timeouts.TEN_SEC);
-        await ConvertGmToChannelScreen.expectConvertEnabled(true);
 
         // # Convert.
         await ConvertGmToChannelScreen.convertButton.tap();

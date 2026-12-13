@@ -198,10 +198,10 @@ ensure_ios_simulator_healthy() {
   xcrun simctl shutdown "$udid" 2>/dev/null || true
   xcrun simctl boot "$udid" 2>/dev/null || true
   set +e
-  PREBOOT_SKIP_PREWARM="${PREBOOT_SKIP_PREWARM:-1}" \
+  IOS_SIM_PREWARM="${IOS_SIM_PREWARM:-0}" \
     DEVICE_NAME="${E2E_IOS_DEVICE_NAME:-iPhone 17 Pro}" \
     DEVICE_OS_VERSION="${E2E_IOS_DEVICE_OS_VERSION:-iOS 26.2}" \
-    bash detox/scripts/preboot_ios_simulator.sh
+    bash detox/scripts/ios_sim_prep.sh
   set -e
   for _ in $(seq 1 30); do
     xcrun simctl listapps "$udid" &>/dev/null && return 0

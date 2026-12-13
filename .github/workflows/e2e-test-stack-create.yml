@@ -168,6 +168,8 @@ jobs:
           server-env: ${{ inputs.server_env }}
           wait-for-migrations: ${{ inputs.wait_for_migrations }}
           shared-admin-password: ${{ inputs.shared_admin_password }}
+          # The toolkit's ceiling. Lanes create at once, so a server can fail on a throttled launch.
+          retries: "3"
 
       # A destroy by hand names the account; nothing else records it.
       - name: ci/summary

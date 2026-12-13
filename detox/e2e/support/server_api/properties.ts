@@ -520,14 +520,18 @@ export const apiSetupChannelAttributeField = async (
         }
     }
 
-    const effectiveCreatePermissionValues = required && permissionValues === 'none' ? ADMIN_PERMISSION : permissionValues;
+    // The server refuses Required on a field channel creators cannot set (and refuses making a required field
+    // unfillable afterwards), so a none- or sysadmin-tier field cannot be required.
+    if (required && (permissionValues === 'none' || permissionValues === 'sysadmin')) {
+        throw new Error(`apiSetupChannelAttributeField: a ${permissionValues}-tier field cannot be required; the server refuses it (required_unfillable)`);
+    }
     const channelResult = await apiCreatePropertyField(baseUrl, GROUP_NAME, CHANNEL_OBJECT_TYPE, {
         name: fieldName,
         type: fieldType,
         target_type: CHANNEL_TARGET_TYPE,
         target_id: '',
         linked_field_id: templateField.id,
-        permission_values: effectiveCreatePermissionValues,
+        permission_values: permissionValues,
         attrs: channelFieldAttrs,
     });
 
@@ -568,25 +572,6 @@ export const apiSetupChannelAttributeField = async (
     if (required) {
         await apiBackfillChannelAttribute(baseUrl, channelField.id, defaultBackfillValue(fieldType, templateOptions));
         await apiSetChannelAttributeFieldRequired(baseUrl, channelField.id, true);
-
-        if (permissionValues === 'none') {
-            const restrictions = channelField.permissions?.restrictions;
-            const lockResult = await apiPatchPropertyField(baseUrl, GROUP_NAME, CHANNEL_OBJECT_TYPE, channelField.id, {
-                permissions: {
-                    restrictions: {
-                        field: restrictions?.field ?? {write: ADMIN_PERMISSION},
-                        option: restrictions?.option ?? {read: 'everyone', write: ADMIN_PERMISSION},
-                        value: {
-                            read: restrictions?.value?.read ?? 'everyone',
-                            write: 'none',
-                        },
-                    },
-                },
-            });
-            if ('error' in lockResult) {
-                throw new Error(`apiSetupChannelAttributeField: failed to set permission_values to none: ${JSON.stringify(lockResult.error)}`);
-            }
-        }
     }
 
     return {templateFieldId: templateField.id, channelFieldId: channelField.id, optionIdsByName};
@@ -600,6 +585,41 @@ export const apiSetChannelAttributeFieldRequired = async (baseUrl: string, field
     const result = await apiPatchPropertyField(baseUrl, GROUP_NAME, CHANNEL_OBJECT_TYPE, fieldId, {attrs: {required}});
     if ('error' in result) {
         throw new Error(`apiSetChannelAttributeFieldRequired: ${JSON.stringify(result.error)}`);
+    }
+    return result;
+};
+
+/**
+ * Change who can set a channel attribute field's values, leaving its other permissions as they are.
+ *
+ * The server only accepts a tier channel creators can still fill on a required field, so a required field can move
+ * between 'member' and 'admin' here, but not to 'sysadmin' or 'none'.
+ */
+export const apiSetChannelAttributeFieldValueWriteTier = async (baseUrl: string, fieldId: string, tier: 'none' | 'sysadmin' | 'admin' | 'member') => {
+    const listed = await apiGetPropertyFields(baseUrl, GROUP_NAME, CHANNEL_OBJECT_TYPE, CHANNEL_TARGET_TYPE);
+    if (!('fields' in listed)) {
+        throw new Error(`apiSetChannelAttributeFieldValueWriteTier: failed to list channel fields: ${JSON.stringify((listed as {error?: unknown}).error)}`);
+    }
+    const field = (listed.fields as Array<{id: string; permissions?: {restrictions?: Record<string, any>}}>).find((f) => f.id === fieldId);
+    if (!field) {
+        throw new Error(`apiSetChannelAttributeFieldValueWriteTier: channel field ${fieldId} not found`);
+    }
+
+    const restrictions = field.permissions?.restrictions;
+    const result = await apiPatchPropertyField(baseUrl, GROUP_NAME, CHANNEL_OBJECT_TYPE, fieldId, {
+        permissions: {
+            restrictions: {
+                field: restrictions?.field ?? {write: ADMIN_PERMISSION},
+                option: restrictions?.option ?? {read: 'everyone', write: ADMIN_PERMISSION},
+                value: {
+                    read: restrictions?.value?.read ?? 'everyone',
+                    write: tier,
+                },
+            },
+        },
+    });
+    if ('error' in result) {
+        throw new Error(`apiSetChannelAttributeFieldValueWriteTier: ${JSON.stringify(result.error)}`);
     }
     return result;
 };
@@ -769,6 +789,7 @@ export const Properties = {
     apiBackfillChannelAttribute,
     apiSetupChannelAttributeField,
     apiSetChannelAttributeFieldRequired,
+    apiSetChannelAttributeFieldValueWriteTier,
     apiSetChannelAttributeValue,
     apiGetChannelAttributeValue,
     apiCleanupChannelAttributeFields,

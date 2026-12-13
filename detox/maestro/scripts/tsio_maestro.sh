@@ -6,7 +6,7 @@
 #
 # dispatch-run (framework maestro) leases one flow at a time and runs, from detox/maestro,
 #   maestro test [--device ID] [--platform P] --env K=V... --format junit --output XML --test-output-dir DIR \
-#     --flatten-debug-output FLOW
+#     [--debug-output DIR] --flatten-debug-output FLOW
 # then reports XML's results and the screenshots under DIR. Test System IO has no per-flow hook, so the workflow puts a
 # `maestro` that runs `tsio_maestro.sh "$@"` first on PATH, and per flow this script, as `tsio_maestro.sh test ...`:
 #   1. confirms a config restore an earlier flow on this worker left pending (a flow killed at dispatch-run's
@@ -14,7 +14,8 @@
 #   2. resets the app: on iOS reinstalls it (reset_ios_app.sh), so the flows skip clearState's racy reinstall
 #   3. patches the server config a config-gated flow needs (config_for_flow) and waits until the client config serves
 #      it, with CONFIG_CONFIRM_TIMED_OUT_WRITE=1 so a timed-out patch cannot land after the restore
-#   4. runs the real Maestro with dispatch-run's arguments, adding only --debug-output beside XML
+#   4. runs the real Maestro with dispatch-run's arguments, adding only --debug-output beside XML when
+#      dispatch-run does not pass it
 #   5. restores that config, also with CONFIG_CONFIRM_TIMED_OUT_WRITE=1 so a timed-out save cannot land after the next
 #      flow's patch; the pending marker stays until a restore is confirmed
 #   6. replaces the seeded secrets in everything Maestro wrote, before dispatch-run reads or uploads it; when it
@@ -209,7 +210,7 @@ redact_outputs() {
 }
 
 run_test() {
-  local args=("$@") out="" dir="" flow="" i
+  local args=("$@") out="" dir="" debug_dir="" flow="" i
   DEVICE=""
   PLATFORM=""
   for ((i = 0; i < ${#args[@]}; i++)); do
@@ -218,6 +219,7 @@ run_test() {
       --platform) PLATFORM="${args[$((i + 1))]:-}"; i=$((i + 1)) ;;
       --output) out="${args[$((i + 1))]:-}"; i=$((i + 1)) ;;
       --test-output-dir) dir="${args[$((i + 1))]:-}"; i=$((i + 1)) ;;
+      --debug-output) debug_dir="${args[$((i + 1))]:-}"; i=$((i + 1)) ;;
       --env | --format) i=$((i + 1)) ;;
       -*) ;;
       *) flow="${args[$i]}" ;;
@@ -234,10 +236,14 @@ run_test() {
   local repo_flow
   repo_flow="$(cd "$(dirname "$flow")" && pwd)/$(basename "$flow")"
   repo_flow="${repo_flow#"$REPO_ROOT"/}"
-  local debug_dir
-  debug_dir="$(dirname "$out")/debug"
+  local debug_args=()
+  if [[ -z "$debug_dir" ]]; then
+    debug_dir="$(dirname "$out")/debug"
+    debug_args=(--debug-output "$debug_dir")
+  fi
   OUTPUTS=("$(dirname "$out")")
   [[ "$dir" == "${OUTPUTS[0]}/"* ]] || OUTPUTS+=("$dir")
+  [[ "$debug_dir" == "${OUTPUTS[0]}/"* ]] || OUTPUTS+=("$debug_dir")
   mkdir -p "$STATE_DIR" "$debug_dir"
 
   load_env || { echo "::error::Not run: ${ENV_FILE} is missing, so the seed never ran on this worker"; exit 1; }
@@ -272,7 +278,7 @@ run_test() {
   fi
 
   if ((patch_rc == 0)); then
-    "$MAESTRO_BIN" test "${args[@]:0:${#args[@]}-1}" "${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}" --debug-output "$debug_dir" "$flow" || rc=$?
+    "$MAESTRO_BIN" test "${args[@]:0:${#args[@]}-1}" "${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}" "${debug_args[@]+"${debug_args[@]}"}" "$flow" || rc=$?
   else
     rc=1
   fi

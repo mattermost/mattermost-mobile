@@ -1,0 +1,43 @@
+---
+name: E2E Tests build start
+description: >-
+  Check an E2E Tests - App Build run's inputs and post its pending e2e-test/*-build status. Node 26 must be set
+  up first.
+author: Mattermost
+inputs:
+  sha:
+    description: The commit to build
+    required: true
+  pr:
+    description: The pull request, or empty
+    required: false
+    default: ""
+  target:
+    description: ios, android-detox or android-maestro
+    required: true
+  lanes:
+    description: The lanes the build serves
+    required: true
+outputs:
+  fork:
+    description: true when the pull request head is not this repository
+    value: ${{ steps.start.outputs.fork }}
+  commit-sha:
+    description: The commit, lowercase
+    value: ${{ steps.start.outputs.commit-sha }}
+runs:
+  using: composite
+  steps:
+    - id: start
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        REF: ${{ github.ref_name }}
+        RUN_SHA: ${{ github.sha }}
+        SHA: ${{ inputs.sha }}
+        PR: ${{ inputs.pr }}
+        TARGET: ${{ inputs.target }}
+        LANES: ${{ inputs.lanes }}
+        URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: bash "${{ github.action_path }}/../run.sh" build-start

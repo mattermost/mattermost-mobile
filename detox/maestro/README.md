@@ -107,7 +107,7 @@ JS bundle at build time. See [Building the app for Maestro](#building-the-app-fo
 ### 5. Configure the simulator for stable test runs (iOS)
 
 These settings mirror what CI applies automatically. For CI-parity boot, install, and
-pre-warm, use [`detox/scripts/preboot_ios_simulator.sh`](../scripts/preboot_ios_simulator.sh)
+pre-warm, use [`detox/scripts/ios_sim_prep.sh`](../scripts/ios_sim_prep.sh)
 after placing the `.app` under `mobile-artifacts/`:
 
 ```bash
@@ -117,7 +117,7 @@ cd fastlane && bundle exec fastlane ios simulator --env ios.simulator && cd ..
 unzip -o Mattermost-simulator-*.app.zip -d mobile-artifacts/
 
 DEVICE_NAME="iPhone 17 Pro" DEVICE_OS_VERSION="iOS 26.2" \
-  bash detox/scripts/preboot_ios_simulator.sh
+  bash detox/scripts/ios_sim_prep.sh
 ```
 
 #### Stage the channel-bookmark fixture (required for `channel_bookmark_file.yml`)
@@ -194,7 +194,7 @@ echo "RUNNING_E2E=true" > .env
 cd fastlane && bundle exec fastlane ios simulator --env ios.simulator && cd ..
 unzip -o Mattermost-simulator-*.app.zip -d mobile-artifacts/
 DEVICE_NAME="iPhone 17 Pro" DEVICE_OS_VERSION="iOS 26.2" \
-  bash detox/scripts/preboot_ios_simulator.sh
+  bash detox/scripts/ios_sim_prep.sh
 
 # 2b. Stage the channel-bookmark fixture into the File Provider Storage dir
 #     (required by flows/channels/channel_bookmark_file.yml — see Setup step 5)
@@ -260,7 +260,7 @@ cd fastlane && bundle exec fastlane ios simulator --env ios.simulator
 # Produces Mattermost-simulator-*.app.zip in repo root; unzip to mobile-artifacts/
 unzip -o Mattermost-simulator-*.app.zip -d mobile-artifacts/
 DEVICE_NAME="iPhone 17 Pro" DEVICE_OS_VERSION="iOS 26.2" \
-  bash detox/scripts/preboot_ios_simulator.sh
+  bash detox/scripts/ios_sim_prep.sh
 ```
 
 **Quick debug build:** `npm run ios` after `echo "RUNNING_E2E=true" > .env` (Metro required).
@@ -314,7 +314,7 @@ DEVICE_A_UDID=<udid-a> DEVICE_B_UDID=<udid-b> \
 ```
 
 When multiple simulators are booted, pass `--device <UDID>` (same as CI). After
-`preboot_ios_simulator.sh`, use the printed `SIMULATOR_ID`.
+`ios_sim_prep.sh`, use the printed `SIMULATOR_ID`.
 
 ### Running on Android
 
@@ -456,7 +456,7 @@ No Detox dependency is installed (see `android/settings.gradle`).
 
 | Platform | Runner | Bootstrap |
 |---|---|---|
-| iOS | `macos-26`, iPhone 17 Pro / iOS 26.2 | `preboot_ios_simulator.sh` with `PREBOOT_SKIP_PREWARM=1`, then `listapps` readiness poll |
+| iOS | `macos-26`, iPhone 17 Pro / iOS 26.2 | `ios_sim_prep.sh` with `IOS_SIM_PREWARM=0`, then `listapps` readiness poll |
 | Android | `ubuntu-latest-8-cores`, `detox_pixel_8_api_35` | `detox/create_android_emulator.sh` with `BOOTSTRAP_ONLY=true` + `MAESTRO_ANDROID=true` (no Metro) |
 
 ### iOS CI runtime (optional parallelization)

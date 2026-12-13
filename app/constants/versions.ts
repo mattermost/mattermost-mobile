@@ -15,9 +15,10 @@ export const CHANNEL_READ_ACCESS_VERSION = [12, 2, 0];
 // and accepts property_values on group message conversion (mattermost/mattermost#40252).
 export const PENDING_CHANNEL_ATTRIBUTES_VERSION = [12, 3, 0];
 
-// First release whose privacy change and restore endpoints read property_values (mattermost/mattermost#40252).
-// Older servers with the ChannelAttributesRequired flag drop the values while the action succeeds.
-export const CHANNEL_REQUIRED_ATTRIBUTES_ACTIONS_VERSION = [12, 3, 0];
+// First release whose privacy change and restore endpoints read property_values (mattermost/mattermost#40252,
+// cherry-picked to 12.2 in mattermost/mattermost#40544). Older servers with the ChannelAttributesRequired flag
+// drop the values while the action succeeds.
+export const CHANNEL_REQUIRED_ATTRIBUTES_ACTIONS_VERSION = [12, 2, 0];
 
 // Server version where a promoted feature flag is removed from the client config (MM-69218). Mobile
 // treats the feature as always-on at or after this version, and honors the flag on older servers that
