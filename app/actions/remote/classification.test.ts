@@ -14,7 +14,7 @@ import {getConfigValue} from '@queries/servers/system';
 import EphemeralStore from '@store/ephemeral_store';
 
 import {channelAttributeWriteLockKey} from './channel_attributes';
-import {accessControlWriteLockKey, fetchAccessControlAttributeFields, fetchChannelAttributeValues} from './classification';
+import {accessControlWriteLockKey, fetchAccessControlAttributeFields, fetchChannelAttributeValues, refreshChannelAttributeData} from './classification';
 
 import type {PropertyFieldModel, PropertyValueModel} from '@database/models/server';
 
@@ -260,11 +260,9 @@ describe('fetchAccessControlAttributeFields', () => {
         await fetchAccessControlAttributeFields(serverUrl);
         expect(mockClient.getPropertyFields).toHaveBeenCalledTimes(2);
 
-        // A non-forced call within the backoff window must not retry.
         await fetchAccessControlAttributeFields(serverUrl);
         expect(mockClient.getPropertyFields).toHaveBeenCalledTimes(2);
 
-        // A forced call must still reach the network.
         mockClient.getPropertyFields.
             mockResolvedValueOnce([systemField]).
             mockResolvedValueOnce([channelField]);
@@ -341,9 +339,6 @@ describe('fetchAccessControlAttributeFields', () => {
     it('should not delete a user/session field in the same group that this request never fetched', async () => {
         const {operator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
 
-        // access_control is shared with other object types this feature does not
-        // own or ever request. The group-wide prune must not treat "missing from
-        // this system+channel response" as "delete it".
         const userField = {...systemField, id: 'user-field-id', object_type: 'user' as PropertyFieldObjectType, name: 'assignee'};
         await operator.handlePropertyFields({fields: [userField], prepareRecordsOnly: false});
         await setAccessControlGroupId(serverUrl, CLASSIFICATIONS_GROUP_NAME);
@@ -770,8 +765,6 @@ describe('fetchChannelAttributeValues', () => {
 
         expect(result.error).toBeDefined();
 
-        // Neither the incoming upsert nor the stale prune applied: the pre-existing
-        // row is exactly as it was, and the new value was never persisted.
         const values = await getStoredValues(database, channelId);
         expect(values.map((v) => v.id)).toEqual(['cv-existing']);
     });
@@ -860,5 +853,49 @@ describe('fetchChannelAttributeValues', () => {
 
         // A transient refresh failure must leave the guard unset so a later update retries.
         expect(EphemeralStore.getClassificationFieldSyncAttempted(serverUrl, 'channel-field-id:opt-unknown')).toBe(false);
+    });
+});
+
+describe('refreshChannelAttributeData', () => {
+    const channelId = 'channel-123';
+
+    it('should force both the field and the channel value fetches', async () => {
+        EphemeralStore.setClassificationBannerFetched(serverUrl);
+        EphemeralStore.setChannelAttributeValuesSynced(serverUrl, channelId);
+        setConfig({FeatureFlagClassificationMarkings: 'true', FeatureFlagChannelAttributes: 'true'});
+        mockClient.getPropertyFields.mockResolvedValueOnce([systemField]);
+        mockClient.getPropertyFields.mockResolvedValueOnce([channelField]);
+        mockClient.getSystemPropertyValues.mockResolvedValueOnce([systemValue]);
+        mockClient.getPropertyValues.mockResolvedValueOnce([]);
+
+        const result = await refreshChannelAttributeData(serverUrl, channelId);
+
+        expect(result).toEqual({});
+        expect(mockClient.getPropertyFields).toHaveBeenCalled();
+        expect(mockClient.getPropertyValues).toHaveBeenCalledTimes(1);
+        expect(mockClient.getPropertyValues).toHaveBeenCalledWith(expect.any(String), 'channel', channelId);
+    });
+
+    it('should skip the channel values without a channel id', async () => {
+        setConfig({FeatureFlagClassificationMarkings: 'true', FeatureFlagChannelAttributes: 'true'});
+        mockClient.getPropertyFields.mockResolvedValueOnce([systemField]);
+        mockClient.getPropertyFields.mockResolvedValueOnce([channelField]);
+        mockClient.getSystemPropertyValues.mockResolvedValueOnce([systemValue]);
+
+        await refreshChannelAttributeData(serverUrl);
+
+        expect(mockClient.getPropertyFields).toHaveBeenCalled();
+        expect(mockClient.getPropertyValues).not.toHaveBeenCalled();
+    });
+
+    it('should return the error of a failed fetch', async () => {
+        setConfig({FeatureFlagClassificationMarkings: 'true', FeatureFlagChannelAttributes: 'true'});
+        const networkError = new Error('network failure');
+        mockClient.getPropertyFields.mockRejectedValueOnce(networkError);
+        mockClient.getPropertyValues.mockResolvedValueOnce([]);
+
+        const result = await refreshChannelAttributeData(serverUrl, channelId);
+
+        expect(result).toEqual({error: networkError});
     });
 });

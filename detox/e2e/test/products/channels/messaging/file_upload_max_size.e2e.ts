@@ -1,6 +1,8 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+// Tags: @server_mutation
+
 // *******************************************************************
 // - [#] indicates a test step (e.g. # Go to a screen)
 // - [*] indicates an assertion (e.g. * Check the title)
@@ -32,7 +34,7 @@ import {
     LoginScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {isIos, timeouts, wait} from '@support/utils';
+import {timeouts, wait} from '@support/utils';
 import {expect} from 'detox';
 
 // Shrinks MaxFileSize server-wide, so this runs alone on the mutation server
@@ -137,27 +139,12 @@ import {expect} from 'detox';
             await ChannelScreen.attachmentAction.tap();
             await waitFor(AttachmentOptions.photoLibrary).toExist().withTimeout(timeouts.TWO_SEC);
 
-            if (isIos()) {
-                await AttachmentOptions.photoLibrary.tap();
-                const firstPhoto = element(by.type('PHAssetCollectionViewCell')).atIndex(0);
-                await waitFor(firstPhoto).toExist().withTimeout(timeouts.TEN_SEC);
-                await firstPhoto.tap();
-                try {
-                    await element(by.label('Add')).tap();
-                } catch {
-                    try {
-                        await element(by.text('Add')).tap();
-                    } catch {
-                        // Single-select library — no confirmation button
-                    }
-                }
-                await waitFor(element(by.text(/Files must be less than/i))).toBeVisible().withTimeout(timeouts.TEN_SEC);
-            } else {
-                // Android native picker is not fully automatable — verify the attachment sheet opens
-                // and the server-side rejection above covers the max-size enforcement path.
-                await expect(AttachmentOptions.attachFile).toExist();
-                await AttachmentOptions.photoLibrary.swipe('down', 'fast');
-            }
+            // The system photo pickers run out of process (PHPickerViewController on iOS), so
+            // Detox cannot select a photo. Verify the attachment sheet opens and leave the
+            // max-size enforcement to the server-side rejection above.
+            await expect(AttachmentOptions.attachFile).toExist();
+            await AttachmentOptions.photoLibrary.swipe('down', 'fast');
+            await waitFor(AttachmentOptions.photoLibrary).not.toExist().withTimeout(timeouts.TEN_SEC);
 
             // # Go back to channel list screen
             await ChannelScreen.back();

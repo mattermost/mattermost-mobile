@@ -39,11 +39,8 @@ describe('ClientChannels', () => {
         const channel = {id: 'channel1', name: 'testchannel'} as Channel;
         const expectedUrl = client.getChannelsRoute();
 
-        // Backward compatibility: no property_values key at all when the caller
-        // supplies none, or an empty list. Asserted with toHaveBeenLastCalledWith,
-        // not toHaveBeenCalledWith: the latter matches any prior call, so it would
-        // still pass even if a later call wrongly carried an empty property_values
-        // key, as long as an earlier call in this same test happened not to.
+        // No property_values key for none or an empty list. LastCalledWith so an earlier
+        // call cannot satisfy a later check.
         await client.createChannel(channel);
         expect(client.doFetch).toHaveBeenLastCalledWith(expectedUrl, {method: 'post', body: channel});
 
@@ -95,6 +92,25 @@ describe('ClientChannels', () => {
         expect(client.doFetch).toHaveBeenCalledWith(expectedUrl, expectedOptions);
     });
 
+    it('should keep the unarchive request without a body when there are no attribute values', async () => {
+        const channelId = 'channel1';
+        const expectedUrl = `${client.getChannelRoute(channelId)}/restore`;
+
+        await client.unarchiveChannel(channelId, []);
+
+        expect(client.doFetch).toHaveBeenLastCalledWith(expectedUrl, {method: 'post'});
+    });
+
+    it('should send attribute values with the unarchive request', async () => {
+        const channelId = 'channel1';
+        const propertyValues = [{field_id: 'field1', value: 'option1'}];
+        const expectedUrl = `${client.getChannelRoute(channelId)}/restore`;
+
+        await client.unarchiveChannel(channelId, propertyValues);
+
+        expect(client.doFetch).toHaveBeenLastCalledWith(expectedUrl, {method: 'post', body: {property_values: propertyValues}});
+    });
+
     test('updateChannel', async () => {
         const channel = {id: 'channel1', name: 'updatedchannel'} as Channel;
         const expectedUrl = client.getChannelRoute(channel.id);
@@ -110,20 +126,69 @@ describe('ClientChannels', () => {
         const expectedUrl = `${client.getChannelRoute(channelId)}/privacy`;
         const expectedOptions = {method: 'put', body: {privacy: 'P'}};
 
-        await client.convertChannelToPrivate(channelId);
+        const channel = {id: channelId, type: 'P'} as Channel;
+        jest.mocked(client.doFetch).mockResolvedValueOnce(channel);
+
+        const result = await client.convertChannelToPrivate(channelId);
 
         expect(client.doFetch).toHaveBeenCalledWith(expectedUrl, expectedOptions);
+        expect(result).toBe(channel);
+    });
+
+    it('should not send a property_values key when converting to private with no attribute values', async () => {
+        const channelId = 'channel1';
+        const expectedUrl = `${client.getChannelRoute(channelId)}/privacy`;
+
+        await client.convertChannelToPrivate(channelId, []);
+
+        expect(client.doFetch).toHaveBeenLastCalledWith(expectedUrl, {method: 'put', body: {privacy: 'P'}});
+    });
+
+    it('should send attribute values when converting to private', async () => {
+        const channelId = 'channel1';
+        const propertyValues = [{field_id: 'field1', value: 'option1'}];
+        const expectedUrl = `${client.getChannelRoute(channelId)}/privacy`;
+
+        await client.convertChannelToPrivate(channelId, propertyValues);
+
+        expect(client.doFetch).toHaveBeenLastCalledWith(expectedUrl, {method: 'put', body: {privacy: 'P', property_values: propertyValues}});
+    });
+
+    it('should reject convertChannelToPrivate when the request fails', async () => {
+        const error = new Error('refused');
+        jest.mocked(client.doFetch).mockRejectedValueOnce(error);
+
+        await expect(client.convertChannelToPrivate('channel1')).rejects.toBe(error);
     });
 
     test('updateChannelPrivacy', async () => {
         const channelId = 'channel1';
-        const privacy = 'P';
+        const privacy: ChannelType = 'P';
         const expectedUrl = `${client.getChannelRoute(channelId)}/privacy`;
         const expectedOptions = {method: 'put', body: {privacy}};
 
         await client.updateChannelPrivacy(channelId, privacy);
 
         expect(client.doFetch).toHaveBeenCalledWith(expectedUrl, expectedOptions);
+    });
+
+    it('should not send a property_values key when updating privacy with no attribute values', async () => {
+        const channelId = 'channel1';
+        const expectedUrl = `${client.getChannelRoute(channelId)}/privacy`;
+
+        await client.updateChannelPrivacy(channelId, 'P', []);
+
+        expect(client.doFetch).toHaveBeenLastCalledWith(expectedUrl, {method: 'put', body: {privacy: 'P'}});
+    });
+
+    it('should send attribute values when updating privacy', async () => {
+        const channelId = 'channel1';
+        const propertyValues = [{field_id: 'field1', value: ['a', 'b']}];
+        const expectedUrl = `${client.getChannelRoute(channelId)}/privacy`;
+
+        await client.updateChannelPrivacy(channelId, 'P', propertyValues);
+
+        expect(client.doFetch).toHaveBeenLastCalledWith(expectedUrl, {method: 'put', body: {privacy: 'P', property_values: propertyValues}});
     });
 
     test('patchChannel', async () => {

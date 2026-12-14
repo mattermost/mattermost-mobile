@@ -21,6 +21,7 @@ const path = require('path');
 const {sanitize} = require('../e2e/path_builder');
 
 const {parseArgs} = require('./cli-args');
+const {failureImageName} = require('./evidence-image');
 const {specKey} = require('./failed-jest-specs');
 
 const TIMEOUT_RE = /Exceeded timeout of \d+ ms for a test/;
@@ -211,17 +212,19 @@ function summarize(reports, errors = [], answer = null) {
 }
 
 /**
- * @param {{results: object, logText: string, evidenceDir: string, artifactsDir?: string}} input
+ * @param {{results: object, logText: string, evidenceDir: string, artifactsDir?: string, tag?: string}} input
+ * `tag` keeps the copied failure screenshot apart from other runs sharing the evidence directory.
  * @returns {object[]} entries in the e2e-triage evidence-dir format
  */
-function buildEvidence({results, logText, evidenceDir, artifactsDir}) {
+function buildEvidence({results, logText, evidenceDir, artifactsDir, tag}) {
+    const failureImage = failureImageName(tag);
     const entries = [];
     for (const t of failedTests(results).slice(0, MAX_TESTS)) {
         const folder = sanitize(t.fullName);
         let shot = path.join(folder, 'timeout.png');
         if (!t.timedOut || !fs.existsSync(path.join(evidenceDir, shot))) {
             const detox = detoxScreenshot(artifactsDir, folder);
-            shot = detox ? path.join(folder, 'failure.png') : null;
+            shot = detox ? path.join(folder, failureImage) : null;
             if (detox) {
                 fs.mkdirSync(path.join(evidenceDir, folder), {recursive: true});
                 fs.copyFileSync(detox, path.join(evidenceDir, shot));
@@ -239,7 +242,7 @@ function buildEvidence({results, logText, evidenceDir, artifactsDir}) {
 function main() {
     const args = parseArgs(process.argv);
     if (!args.results || !args.dir || !args.out) {
-        console.error('usage: triage-evidence.js --results <jest.json> --log <detox output> --dir <evidence dir> [--artifacts <detox artifacts dir>] --out <file.json>');
+        console.error('usage: triage-evidence.js --results <jest.json> --log <detox output> --dir <evidence dir> [--artifacts <detox artifacts dir>] [--tag <name>] --out <file.json>');
         process.exit(2);
     }
     if (!fs.existsSync(args.results)) {
@@ -248,7 +251,7 @@ function main() {
     }
     const results = JSON.parse(fs.readFileSync(args.results, 'utf8'));
     const logText = args.log && fs.existsSync(args.log) ? fs.readFileSync(args.log, 'utf8') : '';
-    const entries = buildEvidence({results, logText, evidenceDir: args.dir, artifactsDir: args.artifacts || path.dirname(args.dir)});
+    const entries = buildEvidence({results, logText, evidenceDir: args.dir, artifactsDir: args.artifacts || path.dirname(args.dir), tag: args.tag});
     if (!entries.length) {
         console.log('No failed tests with evidence.');
         return;

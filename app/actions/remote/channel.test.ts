@@ -3,16 +3,20 @@
 
 /* eslint-disable max-lines */
 
+import {waitFor} from '@testing-library/react-native';
 import {createIntl} from 'react-intl';
 import {DeviceEventEmitter} from 'react-native';
 
-import {ActionType, DeepLink, Events, Navigation, Screens, ServerErrors} from '@constants';
+import {ActionType, DeepLink, Events, Navigation, Preferences, Screens, ServerErrors} from '@constants';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import NetworkManager from '@managers/network_manager';
+import {getChannelById} from '@queries/servers/channel';
+import {queryPreferencesByCategoryAndName} from '@queries/servers/preference';
 import {getCurrentChannelId} from '@queries/servers/system';
 import RenderPermissionsStore from '@store/render_permissions_store';
 import TestHelper from '@test/test_helper';
+import {getDirectChannelName} from '@utils/channel';
 
 import {
     removeMemberFromChannel,
@@ -696,6 +700,31 @@ describe('app/actions/remote/channel', () => {
             expect(result).not.toHaveProperty('error');
         });
 
+        it('should send attribute values when unarchiving', async () => {
+            const propertyValues = [{field_id: 'field1', value: 'option1'}];
+
+            const result = await unarchiveChannel(serverUrl, channelId, propertyValues);
+
+            expect(result).not.toHaveProperty('error');
+            expect(mockClient.unarchiveChannel).toHaveBeenCalledWith(channelId, propertyValues);
+        });
+
+        it('should send attribute values when converting to private', async () => {
+            await operator.handleChannel({channels: [{
+                id: channelId,
+                team_id: teamId,
+                total_msg_count: 0,
+                type: 'O',
+            } as Channel],
+            prepareRecordsOnly: false});
+            const propertyValues = [{field_id: 'field1', value: 'option1'}];
+
+            const result = await convertChannelToPrivate(serverUrl, channelId, propertyValues);
+
+            expect(result).not.toHaveProperty('error');
+            expect(mockClient.convertChannelToPrivate).toHaveBeenCalledWith(channelId, propertyValues);
+        });
+
         it('convertChannelToPrivate - handle not found database', async () => {
             const {error} = await convertChannelToPrivate('foo', '') as {error: unknown};
             expect(error).toBeDefined();
@@ -713,6 +742,26 @@ describe('app/actions/remote/channel', () => {
             const result = await convertChannelToPrivate(serverUrl, channelId);
             expect(result).toBeDefined();
             expect(result).not.toHaveProperty('error');
+            const channel = await getChannelById(operator.database, channelId);
+            expect(channel?.type).toBe('P');
+        });
+
+        it('should return the error and keep the channel public when the server refuses', async () => {
+            await operator.handleChannel({channels: [{
+                id: channelId,
+                team_id: teamId,
+                total_msg_count: 0,
+                type: 'O',
+            } as Channel],
+            prepareRecordsOnly: false});
+            const serverError = {message: 'refused', server_error_id: 'some.id', status_code: 400};
+            jest.mocked(mockClient.convertChannelToPrivate).mockRejectedValueOnce(serverError);
+
+            const result = await convertChannelToPrivate(serverUrl, channelId);
+
+            expect(result.error).toBe(serverError);
+            const channel = await getChannelById(operator.database, channelId);
+            expect(channel?.type).toBe('O');
         });
 
         it('handleKickFromChannel - handle not found database', async () => {
@@ -967,6 +1016,54 @@ describe('app/actions/remote/channel', () => {
             const {data, error} = await makeDirectChannel(serverUrl, 'userid2', 'displayname');
             expect(error).toBeUndefined();
             expect(data).toBeDefined();
+        });
+
+        describe('DM closed on another client', () => {
+            const teammateId = 'userid2';
+            const dmChannelId = 'dmchannelid';
+
+            const getShowPreference = async () => {
+                const prefs = await queryPreferencesByCategoryAndName(operator.database, Preferences.CATEGORIES.DIRECT_CHANNEL_SHOW, teammateId).fetch();
+                return prefs[0]?.value;
+            };
+
+            beforeEach(async () => {
+                await operator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.CURRENT_USER_ID, value: user.id}, {id: SYSTEM_IDENTIFIERS.CURRENT_TEAM_ID, value: teamId}], prepareRecordsOnly: false});
+                await operator.handleUsers({users: [user], prepareRecordsOnly: false});
+                const dmChannel = TestHelper.fakeChannel({id: dmChannelId, name: getDirectChannelName(user.id, teammateId), team_id: '', type: 'D'});
+                await operator.handleChannel({channels: [dmChannel], prepareRecordsOnly: false});
+                await operator.handleMyChannel({
+                    channels: [dmChannel],
+                    myChannels: [{id: dmChannelId, channel_id: dmChannelId, user_id: user.id, roles: '', msg_count: 0, mention_count: 1} as unknown as ChannelMembership],
+                    prepareRecordsOnly: false,
+                });
+                await operator.handlePreferences({
+                    preferences: [{user_id: user.id, category: Preferences.CATEGORIES.DIRECT_CHANNEL_SHOW, name: teammateId, value: 'false'}],
+                    prepareRecordsOnly: false,
+                });
+            });
+
+            it('switchToChannelById - keeps the DM closed when switching to it', async () => {
+                const result = await switchToChannelById(serverUrl, dmChannelId);
+                await TestHelper.wait(100);
+
+                expect(result).not.toHaveProperty('error');
+                expect(mockClient.savePreferences).not.toHaveBeenCalled();
+                expect(await getShowPreference()).toBe('false');
+            });
+
+            it('makeDirectChannel - reopens the DM', async () => {
+                const {data, error} = await makeDirectChannel(serverUrl, teammateId, '', false);
+
+                expect(error).toBeUndefined();
+                expect(data?.id).toBe(dmChannelId);
+                await waitFor(() => expect(mockClient.savePreferences).toHaveBeenCalledWith(
+                    user.id,
+                    expect.arrayContaining([{user_id: user.id, category: Preferences.CATEGORIES.DIRECT_CHANNEL_SHOW, name: teammateId, value: 'true'}]),
+                    undefined,
+                ));
+                await waitFor(async () => expect(await getShowPreference()).toBe('true'));
+            });
         });
 
         it('createGroupChannel - handle not found database', async () => {

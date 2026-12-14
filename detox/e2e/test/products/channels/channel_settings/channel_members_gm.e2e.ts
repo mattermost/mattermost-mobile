@@ -1,0 +1,134 @@
+// Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
+// See LICENSE.txt for license information.
+
+// *******************************************************************
+// - [#] indicates a test step (e.g. # Go to a screen)
+// - [*] indicates an assertion (e.g. * Check the title)
+// - Use element testID when selecting an element. Create one if none.
+// *******************************************************************
+
+import {Setup, Team, User} from '@support/server_api';
+import {
+    serverOneUrl,
+    siteOneUrl,
+} from '@support/test_config';
+import {
+    ChannelInfoScreen,
+    ChannelListScreen,
+    ChannelScreen,
+    CreateDirectMessageScreen,
+    HomeScreen,
+    LoginScreen,
+    ManageChannelMembersScreen,
+    ServerScreen,
+} from '@support/ui/screen';
+import {timeouts, wait} from '@support/utils';
+import {expect} from 'detox';
+
+describe('Channels', () => {
+    const serverOneDisplayName = 'Server 1';
+
+    // Base setup (shared across all tests)
+    let testUser: any;
+    let testTeam: any;
+
+    // Test-specific data
+    let gmUser1: any; // For MM-T878
+    let gmUser2: any; // For MM-T878
+
+    const tapMembersOption = async () => {
+        try {
+            await ChannelInfoScreen.scrollView.scroll(200, 'down');
+        } catch {
+            // scrollView may not need scrolling
+        }
+        await waitFor(ChannelInfoScreen.membersOption).toBeVisible().withTimeout(timeouts.TEN_SEC);
+        await ChannelInfoScreen.membersOption.tap();
+    };
+
+    beforeAll(async () => {
+        // 1. Base setup (shared across all tests)
+        const {user, team} = await Setup.apiInit(siteOneUrl);
+        testUser = user;
+        testTeam = team;
+
+        // 2. MM-T878: Two users for GM creation
+        const {user: gmUserOne, error: gmUserOneError} = await User.apiCreateUser(siteOneUrl, {prefix: 'gmuser1'});
+        if (!gmUserOne?.id) {
+            throw new Error(`[beforeAll] Failed to create gmUser1: ${JSON.stringify(gmUserOneError ?? 'no user returned')}`);
+        }
+        await wait(timeouts.ONE_SEC);
+        const {user: gmUserTwo, error: gmUserTwoError} = await User.apiCreateUser(siteOneUrl, {prefix: 'gmuser2'});
+        if (!gmUserTwo?.id) {
+            throw new Error(`[beforeAll] Failed to create gmUser2: ${JSON.stringify(gmUserTwoError ?? 'no user returned')}`);
+        }
+        await wait(timeouts.ONE_SEC);
+        await Team.apiAddUserToTeam(siteOneUrl, gmUserOne.id, testTeam.id);
+        await wait(timeouts.ONE_SEC);
+        await Team.apiAddUserToTeam(siteOneUrl, gmUserTwo.id, testTeam.id);
+        await wait(timeouts.ONE_SEC);
+        gmUser1 = gmUserOne;
+        gmUser2 = gmUserTwo;
+
+        // 3. Login once with test user
+        await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
+        await LoginScreen.login(testUser);
+    });
+
+    beforeEach(async () => {
+        // Reset to channel list between tests. Prior tests can leave modals (Add Members,
+        // Channel Info) or a pushed channel screen open, which makes sidebar/header taps fail.
+        await ChannelListScreen.toBeVisible();
+    });
+
+    afterAll(async () => {
+        // # Log out
+        await HomeScreen.logout();
+    });
+
+    it('MM-T878 - RN apps View Members in GM', async () => {
+
+        await CreateDirectMessageScreen.open();
+        await CreateDirectMessageScreen.searchInput.replaceText(`${gmUser1.username}`);
+        await CreateDirectMessageScreen.searchInput.tapReturnKey();
+        await wait(timeouts.ONE_SEC);
+
+        await CreateDirectMessageScreen.getUserItem(gmUser1.id).tap({x: 1, y: 1});
+
+        // * Verify the first new user is selected
+        await expect(CreateDirectMessageScreen.getSelectedDMUserDisplayName(gmUser1.id)).toBeVisible();
+
+        // # Search for the second new user and tap on the second new user item
+        await CreateDirectMessageScreen.searchInput.replaceText(`${gmUser2.username}`);
+        await CreateDirectMessageScreen.searchInput.tapReturnKey();
+        await wait(timeouts.ONE_SEC);
+        await CreateDirectMessageScreen.getUserItem(gmUser2.id).tap({x: 1, y: 1});
+
+        // * Verify the second new user is selected
+        await expect(CreateDirectMessageScreen.getSelectedDMUserDisplayName(gmUser2.id)).toBeVisible();
+
+        // # Tap on start button
+        // Wait for chip-add animation — UITransitionView overlay intercepts startButton center-tap.
+        await wait(timeouts.ONE_SEC);
+        await CreateDirectMessageScreen.startButton.tap();
+        await ChannelScreen.dismissScheduledPostTooltip();
+        await ChannelScreen.toBeVisible();
+
+        // # Open channel info and tap members option
+        await ChannelInfoScreen.open();
+        await wait(timeouts.ONE_SEC);
+
+        await tapMembersOption();
+        await wait(timeouts.TWO_SEC);
+
+        // * Verify members list is visible
+        await expect(ManageChannelMembersScreen.gmMemberSectionList).toBeVisible();
+
+        // # Go back
+        await ManageChannelMembersScreen.close();
+        await wait(timeouts.ONE_SEC);
+
+        await ChannelInfoScreen.close();
+        await ChannelScreen.back();
+    });
+});

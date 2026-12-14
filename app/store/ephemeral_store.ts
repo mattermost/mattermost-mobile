@@ -71,9 +71,6 @@ class EphemeralStoreSingleton {
     // (cleared on app restart) and cleared per server on logout.
     private classificationBannerFetchedAt: {[serverUrl: string]: number | undefined} = {};
 
-    // Tracked separately from a successful fetch: a malformed-response failure
-    // backs off for a short window instead of borrowing the 1-hour success TTL,
-    // so a genuine fix or a forced retry is not blocked for the rest of that hour.
     private classificationBannerFailedAt: {[serverUrl: string]: number | undefined} = {};
 
     // Track classification option ids we've already forced a field refresh for, so an
@@ -100,6 +97,7 @@ class EphemeralStoreSingleton {
 
     // Add-server candidate secret before a session exists (not safe in Expo Router params).
     private pendingPreauthSecrets: {[serverUrl: string]: string | undefined} = {};
+    private silentLogouts = new Set<string>();
 
     addRunningTranslation = (postId: string) => {
         this.runningTranslations.add(postId);
@@ -619,10 +617,8 @@ class EphemeralStoreSingleton {
         delete this.pendingChannelAccessChecks[serverUrl];
     };
 
-    // Serializes property-write operations that share a key (server:target), so a
-    // REST reconciliation and a websocket write for the same target can never
-    // interleave their read-modify-write sequence. Each caller's whole
-    // read-then-write runs to completion before the next queued one starts.
+    // Serializes read-modify-write property writes per server:target key, so REST reconciliation
+    // and websocket writes for the same target can't interleave.
     private propertyWriteQueue: Map<string, Promise<unknown>> = new Map();
 
     runExclusive = <T>(key: string, fn: () => Promise<T>): Promise<T> => {
@@ -670,6 +666,18 @@ class EphemeralStoreSingleton {
         delete this.pendingPreauthSecrets[serverUrl];
     };
 
+    setSilentLogout = (serverUrl: string) => {
+        this.silentLogouts.add(serverUrl);
+    };
+
+    isSilentLogout = (serverUrl: string) => {
+        return this.silentLogouts.has(serverUrl);
+    };
+
+    clearSilentLogout = (serverUrl: string) => {
+        this.silentLogouts.delete(serverUrl);
+    };
+
     // Ephemeral control for the items currently in a post list viewport
     setViewableItems = (location: string, items: Record<string, boolean>) => {
         this.viewableItems[location] = items;
@@ -683,6 +691,10 @@ class EphemeralStoreSingleton {
 
     isItemInViewPort = (key: string) => {
         return Object.values(this.viewableItems).some((items) => Boolean(items[key]));
+    };
+
+    removeViewableItems = (location: string) => {
+        delete this.viewableItems[location];
     };
 
     clearViewableItems = () => {

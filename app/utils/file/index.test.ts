@@ -1,7 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {Directory, File} from 'expo-file-system';
+import {Directory, File, Paths} from 'expo-file-system';
 import Permissions from 'react-native-permissions';
 
 import {getIntlShape} from '@utils/general';
@@ -27,6 +27,7 @@ import {
     getUploadErrorMessage,
     hasWriteStoragePermission,
     isDocument,
+    isCacheFilePath,
     isGif,
     isImage,
     isVideo,
@@ -35,7 +36,7 @@ import {
     uploadDisabledWarning,
 } from './index';
 
-import type FileModel from '@typings/database/models/servers/file';
+import type {RevokedFile} from '@typings/database/database';
 import type {Asset} from 'react-native-image-picker';
 
 jest.mock('react-native', () => {
@@ -133,7 +134,7 @@ describe('Image utils', () => {
         it('should remove both the recorded path and the default download path', () => {
             // Opening a document downloads it to the default path without recording it on the row.
             jest.mocked(File).mockClear();
-            const file = {id: 'fileid', name: 'doc.pdf', extension: 'pdf', mimeType: 'application/pdf', localPath: '/data/my%20doc.pdf'} as unknown as FileModel;
+            const file: RevokedFile = {id: 'fileid', name: 'doc.pdf', extension: 'pdf', mime_type: 'application/pdf', localPath: '/data/my%20doc.pdf'};
 
             deleteDownloadedFiles('http://server.com', [file]);
 
@@ -240,10 +241,10 @@ describe('Image utils', () => {
 
     describe('getLocalFilePathFromFile', () => {
         it('should return correct local file path from file', () => {
-            expect(getLocalFilePathFromFile('http://server.com', {id: 'someid', name: 'image.png', extension: 'png'} as unknown as FileInfo)).toBe(`file://test-cache-directory/${urlSafeBase64Encode('http://server.com')}/Files/image-someid.png`);
-            expect(getLocalFilePathFromFile('http://server.com', {id: 'someid', name: 'image.png'} as unknown as FileInfo)).toBe(`file://test-cache-directory/${urlSafeBase64Encode('http://server.com')}/Files/image-someid.png`);
-            expect(getLocalFilePathFromFile('http://server.com', {id: 'someid', extension: 'png'} as unknown as FileInfo)).toBe(`file://test-cache-directory/${urlSafeBase64Encode('http://server.com')}/Files/someid.png`);
-            expect(getLocalFilePathFromFile('http://server.com', {id: 'someid'} as unknown as FileInfo)).toBe(`file://test-cache-directory/${urlSafeBase64Encode('http://server.com')}/Files/someid`);
+            expect(getLocalFilePathFromFile('http://server.com', {id: 'someid', name: 'image.png', extension: 'png'} as unknown as FileInfo)).toBe(`file:///test-cache-directory/${urlSafeBase64Encode('http://server.com')}/Files/image-someid.png`);
+            expect(getLocalFilePathFromFile('http://server.com', {id: 'someid', name: 'image.png'} as unknown as FileInfo)).toBe(`file:///test-cache-directory/${urlSafeBase64Encode('http://server.com')}/Files/image-someid.png`);
+            expect(getLocalFilePathFromFile('http://server.com', {id: 'someid', extension: 'png'} as unknown as FileInfo)).toBe(`file:///test-cache-directory/${urlSafeBase64Encode('http://server.com')}/Files/someid.png`);
+            expect(getLocalFilePathFromFile('http://server.com', {id: 'someid'} as unknown as FileInfo)).toBe(`file:///test-cache-directory/${urlSafeBase64Encode('http://server.com')}/Files/someid`);
             expect(() => getLocalFilePathFromFile('http://server.com', {extension: 'png'} as unknown as FileInfo)).toThrow('File path could not be set');
         });
     });
@@ -338,6 +339,33 @@ describe('Image utils', () => {
         it('should get all files in caches directory', () => {
             const result = getAllFilesInCachesDirectory('http://server.com');
             expect(result.files).toEqual(expect.any(Array));
+        });
+    });
+
+    describe('isCacheFilePath', () => {
+        beforeAll(() => {
+            // The global expo-file-system mock has no path logic, so use the real normalize
+            Paths.normalize = jest.requireActual('../../../node_modules/expo-file-system/src/pathUtilities').PathUtilities.normalize;
+        });
+
+        it('should accept a path returned by getLocalFilePathFromFile', () => {
+            expect(isCacheFilePath(getLocalFilePathFromFile('http://server.com', {id: 'someid'} as unknown as FileInfo))).toBe(true);
+        });
+
+        it('should reject a path outside the cache directory', () => {
+            expect(isCacheFilePath('/storage/emulated/0/DCIM/Mattermost/a.png')).toBe(false);
+        });
+
+        it('should accept a path whose traversal stays inside the cache directory', () => {
+            expect(isCacheFilePath(`${Paths.cache.uri}a/../b.pdf`)).toBe(true);
+        });
+
+        it('should reject traversal out of the cache directory', () => {
+            expect(isCacheFilePath(`${Paths.cache.uri}../x`)).toBe(false);
+        });
+
+        it('should reject encoded traversal out of the cache directory', () => {
+            expect(isCacheFilePath(`${Paths.cache.uri}%2e%2e/x`)).toBe(false);
         });
     });
 

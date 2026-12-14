@@ -6,6 +6,7 @@ import {
     canEditAttributeField,
     canMoveToOption,
     canSetChannelAttributeOnCreate,
+    canSetChannelAttributeOnExistingChannel,
     channelInfoAttributesSignature,
     compareChannelAttributeFields,
     deriveChannelAttributeBanner,
@@ -15,6 +16,7 @@ import {
     getEmptyPropertyValue,
     getPropertyFieldChangePolicy,
     getPropertyFieldLabel,
+    getRequiredAttributesToAskForChannel,
     groupChannelAttributeChipsByField,
     hasAttributeEditor,
     hasCreationBlockingChannelAttribute,
@@ -32,6 +34,7 @@ import {
     type ChannelAttributeField,
     type ChannelAttributePermissions,
     type ChannelAttributeValue,
+    type ExistingChannelAttributeSetter,
     type ResolvedChannelAttribute,
 } from './channel_attributes';
 
@@ -230,9 +233,8 @@ describe('selectChannelInfoAttributes', () => {
     const MEMBER_PERMS: ChannelAttributePermissions = {canManageChannelProperties: true, canManageChannelRoles: false, canManageSystem: false};
     const NO_PROPERTIES_PERMS: ChannelAttributePermissions = {canManageChannelProperties: false, canManageChannelRoles: true, canManageSystem: true};
 
-    // Fields with no display configuration (attrs.actions absent or empty) are the
-    // key case — they must still appear in Channel Info because it is the only
-    // editing surface, even when display_label_info is not set.
+    // Fields with no display config must still show in Channel Info, the only place
+    // to edit them.
     const noDesignation = field({id: '1', name: 'a', attrs: {options: CLASSIFICATION_OPTIONS}});
     const noDesignationValue: ChannelAttributeValue = {fieldId: '1', value: 'level-secret'} as ChannelAttributeValue;
 
@@ -304,11 +306,9 @@ describe('selectChannelInfoAttributes', () => {
     });
 
     it('should test stored rawValue rather than displayValue for set-ness', () => {
-        // An option id that no longer resolves still counts as a stored value.
         const staleValue: ChannelAttributeValue = {fieldId: '1', value: 'deleted-option-id'} as ChannelAttributeValue;
         const resolved = resolveChannelAttributes([noDesignation], [staleValue]);
 
-        // displayValue resolves to the raw id (unrecognised), but rawValue is set.
         expect(resolved[0].displayValue).toBe('deleted-option-id');
         expect(selectChannelInfoAttributes(resolved, MEMBER_PERMS).map((a) => a.field.id)).toEqual(['1']);
     });
@@ -679,6 +679,147 @@ describe('canSetChannelAttributeOnCreate', () => {
     });
 });
 
+describe('canSetChannelAttributeOnExistingChannel', () => {
+    const NOBODY: ExistingChannelAttributeSetter = {canManageSystem: false, canManageChannelRoles: false, canReadChannel: false, isChannelCreator: false};
+    const SYSTEM_ADMIN: ExistingChannelAttributeSetter = {...NOBODY, canManageSystem: true};
+    const CHANNEL_ADMIN: ExistingChannelAttributeSetter = {...NOBODY, canManageChannelRoles: true, canReadChannel: true};
+    const MEMBER: ExistingChannelAttributeSetter = {...NOBODY, canReadChannel: true};
+    const CREATOR: ExistingChannelAttributeSetter = {...NOBODY, isChannelCreator: true};
+
+    const tier = (permissionValues: string | undefined, attrs: PropertyFieldAttrs = {}) => field({id: 'f', name: 'f', type: 'select', permissionValues, attrs});
+
+    it('should refuse the none tier to everyone', () => {
+        expect(canSetChannelAttributeOnExistingChannel(tier('none'), SYSTEM_ADMIN)).toBe(false);
+    });
+
+    it('should allow the sysadmin tier only with manage_system', () => {
+        expect(canSetChannelAttributeOnExistingChannel(tier('sysadmin'), SYSTEM_ADMIN)).toBe(true);
+        expect(canSetChannelAttributeOnExistingChannel(tier('sysadmin'), CHANNEL_ADMIN)).toBe(false);
+    });
+
+    it('should allow the admin tier with manage_channel_roles or manage_system', () => {
+        expect(canSetChannelAttributeOnExistingChannel(tier('admin'), CHANNEL_ADMIN)).toBe(true);
+        expect(canSetChannelAttributeOnExistingChannel(tier('admin'), SYSTEM_ADMIN)).toBe(true);
+        expect(canSetChannelAttributeOnExistingChannel(tier('admin'), MEMBER)).toBe(false);
+    });
+
+    it('should treat an empty or absent tier as admin', () => {
+        expect(canSetChannelAttributeOnExistingChannel(tier(''), CHANNEL_ADMIN)).toBe(true);
+        expect(canSetChannelAttributeOnExistingChannel(tier(undefined), CHANNEL_ADMIN)).toBe(true);
+        expect(canSetChannelAttributeOnExistingChannel(tier(''), MEMBER)).toBe(false);
+    });
+
+    it('should allow the creator tier to the channel creator', () => {
+        expect(canSetChannelAttributeOnExistingChannel(tier('creator'), CREATOR)).toBe(true);
+    });
+
+    it('should allow the creator tier to a channel admin who is not the creator', () => {
+        expect(canSetChannelAttributeOnExistingChannel(tier('creator'), CHANNEL_ADMIN)).toBe(true);
+        expect(canSetChannelAttributeOnExistingChannel(tier('creator'), MEMBER)).toBe(false);
+    });
+
+    it('should allow the member tier with read_channel or manage_system', () => {
+        expect(canSetChannelAttributeOnExistingChannel(tier('member'), MEMBER)).toBe(true);
+        expect(canSetChannelAttributeOnExistingChannel(tier('member'), SYSTEM_ADMIN)).toBe(true);
+        expect(canSetChannelAttributeOnExistingChannel(tier('member'), CREATOR)).toBe(false);
+    });
+
+    it('should allow the everyone tier to anyone', () => {
+        expect(canSetChannelAttributeOnExistingChannel(tier('everyone'), NOBODY)).toBe(true);
+    });
+
+    it('should fail closed on an unknown tier', () => {
+        expect(canSetChannelAttributeOnExistingChannel(tier('future_tier'), SYSTEM_ADMIN)).toBe(false);
+    });
+
+    it('should refuse a protected field even to a system admin', () => {
+        expect(canSetChannelAttributeOnExistingChannel(tier('everyone', {protected: true}), SYSTEM_ADMIN)).toBe(false);
+    });
+
+    it('should refuse a field with owners', () => {
+        expect(canSetChannelAttributeOnExistingChannel(tier('everyone', {owners: ['plugin-id']}), SYSTEM_ADMIN)).toBe(false);
+        expect(canSetChannelAttributeOnExistingChannel(tier('everyone', {owners: []}), SYSTEM_ADMIN)).toBe(true);
+    });
+
+    it('should refuse a field synced from ldap', () => {
+        expect(canSetChannelAttributeOnExistingChannel(tier('everyone', {ldap: 'department'}), SYSTEM_ADMIN)).toBe(false);
+        expect(canSetChannelAttributeOnExistingChannel(tier('everyone', {ldap: ''}), SYSTEM_ADMIN)).toBe(true);
+    });
+});
+
+describe('getRequiredAttributesToAskForChannel', () => {
+    const CHANNEL_ADMIN: ExistingChannelAttributeSetter = {canManageSystem: false, canManageChannelRoles: true, canReadChannel: true, isChannelCreator: false};
+    const OPTIONS = [{id: 'opt-a', name: 'A'}, {id: 'opt-b', name: 'B'}];
+
+    const requiredSelect = field({id: 'f-select', name: 'sensitivity', type: 'select', permissionValues: 'admin', attrs: {required: true, options: OPTIONS}});
+    const value = (fieldId: string, raw: unknown) => ({fieldId, value: raw} as ChannelAttributeValue);
+
+    it('should ask for nothing when required attributes are not enforced', () => {
+        const result = getRequiredAttributesToAskForChannel([requiredSelect], [], CHANNEL_ADMIN, false);
+
+        expect(result).toEqual({fields: [], blocked: false, flagged: false});
+    });
+
+    it('should not ask for a field that already has a value', () => {
+        const result = getRequiredAttributesToAskForChannel([requiredSelect], [value('f-select', 'opt-a')], CHANNEL_ADMIN, true);
+
+        expect(result).toEqual({fields: [], blocked: false, flagged: false});
+    });
+
+    it('should ask for a field whose stored value is an empty string or an empty list', () => {
+        const multi = field({id: 'f-multi', name: 'regions', type: 'multiselect', permissionValues: 'admin', attrs: {required: true, options: OPTIONS}});
+
+        const result = getRequiredAttributesToAskForChannel([requiredSelect, multi], [value('f-select', ''), value('f-multi', [])], CHANNEL_ADMIN, true);
+
+        expect(result.fields).toHaveLength(2);
+        expect(result.fields.map((f) => f.id)).toEqual(['f-multi', 'f-select']);
+    });
+
+    it('should never ask for an optional field', () => {
+        const optional = field({id: 'f-opt', name: 'region', type: 'select', permissionValues: 'admin', attrs: {required: false, options: OPTIONS}});
+
+        const result = getRequiredAttributesToAskForChannel([optional], [], CHANNEL_ADMIN, true);
+
+        expect(result).toEqual({fields: [], blocked: false, flagged: false});
+    });
+
+    it('should block on a settable required field with no mobile editor', () => {
+        const graph = field({id: 'f-graph', name: 'lineage', type: 'graph', permissionValues: 'admin', attrs: {required: true}});
+
+        const result = getRequiredAttributesToAskForChannel([graph, requiredSelect], [], CHANNEL_ADMIN, true);
+
+        expect(result.blocked).toBe(true);
+        expect(result.flagged).toBe(false);
+        expect(result.fields).toEqual([requiredSelect]);
+    });
+
+    it('should flag a required field the person cannot set without asking for it', () => {
+        const sysadminOnly = field({id: 'f-sys', name: 'clearance', type: 'select', permissionValues: 'sysadmin', attrs: {required: true, options: OPTIONS}});
+
+        const result = getRequiredAttributesToAskForChannel([sysadminOnly], [], CHANNEL_ADMIN, true);
+
+        expect(result).toEqual({fields: [], blocked: false, flagged: true});
+    });
+
+    it('should ignore a required field whose type the server has no editor for', () => {
+        const date = field({id: 'f-date', name: 'review_date', type: 'date', permissionValues: 'admin', attrs: {required: true}});
+
+        const result = getRequiredAttributesToAskForChannel([date], [], CHANNEL_ADMIN, true);
+
+        expect(result).toEqual({fields: [], blocked: false, flagged: false});
+    });
+
+    it('should order the asked fields like compareChannelAttributeFields', () => {
+        const zeta = field({id: 'f-zeta', name: 'zeta', type: 'text', permissionValues: 'admin', attrs: {required: true}});
+        const alpha = field({id: 'f-alpha', name: 'alpha', type: 'text', permissionValues: 'admin', attrs: {required: true}});
+        const first = field({id: 'f-first', name: 'omega', type: 'text', permissionValues: 'admin', attrs: {required: true, sort_order: 0}});
+
+        const result = getRequiredAttributesToAskForChannel([zeta, alpha, first], [], CHANNEL_ADMIN, true);
+
+        expect(result.fields.map((f) => f.id)).toEqual(['f-first', 'f-alpha', 'f-zeta']);
+    });
+});
+
 describe('channel attribute fields on create', () => {
     const ENFORCED = {requiredEnforced: true, classificationAvailable: true};
     const NOT_ENFORCED = {requiredEnforced: false, classificationAvailable: true};
@@ -703,7 +844,6 @@ describe('channel attribute fields on create', () => {
             expect(isPropertyFieldRequired(fields[0])).toBe(false);
             expect(fields[0].attrs?.options).toEqual(CLASSIFICATION_OPTIONS);
 
-            // The source field, a WatermelonDB model in the app, is left as it was.
             expect(isPropertyFieldRequired(requiredClassification)).toBe(true);
         });
 

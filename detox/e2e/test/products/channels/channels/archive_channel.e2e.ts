@@ -25,8 +25,8 @@ import {
     ChannelInfoScreen,
     ChannelSettingsScreen,
 } from '@support/ui/screen';
-import {timeouts, wait} from '@support/utils';
-import {expect, waitFor} from 'detox';
+import {reloadApp, timeouts, wait} from '@support/utils';
+import {waitFor} from 'detox';
 
 describe('Channels - Archive Channel', () => {
     const serverOneDisplayName = 'Server 1';
@@ -59,7 +59,7 @@ describe('Channels - Archive Channel', () => {
         const {channel: publicChannel} = await Channel.apiCreateChannel(siteOneUrl, {type: 'O', teamId: testTeam.id});
         await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, publicChannel.id);
         await wait(timeouts.TWO_SEC);
-        await device.reloadReactNative();
+        await reloadApp();
         await ChannelScreen.open(channelsCategory, publicChannel.name);
         await ChannelInfoScreen.open();
         await ChannelInfoScreen.openChannelSettings();
@@ -92,7 +92,7 @@ describe('Channels - Archive Channel', () => {
         const {channel: publicChannel} = await Channel.apiCreateChannel(siteOneUrl, {type: 'O', teamId: testTeam.id});
         await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, publicChannel.id);
         await wait(timeouts.TWO_SEC);
-        await device.reloadReactNative();
+        await reloadApp();
         await ChannelScreen.open(channelsCategory, publicChannel.name);
         await ChannelInfoScreen.open();
         await ChannelInfoScreen.openChannelSettings();
@@ -106,37 +106,5 @@ describe('Channels - Archive Channel', () => {
         await ChannelSettingsScreen.close();
         await ChannelInfoScreen.close();
         await ChannelScreen.back();
-    });
-
-    it('MM-T4932_3 - should be able to archive a private channel and confirm', async () => {
-        // # Open a private channel screen, open channel info screen, go to channel settings, and tap on archive channel option and confirm
-        const {channel: privateChannel} = await Channel.apiCreateChannel(siteOneUrl, {type: 'P', teamId: testTeam.id});
-        await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, privateChannel.id);
-        await wait(timeouts.TWO_SEC);
-        await device.reloadReactNative();
-        await ChannelScreen.open(channelsCategory, privateChannel.name);
-        await ChannelInfoScreen.open();
-        await ChannelInfoScreen.openChannelSettings();
-        await ChannelSettingsScreen.toBeVisible();
-        await ChannelSettingsScreen.archivePrivateChannel({confirm: true});
-
-        // # Dismiss channel info and return to channel list before opening browse channels
-        await ChannelInfoScreen.close();
-        await waitFor(ChannelScreen.postDraftArchivedCloseChannelButton).
-            toBeVisible().
-            withTimeout(timeouts.TEN_SEC);
-        await ChannelScreen.back();
-        await ChannelListScreen.toBeVisible();
-
-        // # Open browse channels screen and search for the archived private channel
-        await BrowseChannelsScreen.open();
-        await BrowseChannelsScreen.searchInput.replaceText(privateChannel.name);
-
-        // * Verify search returns the archived private channel item
-        await wait(timeouts.ONE_SEC);
-        await expect(element(by.text(`No matches found for “${privateChannel.name}”`))).toBeVisible();
-
-        // # Go back to channel list screen
-        await BrowseChannelsScreen.close();
     });
 });

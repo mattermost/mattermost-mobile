@@ -69,7 +69,7 @@ jest.mock('expo-file-system', () => {
         File: MockFile,
         Directory: MockDirectory,
         Paths: {
-            cache: makeDirectoryInstance('file://test-cache-directory/'),
+            cache: makeDirectoryInstance('file:///test-cache-directory/'),
             document: makeDirectoryInstance('file:///test-directory/'),
         },
     };
@@ -185,6 +185,8 @@ jest.mock('@livekit/react-native-webrtc', () => {
         RTCSessionDescription: jest.fn(),
         RTCView: jest.fn(),
         registerGlobals: jest.fn(),
+        AudioDeviceModule: {setMuteMode: jest.fn()},
+        AudioEngineMuteMode: {VoiceProcessing: 0, RestartEngine: 1, InputMixer: 2},
     };
 });
 
@@ -228,6 +230,7 @@ jest.mock('livekit-client', () => ({
         ParticipantDisconnected: 'participantDisconnected',
         RoomMetadataChanged: 'roomMetadataChanged',
     },
+    ParticipantKind: {STANDARD: 0, SIP: 3},
     DisconnectReason: {
         CLIENT_INITIATED: 1,
         SERVER_SHUTDOWN: 3,
@@ -256,14 +259,16 @@ jest.mock('@managers/intune_manager', () => ({
         init: jest.fn(),
         login: jest.fn(),
         enrollServer: jest.fn(),
+        enrollAndWait: jest.fn(() => Promise.resolve('enrolled')),
         unenrollServer: jest.fn(),
         setCurrentIdentity: jest.fn(),
         cleanupAfterWipe: jest.fn(),
         reportWipeComplete: jest.fn(),
-        getPendingWipes: jest.fn(() => Promise.resolve([])),
+        getPendingWipes: jest.fn(() => []),
         getPolicy: jest.fn(() => Promise.resolve(null)),
         isIntuneMAMEnabledForServer: jest.fn(() => Promise.resolve(false)),
         isManagedServer: jest.fn(() => Promise.resolve(false)),
+        getOid: jest.fn(() => null),
         subscribeToPolicyChanges: jest.fn(() => ({remove: jest.fn()})),
         subscribeToEnrollmentChanges: jest.fn(() => ({remove: jest.fn()})),
         subscribeToWipeRequests: jest.fn(() => ({remove: jest.fn()})),
@@ -272,6 +277,7 @@ jest.mock('@managers/intune_manager', () => ({
         subscribeToIdentitySwitchRequired: jest.fn(() => ({remove: jest.fn()})),
         subscribeToComplianceFailed: jest.fn(() => ({remove: jest.fn()})),
         subscribeToComplianceCompleted: jest.fn(() => ({remove: jest.fn()})),
+        subscribeToCompanyPortalRequired: jest.fn(() => ({remove: jest.fn()})),
     },
 }));
 
@@ -487,6 +493,7 @@ jest.mock('@mattermost/intune', () => ({
         enrollInMAM: jest.fn(),
         deregisterAndUnenroll: jest.fn(),
         isManagedServer: jest.fn().mockResolvedValue(false),
+        getOid: jest.fn(() => null),
         setCurrentIdentity: jest.fn(),
         getPolicy: jest.fn().mockResolvedValue(null),
         getEnrolledAccount: jest.fn().mockResolvedValue(null),

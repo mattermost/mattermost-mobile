@@ -55,6 +55,7 @@ public class ShareExtension: NSObject {
     private let preferences = Preferences.default
     public var completionHandler: (() -> Void)?
     internal let lock = NSLock()
+    let pendingPosts = DispatchGroup()
 
     public override init() {
         super.init()

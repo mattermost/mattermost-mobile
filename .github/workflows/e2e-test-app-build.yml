@@ -1,0 +1,327 @@
+---
+# One E2E app build as its own run, which E2E Tests Dispatch starts for each build the chosen lanes need when
+# vars.E2E_TEST_BUILD_DISPATCH is true and the shared build cache has none. Run it from main or a
+# release-<major>.<minor> branch with the commit to build.
+#
+#   start       checks the inputs as e2e-test-setup.yml does and posts a pending status for the build
+#   build       e2e-test-build.yml: the fingerprint and the build
+#   stage-cache a built same-repo commit's files, laid out as builds-manifest.json's members (the manifest the cache
+#               shares), uploaded as an artifact for the save. No credentials, and the run's own ref must be main or a
+#               release branch: the cache role trusts no other, so no other ref saves. A fork never does. Optional,
+#               like the cache itself: its steps continue on error, so a failure never fails this run, whose
+#               conclusion build-source reads to decide whether the lanes may use its artifact. Its staged output, not
+#               its result, says whether the files were uploaded.
+#   save-cache  e2e-test-stack-cache.yml, the only workflow with AWS access, saves them under the fingerprint. S3
+#               refuses to overwrite a key, so a build already cached stays as it was. It never fails the run: a save
+#               that could not be done leaves the build as it was.
+#   finalize    posts the build's status, linked to its job, with its time and what became of the cache (saved,
+#               already cached, or why not), and uploads e2e-build-manifest-<target>-<run id>. On success it
+#               dispatches E2E Tests for the lanes with build_run_id, unless the pull request has moved past the
+#               commit. Otherwise it marks each lane's status (e2e-test/<detox|maestro>-<ios|android>-<device>) not
+#               run.
+#
+# One status per build, not per lane, e2e-test/<ios|android>-<release|debug|simulator>-build:
+#   ios              e2e-test/ios-simulator-build    fastlane's simulator lane, the Release configuration for the
+#                                                    simulator; detox-ios, detox-ipad and maestro-ios
+#   android-detox    e2e-test/android-debug-build    the Detox debug APKs; detox-android
+#   android-maestro  e2e-test/android-release-build  the Maestro release APK; maestro-android
+# None is required, and E2E/Override, E2E/Verified and the dispatch skip leave them alone.
+#
+# The build job runs the commit's code, a fork's too, so it has only contents: read and no secrets.
+# start and finalize run no code from the commit: they hold statuses: write and finalize holds actions: write to
+# dispatch the lanes, which GITHUB_TOKEN may do.
+name: E2E Tests - App Build
+run-name: "E2E Tests - App Build · ${{ inputs.target }} · ${{ inputs.pr_number != '' && format('PR #{0}', inputs.pr_number) || github.ref_name }} · ${{ inputs.commit_sha }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "The build: ios, android-detox or android-maestro"
+        required: true
+        type: choice
+        options: ["ios", "android-detox", "android-maestro"]
+      commit_sha:
+        description: "The commit to build, a full 40-character SHA"
+        required: true
+        type: string
+      pr_number:
+        description: "The pull request the commit belongs to, if any"
+        required: false
+        type: string
+        default: ""
+      lanes:
+        description: "Comma-separated lanes the build serves, which finalize starts on success"
+        required: true
+        type: string
+      e2e_test_stack_account:
+        description: "The lanes' e2e-test-stack account"
+        required: false
+        type: choice
+        options: ["prod", "dev"]
+        default: "prod"
+      e2e_test_stack_channel:
+        description: "The lanes' control plane channel"
+        required: false
+        type: choice
+        options: ["v1", "edge"]
+        default: "v1"
+      e2e_test_stack_server:
+        description: "The lanes' server: master, latest or esr"
+        required: false
+        type: choice
+        options: ["master", "latest", "esr"]
+        default: "master"
+      e2e_test_stack_server_image:
+        description: "The lanes' server image tag, replacing e2e_test_stack_server"
+        required: false
+        type: string
+        default: ""
+
+permissions: {}
+
+# One build per target per pull request, or per ref without one. A newer run cancels the one in progress, whose
+# finalize marks it cancelled.
+concurrency:
+  group: e2e-test-build-${{ inputs.pr_number != '' && format('pr-{0}', inputs.pr_number) || format('ref-{0}', github.ref_name) }}-${{ inputs.target }}
+  cancel-in-progress: true
+
+jobs:
+  start:
+    name: Start
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # A refused start posts lane errors. Same group as the label manager, and
+    # each lane re-reads E2E/Override immediately before that write. The build
+    # status stays the real error.
+    concurrency:
+      group: e2e-status-write-${{ inputs.commit_sha }}
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      statuses: write
+    outputs:
+      commit-sha: ${{ steps.start.outputs.commit-sha }}
+      fork: ${{ steps.start.outputs.fork }}
+    steps:
+      - name: e2e-build/checkout-action
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/actions/e2e-test-dispatch
+
+      - name: e2e-build/setup-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+
+      - name: e2e-build/start
+        id: start
+        uses: ./.github/actions/e2e-test-dispatch/build-start
+        with:
+          sha: ${{ inputs.commit_sha }}
+          pr: ${{ inputs.pr_number }}
+          target: ${{ inputs.target }}
+          lanes: ${{ inputs.lanes }}
+
+      # The dispatcher posted the build and its lanes pending. A refused start must not leave them so.
+      - name: e2e-build/start-failed
+        if: failure()
+        uses: ./.github/actions/e2e-test-dispatch/build-refused
+        with:
+          use-staging-test-system-io: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
+          sha: ${{ inputs.commit_sha }}
+          pr: ${{ inputs.pr_number }}
+          target: ${{ inputs.target }}
+          lanes: ${{ inputs.lanes }}
+
+  build:
+    name: Build
+    needs: start
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e-test-build.yml
+    with:
+      target: ${{ inputs.target }}
+      commit_sha: ${{ needs.start.outputs.commit-sha }}
+      fork: ${{ needs.start.outputs.fork == 'true' }}
+
+  # The files of a build that passed, for the cache's save: only what builds-manifest.json lists, each exactly once. It
+  # checks out this workflow's actions, never the commit built, and runs nothing from the build's files.
+  stage-cache:
+    name: Stage build for the cache
+    needs: [start, build]
+    if: >-
+      needs.build.result == 'success' && needs.start.outputs.fork != 'true' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # The cache only ever saves time: a failure here must not fail this run's own conclusion, which build-source reads
+    # to decide whether the lanes may use this run's artifact. Each step continues on error and runs only after the
+    # one before it succeeded; a job that fails anyway (e.g. its timeout) is covered by the job-level setting. A
+    # job's result can read success after a failed step, so the save and finalize read staged instead.
+    continue-on-error: true
+    permissions:
+      contents: read
+    outputs:
+      staged: ${{ steps.upload.outcome == 'success' }}
+    steps:
+      - name: e2e-build/checkout-action
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/actions/e2e-test-dispatch
+
+      - name: e2e-build/setup-node
+        id: setup-node
+        if: steps.checkout.outcome == 'success'
+        continue-on-error: true
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+
+      # The artifact e2e-test-build.yml uploaded, which the lanes download by run id.
+      - name: e2e-build/artifact
+        id: artifact
+        if: steps.setup-node.outcome == 'success'
+        continue-on-error: true
+        env:
+          TARGET: ${{ inputs.target }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          case "$TARGET" in
+            ios) name="ios-build-simulator-${RUN_ID}" ;;
+            android-detox) name="android-build-files-${RUN_ID}" ;;
+            android-maestro) name="android-maestro-build-files-${RUN_ID}" ;;
+            *) echo "::error::target must be ios, android-detox or android-maestro"; exit 1 ;;
+          esac
+          echo "name=${name}" >> "$GITHUB_OUTPUT"
+
+      - name: e2e-build/download-build
+        id: download
+        if: steps.artifact.outcome == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: ${{ runner.temp }}/build-artifact
+
+      - name: e2e-build/stage
+        id: stage
+        if: steps.download.outcome == 'success'
+        continue-on-error: true
+        uses: ./.github/actions/e2e-test-dispatch/stage
+        with:
+          target: ${{ inputs.target }}
+          src: ${{ runner.temp }}/build-artifact
+          dest: ${{ runner.temp }}/cache-files
+
+      - name: e2e-build/upload-cache-files
+        id: upload
+        if: steps.stage.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: build-cache-files-${{ inputs.target }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/cache-files
+          if-no-files-found: error
+          # A "Re-run all jobs" stages again under the same run id.
+          overwrite: true
+          retention-days: 1
+
+  # The save, by the one workflow the cache role trusts. The fingerprint is the build's own, which e2e-test-build.yml
+  # computed from the commit, and the scope is derived by the cache action from this run, the commit and GitHub, never
+  # from an input. S3 keeps the first object saved under a key.
+  save-cache:
+    name: Save build to the cache
+    needs: [start, build, stage-cache]
+    if: needs.stage-cache.outputs.staged == 'true' && needs.build.outputs.fingerprint != ''
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/e2e-test-stack-cache.yml
+    with:
+      mode: save
+      account: ${{ inputs.e2e_test_stack_account }}
+      build: ${{ inputs.target == 'ios' && 'ios-simulator-build' || inputs.target == 'android-detox' && 'android-debug-build' || 'android-release-build' }}
+      fingerprint: ${{ needs.build.outputs.fingerprint }}
+      sha: ${{ needs.start.outputs.commit-sha }}
+      pr: ${{ inputs.pr_number }}
+      artifact: build-cache-files-${{ inputs.target }}-${{ github.run_id }}
+
+  # Runs on cancel too, so a superseded build reads cancelled rather than staying pending. It checks out this
+  # workflow's commit, never the one built, and reads only the run's jobs and its own inputs.
+  finalize:
+    name: Finalize
+    needs: [start, build, stage-cache, save-cache]
+    if: always() && needs.start.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Same group as the label manager, so a lane error here cannot land between
+    # a waiver write and the next one. The lane write itself re-reads the label.
+    concurrency:
+      group: e2e-status-write-${{ needs.start.outputs.commit-sha }}
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      actions: write
+      contents: read
+      issues: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: e2e-build/checkout-action
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/actions/e2e-test-dispatch
+
+      - name: e2e-build/setup-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+
+      - name: e2e-build/finalize
+        uses: ./.github/actions/e2e-test-dispatch/finalize
+        with:
+          use-staging-test-system-io: ${{ vars.E2E_USE_STAGING_TEST_SYSTEM_IO == 'true' }}
+          mode: dispatch
+          target: ${{ inputs.target }}
+          result: ${{ needs.build.result }}
+          job-prefix: Build
+          sha: ${{ needs.start.outputs.commit-sha }}
+          pr: ${{ inputs.pr_number }}
+          fork: ${{ needs.start.outputs.fork }}
+          lanes: ${{ inputs.lanes }}
+          account: ${{ inputs.e2e_test_stack_account }}
+          channel: ${{ inputs.e2e_test_stack_channel }}
+          server: ${{ inputs.e2e_test_stack_server }}
+          server-image: ${{ inputs.e2e_test_stack_server_image }}
+          fingerprint: ${{ needs.build.outputs.fingerprint }}
+          # success only when the files were uploaded; a missing output is a failure.
+          save-stage: ${{ needs.stage-cache.outputs.staged == 'true' && 'success' || needs.stage-cache.result == 'skipped' && 'skipped' || 'failure' }}
+          save-result: ${{ needs.save-cache.result }}
+          save-outcome: ${{ needs.save-cache.outputs.outcome }}
+          saved: ${{ needs.save-cache.outputs.saved }}
+          save-reason: ${{ needs.save-cache.outputs.reason }}
+          save-scope: ${{ needs.save-cache.outputs.scope }}
+          manifest: ${{ github.workspace }}/e2e-build-manifest.json
+
+      - name: e2e-build/upload-manifest
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: e2e-build-manifest-${{ inputs.target }}-${{ github.run_id }}
+          path: e2e-build-manifest.json
+          # A record of the build, absent when the build did not run.
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 14

@@ -5,23 +5,37 @@ import {combineLatest, of as of$, type Observable} from 'rxjs';
 import {distinctUntilChanged, map, switchMap} from 'rxjs/operators';
 
 import {General, Permissions} from '@constants';
+import {CHANNEL_REQUIRED_ATTRIBUTES_ACTIONS_VERSION} from '@constants/versions';
 import {isDMorGM} from '@utils/channel';
 import {
+    EMPTY_TO_ASK,
     channelAttributePermissionsEqual,
     creatableFieldsSignature,
     getCreatableChannelAttributeFields,
+    getRequiredAttributesToAskForChannel,
     hasCreationBlockingChannelAttribute,
+    requiredAttributesToAskSignature,
     type ChannelAttributeCreateFlags,
     type ChannelAttributeField,
     type ChannelAttributePermissions,
+    type RequiredAttributesToAsk,
 } from '@utils/channel_attributes';
+import {isMinimumServerVersion} from '@utils/helpers';
 
 import {observeChannel} from './channel';
-import {observeChannelAttributeFields, observeChannelAttributesRequiredEnabled, observeClassificationMarkingsEnabled} from './properties';
-import {observeCanManageSystem, observePermissionForChannel} from './role';
+import {
+    observeChannelAttributeFields,
+    observeChannelAttributesRequiredEnabled,
+    observeClassificationMarkingsEnabled,
+    observePropertyValuesByTargetId,
+} from './properties';
+import {observeCanManageSystem, observePermissionForChannel, observePermissionForChannelRBACOnly} from './role';
+import {observeConfigValue} from './system';
 import {observeCurrentUser} from './user';
 
 import type {Database} from '@nozbe/watermelondb';
+import type ChannelModel from '@typings/database/models/servers/channel';
+import type UserModel from '@typings/database/models/servers/user';
 
 const NO_PERMISSIONS: ChannelAttributePermissions = {
     canManageChannelProperties: false,
@@ -30,23 +44,9 @@ const NO_PERMISSIONS: ChannelAttributePermissions = {
 };
 
 /**
- * The three permission answers every attribute row on a channel is judged
- * against, resolved once for the channel rather than once per row.
- *
- * Two independent gates, both of which the server applies:
- *
- * - the channel-level one — manage_public_channel_properties on an open channel,
- *   manage_private_channel_properties on a private one, which is what
- *   hasTargetAccess checks before it looks at the field at all;
- * - the field's own permission_values tier, which needs manage_system for
- *   `sysadmin` and manage_channel_roles on this channel for `admin`.
- *
- * The webapp's equivalent hook checks only the tier and misses the channel-level
- * gate, so it can offer an edit the server refuses. Both are checked here.
- *
- * Archived channels, DMs and GMs resolve to nothing. The server would let a
- * DM/GM value write past the channel-level gate on membership alone, and leaves
- * the tier to stop it; mobile does not offer attributes there at all.
+ * The server checks both the channel-level manage_*_channel_properties gate and the
+ * field's permission_values tier (sysadmin: manage_system, admin: manage_channel_roles).
+ * Archived channels, DMs and GMs get nothing; mobile does not offer attributes there.
  */
 export const observeChannelAttributePermissions = (database: Database, channelId: string): Observable<ChannelAttributePermissions> => {
     return combineLatest([observeChannel(database, channelId), observeCurrentUser(database)]).pipe(
@@ -75,8 +75,6 @@ export const observeChannelAttributePermissions = (database: Database, channelId
 
 const EMPTY_CREATABLE_FIELDS: ChannelAttributeField[] = [];
 
-// The fields, whether the caller can manage the system, and both feature flags
-// the create checks depend on, so either flag flipping at runtime re-evaluates.
 const observeCreateInputs = (database: Database): Observable<[ChannelAttributeField[], boolean, ChannelAttributeCreateFlags]> => {
     const flags = combineLatest([
         observeChannelAttributesRequiredEnabled(database),
@@ -92,29 +90,6 @@ const observeCreateInputs = (database: Database): Observable<[ChannelAttributeFi
     ]);
 };
 
-/**
- * The channel attributes a channel-creation form should offer, in display order.
- *
- * With FeatureFlagChannelAttributesRequired on, the required fields. With it off
- * the server enforces nothing, so only classification is offered, as optional
- * (see getCreatableChannelAttributeFields). Classification is dropped altogether
- * while its own feature flag is off, because the server would refuse its value.
- *
- * Narrower than observeChannelAttributeFields in two ways that both matter here:
- * only required fields are worth showing, apart from the optional classification
- * above (any other optional attribute is reachable later from Channel Info, and
- * this form has no Add attribute affordance), and only fields the caller may set on create at all — canSetChannelAttributeOnCreate
- * mirrors the server's own check, so a field the caller cannot satisfy is dropped
- * rather than shown and refused. The server independently skips a required field
- * the caller may not set when it decides whether creation is blocked, so omitting
- * it here cannot make creation impossible.
- *
- * A required field with no mobile editor (date, user, multiuser) is dropped too:
- * there is no sheet to fill it with, and showing it would gate Create on a value
- * this form can never collect. Whether that omission can still block creation
- * outright is answered separately by observeChannelAttributeCreationBlocked,
- * since only the sysadmin-tier case is safe to drop silently.
- */
 export const observeCreatableChannelAttributeFields = (database: Database): Observable<ChannelAttributeField[]> => {
     return observeCreateInputs(database).pipe(
         map(([fields, canManageSystem, flags]) => {
@@ -127,24 +102,60 @@ export const observeCreatableChannelAttributeFields = (database: Database): Obse
     );
 };
 
-/**
- * Whether some required attribute the caller could otherwise satisfy has no
- * mobile editor at all — a date, user or multiuser field, since those are the
- * only required-and-creator-settable types the create screen cannot collect.
- *
- * observeCreatableChannelAttributeFields silently drops such a field, which is
- * safe when the drop reason is the caller's own tier — the server drops the
- * requirement right alongside it — but not here: the caller's tier passes, so
- * the server will still refuse creation for a value nothing on screen could ever
- * have supplied. The create screen uses this to block Create outright instead of
- * letting the tap round-trip into an unrecoverable, unexplained 400.
- *
- * Always false with FeatureFlagChannelAttributesRequired off, since the server
- * then requires nothing, so the kill switch also releases this block.
- */
 export const observeChannelAttributeCreationBlocked = (database: Database): Observable<boolean> => {
     return observeCreateInputs(database).pipe(
         map(([fields, canManageSystem, flags]) => hasCreationBlockingChannelAttribute(fields, canManageSystem, flags)),
         distinctUntilChanged(),
+    );
+};
+
+const observeRequiredAttributesToAskForMember = (database: Database, channel: ChannelModel, user: UserModel): Observable<RequiredAttributesToAsk> => {
+    return combineLatest([
+        observeChannelAttributeFields(database),
+        observePropertyValuesByTargetId(database, channel.id),
+        observeCanManageSystem(database, user),
+        observePermissionForChannelRBACOnly(database, channel, user, Permissions.MANAGE_CHANNEL_ROLES, false),
+        observePermissionForChannelRBACOnly(database, channel, user, Permissions.READ_CHANNEL, false),
+    ]).pipe(
+        map(([fields, values, canManageSystem, canManageChannelRoles, canReadChannel]) => getRequiredAttributesToAskForChannel(
+            fields,
+            values,
+            {canManageSystem, canManageChannelRoles, canReadChannel, isChannelCreator: channel.creatorId === user.id},
+            true,
+        )),
+    );
+};
+
+/**
+ * The missing required attributes a privacy change or unarchive must ask for.
+ *
+ * Archived channels are included on purpose: unarchive needs them. The tier checks
+ * are role-based only, like the server's; render-permission denials gate the
+ * actions themselves elsewhere. Servers whose privacy and restore endpoints ignore
+ * property_values get nothing, so the actions run as they did before.
+ */
+export const observeRequiredAttributesToAskForChannel = (database: Database, channelId: string): Observable<RequiredAttributesToAsk> => {
+    const enforcedForChannel = combineLatest([observeChannel(database, channelId), observeCurrentUser(database)]).pipe(
+        switchMap(([channel, user]) => {
+            if (!channel || !user || isDMorGM(channel)) {
+                return of$(EMPTY_TO_ASK);
+            }
+            return observeRequiredAttributesToAskForMember(database, channel, user);
+        }),
+    );
+
+    const supported = combineLatest([
+        observeChannelAttributesRequiredEnabled(database),
+        observeConfigValue(database, 'Version'),
+    ]).pipe(
+        map(([enforced, version]) => enforced && isMinimumServerVersion(version, ...CHANNEL_REQUIRED_ATTRIBUTES_ACTIONS_VERSION)),
+        distinctUntilChanged(),
+    );
+
+    return supported.pipe(
+        switchMap((enforced) => (enforced ? enforcedForChannel : of$(EMPTY_TO_ASK))),
+        map((result) => ({result, signature: requiredAttributesToAskSignature(result)})),
+        distinctUntilChanged((a, b) => a.signature === b.signature),
+        map(({result}) => result),
     );
 };

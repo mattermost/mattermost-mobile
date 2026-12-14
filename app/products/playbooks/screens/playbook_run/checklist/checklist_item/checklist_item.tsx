@@ -2,8 +2,8 @@
 // See LICENSE.txt for license information.
 
 import React, {useCallback, useMemo, useState} from 'react';
-import {useIntl} from 'react-intl';
-import {View, Text, ActivityIndicator} from 'react-native';
+import {defineMessages, useIntl} from 'react-intl';
+import {Alert, View, Text, ActivityIndicator} from 'react-native';
 
 import {handleCallsSlashCommand} from '@calls/actions';
 import BaseChip from '@components/chips/base_chip';
@@ -29,7 +29,9 @@ import {typography} from '@utils/typography';
 import Checkbox from './checkbox';
 import ChecklistItemBottomSheet, {BOTTOM_SHEET_HEIGHT} from './checklist_item_bottom_sheet';
 import RequirementsAccordion from './requirements_accordion';
+import TaskActivityIndicator from './task_activity_indicator';
 
+import type {TaskActivity} from './task_activity';
 import type PlaybookChecklistItemModel from '@playbooks/types/database/models/playbook_checklist_item';
 import type UserModel from '@typings/database/models/servers/user';
 
@@ -87,10 +89,30 @@ const getStyleSheet = makeStyleSheetFromTheme((theme) => ({
     },
 }));
 
+const messages = defineMessages({
+    taskChangedTitle: {
+        id: 'playbooks.checklist_item.task_changed_title',
+        defaultMessage: 'Task changed',
+    },
+    taskChangedMessage: {
+        id: 'playbooks.checklist_item.task_changed_message',
+        defaultMessage: 'This task was updated on the server. Review the latest version before running it again.',
+    },
+    taskChangedOk: {
+        id: 'playbooks.checklist_item.task_changed_ok',
+        defaultMessage: 'OK',
+    },
+});
+
 type Props = {
     item: PlaybookChecklistItemModel | PlaybookChecklistItem;
+    timelineEvents: TimelineEvent[] | undefined;
+    activity?: TaskActivity;
+    activityActor?: UserModel;
     assignee?: UserModel;
     teammateNameDisplay: string;
+    timezone: string;
+    isMilitaryTime: boolean;
     channelId: string;
     checklistNumber: number;
     itemNumber: number;
@@ -103,8 +125,13 @@ type Props = {
 
 const ChecklistItem = ({
     item,
+    timelineEvents,
+    activity,
+    activityActor,
     assignee,
     teammateNameDisplay,
+    timezone,
+    isMilitaryTime,
     channelId,
     checklistNumber,
     itemNumber,
@@ -172,18 +199,34 @@ const ChecklistItem = ({
             return;
         }
         setIsExecuting(true);
-        const res = await runChecklistItem(serverUrl, playbookRunId, checklistNumber, itemNumber);
-        if (res.error) {
+        const res = await runChecklistItem(
+            serverUrl,
+            playbookRunId,
+            checklistNumber,
+            itemNumber,
+            item.id,
+            item.command ?? '',
+        );
+        if ('error' in res) {
             showPlaybookErrorSnackbar();
+            setIsExecuting(false);
+            return;
+        }
+        if ('outdated' in res) {
+            Alert.alert(
+                intl.formatMessage(messages.taskChangedTitle),
+                intl.formatMessage(messages.taskChangedMessage),
+                [{text: intl.formatMessage(messages.taskChangedOk)}],
+            );
             setIsExecuting(false);
             return;
         }
 
         dismissAllRoutesAndPopToScreen(isTable ? Screens.HOME : Screens.CHANNEL);
-        if (item.command?.startsWith('/call')) {
-            await handleCallsSlashCommand(item.command, serverUrl, channelId, channelType, '', currentUserId, intl);
+        if (res.command.startsWith('/call')) {
+            await handleCallsSlashCommand(res.command, serverUrl, channelId, channelType, '', currentUserId, intl);
         }
-    }, [channelId, channelType, checklistNumber, currentUserId, intl, isExecuting, isTable, item.command, itemNumber, playbookRunId, serverUrl]);
+    }, [channelId, channelType, checklistNumber, currentUserId, intl, isExecuting, isTable, item.command, item.id, itemNumber, playbookRunId, serverUrl]);
 
     const toggleChecked = useCallback(async () => {
         if (isChecking) {
@@ -271,6 +314,7 @@ const ChecklistItem = ({
             conditionReason={conditionReason}
             showConditionIcon={showConditionIcon}
             conditionIconColor={iconColor}
+            timelineEvents={timelineEvents}
         />
     ), [
         playbookRunId,
@@ -286,12 +330,13 @@ const ChecklistItem = ({
         conditionReason,
         showConditionIcon,
         iconColor,
+        timelineEvents,
     ]);
 
     const onPress = useCallback(() => {
-        const initialHeight = BOTTOM_SHEET_HEIGHT.base + (isDisabled ? 0 : BOTTOM_SHEET_HEIGHT.actionButtons) + (showConditionIcon ? BOTTOM_SHEET_HEIGHT.conditionSection : 0);
+        const initialHeight = BOTTOM_SHEET_HEIGHT.base + (isDisabled ? 0 : BOTTOM_SHEET_HEIGHT.actionButtons) + (showConditionIcon ? BOTTOM_SHEET_HEIGHT.conditionSection : 0) + (activity ? BOTTOM_SHEET_HEIGHT.activitySection : 0);
         bottomSheet(renderBottomSheet, [1, initialHeight, '80%']);
-    }, [isDisabled, renderBottomSheet, showConditionIcon]);
+    }, [activity, isDisabled, renderBottomSheet, showConditionIcon]);
 
     return (
         <View style={styles.checklistItem}>
@@ -331,8 +376,19 @@ const ChecklistItem = ({
                     />
                 )}
 
-                {(assignee || dueDate || (item.command)) && (
+                {(activity || assignee || dueDate || (item.command)) && (
                     <View style={styles.chipsRow}>
+                        {activity && (
+                            <TaskActivityIndicator
+                                activity={activity}
+                                actor={activityActor}
+                                teammateNameDisplay={teammateNameDisplay}
+                                timezone={timezone}
+                                isMilitaryTime={isMilitaryTime}
+                                variant='chip'
+                                onActorPress={onUserChipPress}
+                            />
+                        )}
                         {assignee && (
                             <UserChip
                                 user={assignee}

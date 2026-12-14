@@ -9,7 +9,7 @@ import {Events, General, Preferences} from '@constants';
 import DatabaseManager from '@database/manager';
 import {getPreferenceAsBool} from '@helpers/api/preference';
 import NetworkManager from '@managers/network_manager';
-import {queryAllUnreadDMsAndGMsIds, getChannelById} from '@queries/servers/channel';
+import {getChannelById} from '@queries/servers/channel';
 import {truncateCrtRelatedTables} from '@queries/servers/entry';
 import {queryPreferencesByCategoryAndName, querySavedPostsPreferences} from '@queries/servers/preference';
 import {getCurrentUserId} from '@queries/servers/system';
@@ -162,18 +162,6 @@ export const openChannelIfNeeded = async (serverUrl: string, channelId: string, 
             return {};
         }
         const res = await openChannels(serverUrl, [channel], groupLabel);
-        return res;
-    } catch (error) {
-        forceLogoutIfNecessary(serverUrl, error);
-        return {error};
-    }
-};
-
-export const openAllUnreadChannels = async (serverUrl: string, groupLabel?: RequestGroupLabel) => {
-    try {
-        const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
-        const channels = await queryAllUnreadDMsAndGMsIds(database).fetch();
-        const res = await openChannels(serverUrl, channels, groupLabel);
         return res;
     } catch (error) {
         forceLogoutIfNecessary(serverUrl, error);

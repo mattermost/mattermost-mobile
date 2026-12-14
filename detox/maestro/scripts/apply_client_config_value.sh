@@ -28,6 +28,15 @@
 #         set-by-environment=true"), or ExperimentalSettings.RestrictSystemAdmin being true
 #         (drops every write_restrictable/cloud_restrictable field). Caller should skip.
 # Exit 1: the value never took for some other reason. Exit 2: usage error.
+# Exit 4: only with CONFIG_CONFIRM_TIMED_OUT_WRITE=1 -- a patch timed out and no later patch completed, so a save
+#         may still be queued on the server and land after the caller's next write.
+#
+# CONFIG_CONFIRM_TIMED_OUT_WRITE=1 is for a caller whose next step writes the same key (a restore followed by
+# another patch). A read that matches after a timed-out patch does not prove the timed-out save has finished: it
+# can still land later and overwrite that next write. In this mode a timed-out patch is never confirmed by a read
+# alone. The script waits out the settle window, which defaults to the server's 300 s ServiceSettings.WriteTimeout
+# in this mode, and then sends the same patch again. Success needs a patch that completed, followed by a matching
+# read. Without the flag, a matching read after a timeout is accepted, as before.
 #
 # CONFIG_DIAGNOSIS_FILE, when set, receives the one-line reason for exit 1 or 3, so the
 # caller's failure report says why (an unreachable server, a page instead of JSON, a value
@@ -54,7 +63,12 @@ if [[ -n "$DIAGNOSIS_FILE" ]]; then
 fi
 # A patch the client timed out on is usually still applied: config saves run one at a time and can
 # take ~90 s on a busy server. Resending only queues another save behind it, so wait this long first.
-TIMED_OUT_WRITE_SETTLE_SECS="${CONFIG_TIMED_OUT_WRITE_SETTLE_SECS:-240}"
+CONFIRM_TIMED_OUT_WRITE="${CONFIG_CONFIRM_TIMED_OUT_WRITE:-}"
+if [[ "$CONFIRM_TIMED_OUT_WRITE" == 1 ]]; then
+    TIMED_OUT_WRITE_SETTLE_SECS="${CONFIG_TIMED_OUT_WRITE_SETTLE_SECS:-300}"
+else
+    TIMED_OUT_WRITE_SETTLE_SECS="${CONFIG_TIMED_OUT_WRITE_SETTLE_SECS:-240}"
+fi
 
 # Print the final reason and keep it for the caller's failure report.
 diagnose() {
@@ -163,6 +177,7 @@ if [[ "$restricted" == "true" || "$env_managed" == "true" ]]; then
 fi
 
 actual=""
+timed_out=false
 for attempt in 1 2 3; do
     rc=0
     curl -f -sS --show-error -X PUT \
@@ -172,13 +187,22 @@ for attempt in 1 2 3; do
         -d "$patch_json" \
         "${site_url}/api/v4/config/patch" > /dev/null || rc=$?
     settle_secs=10
-    if (( rc == 28 )); then
+    if (( rc == 28 )) && [[ "$CONFIRM_TIMED_OUT_WRITE" == 1 ]]; then
+        timed_out=true
+        echo "==> config/patch timed out on attempt ${attempt}; waiting ${TIMED_OUT_WRITE_SETTLE_SECS}s for the save to finish before re-applying it" >&2
+        sleep "${TIMED_OUT_WRITE_SETTLE_SECS}"
+        actual="$(read_key)"
+        continue
+    elif (( rc == 28 )); then
         echo "==> config/patch timed out on attempt ${attempt}; waiting up to ${TIMED_OUT_WRITE_SETTLE_SECS}s for it to land" >&2
         settle_secs="${TIMED_OUT_WRITE_SETTLE_SECS}"
     elif (( rc != 0 )); then
         echo "==> config/patch call failed on attempt ${attempt}" >&2
         actual="<config/patch call failed>"
         continue
+    else
+        # Config saves run one at a time, so a patch that completed was saved after any earlier timed-out one.
+        timed_out=false
     fi
 
     # Poll rather than read once: a clustered installation propagates a patch asynchronously.
@@ -208,6 +232,11 @@ diagnose "${key} never took: wanted '${expected}', client config serves '${actua
 if [[ "$restricted" == "true" || "$env_managed" == "true" ]]; then
     echo "==> This installation does not allow that write, so the flow's pre-condition cannot be created here." >&2
     exit 3
+fi
+
+if [[ "$timed_out" == true ]]; then
+    diagnose "${key}=${expected} is unconfirmed: a config/patch timed out and no later patch completed, so its save may still land (client config serves '${actual}')"
+    exit 4
 fi
 
 exit 1

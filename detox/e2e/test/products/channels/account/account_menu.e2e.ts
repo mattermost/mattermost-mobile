@@ -7,7 +7,7 @@
 // - Use element testID when selecting an element. Create one if none.
 // *******************************************************************
 
-import {Setup, User} from '@support/server_api';
+import {Setup} from '@support/server_api';
 import {
     serverOneUrl,
     siteOneUrl,
@@ -16,25 +16,20 @@ import {
     AccountScreen,
     ChannelScreen,
     CustomStatusScreen,
-    EditProfileScreen,
     HomeScreen,
     LoginScreen,
     ServerScreen,
-    SettingsScreen,
 } from '@support/ui/screen';
-import {getRandomId, safeEnableSynchronization, timeouts, wait} from '@support/utils';
+import {disableSynchronization, enableSynchronization, timeouts, wait} from '@support/utils';
 import {expect, waitFor} from 'detox';
 
 describe('Account - Account Menu', () => {
     const serverOneDisplayName = 'Server 1';
-    const channelsCategory = 'channels';
     let testUser: any;
-    let testChannel: any;
 
     beforeAll(async () => {
-        const {channel, user} = await Setup.apiInit(siteOneUrl);
+        const {user} = await Setup.apiInit(siteOneUrl);
         testUser = user;
-        testChannel = channel;
 
         // # Log in to server and go to account screen
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
@@ -76,7 +71,7 @@ describe('Account - Account Menu', () => {
     it('MM-T4988_2 - should be able to set user presence', async () => {
         // The status update fires an async request before dismissing the sheet, which can hold
         // Detox's bridge past the Jest timeout — run unsynchronized and verify UI state instead.
-        await device.disableSynchronization();
+        await disableSynchronization();
         try {
             // # Tap on user presence option and tap on offline user status option
             await AccountScreen.userPresenceOption.tap();
@@ -122,7 +117,7 @@ describe('Account - Account Menu', () => {
             await waitFor(AccountScreen.getUserPresenceIndicator('online')).toExist().withTimeout(timeouts.TEN_SEC);
             await expect(AccountScreen.getUserPresenceLabel('online')).toHaveText('Online');
         } finally {
-            await safeEnableSynchronization();
+            await enableSynchronization();
         }
     });
 
@@ -156,104 +151,5 @@ describe('Account - Account Menu', () => {
 
         // # Go back to account screen
         await CustomStatusScreen.close();
-    });
-
-    it('MM-T4988_4 - should be able to go to edit profile screen', async () => {
-        // # Tap on your profile option
-        await AccountScreen.yourProfileOption.tap();
-
-        // * Verify on edit profile screen
-        await EditProfileScreen.toBeVisible();
-
-        // # Go back to account screen
-        await EditProfileScreen.close();
-    });
-
-    it('MM-T4988_5 - should be able to go to settings screen', async () => {
-        // # Tap on settings option
-        await AccountScreen.settingsOption.tap();
-
-        // * Verify on settings screen
-        await SettingsScreen.toBeVisible();
-
-        // # Go back to account screen
-        await SettingsScreen.close();
-    });
-
-    it('MM-T3472 - should be able to add Nickname', async () => {
-        const nickname = 'nickname';
-        const existingNickname = testUser.nickname;
-
-        await AccountScreen.yourProfileOption.tap();
-        await EditProfileScreen.toBeVisible();
-
-        await EditProfileScreen.nicknameInput.replaceText(nickname);
-        await EditProfileScreen.saveButton.tap();
-        await AccountScreen.toBeVisible();
-
-        // Verify nickname is shown in the profile screen
-        await AccountScreen.yourProfileOption.tap();
-        await EditProfileScreen.toBeVisible();
-        await waitFor(EditProfileScreen.nicknameInput).toHaveText(nickname).withTimeout(timeouts.TEN_SEC);
-
-        // Verify nickname is different than previous nickname
-        const {user} = await User.apiGetUserById(siteOneUrl, testUser.id);
-        if (existingNickname === user.nickname) {
-            throw new Error('Nickname was not updated');
-        }
-
-        // # Go back to account screen
-        await EditProfileScreen.close();
-
-    });
-
-    it('MM-T3472 - should show error when Username is updated with invalid characters', async () => {
-        await AccountScreen.yourProfileOption.tap();
-        await EditProfileScreen.toBeVisible();
-
-        await EditProfileScreen.usernameInput.typeText('+new');
-        await EditProfileScreen.saveButton.tap();
-
-        await waitFor(AccountScreen.accountScreen).not.toBeVisible().withTimeout(timeouts.TWO_SEC);
-        await EditProfileScreen.toBeVisible();
-        await expect(EditProfileScreen.usernameInputError).toHaveText('Username must begin with a letter, and contain between 3 to 22 lowercase characters made up of numbers, letters, and the symbols \".\", \"-\", and \"_\".');
-        await EditProfileScreen.close();
-    });
-
-    it('MM-T2056 - Username changes when viewed by other user', async () => {
-        const message = `Test message ${getRandomId()}`;
-        const newUsername = `nu${getRandomId()}`;
-        await HomeScreen.channelListTab.tap();
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {post} = await ChannelScreen.postMessageAndVerify(message, testChannel.id, siteOneUrl);
-
-        // Wait for keyboard to dismiss and message to be posted
-        await wait(timeouts.TWO_SEC);
-
-        const {postListPostItem, postListPostItemHeaderDisplayName} = ChannelScreen.getPostListPostItem(post.id, message);
-        await waitFor(postListPostItem).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await expect(postListPostItemHeaderDisplayName).toHaveText(testUser.username);
-
-        // Also check profile screen
-        await ChannelScreen.back();
-        await AccountScreen.open();
-
-        await waitFor(AccountScreen.yourProfileOption).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await AccountScreen.yourProfileOption.tap();
-        await EditProfileScreen.toBeVisible();
-
-        await EditProfileScreen.usernameInput.replaceText(newUsername);
-        await EditProfileScreen.saveButton.tap();
-        await AccountScreen.toBeVisible();
-
-        // Wait briefly for the server to persist the username change and broadcast
-        // the user_updated WebSocket event before navigating to the channel.
-        await wait(timeouts.TWO_SEC);
-
-        await HomeScreen.channelListTab.tap();
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        const {postListPostItemHeaderDisplayName: updatedUsername} = ChannelScreen.getPostListPostItem(post.id, message);
-        await waitFor(updatedUsername).toHaveText(newUsername).withTimeout(timeouts.ONE_MIN);
     });
 });

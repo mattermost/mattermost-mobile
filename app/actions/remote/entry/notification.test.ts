@@ -1,7 +1,9 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {ActionType} from '@constants';
+import {waitFor} from '@testing-library/react-native';
+
+import {ActionType, Preferences} from '@constants';
 import DatabaseManager from '@database/manager';
 import NetworkManager from '@managers/network_manager';
 import PerformanceMetricsManager from '@managers/performance_metrics_manager';
@@ -147,6 +149,68 @@ describe('Performance metrics are set correctly', () => {
         });
 
         expect(PerformanceMetricsManager.setLoadTarget).toHaveBeenCalledWith('THREAD');
+    });
+
+    it('thread notification reopens a closed DM', async () => {
+        const teammateId = 'teammateid';
+        const currentUserId = TestHelper.basicUser!.id;
+        const dmChannelId = 'dmchannelid';
+        const dmChannel = TestHelper.fakeChannel({
+            id: dmChannelId,
+            name: `${currentUserId}__${teammateId}`,
+            team_id: '',
+            type: 'D',
+        });
+        await operator.handleChannel({channels: [dmChannel], prepareRecordsOnly: false});
+        await operator.handleMyChannel({
+            channels: [dmChannel],
+            myChannels: [TestHelper.fakeMyChannel({channel_id: dmChannelId, user_id: currentUserId})],
+            prepareRecordsOnly: false,
+        });
+        await operator.handlePreferences({
+            preferences: [{user_id: currentUserId, category: Preferences.CATEGORIES.DIRECT_CHANNEL_SHOW, name: teammateId, value: 'false'}],
+            prepareRecordsOnly: false,
+        });
+
+        const rootPost = TestHelper.fakePost({channel_id: dmChannelId});
+        await operator.handlePosts({
+            actionType: ActionType.POSTS.RECEIVED_NEW,
+            order: [rootPost.id],
+            posts: [rootPost],
+            prepareRecordsOnly: false,
+        });
+        const threadModels = await prepareThreadsFromReceivedPosts(operator, [rootPost], true);
+        await operator.batchRecords(threadModels, 'test');
+        await operator.handleConfigs({
+            configs: [
+                {id: 'CollapsedThreads', value: 'default_on'},
+                {id: 'FeatureFlagCollapsedThreads', value: 'true'},
+            ],
+            configsToDelete: [],
+            prepareRecordsOnly: false,
+        });
+
+        const savePreferences = jest.spyOn(NetworkManager.getClient(serverUrl), 'savePreferences').mockResolvedValue({});
+        jest.mocked(PerformanceMetricsManager.setLoadTarget).mockClear();
+
+        await pushNotificationEntry(serverUrl, {
+            root_id: rootPost.id,
+            channel_id: dmChannelId,
+            team_id: TestHelper.basicTeam!.id,
+            isCRTEnabled: false,
+            post_id: '',
+            type: '',
+            version: '',
+        });
+
+        await waitFor(() => expect(savePreferences).toHaveBeenCalledWith(
+            currentUserId,
+            expect.arrayContaining([{user_id: currentUserId, category: Preferences.CATEGORIES.DIRECT_CHANNEL_SHOW, name: teammateId, value: 'true'}]),
+            undefined,
+        ));
+        expect(PerformanceMetricsManager.setLoadTarget).toHaveBeenCalledWith('THREAD');
+
+        savePreferences.mockRestore();
     });
 
     it('thread notification with wrong root id', async () => {
