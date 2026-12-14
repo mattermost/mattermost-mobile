@@ -69,7 +69,7 @@ jest.mock('expo-file-system', () => {
         File: MockFile,
         Directory: MockDirectory,
         Paths: {
-            cache: makeDirectoryInstance('file://test-cache-directory/'),
+            cache: makeDirectoryInstance('file:///test-cache-directory/'),
             document: makeDirectoryInstance('file:///test-directory/'),
         },
     };

@@ -42,6 +42,7 @@ import { promisify } from "util";
 
 // src/common.ts
 var LANES = ["detox-ios", "detox-ipad", "detox-android", "maestro-ios", "maestro-android"];
+var PR_LANES = ["detox-ios", "detox-android"];
 var SHA = /^[0-9a-f]{40}$/;
 var PR_NUMBER = /^[1-9][0-9]{0,6}$/;
 var TRUSTED = /^(?:main|release-[0-9]+\.[0-9]+)$/;
@@ -1287,6 +1288,8 @@ async function decide(env, gh, io) {
     ref = base;
     changedFiles = pull.changed_files == null ? "" : String(pull.changed_files);
   }
+  const prLanes = !hand && pr !== "";
+  if (prLanes) lanes2 = PR_LANES.join(",");
   if (fork) {
     lanes2 = lanes2.split(",").filter((lane) => !lane.startsWith("maestro-")).join(",");
     if (!lanes2)
@@ -1338,6 +1341,7 @@ async function decide(env, gh, io) {
   io.output("sha", sha);
   io.output("pr", pr);
   io.output("lanes", lanes2);
+  io.output("unrun-lanes", prLanes ? LANES.filter((lane) => !lanes2.split(",").includes(lane)).join(",") : "");
   io.output("account", account);
   io.output("channel", channel);
   io.output("server", server);
@@ -1392,13 +1396,21 @@ async function statuses(env, gh, io) {
   const reason = envValue(env, "REASON");
   const repo = envValue(env, "REPO");
   const url = envValue(env, "URL");
+  const only = envValue(env, "ONLY_LANES");
   if (!pr) {
     io.log("no pull request, so no required status to settle");
     return;
   }
   if (!SHA.test(sha)) return refuseStart(io, `refusing to post a status for ${sha}`);
-  const description = reason.includes("E2E/Override") ? "E2E tests skipped \u2014 E2E/Override" : "E2E tests skipped \u2014 no app-impacting changes";
-  for (const context of REQUIRED) {
+  let contexts = REQUIRED;
+  let description = reason.includes("E2E/Override") ? "E2E tests skipped \u2014 E2E/Override" : "E2E tests skipped \u2014 no app-impacting changes";
+  if (only) {
+    const bad = firstBadLane(only);
+    if (bad !== void 0) return refuseStart(io, `refusing lane ${bad}`);
+    contexts = only.split(",").filter(isLane).map(laneContext);
+    description = "E2E lane not run on pull requests \u2014 runs on main and release branches";
+  }
+  for (const context of contexts) {
     await gh.post(`/repos/${repoPath(repo)}/statuses/${sha}`, {
       state: "success",
       context,

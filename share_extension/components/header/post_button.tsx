@@ -6,6 +6,7 @@ import {StyleSheet, TouchableOpacity, View} from 'react-native';
 
 import CompassIcon from '@components/compass_icon';
 import {getServerCredentials} from '@init/credentials';
+import {recordShareDestination} from '@share/queries';
 import {useShareExtensionState} from '@share/state';
 import {changeOpacity} from '@utils/theme';
 
@@ -46,6 +47,9 @@ const PostButton = ({theme}: Props) => {
         const credentials = await getServerCredentials(serverUrl);
 
         if (credentials?.token) {
+            // The native worker outlives this activity and has no delivery callback.
+            // Record the handoff while the picker's WatermelonDB cache is still available.
+            await recordShareDestination(serverUrl, channelId);
             closeExtension({
                 serverUrl,
                 token: credentials.token,
