@@ -17,6 +17,7 @@ const CHANNEL = 'channel';
 const CHANNEL_ADD_MEMBERS = 'channel_add_members';
 const CHANNEL_BOOKMARK = 'channel_bookmark';
 const CHANNEL_CONFIGURATION = 'channel_configuration';
+const CHANNEL_REQUIRED_ATTRIBUTES = 'channel_required_attributes';
 const CHANNEL_FILES = 'channel_files';
 const CHANNEL_INFO = '(channel_info)';
 const CHANNEL_LIST = 'channel_list';
@@ -106,6 +107,7 @@ export default {
     CHANNEL_LIST,
     CHANNEL_NOTIFICATION_PREFERENCES,
     CHANNEL_CONFIGURATION,
+    CHANNEL_REQUIRED_ATTRIBUTES,
     CHANNEL_SETTINGS,
     CHANNEL_SHARE,
     CODE,
