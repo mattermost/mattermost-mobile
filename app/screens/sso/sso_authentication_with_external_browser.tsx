@@ -175,10 +175,10 @@ const SSOAuthenticationWithExternalBrowser = ({doSSOLogin, doSSOCodeExchange, lo
         };
     }, [doSSOCodeExchange, doSSOLogin, init, intl, samlChallenge, redirectUrl, verifyServerOrigin]);
 
+    // An error wins over the success state: the success state is set when the callback arrives, and the
+    // exchange or token login that follows reports its failure through loginError.
     let content;
-    if (loginSuccess) {
-        content = (<AuthSuccess theme={theme}/>);
-    } else if (loginError || error) {
+    if (loginError || error) {
         content = (
             <AuthError
                 error={loginError || error}
@@ -186,6 +186,8 @@ const SSOAuthenticationWithExternalBrowser = ({doSSOLogin, doSSOCodeExchange, lo
                 theme={theme}
             />
         );
+    } else if (loginSuccess) {
+        content = (<AuthSuccess theme={theme}/>);
     } else {
         content = (<AuthRedirect theme={theme}/>);
     }

@@ -18,7 +18,7 @@ on:
   workflow_call:
     inputs:
       lane:
-        description: "Pool run name: detox-ios or detox-ipad"
+        description: "Pool run name: detox-ios, detox-ipad or detox-ios-sso"
         type: string
         required: true
       status_context:
@@ -61,12 +61,20 @@ on:
         description: "Workers, each with its own server"
         type: string
         default: "32"
+      services:
+        description: "Comma-separated e2e-test-stack services every server runs, e.g. keycloak,openldap for the SSO lanes; empty for none. A lane with its own services gets no webhook."
+        type: string
+        default: ""
+      server_env:
+        description: "Server settings as a JSON object of strings, merged over mobile's E2E server settings by e2e-test-stack-create.yml; empty keeps just those. The SSO lanes set the mobile SSO code exchange flag and the mail settings."
+        type: string
+        default: ""
       pr_spec_count:
         description: "With pr_number, run only this many specs, picked from the pull request number so every push to it runs the same ones; empty runs them all"
         type: string
         default: ""
       detox_config:
-        description: "Detox configuration, ios.sim.debug or ios.ipad.debug"
+        description: "Detox configuration, ios.sim.debug, ios.ipad.debug or ios.sim.sso.debug"
         type: string
         default: "ios.sim.debug"
       ios_device_name:
@@ -137,6 +145,7 @@ jobs:
           LANE: ${{ inputs.lane }}
           DETOX_CONFIG: ${{ inputs.detox_config }}
           PARALLELISM: ${{ inputs.parallelism }}
+          SERVICES: ${{ inputs.services }}
           PR_NUMBER: ${{ inputs.pr_number }}
           COMMIT_SHA: ${{ inputs.commit_sha }}
         run: |
@@ -200,7 +209,7 @@ jobs:
             count=$((PARALLELISM < 3 ? 3 : PARALLELISM))
           fi
           webhook=false
-          if find detox/e2e/test -name 'mm_blocks_*.e2e.ts' | grep -q .; then
+          if [ -z "$SERVICES" ] && find detox/e2e/test -name 'mm_blocks_*.e2e.ts' | grep -q .; then
             webhook=true
           fi
           {
@@ -226,7 +235,8 @@ jobs:
       channel: ${{ inputs.e2e_test_stack_channel }}
       server_image: ${{ inputs.e2e_test_stack_server_image }}
       count: ${{ needs.prepare.outputs.stack-count }}
-      services: ${{ needs.prepare.outputs.webhook == 'true' && 'webhook' || '' }}
+      services: ${{ needs.prepare.outputs.webhook == 'true' && 'webhook' || inputs.services }}
+      server_env: ${{ inputs.server_env }}
       license: enterprise-advanced
       shared_admin_password: true
       # 4h from create: the runner queue, the job timeout, and a re-run have to finish inside it.
@@ -357,6 +367,16 @@ jobs:
           shard: ${{ matrix.worker }}
           credentials-key: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
           layout: v2
+
+      # The SSO lanes: this worker's own server's Keycloak, as the KEYCLOAK_* variables the SSO specs read. From the
+      # trusted checkout, so a fork run never uses its own copy (setup refuses a fork for the SSO lanes anyway).
+      - name: ci/e2e-test-stack-keycloak
+        if: contains(inputs.services, 'keycloak')
+        uses: ./.e2e-test-stack-actions/.github/actions/e2e-test-stack-keycloak
+        with:
+          batch: ${{ inputs.e2e_test_stack_batch }}
+          shard: ${{ matrix.worker }}
+          credentials-key: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
 
       - name: ci/prepare-node-deps
         uses: ./.github/actions/prepare-node-deps

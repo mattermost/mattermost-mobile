@@ -32,7 +32,7 @@ export type Target = (typeof TARGETS)[number];
 /**
  * One commit status per build, e2e-test/<ios|android>-<release|debug|simulator>-build. The iOS app,
  * fastlane's simulator lane (the Release configuration for the iphonesimulator SDK), is shared by detox-ios,
- * detox-ipad and maestro-ios. The Detox APKs are detox/.detoxrc.json's android.debug, the Maestro APK a release build.
+ * detox-ipad, maestro-ios and detox-ios-sso. The Detox APKs (also detox-android-sso's) are detox/.detoxrc.json's android.debug, the Maestro APK a release build.
  */
 export const BUILD_CONTEXT: Record<Target, string> = {
     ios: `e2e-test/${BUILD_NAME_OF.ios}`,
@@ -46,6 +46,8 @@ const LANE_TARGET: Record<Lane, Target> = {
     "maestro-ios": "ios",
     "detox-android": "android-detox",
     "maestro-android": "android-maestro",
+    "detox-ios-sso": "ios",
+    "detox-android-sso": "android-detox",
 };
 
 /** The job name inside e2e-test-build.yml. The calling job's name comes first: "<caller> / <job>". */
@@ -57,8 +59,8 @@ const BUILD_JOB: Record<Target, string> = {
 const FINGERPRINT_JOB = "Compute build fingerprint";
 
 const BUILD_NAME: Record<Target, string> = {
-    ios: "iOS simulator app for detox-ios, detox-ipad, maestro-ios",
-    "android-detox": "Android Detox debug APKs",
+    ios: "iOS simulator app for detox-ios, detox-ipad, maestro-ios, detox-ios-sso",
+    "android-detox": "Android Detox debug APKs for detox-android, detox-android-sso",
     "android-maestro": "Android Maestro release APK",
 };
 

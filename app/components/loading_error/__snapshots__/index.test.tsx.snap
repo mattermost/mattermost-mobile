@@ -382,6 +382,7 @@ exports[`Loading Error should match snapshot 1`] = `
         },
       ]
     }
+    testID="loading_error.title"
   >
     Error title
   </Text>
@@ -465,6 +466,7 @@ exports[`Loading Error should match snapshot 1`] = `
             },
           ]
         }
+        testID="loading_error.retry.button"
       >
         <View
           style={
@@ -490,7 +492,7 @@ exports[`Loading Error should match snapshot 1`] = `
                 "gap": 7,
               }
             }
-            testID="undefined-text-container"
+            testID="loading_error.retry.button-text-container"
           >
             <Text
               numberOfLines={1}
@@ -503,6 +505,7 @@ exports[`Loading Error should match snapshot 1`] = `
                   "lineHeight": 24,
                 }
               }
+              testID="loading_error.retry.button-label"
             >
               Retry
             </Text>

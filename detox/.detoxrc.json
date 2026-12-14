@@ -54,7 +54,8 @@
         "args": {
           "testPathIgnorePatterns": [
             "\\.ipad\\.e2e\\.ts$",
-            "\\.android\\.e2e\\.ts$"
+            "\\.android\\.e2e\\.ts$",
+            "/products/sso/"
           ]
         }
       }
@@ -66,7 +67,8 @@
         "args": {
           "testPathIgnorePatterns": [
             "\\.ipad\\.e2e\\.ts$",
-            "\\.android\\.e2e\\.ts$"
+            "\\.android\\.e2e\\.ts$",
+            "/products/sso/"
           ]
         }
       }
@@ -100,7 +102,8 @@
         "args": {
           "testPathIgnorePatterns": [
             "\\.ipad\\.e2e\\.ts$",
-            "\\.ios\\.e2e\\.ts$"
+            "\\.ios\\.e2e\\.ts$",
+            "/products/sso/"
           ]
         }
       }
@@ -110,6 +113,67 @@
       "app": "android.release",
       "testRunner": {
         "args": {
+          "testPathIgnorePatterns": [
+            "\\.ipad\\.e2e\\.ts$",
+            "\\.ios\\.e2e\\.ts$",
+            "/products/sso/"
+          ]
+        }
+      }
+    },
+    "ios.sim.sso.debug": {
+      "device": "ios.simulator",
+      "app": "ios.debug",
+      "testRunner": {
+        "args": {
+          "_": [
+            "/products/sso/"
+          ],
+          "testPathIgnorePatterns": [
+            "\\.ipad\\.e2e\\.ts$",
+            "\\.android\\.e2e\\.ts$"
+          ]
+        }
+      }
+    },
+    "ios.sim.sso.release": {
+      "device": "ios.simulator",
+      "app": "ios.release",
+      "testRunner": {
+        "args": {
+          "_": [
+            "/products/sso/"
+          ],
+          "testPathIgnorePatterns": [
+            "\\.ipad\\.e2e\\.ts$",
+            "\\.android\\.e2e\\.ts$"
+          ]
+        }
+      }
+    },
+    "android.emu.sso.debug": {
+      "device": "android.emulator",
+      "app": "android.debug",
+      "testRunner": {
+        "args": {
+          "_": [
+            "/products/sso/"
+          ],
+          "testPathIgnorePatterns": [
+            "\\.ipad\\.e2e\\.ts$",
+            "\\.ios\\.e2e\\.ts$"
+          ]
+        }
+      }
+    },
+    "android.emu.sso.release": {
+      "device": "android.emulator",
+      "app": "android.release",
+      "testRunner": {
+        "args": {
+          "_": [
+            "/products/sso/"
+          ],
           "testPathIgnorePatterns": [
             "\\.ipad\\.e2e\\.ts$",
             "\\.ios\\.e2e\\.ts$"

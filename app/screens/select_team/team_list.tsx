@@ -75,6 +75,7 @@ function TeamList({
                 onPress={onPress}
                 onEndReached={onEndReached}
                 loading={loading}
+                testID='select_team.team_list'
             />
         </View>
     );

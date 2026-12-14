@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_LANES, LANES, SSO_LANES } from "./common.ts";
 import { BUILD_NAME_OF, memberPatterns } from "./manifest.ts";
 
 /**
@@ -420,4 +421,42 @@ test("lane status jobs pass staging under the env name report-url-cli reads", ()
         assert.match(text, /USE_STAGING_TEST_SYSTEM_IO:\s+\$\{\{\s*vars\.E2E_USE_STAGING_TEST_SYSTEM_IO\s*\}\}/);
         assert.doesNotMatch(text, /USE_STAGING:/);
     }
+});
+
+test("every lane is wired through setup, E2E Tests and destroy, and the SSO lanes run their Detox configuration with Keycloak", () => {
+    const setup = read(join(WORKFLOWS, "e2e-test-setup.yml"));
+    const ci = read(join(WORKFLOWS, "e2e-test-ci.yml"));
+    const destroy = read(join(WORKFLOWS, "e2e-test-stack-destroy.yml"));
+    for (const lane of LANES) {
+        assert.match(setup, new RegExp(`(?:^|\\|)\\s*${lane}\\s*[|)]`, "m"), `${lane} is not a lane setup accepts`);
+        assert.match(ci, new RegExp(`^  ${lane}:$`, "m"), `${lane} has no job in e2e-test-ci.yml`);
+        assert.match(
+            ci,
+            new RegExp(`^      lane: ${lane}$`, "m"),
+            `${lane}'s job calls its template under another name`,
+        );
+        assert.match(destroy, new RegExp(`ci/destroy-${lane}$`, "m"), `${lane}'s batch is not destroyed on cancel`);
+    }
+    for (const [lane, config] of [
+        ["detox-ios-sso", "ios.sim.sso.debug"],
+        ["detox-android-sso", "android.emu.sso.debug"],
+    ]) {
+        const job = new RegExp(`^  ${lane}:\\n(?:(?!^  \\S).*\\n)*`, "m").exec(ci)?.[0] ?? "";
+        assert.match(job, new RegExp(`detox_config: "${config}"`), `${lane} does not run ${config}`);
+        assert.match(job, /services: "keycloak,openldap"/, `${lane} has no Keycloak and OpenLDAP`);
+    }
+});
+
+test("the SSO lanes are never required checks: not in the dispatcher's required list, the label manager or triage's defaults", () => {
+    const required = [
+        read(join(ACTION, "src", "dispatch.ts")),
+        read(join(WORKFLOWS, "e2e-label-manager.yml")),
+        read(join(ACTION, "..", "e2e-triage", "action.yml")),
+    ];
+    for (const text of required) assert.doesNotMatch(text, /e2e-test\/detox-(ios|android)-sso/);
+    assert.deepEqual(
+        SSO_LANES.filter((lane) => (DEFAULT_LANES as readonly string[]).includes(lane)),
+        [],
+        "an automatic run must not start an SSO lane before its paths say so",
+    );
 });

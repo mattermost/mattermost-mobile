@@ -234,6 +234,28 @@ export const apiUpdateTeamMemberSchemeRoles = async (baseUrl: string, teamId: st
     }
 };
 
+/**
+ * Invite people to a team as guests of the given channels. The server sends each an email whose link
+ * holds the invite token.
+ * See https://api.mattermost.com/#operation/InviteGuestsToTeam
+ * @param {string} baseUrl - the base server URL
+ * @param {string} teamId - the team ID
+ * @param {Object} invite - {emails, channels}, channels being channel IDs
+ * @return {Object} returns {status} on success or {error, status} on error
+ */
+export const apiInviteGuestsToTeam = async (baseUrl: string, teamId: string, invite: {emails: string[]; channels: string[]}): Promise<any> => {
+    try {
+        const response = await client.post(
+            `${baseUrl}/api/v4/teams/${teamId}/invite-guests/email`,
+            {...invite, message: ''},
+        );
+
+        return {status: response.status};
+    } catch (err) {
+        return getResponseFromError(err);
+    }
+};
+
 export const Team = {
     apiAddUserToTeam,
     apiCreateTeam,
@@ -242,6 +264,7 @@ export const Team = {
     apiDeleteUserFromTeam,
     apiGetTeams,
     apiGetTeamsForUser,
+    apiInviteGuestsToTeam,
     apiPatchTeam,
     apiPatchTeams,
     apiUpdateTeamMemberSchemeRoles,

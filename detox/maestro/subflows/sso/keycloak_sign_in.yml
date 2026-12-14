@@ -1,0 +1,55 @@
+# Sub-flow: do the browser's part of a Keycloak login in the real system browser.
+# Steps K1-K4 of the SSO test plan. Keycloak's page has no testIDs, so its labels are the only
+# locators; the system prompt and Chrome dialogs are OS-owned.
+# Requires: KEYCLOAK_USERNAME, KEYCLOAK_PASSWORD env vars
+#
+# Run it right after tapping the SSO button. It ends after tapping Sign In, so the caller asserts
+# where the app lands.
+appId: ${MAESTRO_APP_ID}
+---
+# # K1 (iOS): accept the "Wants to Use ... to Sign In" system prompt.
+# Optional because iOS can skip the prompt when it was accepted before on this simulator.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          text: "Continue"
+          optional: true
+
+# # K2 (Android): dismiss Chrome first-run dialogs.
+- runFlow:
+    when:
+      platform: Android
+    file: ../browser/dismiss_chrome_interstitial.yml
+
+# * Verify the Keycloak login form shows. A Keycloak session left in the browser by an earlier
+# run signs in without the form, so this wait is optional; the caller's landing assertion is the
+# arbiter.
+- extendedWaitUntil:
+    visible:
+      text: "Username( or email)?"
+    timeout: 60000
+    optional: true
+
+# # K3: enter the Keycloak credentials.
+- runFlow:
+    when:
+      visible:
+        text: "Username( or email)?"
+    commands:
+      - tapOn:
+          text: "Username( or email)?"
+      - inputText: ${KEYCLOAK_USERNAME}
+      - tapOn:
+          text: "Password"
+      - inputText: ${KEYCLOAK_PASSWORD}
+
+      # # K4: tap Sign In. The keyboard can cover it, so scroll to it first.
+      - scrollUntilVisible:
+          element:
+            text: "Sign In|Log In|Sign in"
+          direction: DOWN
+          timeout: 10000
+      - tapOn:
+          text: "Sign In|Log In|Sign in"

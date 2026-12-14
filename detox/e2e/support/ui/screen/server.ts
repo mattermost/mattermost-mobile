@@ -53,14 +53,20 @@ class ServerScreen {
         return this.serverScreen;
     };
 
-    connectToServer = async (serverUrl: string, serverDisplayName: string) => {
+    /**
+     * @param serverUrl - the server to connect to
+     * @param serverDisplayName - its display name
+     * @param loginReadyElement - what proves the login screen has loaded; the username input unless the
+     * server hides the email form (SSO only)
+     */
+    connectToServer = async (serverUrl: string, serverDisplayName: string, loginReadyElement: Detox.NativeElement = this.usernameInput) => {
         await this.toBeVisible();
         await this.serverUrlInput.replaceText(serverUrl);
         await this.serverDisplayNameInput.replaceText(serverDisplayName);
         await this.tapConnectButton();
 
         if (isAndroid()) {
-            await this.waitForAndroidLoginAvailable(timeouts.ONE_MIN);
+            await this.waitForAndroidLoginAvailable(timeouts.ONE_MIN, loginReadyElement);
         } else {
             // iOS: retry if the server returns "Cannot connect" (transient infra issue).
             // Re-entering the URL re-validates the form and re-enables the Connect button.
@@ -76,7 +82,7 @@ class ServerScreen {
                     await this.tapConnectButton();
                 }
                 try {
-                    await waitForElementToExist(this.usernameInput, timeouts.HALF_MIN);
+                    await waitForElementToExist(loginReadyElement, timeouts.HALF_MIN);
                     lastError = undefined;
                     break;
                 } catch (e) {
@@ -105,7 +111,7 @@ class ServerScreen {
      * Espresso from finding views in the underlying activity, so we must
      * dismiss it before `usernameInput` becomes findable.
      */
-    waitForAndroidLoginAvailable = async (timeout: number) => {
+    waitForAndroidLoginAvailable = async (timeout: number, loginReadyElement: Detox.NativeElement = this.usernameInput) => {
         const deadline = Date.now() + timeout;
         const POLL = 1000;
         const okayButton = element(by.text('Okay'));
@@ -127,7 +133,7 @@ class ServerScreen {
 
             // Alert is not up. Try to find usernameInput now.
             try {
-                await waitFor(this.usernameInput).toExist().withTimeout(POLL);
+                await waitFor(loginReadyElement).toExist().withTimeout(POLL);
                 return;
             } catch {
                 // Login form not visible yet — loop.
@@ -135,7 +141,7 @@ class ServerScreen {
         }
         /* eslint-enable no-await-in-loop */
 
-        throw new Error(`waitForAndroidLoginAvailable: usernameInput not reachable within ${timeout}ms`);
+        throw new Error(`waitForAndroidLoginAvailable: login form not reachable within ${timeout}ms`);
     };
 
     /**

@@ -7,9 +7,15 @@
 #   workflow_dispatch  the same gates, by hand, whether or not the variable is set. A hand run
 #                  dispatches E2E Tests, which posts each lane on its required check
 #                  (e2e-test/detox-ios, e2e-test/detox-android, e2e-test/detox-ipad, e2e-test/maestro-ios,
-#                  e2e-test/maestro-android). It also writes those contexts when the variable is true and the gates skip the run.
+#                  e2e-test/maestro-android). The SSO lanes (detox-ios-sso, detox-android-sso) post e2e-test/detox-ios-sso
+#                  and e2e-test/detox-android-sso, which are never required checks. It also writes the required
+#                  contexts when the variable is true and the gates skip the run.
 #
 # Gate 1: ci succeeded for this commit. A run whose pull request has since moved on is skipped.
+# The SSO lanes are not in an automatic run's lanes. A pull request that touches SSO (src/sso.ts lists the paths) also
+# runs detox-android-sso, and a push to main or a release-<major>.<minor> branch that touches SSO runs detox-ios-sso and
+# detox-android-sso. A hand run names them. A fork pull request never gets them.
+#
 # Gate 2: a same-repo pull request into main or release-<major>.<minor> whose files match the path
 # list in this workflow, and which has no E2E/Override label. A push to those branches is always run.
 # A fork pull request into those branches runs the Detox lanes after its ci succeeds. The Maestro
@@ -37,8 +43,8 @@
 #            build_fingerprint. Any other build gets a pending status, its lanes' statuses "waiting for" it, and an
 #            E2E Tests - App Build run, which saves the build to the cache and whose finalize starts the lanes with
 #            build_run_id.
-# The builds are e2e-test/ios-simulator-build (detox-ios, detox-ipad, maestro-ios),
-# e2e-test/android-debug-build and e2e-test/android-release-build. Unset, E2E Tests runs
+# The builds are e2e-test/ios-simulator-build (detox-ios, detox-ipad, maestro-ios, detox-ios-sso),
+# e2e-test/android-debug-build (detox-android, detox-android-sso) and e2e-test/android-release-build. Unset, E2E Tests runs
 # with its lanes and builds together.
 name: E2E Tests Dispatch
 
@@ -58,7 +64,7 @@ on:
         type: string
         default: ""
       lanes:
-        description: "Comma-separated lanes: detox-ios, detox-ipad, detox-android, maestro-ios, maestro-android"
+        description: "Comma-separated lanes: detox-ios, detox-ipad, detox-android, maestro-ios, maestro-android, detox-ios-sso, detox-android-sso"
         required: false
         type: string
         default: "detox-ios,detox-ipad,detox-android,maestro-ios,maestro-android"

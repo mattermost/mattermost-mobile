@@ -58,7 +58,10 @@ const LoadingError = ({loading, message, onRetry, title}: Props) => {
     return (
         <View style={styles.container}>
             <LoadingErrorSvg/>
-            <Text style={[typography('Heading', 400), styles.header]}>
+            <Text
+                style={[typography('Heading', 400), styles.header]}
+                testID='loading_error.title'
+            >
                 {title}
             </Text>
             <Text style={[typography('Body', 200), styles.body]}>
@@ -69,6 +72,7 @@ const LoadingError = ({loading, message, onRetry, title}: Props) => {
                     text={intl.formatMessage({id: 'loading_error.retry', defaultMessage: 'Retry'})}
                     onPress={onRetry}
                     size='lg'
+                    testID='loading_error.retry.button'
                     theme={theme}
                 />
             </View>

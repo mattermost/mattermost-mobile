@@ -1,0 +1,81 @@
+# Sub-flow: start from a fresh install, connect to the server and tap an SSO button, which opens
+# the system browser (default login mode). Does not log in with the test user.
+# Usage:
+#   - runFlow:
+#       file: ../../subflows/sso/open_sso_login.yml
+#       env:
+#         SSO_TYPE: SAML   # or OPENID
+# Requires: SITE_1_URL env var; the server must already have the SSO provider enabled
+# (fixtures/sso_server_config.ts).
+appId: ${MAESTRO_APP_ID}
+---
+# # Start from a fresh install so no earlier session or server is registered.
+# Same launch rules as auth/login.yml: iOS relaunches with clearState unless the batch
+# runner already reinstalled the app; Android must not use stopApp.
+- runFlow:
+    when:
+      platform: iOS
+      true: ${typeof MAESTRO_APP_RESET_BY_RUNNER === 'undefined' || MAESTRO_APP_RESET_BY_RUNNER !== 'true'}
+    commands:
+      - retry:
+          maxRetries: 3
+          commands:
+            - launchApp:
+                stopApp: true
+                clearState: true
+- runFlow:
+    when:
+      platform: iOS
+      true: ${typeof MAESTRO_APP_RESET_BY_RUNNER !== 'undefined' && MAESTRO_APP_RESET_BY_RUNNER === 'true'}
+    commands:
+      - launchApp:
+          stopApp: true
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - launchApp:
+          stopApp: false
+          clearState: true
+- waitForAnimationToEnd:
+    timeout: 5000
+- tapOn:
+    text: "Allow"
+    optional: true
+
+# * Verify the server form is shown. iOS exposes display_help, not the URL input, to
+# accessibility (see subflows/server/connect_server.yml).
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: "server_form.display_help"
+          timeout: 180000
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: "server_form.server_url.input"
+          timeout: 90000
+
+# # Connect to the server.
+- runFlow:
+    when:
+      platform: iOS
+    file: ../server/connect_server_ios.yml
+- runFlow:
+    when:
+      platform: Android
+    file: ../server/connect_server.yml
+
+# * Verify the login screen offers the SSO provider, then tap it.
+- extendedWaitUntil:
+    visible:
+      id: "login.sso_button.${SSO_TYPE}"
+    timeout: 60000
+- tapOn:
+    id: "login.sso_button.${SSO_TYPE}"

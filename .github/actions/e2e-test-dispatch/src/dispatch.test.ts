@@ -136,7 +136,11 @@ test("a ci run calls prod on the v1 channel unless the account and channel input
     assert.equal(unset.outputs.decision, "dispatch");
     assert.equal(unset.outputs.account, "prod");
     assert.equal(unset.outputs.channel, "v1");
-    assert.equal(unset.outputs.lanes, "detox-ios,detox-ipad,detox-android,maestro-ios,maestro-android");
+    // This client cannot read the push's files, which counts as touching SSO, so both SSO lanes run too.
+    assert.equal(
+        unset.outputs.lanes,
+        "detox-ios,detox-ipad,detox-android,maestro-ios,maestro-android,detox-ios-sso,detox-android-sso",
+    );
     assert.equal(unset.outputs["unrun-lanes"], "");
 
     const dev = io();
@@ -502,4 +506,273 @@ test("a fork whose ci run names a malformed repository is refused without a look
     const out = io();
     await assert.rejects(decide(forkRun({ RUN_REPO: "someone/x?head=y" }), client({}), out), isHalt);
     assert.equal(out.outputs.decision, "refuse");
+});
+
+const pushRun = (over: Env = {}): Env => ({
+    EVENT: "workflow_run",
+    DRY_RUN: "false",
+    ENABLED: "true",
+    REPO: "mattermost/mattermost-mobile",
+    RUN_SHA: SHA,
+    RUN_BRANCH: "main",
+    RUN_REPO: "mattermost/mattermost-mobile",
+    RUN_EVENT: "push",
+    ...over,
+});
+
+const WITH_SSO = "detox-ios,detox-ipad,detox-android,maestro-ios,maestro-android,detox-ios-sso,detox-android-sso";
+
+test("a push adds both SSO lanes only when its commit touches SSO, and on doubt", async () => {
+    const events = [{ type: "PushEvent", payload: { ref: "refs/heads/main", head: SHA, before: "c".repeat(40) } }];
+    const commit = (files: string[]) =>
+        client({
+            json: (path) => (path.includes("/events") ? events : { files: files.map((filename) => ({ filename })) }),
+        });
+
+    const sso = io();
+    await decide(pushRun(), commit(["app/screens/sso/index.tsx", "docs/readme.md"]), sso);
+    assert.equal(sso.outputs.decision, "dispatch");
+    assert.equal(sso.outputs.lanes, WITH_SSO);
+    assert.match(sso.outputs.reason, /touches SSO/);
+
+    const other = io();
+    await decide(pushRun(), commit(["app/screens/home/index.tsx"]), other);
+    assert.equal(other.outputs.lanes, "detox-ios,detox-ipad,detox-android,maestro-ios,maestro-android");
+
+    const release = io();
+    await decide(pushRun({ RUN_BRANCH: "release-2.47" }), commit(["detox/e2e/support/sso_ldap.ts"]), release);
+    assert.equal(release.outputs.lanes, WITH_SSO);
+
+    const unread = io();
+    await decide(
+        pushRun(),
+        client({
+            json: () => {
+                throw new TypeError("fetch failed");
+            },
+        }),
+        unread,
+    );
+    assert.equal(unread.outputs.lanes, WITH_SSO);
+
+    const full = io();
+    await decide(pushRun(), commit(Array.from({ length: 300 }, (_, i) => `docs/${i}.md`)), full);
+    assert.equal(full.outputs.lanes, WITH_SSO);
+});
+
+test("a push reads its whole before..after range when the push event is found", async () => {
+    const before = "c".repeat(40);
+    const events = [{ type: "PushEvent", payload: { ref: "refs/heads/main", head: SHA, before } }];
+    const paths: string[] = [];
+    const ranged = (files: string[]) =>
+        client({
+            json: (path) => {
+                paths.push(path);
+                return path.includes("/events") ? events : { files: files.map((filename) => ({ filename })) };
+            },
+        });
+
+    // The head commit alone is clean, the earlier commit of the push is not: only the range sees it.
+    const sso = io();
+    await decide(pushRun(), ranged(["app/screens/sso/index.tsx"]), sso);
+    assert.equal(sso.outputs.lanes, WITH_SSO);
+    assert.ok(paths.some((path) => path.includes(`/compare/${before}...${SHA}`)));
+
+    // An unknown before commit (the events lag, or cannot be read) may hide earlier commits of the push, so it counts
+    // as touching SSO without reading the head commit.
+    const unknown = io();
+    paths.length = 0;
+    await decide(
+        pushRun(),
+        client({
+            json: (path) => {
+                paths.push(path);
+                if (path.includes("/events")) return [];
+                return { files: [{ filename: "docs/readme.md" }] };
+            },
+        }),
+        unknown,
+    );
+    assert.equal(unknown.outputs.lanes, WITH_SSO);
+    assert.equal(paths.length, 1);
+
+    const failed = io();
+    await decide(
+        pushRun(),
+        client({
+            json: (path) => {
+                if (path.includes("/events")) throw new TypeError("fetch failed");
+                return { files: [{ filename: "docs/readme.md" }] };
+            },
+        }),
+        failed,
+    );
+    assert.equal(failed.outputs.lanes, WITH_SSO);
+
+    // A new branch has an all-zero before commit, so its push may hold several commits: it counts as touching SSO
+    // without reading the head commit alone.
+    const created = io();
+    paths.length = 0;
+    await decide(
+        pushRun(),
+        client({
+            json: (path) => {
+                paths.push(path);
+                if (path.includes("/events"))
+                    return [
+                        { type: "PushEvent", payload: { ref: "refs/heads/main", head: SHA, before: "0".repeat(40) } },
+                    ];
+                return { files: [{ filename: "docs/readme.md" }] };
+            },
+        }),
+        created,
+    );
+    assert.equal(created.outputs.lanes, WITH_SSO);
+    assert.equal(paths.length, 1);
+
+    const full = io();
+    await decide(pushRun(), ranged(Array.from({ length: 300 }, (_, i) => `docs/${i}.md`)), full);
+    assert.equal(full.outputs.lanes, WITH_SSO);
+});
+
+test("a pull request adds only the Android SSO lane, and only when it touches SSO", async () => {
+    const base = {
+        EVENT: "workflow_run",
+        DRY_RUN: "false",
+        ENABLED: "true",
+        REPO: "mattermost/mattermost-mobile",
+        RUN_SHA: SHA,
+        RUN_BRANCH: "branch",
+        RUN_REPO: "mattermost/mattermost-mobile",
+        RUN_EVENT: "pull_request",
+        RUN_PRS: JSON.stringify([{ number: 4, head: { sha: SHA, ref: "branch" } }]),
+        PATHS: paths,
+    };
+    const pull = {
+        state: "open",
+        changed_files: 1,
+        head: { sha: SHA, ref: "branch", repo: { full_name: "mattermost/mattermost-mobile" } },
+        base: { ref: "main" },
+    };
+    const changing = (filename: string) =>
+        client({
+            json: () => pull,
+            pages: (path) => (path.includes("/labels") ? [] : [{ filename, previous_filename: null }]),
+        });
+
+    const sso = io();
+    await decide(base, changing("app/screens/login/form.tsx"), sso);
+    assert.equal(sso.outputs.decision, "dispatch");
+    assert.equal(sso.outputs.lanes, "detox-ios,detox-android,detox-android-sso");
+    assert.match(sso.outputs.reason, /touches SSO/);
+
+    const other = io();
+    await decide(base, changing("app/screens/home/index.tsx"), other);
+    assert.equal(other.outputs.lanes, "detox-ios,detox-android");
+
+    const dispatcherOnly = io();
+    await decide(
+        base,
+        client({
+            json: () => pull,
+            pages: (path) => {
+                if (path.includes("/labels")) return [];
+                if (path.includes("/commits/")) return [{ ...pull, number: 4 }];
+                return [{ filename: ".github/actions/e2e-test-dispatch/src/x.ts", previous_filename: null }];
+            },
+        }),
+        dispatcherOnly,
+    );
+    // No app-impacting file: the required lanes stay skipped, with their statuses posted, and only the SSO lane starts.
+    assert.equal(dispatcherOnly.outputs.decision, "skip");
+    assert.equal(dispatcherOnly.outputs.start, "true");
+    assert.equal(dispatcherOnly.outputs.post, "true");
+    assert.equal(dispatcherOnly.outputs.lanes, "detox-android-sso");
+    assert.match(dispatcherOnly.outputs.reason, /touches SSO/);
+
+    const docsOnly = io();
+    await decide(
+        base,
+        client({
+            json: () => pull,
+            pages: (path) => {
+                if (path.includes("/labels")) return [];
+                if (path.includes("/commits/")) return [{ ...pull, number: 4 }];
+                return [{ filename: "docs/readme.md", previous_filename: null }];
+            },
+        }),
+        docsOnly,
+    );
+    assert.equal(docsOnly.outputs.decision, "skip");
+
+    // A skip blocked by another pull request with the same head becomes a dispatch, which still adds the SSO lane.
+    const blocked = io();
+    await decide(
+        base,
+        client({
+            json: () => pull,
+            pages: (path) => {
+                if (path.includes("/labels")) return [];
+                if (path.includes("/commits/"))
+                    return [
+                        { ...pull, number: 4 },
+                        { ...pull, number: 5 },
+                    ];
+                return [{ filename: ".github/actions/e2e-test-dispatch/src/x.ts", previous_filename: null }];
+            },
+        }),
+        blocked,
+    );
+    assert.equal(blocked.outputs.decision, "dispatch");
+    assert.equal(blocked.outputs.lanes, "detox-ios,detox-android,detox-android-sso");
+
+    // Labels that cannot be read fail open to E2E, which includes the SSO lane.
+    const unreadable = io();
+    await decide(
+        base,
+        client({
+            json: () => pull,
+            pages: (path) => {
+                if (path.includes("/labels")) throw new TypeError("fetch failed");
+                return [];
+            },
+        }),
+        unreadable,
+    );
+    assert.equal(unreadable.outputs.decision, "dispatch");
+    assert.equal(unreadable.outputs.lanes, "detox-ios,detox-android,detox-android-sso");
+
+    const fork = io();
+    await decide(
+        base,
+        client({
+            json: () => ({ ...pull, head: { ...pull.head, repo: { full_name: "someone/fork" } } }),
+            pages: () => [{ filename: ".github/actions/e2e-test-dispatch/src/x.ts" }],
+        }),
+        fork,
+    );
+    assert.equal(fork.outputs.decision, "dispatch");
+    assert.doesNotMatch(fork.outputs.lanes, /sso/);
+});
+
+test("a hand run keeps the SSO lanes it names, except for a fork pull request", async () => {
+    const ci = { workflow_runs: [{ status: "completed", conclusion: "success" }] };
+    const named = io();
+    await decide(hand({ INPUT_LANES: "detox-ios-sso, detox-android-sso" }), client({ json: () => ci }), named);
+    assert.equal(named.outputs.lanes, "detox-ios-sso,detox-android-sso");
+
+    const pull = {
+        number: 9,
+        state: "open",
+        changed_files: 1,
+        head: { sha: SHA, ref: "fork-branch", repo: { full_name: "someone/mattermost-mobile" } },
+        base: { ref: "main" },
+    };
+    const fork = io();
+    await decide(
+        hand({ INPUT_PR: "9", INPUT_LANES: "detox-ios,detox-android-sso" }),
+        client({ json: (path) => (path.includes("/pulls/9") ? pull : ci) }),
+        fork,
+    );
+    assert.equal(fork.outputs.lanes, "detox-ios");
 });

@@ -22,8 +22,8 @@
 #
 # One status per build, not per lane, e2e-test/<ios|android>-<release|debug|simulator>-build:
 #   ios              e2e-test/ios-simulator-build    fastlane's simulator lane, the Release configuration for the
-#                                                    simulator; detox-ios, detox-ipad and maestro-ios
-#   android-detox    e2e-test/android-debug-build    the Detox debug APKs; detox-android
+#                                                    simulator; detox-ios, detox-ipad, maestro-ios and detox-ios-sso
+#   android-detox    e2e-test/android-debug-build    the Detox debug APKs; detox-android and detox-android-sso
 #   android-maestro  e2e-test/android-release-build  the Maestro release APK; maestro-android
 # None is required, and E2E/Override, E2E/Verified and the dispatch skip leave them alone.
 #

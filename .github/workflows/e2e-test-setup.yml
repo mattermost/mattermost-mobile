@@ -4,7 +4,8 @@ name: E2E Tests - Setup
 # Setup for e2e-test-ci.yml: validates its inputs, resolves the e2e-test-stack account, channel and server image,
 # and names each chosen lane's batch. The pending job then posts each lane's status. A lane's status is the
 # required check for that lane (e2e-test/detox-ios, e2e-test/detox-ipad, e2e-test/detox-android,
-# e2e-test/maestro-ios, e2e-test/maestro-android). The lane-to-device mapping in
+# e2e-test/maestro-ios, e2e-test/maestro-android); the SSO lanes' (e2e-test/detox-ios-sso,
+# e2e-test/detox-android-sso) are never required. The lane-to-device mapping in
 # .github/actions/e2e-test-dispatch still gives e2e-test-ci.yml each lane's device inputs.
 #
 # The lanes' app comes from one of three places (build-source):
@@ -29,7 +30,7 @@ on:
         type: string
         default: ""
       lanes:
-        description: "Comma-separated lanes: detox-ios, detox-ipad, detox-android, maestro-ios, maestro-android"
+        description: "Comma-separated lanes: detox-ios, detox-ipad, detox-android, maestro-ios, maestro-android, detox-ios-sso, detox-android-sso"
         type: string
         required: true
       account:
@@ -190,20 +191,20 @@ jobs:
             name=$(printf '%s' "$name" | tr -d '[:space:]')
             [ -n "$name" ] || continue
             case "$name" in
-              detox-ios | detox-ipad | detox-android | maestro-ios | maestro-android) ;;
-              *) echo "::error::unknown lane '${name}': lanes are detox-ios, detox-ipad, detox-android, maestro-ios and maestro-android"; exit 1 ;;
+              detox-ios | detox-ipad | detox-android | maestro-ios | maestro-android | detox-ios-sso | detox-android-sso) ;;
+              *) echo "::error::unknown lane '${name}': lanes are detox-ios, detox-ipad, detox-android, maestro-ios, maestro-android, detox-ios-sso and detox-android-sso"; exit 1 ;;
             esac
             lanes=$(jq -c --arg l "$name" 'if index($l) then . else . + [$l] end' <<< "$lanes")
           done
           if [ "$lanes" = '[]' ]; then
-            echo "::error::lanes names no lane: give one or more of detox-ios, detox-ipad, detox-android, maestro-ios and maestro-android"
+            echo "::error::lanes names no lane: give one or more of detox-ios, detox-ipad, detox-android, maestro-ios, maestro-android, detox-ios-sso and detox-android-sso"
             exit 1
           fi
           has() { jq -e --arg l "$1" 'index($l) != null' <<< "$lanes" > /dev/null; }
           build_ios=false
-          if has detox-ios || has detox-ipad || has maestro-ios; then build_ios=true; fi
+          if has detox-ios || has detox-ipad || has maestro-ios || has detox-ios-sso; then build_ios=true; fi
           build_android_detox=false
-          if has detox-android; then build_android_detox=true; fi
+          if has detox-android || has detox-android-sso; then build_android_detox=true; fi
           build_android_maestro=false
           if has maestro-android; then build_android_maestro=true; fi
           if [ -n "$BUILD_RUN_ID" ] && [ -n "$BUILD_FINGERPRINT" ]; then
@@ -256,7 +257,7 @@ jobs:
             echo "server-image=${image}"
           } >> "$GITHUB_OUTPUT"
 
-      # Each lane's batch name, <dt|ms>-<ios|ipad|andr>-<run type>, which create, provision, the test jobs and destroy
+      # Each lane's batch name, <dt|dts|ms>-<ios|ipad|andr>-<run type>, which create, provision, the test jobs and destroy
       # use; the run id in the instance key tells runs apart. The run type is pr with pr_number, else main on main and
       # rel on release-<major>.<minor>, the only refs e2e-test-ci.yml runs on.
       - name: e2e-tests/batch
@@ -279,7 +280,8 @@ jobs:
           fi
           batches=$(jq -c --arg t "$type" '
             {"detox-ios": "dt-ios", "detox-ipad": "dt-ipad", "detox-android": "dt-andr",
-             "maestro-ios": "ms-ios", "maestro-android": "ms-andr"} as $prefix
+             "maestro-ios": "ms-ios", "maestro-android": "ms-andr",
+             "detox-ios-sso": "dts-ios", "detox-android-sso": "dts-andr"} as $prefix
             | map({key: ., value: "\($prefix[.])-\($t)"}) | from_entries' <<< "$LANES")
           echo "batches=${batches}" >> "$GITHUB_OUTPUT"
 
@@ -340,7 +342,8 @@ jobs:
                   return;
                 }
                 // The Maestro lanes load local actions and scripts from the commit under test, with the batch's admin.
-                const maestro = JSON.parse(process.env.LANES).filter((l) => l.startsWith('maestro-'));
+                // The SSO lanes hand the identity provider's admin credentials to it.
+                const maestro = JSON.parse(process.env.LANES).filter((l) => l.startsWith('maestro-') || l.endsWith('-sso'));
                 if (maestro.length > 0) {
                   core.setFailed(`fork pull request #${pr.number}: ${maestro.join(', ')} do not run a fork pull request`);
                   return;
