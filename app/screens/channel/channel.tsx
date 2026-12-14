@@ -78,6 +78,7 @@ const Channel = ({
     const defaultHeight = useDefaultHeaderHeight();
     const [containerHeight, setContainerHeight] = useState(0);
     const [floatingCallHeight, setFloatingCallHeight] = useState(0);
+    const [noticeHeight, setNoticeHeight] = useState(0);
     const serverUrl = useServerUrl();
     const shouldRender = !switchingTeam && !switchingChannels && shouldRenderPosts && Boolean(channelId);
     const currentScreen = useCurrentScreen();
@@ -154,6 +155,10 @@ const Channel = ({
     const floatingTop = defaultHeight + (includeBookmarkBar ? BOOKMARKS_BAR_HEIGHT : 0) + (includeChannelBanner ? CHANNEL_BANNER_HEIGHT : 0) + FLOATING_TOP_MARGIN;
     const noticeTop = showFloatingCallContainer ? floatingTop + floatingCallHeight + FLOATING_TOP_MARGIN : floatingTop;
 
+    // The new messages pill sits below the header, ignoring the bars under it, and already moves
+    // down for the call bar. This keeps it below the notice, which already sits below the call bar.
+    const moreMessagesMinTop = noticeHeight ? (noticeTop + noticeHeight) - defaultHeight : 0;
+
     return (
         <SafeAreaView
             style={styles.flex}
@@ -176,6 +181,7 @@ const Channel = ({
                     scheduledPostCount={scheduledPostCount}
                     containerHeight={containerHeight}
                     enabled={isVisible}
+                    moreMessagesMinTop={moreMessagesMinTop}
                 />
             )}
             {shouldRender && !waitingForCallHeight &&
@@ -183,6 +189,7 @@ const Channel = ({
                 channelId={channelId}
                 groupCallsAllowed={groupCallsAllowed}
                 top={noticeTop}
+                onHeightChange={setNoticeHeight}
             />
             }
             {showFloatingCallContainer && shouldRender &&

@@ -25,6 +25,7 @@ type Props = {
     channelId: string;
     isCRTEnabled?: boolean;
     isManualUnread?: boolean;
+    minTop: number;
     newMessageLineIndex: number;
     posts: PostList;
     registerScrollEndIndexListener: (fn: (endIndex: number) => void) => () => void;
@@ -105,6 +106,7 @@ const MoreMessages = ({
     channelId,
     isCRTEnabled,
     isManualUnread,
+    minTop,
     newMessageLineIndex,
     posts,
     registerViewableItemsListener,
@@ -129,7 +131,7 @@ const MoreMessages = ({
     const callsAdjustment = useCallsAdjustment(serverUrl, channelId);
 
     // The final top:
-    const adjustedTop = (isTablet ? 0 : insets.top) + callsAdjustment;
+    const adjustedTop = (isTablet ? 0 : insets.top) + Math.max(callsAdjustment, minTop);
 
     const BARS_FACTOR = Math.abs((1) / (HIDDEN_TOP - SHOWN_TOP));
 

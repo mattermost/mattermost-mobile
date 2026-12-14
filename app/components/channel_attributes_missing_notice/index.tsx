@@ -15,6 +15,7 @@ type OwnProps = {
     channelId: string;
     groupCallsAllowed: boolean;
     top: number;
+    onHeightChange: (height: number) => void;
 };
 
 type Props = OwnProps & {

@@ -1,9 +1,9 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import React, {useCallback, useMemo} from 'react';
+import React, {useCallback, useEffect, useMemo} from 'react';
 import {defineMessages, useIntl} from 'react-intl';
-import {View} from 'react-native';
+import {type LayoutChangeEvent, View} from 'react-native';
 
 import Button from '@components/button';
 import CompassIcon from '@components/compass_icon';
@@ -67,13 +67,16 @@ type Props = {
 
     // Distance from the top of the channel screen, below the header and its bars.
     top: number;
+
+    // Reports the notice's height, and 0 once it goes, so the new messages pill can sit below it.
+    onHeightChange: (height: number) => void;
 };
 
 /**
  * Tells a channel admin the channel lacks required attribute values they can set,
  * like the webapp's notice. Not dismissible: it goes once the values are set.
  */
-const ChannelAttributesMissingNotice = ({channelId, groupCallsAllowed, fields, top}: Props) => {
+const ChannelAttributesMissingNotice = ({channelId, groupCallsAllowed, fields, top, onHeightChange}: Props) => {
     const theme = useTheme();
     const styles = getStyleSheet(theme);
     const intl = useIntl();
@@ -85,10 +88,19 @@ const ChannelAttributesMissingNotice = ({channelId, groupCallsAllowed, fields, t
 
     const containerStyle = useMemo(() => [styles.container, {top}], [styles.container, top]);
 
+    const onLayout = useCallback((e: LayoutChangeEvent) => {
+        onHeightChange(e.nativeEvent.layout.height);
+    }, [onHeightChange]);
+
+    useEffect(() => {
+        return () => onHeightChange(0);
+    }, [onHeightChange]);
+
     return (
         <View
             style={containerStyle}
             testID='channel.missing_attributes_notice'
+            onLayout={onLayout}
         >
             <View style={styles.content}>
                 <CompassIcon
