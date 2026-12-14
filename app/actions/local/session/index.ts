@@ -21,6 +21,7 @@ import WebsocketManager from '@managers/websocket_manager';
 import {getDeviceToken} from '@queries/app/global';
 import {getExpiredSession} from '@queries/servers/system';
 import {getCurrentUser} from '@queries/servers/user';
+import DmGmAccessStore from '@store/dm_gm_access_store';
 import EphemeralStore from '@store/ephemeral_store';
 import RenderPermissionsStore from '@store/render_permissions_store';
 import {deleteFileCache, deleteFileCacheByDir} from '@utils/file';
@@ -162,6 +163,7 @@ export const terminateSession = async (serverUrl: string, removeServer: boolean)
     clearRedactionInvalidations(serverUrl);
     RedactionRevalidationManager.removeServer(serverUrl);
     RenderPermissionsStore.removeServer(serverUrl);
+    DmGmAccessStore.removeServer(serverUrl);
     EphemeralStore.clearManagedCategoryPropertyIds(serverUrl);
     EphemeralStore.clearClassificationCache(serverUrl);
     EphemeralStore.clearChannelAttributeValuesSynced(serverUrl);

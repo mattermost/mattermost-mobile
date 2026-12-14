@@ -13,6 +13,7 @@ import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import SessionAttributesManager from '@managers/session_attributes_manager';
 import {getConfig, getCurrentTeamId, getLicense} from '@queries/servers/system';
+import DmGmAccessStore from '@store/dm_gm_access_store';
 import EphemeralStore from '@store/ephemeral_store';
 import RenderPermissionsStore from '@store/render_permissions_store';
 import {getFullErrorMessage} from '@utils/errors';
@@ -94,6 +95,7 @@ export async function handleConfigChangedEvent(serverUrl: string, msg: WebSocket
         // come back with the next sync.
         if (prevConfig?.FeatureFlagChannelPermissionActions !== config?.FeatureFlagChannelPermissionActions) {
             RenderPermissionsStore.expireServer(serverUrl);
+            DmGmAccessStore.expireServer(serverUrl);
         }
 
         // Run last: a flag transition can wipe and recreate the server DB, invalidating

@@ -7,11 +7,13 @@ import {createIntl} from 'react-intl';
 import {DeviceEventEmitter} from 'react-native';
 
 import {ActionType, DeepLink, Events, Navigation, Screens, ServerErrors} from '@constants';
+import {DmGmAction} from '@constants/access_control';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import NetworkManager from '@managers/network_manager';
 import {getChannelById} from '@queries/servers/channel';
 import {getCurrentChannelId} from '@queries/servers/system';
+import DmGmAccessStore from '@store/dm_gm_access_store';
 import RenderPermissionsStore from '@store/render_permissions_store';
 import TestHelper from '@test/test_helper';
 
@@ -62,6 +64,7 @@ import {
     convertChannelToPrivate,
     handleKickFromChannel,
     handleChannelAccessDenied,
+    getDmGmAccessRevokedEvent,
     fetchGroupMessageMembersCommonTeams,
     convertGroupMessageToPrivateChannel,
     setChannelAutotranslation,
@@ -843,9 +846,7 @@ describe('app/actions/remote/channel', () => {
             expect(channels).toHaveLength(1);
         });
 
-        it.each(['D', 'G'])('should leave a %s channel alone', async (type) => {
-            // DMs and GMs are outside the channel-access policies, so a read denial naming
-            // one is not believed: purging it would lose a conversation the server still serves.
+        it.each(['D', 'G'])('should purge a %s channel', async (type) => {
             await operator.handleChannel({channels: [{id: channelId, display_name: 'Direct', team_id: '', type} as Channel], prepareRecordsOnly: false});
             await operator.handleMyChannel({channels: [{id: channelId, team_id: '', type} as Channel], myChannels: [{id: channelId, channel_id: channelId, user_id: user.id, roles: ''} as unknown as ChannelMembership], prepareRecordsOnly: false});
 
@@ -853,7 +854,30 @@ describe('app/actions/remote/channel', () => {
 
             expect(result).toEqual({});
             const channels = await operator.database.get('Channel').query().fetch();
-            expect(channels).toHaveLength(1);
+            expect(channels).toHaveLength(0);
+        });
+
+        it('should kick with the direct and group message event the error names when it is the current DM', async () => {
+            mockGetActiveServer.mockImplementation(() => ({url: serverUrl}));
+            await operator.handleChannel({channels: [{id: channelId, display_name: '', team_id: '', type: 'D'} as Channel], prepareRecordsOnly: false});
+            await operator.handleMyChannel({channels: [{id: channelId, team_id: '', type: 'D'} as Channel], myChannels: [{id: channelId, channel_id: channelId, user_id: user.id, roles: ''} as unknown as ChannelMembership], prepareRecordsOnly: false});
+            await operator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.CURRENT_CHANNEL_ID, value: channelId}, {id: SYSTEM_IDENTIFIERS.CURRENT_TEAM_ID, value: teamId}], prepareRecordsOnly: false});
+
+            const recipientListener = jest.fn();
+            const channelListener = jest.fn();
+            const subscriptions = [
+                DeviceEventEmitter.addListener(Events.DM_GM_RECIPIENT_ACCESS_REVOKED, recipientListener),
+                DeviceEventEmitter.addListener(Events.CHANNEL_ACCESS_REVOKED, channelListener),
+            ];
+
+            await handleChannelAccessDenied(serverUrl, channelId, {server_error_id: ServerErrors.DM_GM_READ_ACCESS_RECIPIENT_DENIED, status_code: 403});
+            subscriptions.forEach((subscription) => subscription.remove());
+            mockGetActiveServer.mockImplementation(() => false);
+
+            expect(recipientListener).toHaveBeenCalledTimes(1);
+            expect(channelListener).not.toHaveBeenCalled();
+            const channels = await operator.database.get('Channel').query().fetch();
+            expect(channels).toHaveLength(0);
         });
 
         it('should purge the channel when it is not the current one', async () => {
@@ -898,6 +922,55 @@ describe('app/actions/remote/channel', () => {
             mockGetActiveServer.mockImplementation(() => false);
 
             expect(displayNames).toEqual(['Channel 1']);
+        });
+    });
+
+    describe('getDmGmAccessRevokedEvent', () => {
+        afterEach(() => {
+            DmGmAccessStore.removeServer(serverUrl);
+        });
+
+        const perConversation = {decisions: {[DmGmAction.ReadAccess]: {allowed: true, evaluated: true, depends_on_other_users: true}}};
+        const deniedEverywhere = {decisions: {[DmGmAction.ReadAccess]: {allowed: false, evaluated: true}}};
+
+        const storeAnswer = (entry: typeof perConversation | typeof deniedEverywhere) => {
+            const claim = DmGmAccessStore.startFetch(serverUrl) as object;
+            DmGmAccessStore.finishFetch(serverUrl, claim, entry);
+        };
+
+        afterEach(() => {
+            delete (mockClient as Partial<Record<string, unknown>>).searchDmGmDecisions;
+        });
+
+        it('should follow the error when it names a direct and group message denial', async () => {
+            (mockClient as Record<string, unknown>).searchDmGmDecisions = jest.fn();
+
+            await expect(getDmGmAccessRevokedEvent(serverUrl, {server_error_id: ServerErrors.DM_GM_READ_ACCESS_DENIED})).resolves.toBe(Events.DM_GM_ACCESS_REVOKED);
+            await expect(getDmGmAccessRevokedEvent(serverUrl, {server_error_id: ServerErrors.DM_GM_READ_ACCESS_RECIPIENT_DENIED})).resolves.toBe(Events.DM_GM_RECIPIENT_ACCESS_REVOKED);
+            expect((mockClient as Record<string, jest.Mock>).searchDmGmDecisions).not.toHaveBeenCalled();
+        });
+
+        it('should follow a current session answer without asking again', async () => {
+            (mockClient as Record<string, unknown>).searchDmGmDecisions = jest.fn();
+            storeAnswer(perConversation);
+
+            await expect(getDmGmAccessRevokedEvent(serverUrl)).resolves.toBe(Events.DM_GM_RECIPIENT_ACCESS_REVOKED);
+            expect((mockClient as Record<string, jest.Mock>).searchDmGmDecisions).not.toHaveBeenCalled();
+        });
+
+        it('should ask for the session answer again when the stored one expired', async () => {
+            (mockClient as Record<string, unknown>).searchDmGmDecisions = jest.fn().mockResolvedValue(perConversation);
+            storeAnswer(deniedEverywhere);
+            DmGmAccessStore.expireServer(serverUrl);
+
+            await expect(getDmGmAccessRevokedEvent(serverUrl)).resolves.toBe(Events.DM_GM_RECIPIENT_ACCESS_REVOKED);
+            expect((mockClient as Record<string, jest.Mock>).searchDmGmDecisions).toHaveBeenCalledTimes(1);
+        });
+
+        it('should fall back to every conversation when the session answer cannot be had', async () => {
+            (mockClient as Record<string, unknown>).searchDmGmDecisions = jest.fn().mockRejectedValue(new Error('offline'));
+
+            await expect(getDmGmAccessRevokedEvent(serverUrl)).resolves.toBe(Events.DM_GM_ACCESS_REVOKED);
         });
     });
 

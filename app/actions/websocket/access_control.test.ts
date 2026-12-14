@@ -5,11 +5,13 @@ import {DeviceEventEmitter} from 'react-native';
 
 import {getRedactionEpochState, getRequiredRedactionEpoch} from '@actions/local/redaction';
 import {checkChannelAccess, reconcileChannelAccess} from '@actions/remote/channel_access';
+import {fetchDmGmAccess} from '@actions/remote/dm_gm_access';
 import {fetchPostThread, fetchPostsForChannel} from '@actions/remote/post';
 import {ActionType, Events, WebsocketEvents} from '@constants';
-import {DOWNLOAD_FILE_ATTACHMENT_ACTION, RenderPermissionAction} from '@constants/access_control';
+import {DOWNLOAD_FILE_ATTACHMENT_ACTION, DmGmAction, RenderPermissionAction} from '@constants/access_control';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
+import DmGmAccessStore from '@store/dm_gm_access_store';
 import EphemeralStore from '@store/ephemeral_store';
 import RenderPermissionsStore from '@store/render_permissions_store';
 import TestHelper from '@test/test_helper';
@@ -36,6 +38,10 @@ jest.mock('@actions/remote/post', () => ({
 jest.mock('@actions/remote/channel_access', () => ({
     checkChannelAccess: jest.fn(),
     reconcileChannelAccess: jest.fn(),
+}));
+
+jest.mock('@actions/remote/dm_gm_access', () => ({
+    fetchDmGmAccess: jest.fn(),
 }));
 
 const serverUrl = 'access-control.test.com';
@@ -96,6 +102,7 @@ const ATTRIBUTE_VIEW_RETRY_JITTER_MS = 3000;
 
 beforeEach(async () => {
     enableFakeTimers();
+    jest.mocked(fetchDmGmAccess).mockResolvedValue({});
     await DatabaseManager.init([serverUrl]);
     operator = DatabaseManager.serverDatabases[serverUrl]!.operator;
     await enableAbac(operator);
@@ -110,6 +117,7 @@ afterEach(async () => {
     clearRedactionInvalidations(serverUrl);
     clearRedactionInvalidations(otherServerUrl);
     RenderPermissionsStore.removeServer(serverUrl);
+    DmGmAccessStore.removeServer(serverUrl);
     await DatabaseManager.destroyServerDatabase(serverUrl);
     disableFakeTimers();
 });
@@ -463,12 +471,18 @@ describe('permission policy changed actions', () => {
         RenderPermissionsStore.setEntry(serverUrl, channelId, {epoch: 1, decisions: {}}, 60000);
     };
 
+    const seedDmGmDecisions = () => {
+        const claim = DmGmAccessStore.startFetch(serverUrl) as object;
+        DmGmAccessStore.finishFetch(serverUrl, claim, {decisions: {}});
+    };
+
     it('should raise the global epoch and reconcile the channel list when the server names no actions', async () => {
         handlePermissionPolicyUpdatedEvent(serverUrl, permissionPolicyUpdated());
         await flushCoalescer();
         await flushReconcileJitter();
 
         expect(await getRequiredRedactionEpoch(operator.database)).toBeGreaterThan(1);
+        expect(fetchDmGmAccess).toHaveBeenCalledWith(serverUrl);
         expect(reconcileChannelAccess).toHaveBeenCalledWith(serverUrl);
     });
 
@@ -509,6 +523,45 @@ describe('permission policy changed actions', () => {
         expect(RenderPermissionsStore.getEntry(serverUrl, channelId)?.expired).toBe(true);
         expect(reconcileChannelAccess).not.toHaveBeenCalled();
         expect(await getRequiredRedactionEpoch(operator.database)).toBe(1);
+    });
+
+    it('should expire the direct and group message decisions and fetch them, without a channel list reconcile, when dm_gm_read_access changed', async () => {
+        seedDecisions();
+        seedDmGmDecisions();
+
+        handlePermissionPolicyUpdatedEvent(serverUrl, permissionPolicyUpdated([DmGmAction.ReadAccess]));
+        await flushCoalescer();
+        await flushReconcileJitter();
+
+        expect(DmGmAccessStore.getEntry(serverUrl)?.expired).toBe(true);
+        expect(RenderPermissionsStore.getEntry(serverUrl, channelId)?.expired).toBe(true);
+        expect(fetchDmGmAccess).toHaveBeenCalledTimes(1);
+        expect(reconcileChannelAccess).not.toHaveBeenCalled();
+        expect(await getRequiredRedactionEpoch(operator.database)).toBe(1);
+    });
+
+    it.each([DmGmAction.Start, DmGmAction.WriteAccess])('should only expire the decisions when %s changed', async (action) => {
+        seedDmGmDecisions();
+
+        handlePermissionPolicyUpdatedEvent(serverUrl, permissionPolicyUpdated([action]));
+        await flushCoalescer();
+        await flushReconcileJitter();
+
+        expect(DmGmAccessStore.getEntry(serverUrl)?.expired).toBe(true);
+        expect(fetchDmGmAccess).not.toHaveBeenCalled();
+        expect(reconcileChannelAccess).not.toHaveBeenCalled();
+    });
+
+    it('should reconcile the channel list once when the direct and group message fetch already did', async () => {
+        jest.mocked(fetchDmGmAccess).mockResolvedValue({reconciled: true});
+
+        handlePermissionPolicyUpdatedEvent(serverUrl, permissionPolicyUpdated([RenderPermissionAction.ChannelReadAccess]));
+        handlePermissionPolicyUpdatedEvent(serverUrl, permissionPolicyUpdated([DmGmAction.ReadAccess]));
+        await flushCoalescer();
+        await flushReconcileJitter();
+
+        expect(fetchDmGmAccess).toHaveBeenCalledTimes(1);
+        expect(reconcileChannelAccess).not.toHaveBeenCalled();
     });
 
     it('should do nothing when the change touched no action, as an auto-add toggle does', async () => {

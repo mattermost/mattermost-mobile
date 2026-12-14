@@ -7,6 +7,7 @@ import {Alert} from 'react-native';
 import urlParse from 'url-parse';
 
 import {joinIfNeededAndSwitchToChannel, makeDirectChannel} from '@actions/remote/channel';
+import {getDmGmStartDenial} from '@actions/remote/dm_gm_access';
 import {showPermalink} from '@actions/remote/permalink';
 import {magicLinkLogin} from '@actions/remote/session';
 import {fetchUsersByUsernames} from '@actions/remote/user';
@@ -25,6 +26,7 @@ import {getCurrentUser, queryUsersByUsername} from '@queries/servers/user';
 import {navigateToRoot, updateParams} from '@screens/navigation';
 import EphemeralStore from '@store/ephemeral_store';
 import {NavigationStore} from '@store/navigation_store';
+import {alertDmGmCreateDenial, alertStartDenial} from '@utils/dm_gm_start';
 import {alertErrorWithFallback, errorBadChannel, errorUnkownUser} from '@utils/draft';
 import {getIntlShape} from '@utils/general';
 import {logError} from '@utils/log';
@@ -103,7 +105,16 @@ export async function handleDeepLink(deepLink: DeepLinkWithData, intlShape?: Int
                 }
 
                 if (userId) {
-                    makeDirectChannel(existingServerUrl, userId, '', true);
+                    // A DM not stored yet would be started, which a policy may prevent.
+                    const denial = await getDmGmStartDenial(existingServerUrl, [userId]);
+                    if (denial) {
+                        alertStartDenial(intl, denial, 1);
+                        break;
+                    }
+                    const {error} = await makeDirectChannel(existingServerUrl, userId, '', true);
+                    if (error) {
+                        alertDmGmCreateDenial(existingServerUrl, intl, error, 1);
+                    }
                 } else {
                     errorUnkownUser(intl);
                 }

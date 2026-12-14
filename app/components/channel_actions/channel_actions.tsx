@@ -22,6 +22,7 @@ type Props = {
     callsEnabled: boolean;
     testID?: string;
     canManageMembers: boolean;
+    writeDenied: boolean;
 }
 
 export const CHANNEL_ACTIONS_OPTIONS_HEIGHT = 62;
@@ -44,6 +45,7 @@ const ChannelActions = ({
     callsEnabled,
     canManageMembers,
     testID,
+    writeDenied,
 }: Props) => {
     const serverUrl = useServerUrl();
 
@@ -72,7 +74,7 @@ const ChannelActions = ({
                 testID={testID}
             />
             <View style={styles.separator}/>
-            {isDMOrGM &&
+            {isDMOrGM && !writeDenied &&
                 <SetHeaderBox
                     channelId={channelId}
                     inModal={inModal}

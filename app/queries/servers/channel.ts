@@ -11,7 +11,7 @@ import {General, Permissions} from '@constants';
 import {MM_TABLES} from '@constants/database';
 import {sanitizeLikeString} from '@helpers/database';
 import EphemeralStore from '@store/ephemeral_store';
-import {isDefaultChannel, isDMorGM} from '@utils/channel';
+import {getDirectChannelName, getGroupChannelName, isDefaultChannel, isDMorGM} from '@utils/channel';
 import {hasPermission} from '@utils/role';
 import {isSystemAdmin} from '@utils/user';
 
@@ -338,6 +338,23 @@ export const getChannelByName = async (database: Database, teamId: string, chann
         return channels[0];
     }
     return undefined;
+};
+
+/**
+ * Whether a direct or group message with exactly these people, the current user aside, is stored: one
+ * that opening needs no new conversation for. With no one else, the user's own direct message.
+ */
+export const hasStoredConversationWith = async (database: Database, currentUserId: string, otherUserIds: string[]) => {
+    const others = Array.from(new Set(otherUserIds.filter((id) => id !== currentUserId)));
+    if (others.length <= 1) {
+        const channelName = getDirectChannelName(currentUserId, others[0] ?? currentUserId);
+        return Boolean(await getChannelByName(database, '', channelName));
+    }
+
+    // Named after its members, so it is found without the other members' memberships, which are fetched
+    // separately and may be missing.
+    const channel = await getChannelByName(database, '', await getGroupChannelName([currentUserId, ...others]));
+    return channel?.type === General.GM_CHANNEL;
 };
 
 export const queryChannelsById = (database: Database, channelIds: string[]) => {

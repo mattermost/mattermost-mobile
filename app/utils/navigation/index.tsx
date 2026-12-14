@@ -1,6 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import {defineMessages, type IntlShape} from 'react-intl';
 import {Alert, DeviceEventEmitter} from 'react-native';
 
 import ChannelAccessRevoked, {FIXED_CONTENT_HEIGHT} from '@components/channel_access_revoked';
@@ -15,7 +16,6 @@ import {bottomSheetSnapPoint} from '@utils/helpers';
 import type {UserProfileProps} from '@screens/user_profile';
 import type {GalleryItemType} from '@typings/screens/gallery';
 import type {AvailableScreens} from '@typings/screens/navigation';
-import type {IntlShape} from 'react-intl';
 
 export const appearanceControlledScreens = new Set<AvailableScreens>([
     Screens.ONBOARDING,
@@ -77,19 +77,52 @@ export function alertChannelArchived(displayName: string, intl: IntlShape) {
     );
 }
 
-export function showChannelAccessRevoked(displayName: string, intl: IntlShape) {
-    const MIN_TEXT_CONTAINER_HEIGHT = 80;
-    const MAX_TEXT_CONTAINER_HEIGHT = 320;
-    const text = intl.formatMessage({
+const accessRevokedMessages = defineMessages({
+    channelDescription: {
         id: 'channel_access_revoked.description',
         defaultMessage: 'You no longer have access to {displayName}. It will reappear here if access is restored.',
-    }, {displayName});
-    const renderContent = () => (<ChannelAccessRevoked text={text}/>);
+    },
+    dmGmTitle: {
+        id: 'channel_access_revoked.dm_gm.title',
+        defaultMessage: 'No longer available',
+    },
+    dmGmDescription: {
+        id: 'channel_access_revoked.dm_gm.description',
+        defaultMessage: 'You no longer have access to direct and group messages. They will reappear if access is restored.',
+    },
+    dmGmRecipientDescription: {
+        id: 'channel_access_revoked.dm_gm_recipient.description',
+        defaultMessage: "You can't read messages in this conversation because of the people in it.",
+    },
+});
+
+function showAccessRevoked(text: string, title?: string) {
+    const MIN_TEXT_CONTAINER_HEIGHT = 80;
+    const MAX_TEXT_CONTAINER_HEIGHT = 320;
+    const renderContent = () => (
+        <ChannelAccessRevoked
+            text={text}
+            title={title}
+        />
+    );
 
     // The sheet cannot grow to fit its content, so size it from the rendered text: the channel
     // name and the translation both change how many lines the description wraps to.
     const textHeight = Math.min(Math.max(bottomSheetSnapPoint(text.length / 100, 100), MIN_TEXT_CONTAINER_HEIGHT), MAX_TEXT_CONTAINER_HEIGHT);
     bottomSheet(renderContent, [1, FIXED_CONTENT_HEIGHT + textHeight]);
+}
+
+export function showChannelAccessRevoked(displayName: string, intl: IntlShape) {
+    showAccessRevoked(intl.formatMessage(accessRevokedMessages.channelDescription, {displayName}));
+}
+
+/**
+ * The open direct or group message was lost to a read denial: every conversation, or this one
+ * because of the people in it.
+ */
+export function showDmGmAccessRevoked(byRecipient: boolean, intl: IntlShape) {
+    const description = byRecipient ? accessRevokedMessages.dmGmRecipientDescription : accessRevokedMessages.dmGmDescription;
+    showAccessRevoked(intl.formatMessage(description), intl.formatMessage(accessRevokedMessages.dmGmTitle));
 }
 
 export function alertTeamAddError(error: unknown, intl: IntlShape) {
