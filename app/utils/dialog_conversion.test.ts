@@ -783,6 +783,38 @@ describe('dialog_conversion', () => {
             expect(result.type).toBe('action_button');
             expect(result.action_button_url).toBe('/plugins/my-plugin/child-dialog');
             expect(result.action_button_context).toEqual({parent_id: '123'});
+            expect(result).not.toHaveProperty('action_button_style');
+            expect(result).not.toHaveProperty('action_button_icon');
+        });
+
+        it('should carry action_button style and icon for action_button elements', () => {
+            const element = {
+                name: 'cancel',
+                type: DialogElementTypes.ACTION_BUTTON,
+                display_name: 'Cancel order',
+                action_button: {url: '/plugins/my-plugin/cancel', style: 'danger', icon: 'close-circle-outline'},
+            } as DialogElement;
+
+            const result = convertDialogElementToAppField(element);
+
+            expect(result.action_button_style).toBe('danger');
+            expect(result.action_button_icon).toBe('close-circle-outline');
+        });
+
+        it('should carry option styles for select elements', () => {
+            const element = {
+                name: 'status',
+                type: DialogElementTypes.SELECT,
+                display_name: 'Status',
+                options: [{text: 'Shipped', value: 'shipped', style: 'success'}, {text: 'Pending', value: 'pending'}],
+            } as DialogElement;
+
+            const result = convertDialogElementToAppField(element);
+
+            expect(result.options).toEqual([
+                {label: 'Shipped', value: 'shipped', style: 'success'},
+                {label: 'Pending', value: 'pending'},
+            ]);
         });
 
         it('should not mark action_button elements as required when optional is omitted', () => {
@@ -1647,6 +1679,18 @@ describe('dialog_conversion', () => {
             } as DialogElement);
 
             expect(field.collapsible_config?.layout).toBe('grid');
+        });
+
+        it('should carry a grid container\'s actions_label', () => {
+            const field = convertDialogElementToAppField({
+                name: 'orders',
+                type: DialogElementTypes.COLLAPSIBLE,
+                display_name: 'Orders',
+                subtype: 'grid',
+                collapsible_config: {elements: [], actions_label: 'Order actions'},
+            } as unknown as DialogElement);
+
+            expect(field.collapsible_config?.actions_label).toBe('Order actions');
         });
 
         it('falls back to a stacked layout for any other collapsible subtype', () => {

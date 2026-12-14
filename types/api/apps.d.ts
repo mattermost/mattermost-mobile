@@ -156,6 +156,9 @@ type AppSelectOption = {
     label?: string;
     value?: string;
     icon_data?: string;
+
+    // Same values as a message attachment button's style.
+    style?: string;
 };
 
 type AppFieldType = string;
@@ -211,6 +214,8 @@ type AppField = {
     // Action button props
     action_button_url?: string;
     action_button_context?: Record<string, string>;
+    action_button_style?: string;
+    action_button_icon?: string;
 
     // Collapsible section props
     collapsible_config?: AppCollapsibleConfig;
@@ -227,6 +232,9 @@ type AppCollapsibleConfig = {
     // narrow for a row of inputs, the table shows values and a row is filled
     // in on its own screen; see apps_form_grid.tsx.
     layout?: 'stacked' | 'grid';
+
+    // On a grid container, the heading over each row's actions.
+    actions_label?: string;
 };
 
 type DateTimeConfig = {

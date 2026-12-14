@@ -360,12 +360,13 @@ describe('AppsFormComponent grid layout', () => {
         } as AppField],
     };
 
-    const oneRowForm = (fields: AppField[]): Partial<AppForm> => ({
+    const oneRowForm = (fields: AppField[], gridConfig: AppCollapsibleConfig = {}): Partial<AppForm> => ({
         fields: [{
             name: 'orders',
             type: 'collapsible',
             label: 'Orders',
             collapsible_config: {
+                ...gridConfig,
                 layout: 'grid',
                 fields: [{name: 'row1', type: 'collapsible', label: 'Row 1', collapsible_config: {fields}} as AppField],
             },
@@ -542,6 +543,7 @@ describe('AppsFormComponent grid layout', () => {
         expect(mockFieldProps.row1_order).toBeTruthy();
         expect(mockFieldProps.r1_details).toBeUndefined();
         const section = getByTestId('apps_form_row_actions');
+        expect(getByTestId('apps_form_row_actions.heading')).toHaveTextContent('Actions');
         expect(within(section).getByText('Details')).toBeTruthy();
 
         jest.mocked(executeDialogAction).mockResolvedValueOnce({error: new Error('failed')});
@@ -550,6 +552,91 @@ describe('AppsFormComponent grid layout', () => {
         });
         expect(executeDialogAction).toHaveBeenCalledWith(serverUrl, '/r1_track', undefined);
         expect(showSnackBar).toHaveBeenCalledWith({barType: SNACK_BAR_TYPE.DIALOG_ACTION_ERROR});
+    });
+
+    it('should head a row\'s actions with its grid\'s actions_label', () => {
+        const form = oneRowForm(
+            [{name: 'cell_order', type: 'text', label: 'Order'}, {name: 'r1_track', type: 'action_button', label: 'Track', action_button_url: '/track'}],
+            {actions_label: 'Order actions'},
+        );
+        const {getByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
+
+        openRow(getByTestId);
+
+        expect(getByTestId('apps_form_row_actions.heading')).toHaveTextContent('Order actions');
+    });
+
+    it('should show an action\'s icon only when it is a known Compass glyph', () => {
+        const form = oneRowForm([
+            {name: 'cell_order', type: 'text', label: 'Order'},
+            {name: 'r1_details', type: 'action_button', label: 'Details', action_button_url: '/details', action_button_icon: 'eye-outline'},
+            {name: 'r1_track', type: 'action_button', label: 'Track', action_button_url: '/track', action_button_icon: 'not-a-glyph'},
+        ]);
+        const {getByTestId, queryByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
+
+        openRow(getByTestId);
+
+        expect(getByTestId('apps_form_row_actions.r1_details.icon')).toBeTruthy();
+        expect(getByTestId('apps_form_row_actions.r1_details')).toHaveProp('accessibilityLabel', 'Details');
+        expect(queryByTestId('apps_form_row_actions.r1_track.icon')).toBeNull();
+        expect(getByTestId('apps_form_row_actions.r1_track')).toHaveTextContent('Track');
+    });
+
+    it('should set danger actions apart in an error-tinted card below the others, and colour styled ones', () => {
+        const theme = Preferences.THEMES.denim;
+        const form = oneRowForm([
+            {name: 'cell_order', type: 'text', label: 'Order'},
+            {name: 'r1_cancel', type: 'action_button', label: 'Cancel order', action_button_url: '/cancel', action_button_style: 'danger'},
+            {name: 'r1_details', type: 'action_button', label: 'Details', action_button_url: '/details'},
+            {name: 'r1_track', type: 'action_button', label: 'Track', action_button_url: '/track', action_button_style: 'success'},
+        ]);
+        const {getByTestId, getByText} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
+
+        openRow(getByTestId);
+
+        const regular = getByTestId('apps_form_row_actions.default');
+        const danger = getByTestId('apps_form_row_actions.danger');
+        expect(within(regular).getByText('Details')).toBeTruthy();
+        expect(within(regular).getByText('Track')).toBeTruthy();
+        expect(within(regular).queryByText('Cancel order')).toBeNull();
+        expect(within(danger).getByText('Cancel order')).toBeTruthy();
+
+        const cards = within(getByTestId('apps_form_row_actions')).getAllByTestId(/^apps_form_row_actions\.(default|danger)$/);
+        expect(cards.map((card) => card.props.testID)).toEqual(['apps_form_row_actions.default', 'apps_form_row_actions.danger']);
+
+        const dangerStyle = StyleSheet.flatten(danger.props.style);
+        expect(dangerStyle.backgroundColor).toBe(changeOpacity(theme.errorTextColor, 0.08));
+        expect(dangerStyle.borderColor).toBe(theme.errorTextColor);
+        expect(StyleSheet.flatten(getByText('Cancel order').props.style).color).toBe(theme.errorTextColor);
+        expect(StyleSheet.flatten(getByText('Track').props.style).color).toBe(theme.onlineIndicator);
+        expect(StyleSheet.flatten(getByText('Details').props.style).color).toBe(theme.buttonBg);
+    });
+
+    it('should colour a card\'s badge and summary values from their chosen options\' styles', () => {
+        const theme = Preferences.THEMES.denim;
+        const form = oneRowForm([
+            {name: 'cell_order', type: 'text', label: 'Order', value: 'SO-1042'},
+            {name: 'cell_status', type: 'radio', label: 'Status', value: 'shipped', options: [{label: 'Shipped', value: 'shipped', style: 'success'}]},
+            {name: 'cell_priority', type: 'static_select', label: 'Priority', value: {label: 'Urgent', value: 'urgent'}, options: [{label: 'Urgent', value: 'urgent', style: 'danger'}]},
+            {name: 'cell_carrier', type: 'static_select', label: 'Carrier', value: 'ups', options: [{label: 'UPS', value: 'ups', style: 'primary'}]},
+        ]);
+        const {getByTestId, getByText} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
+
+        expect(StyleSheet.flatten(getByTestId('apps_form_cards.row.row1.badge').props.style).backgroundColor).toBe(changeOpacity(theme.onlineIndicator, 0.12));
+        expect(StyleSheet.flatten(getByText('Shipped').props.style).color).toBe(theme.onlineIndicator);
+        expect(StyleSheet.flatten(getByText('Urgent').props.style).color).toBe(theme.errorTextColor);
+        expect(StyleSheet.flatten(getByText('UPS').props.style).color).toBe(theme.centerChannelColor);
+        expect(getByTestId('apps_form_cards.row.row1').props.accessibilityLabel).toBe('Open SO-1042, Shipped, Priority: Urgent, Carrier: UPS');
+    });
+
+    it('should lay a row\'s fields out inset, while a form without a grid keeps the default layout', () => {
+        const {getByTestId, unmount} = renderWithEverything(<AppsFormComponent {...getProps(gridForm)}/>, {database, serverUrl});
+        openRow(getByTestId);
+        expect(mockFieldProps.cell_order).toMatchObject({variant: 'inset'});
+        unmount();
+
+        renderWithEverything(<AppsFormComponent {...getProps({fields: [{name: 'plain', type: 'text', label: 'Plain'}]})}/>, {database, serverUrl});
+        expect(mockFieldProps.plain).toMatchObject({variant: 'default'});
     });
 
     it('opens a row titled in the header, with back in place of close, which returns to the cards', () => {

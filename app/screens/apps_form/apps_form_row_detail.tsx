@@ -18,6 +18,9 @@ type Props = {
     // which is the point of having one.
     renderField: (field: AppField, index: number) => React.ReactNode;
     excludeName?: string;
+
+    // The heading over the row's actions, from its grid container.
+    actionsLabel?: string;
 };
 
 /**
@@ -30,7 +33,7 @@ type Props = {
  * already in them, and the dialog is still submitted as a whole. The header's
  * back and Done buttons both return to the cards.
  */
-const AppsFormRowDetail = ({row, renderField, excludeName}: Props) => {
+const AppsFormRowDetail = ({row, renderField, excludeName, actionsLabel}: Props) => {
     // An unnamed section is kept: its own fields are named, and this view is
     // the only place they can be edited.
     const {fields, actions} = useMemo(() => {
@@ -49,7 +52,12 @@ const AppsFormRowDetail = ({row, renderField, excludeName}: Props) => {
     return (
         <View testID={`apps_form_row_detail.${row.name}`}>
             {fields.map((f, index) => renderField(f, index))}
-            {actions.length > 0 && <AppsFormRowActions actions={actions}/>}
+            {actions.length > 0 && (
+                <AppsFormRowActions
+                    actions={actions}
+                    label={actionsLabel}
+                />
+            )}
         </View>
     );
 };

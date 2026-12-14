@@ -91,6 +91,23 @@ export function findGridRow(fields: AppField[] | undefined, key: string): AppFie
     return findCollapsible(fields, key);
 }
 
+// The collapsible that directly holds `child`, matched by reference.
+export function findParentCollapsible(fields: AppField[] | undefined, child: AppField): AppField | undefined {
+    for (const field of fields || []) {
+        if (field.type !== AppFieldTypes.COLLAPSIBLE) {
+            continue;
+        }
+        if (field.collapsible_config?.fields?.includes(child)) {
+            return field;
+        }
+        const found = findParentCollapsible(field.collapsible_config?.fields, child);
+        if (found) {
+            return found;
+        }
+    }
+    return undefined;
+}
+
 /**
  * Owns which grid row (if any) is open on its own single-row screen.
  *
@@ -117,6 +134,12 @@ export default function useGridRow(fields: AppField[] | undefined, submitButtons
         }
         return findGridRow(fields, openRowName);
     }, [fields, openRowName]);
+
+    // Rows take their actions heading from the grid that holds them.
+    const openRowActionsLabel = useMemo(
+        () => (openRow ? findParentCollapsible(fields, openRow)?.collapsible_config?.actions_label : undefined),
+        [fields, openRow],
+    );
 
     // Open a row, remembering the field tree it was resolved against.
     const openRowByKey = useCallback((key: string) => {
@@ -171,5 +194,5 @@ export default function useGridRow(fields: AppField[] | undefined, submitButtons
         return () => subscription.remove();
     }, [openRow, closeRow]);
 
-    return {openRow, setOpenRowName: openRowByKey, closeRow, rowTitle};
+    return {openRow, openRowActionsLabel, setOpenRowName: openRowByKey, closeRow, rowTitle};
 }

@@ -32,10 +32,13 @@ import {typography} from '@utils/typography';
 
 import AppsFormCards from './apps_form_cards';
 import AppsFormField from './apps_form_field';
+import InsetFieldContainer from './apps_form_field/inset_field_container';
 import AppsFormRowDetail from './apps_form_row_detail';
 import CollapsibleSection from './collapsible_section';
 import DialogIntroductionText from './dialog_introduction_text';
 import useGridRow from './use_grid_row';
+
+import type {AppsFormFieldVariant} from './apps_form_field/apps_form_field';
 
 const getStyleFromTheme = makeStyleSheetFromTheme((theme: Theme) => {
     return {
@@ -277,7 +280,7 @@ function AppsFormComponent({
     const [values, dispatchValues] = useReducer(valuesReducer, form.fields, initValues);
 
     // Owns which grid row (if any) is open on its own screen.
-    const {openRow, setOpenRowName, closeRow, rowTitle} = useGridRow(form.fields, form.submit_buttons, values);
+    const {openRow, openRowActionsLabel, setOpenRowName, closeRow, rowTitle} = useGridRow(form.fields, form.submit_buttons, values);
 
     // Tracks per-section expand triggers. Incrementing a key forces the named
     // CollapsibleSection to open even if the user previously collapsed it.
@@ -691,7 +694,7 @@ function AppsFormComponent({
     const openRowTitle = openRow ? rowTitle(openRow) : '';
     const formTitle = form.title || '';
     useDidUpdate(() => {
-        navigation.setOptions({
+        const applyHeader = () => navigation.setOptions({
             headerTitle: openRow ? openRowTitle : formTitle,
             headerLeft: openRow ? () => (
                 <View testID='apps_form_row_detail.back'>
@@ -704,7 +707,14 @@ function AppsFormComponent({
                 </View>
             ) : getModalHeaderOptions(theme, close, 'close.apps_form.button').headerLeft,
         });
-    }, [Boolean(openRow), openRowTitle, formTitle]);
+        applyHeader();
+
+        // On a theme change the route re-applies the dialog's own header after
+        // this runs (a parent's effects run after its children's), which would
+        // put the form's close button on an open row.
+        const frame = requestAnimationFrame(applyHeader);
+        return () => cancelAnimationFrame(frame);
+    }, [Boolean(openRow), openRowTitle, formTitle, theme]);
 
     const performLookup = useCallback(async (name: string, userInput: string): Promise<AppSelectOption[]> => {
         const field = flattenAppFields(form.fields || []).find((f) => f.name === name);
@@ -771,7 +781,7 @@ function AppsFormComponent({
 
     // `path` indexes the unfiltered field tree (same as computeExpandBumps) so
     // force-expand keys line up; filtered-out children just render as null.
-    const renderField = useCallback((field: AppField, path: string, depth = 0): React.ReactNode => {
+    const renderField = useCallback((field: AppField, path: string, depth = 0, variant: AppsFormFieldVariant = 'default'): React.ReactNode => {
         if (field.type === AppFieldTypes.COLLAPSIBLE) {
             // A grid container lays its child sections out as summary cards; a
             // card opens its row in its own view, where the fields are edited.
@@ -800,12 +810,15 @@ function AppsFormComponent({
                 return null;
             }
             const key = sectionKeyFor(field, path);
-            return (
+            const isInset = variant === 'inset';
+            const section = (
                 <CollapsibleSection
                     key={key}
                     label={field.label || field.name || ''}
                     initiallyExpanded={field.collapsible_config?.expanded ?? true}
-                    bordered={field.collapsible_config?.bordered ?? true}
+
+                    // An inset section's card supplies the border.
+                    bordered={!isInset && (field.collapsible_config?.bordered ?? true)}
                     depth={depth}
                     hasError={sectionHasError(field, errors)}
                     forceExpandVersion={expandVersions[key]}
@@ -813,6 +826,17 @@ function AppsFormComponent({
                 >
                     {renderedChildren}
                 </CollapsibleSection>
+            );
+            if (!isInset) {
+                return section;
+            }
+            return (
+                <InsetFieldContainer
+                    key={key}
+                    bordered={true}
+                >
+                    {section}
+                </InsetFieldContainer>
             );
         }
         if (!field.name || field.name === form.submit_buttons) {
@@ -832,15 +856,16 @@ function AppsFormComponent({
                 setFieldUploading={setFieldUploading}
                 channelId={channelId}
                 serverUrl={serverUrl}
+                variant={variant}
             />
         );
     }, [values, errors, expandVersions, performLookup, onChange, setFieldUploading, channelId, serverUrl, form.submit_buttons, rowTitle, setOpenRowName]);
 
     // A grid row's fields render through the normal field path with full label,
-    // help text and error. An unnamed section among them is keyed by its
-    // position in the row so two of them don't collide.
+    // help text and error, laid out inset. An unnamed section among them is
+    // keyed by its position in the row so two of them don't collide.
     const renderRowDetailField = useCallback(
-        (field: AppField, index: number): React.ReactNode => renderField(field, field.name || `row_detail/${index}`),
+        (field: AppField, index: number): React.ReactNode => renderField(field, field.name || `row_detail/${index}`, 0, 'inset'),
         [renderField],
     );
 
@@ -878,6 +903,7 @@ function AppsFormComponent({
                         row={openRow}
                         excludeName={form.submit_buttons}
                         renderField={renderRowDetailField}
+                        actionsLabel={openRowActionsLabel}
                     />
                 ) : (form.fields || []).map((field, index) => renderField(field, childPath('', index)))}
                 {!openRow && hasSubmitButtonsField && (

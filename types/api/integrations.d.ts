@@ -66,6 +66,9 @@ type ExecuteDialogActionResponse = {
 type DialogOption = {
     text: string;
     value: string;
+
+    // Same values as a message attachment button's style.
+    style?: string;
 };
 
 type SelectedDialogOption = DialogOption | DialogOption[] | undefined;
@@ -106,6 +109,12 @@ type DialogElement = {
     action_button?: {
         url: string;
         context?: Record<string, string>;
+
+        // Same values as a message attachment button's style.
+        style?: string;
+
+        // A Compass icon glyph name, e.g. "truck-outline".
+        icon?: string;
     };
 
     // Collapsible section fields
@@ -113,6 +122,9 @@ type DialogElement = {
         elements?: DialogElement[];
         collapsed?: boolean;
         borderless?: boolean;
+
+        // On a grid container, the heading over each row's actions.
+        actions_label?: string;
     };
 };
 

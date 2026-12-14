@@ -1,28 +1,32 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import React, {useCallback, useState} from 'react';
+import React, {useCallback, useMemo, useState} from 'react';
 import {Pressable, Text, View} from 'react-native';
 
 import {executeDialogAction} from '@actions/remote/integrations';
+import CompassIcon, {isCompassIconName} from '@components/compass_icon';
 import FormattedText from '@components/formatted_text';
 import Loading from '@components/loading';
 import {SNACK_BAR_TYPE} from '@constants/snack_bar';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
 import {usePreventDoubleTap} from '@hooks/utils';
+import {DANGER_STYLE, getDialogStyleColor} from '@utils/dialog_style';
 import {showSnackBar} from '@utils/snack_bar';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 import {typography} from '@utils/typography';
 
+const ICON_SIZE = 20;
+
 const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     section: {
+        gap: 12,
         marginTop: 24,
     },
     heading: {
         color: theme.centerChannelColor,
-        marginBottom: 8,
-        marginHorizontal: 16,
+        marginHorizontal: 20,
         ...typography('Heading', 100, 'SemiBold'),
     },
     card: {
@@ -30,29 +34,37 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
         borderColor: changeOpacity(theme.centerChannelColor, 0.16),
         borderRadius: 8,
         borderWidth: 1,
-        marginHorizontal: 16,
+        marginHorizontal: 20,
         overflow: 'hidden',
+    },
+    dangerCard: {
+        backgroundColor: changeOpacity(theme.errorTextColor, 0.08),
+        borderColor: theme.errorTextColor,
     },
     item: {
         alignItems: 'center',
         flexDirection: 'row',
+        gap: 8,
         minHeight: 48,
         paddingHorizontal: 16,
     },
     itemPressed: {
         backgroundColor: changeOpacity(theme.buttonBg, 0.08),
     },
+    dangerItemPressed: {
+        backgroundColor: changeOpacity(theme.errorTextColor, 0.08),
+    },
     separator: {
         backgroundColor: changeOpacity(theme.centerChannelColor, 0.12),
         height: 1,
+    },
+    dangerSeparator: {
+        backgroundColor: changeOpacity(theme.errorTextColor, 0.24),
     },
     text: {
         color: theme.buttonBg,
         flex: 1,
         ...typography('Body', 200, 'SemiBold'),
-    },
-    textDisabled: {
-        color: changeOpacity(theme.centerChannelColor, 0.32),
     },
 }));
 
@@ -66,6 +78,11 @@ const RowActionItem = ({action}: ItemProps) => {
     const serverUrl = useServerUrl();
     const [running, setRunning] = useState(false);
     const disabled = Boolean(action.readonly) || !action.action_button_url;
+    const isDanger = action.action_button_style === DANGER_STYLE;
+    const color = disabled ? changeOpacity(theme.centerChannelColor, 0.32) : (getDialogStyleColor(action.action_button_style, theme) ?? theme.buttonBg);
+    const icon = action.action_button_icon;
+    const label = action.modal_label || action.label || action.name;
+    const textStyle = useMemo(() => [style.text, {color}], [style.text, color]);
 
     const run = usePreventDoubleTap(useCallback(async () => {
         if (!action.action_button_url) {
@@ -84,49 +101,97 @@ const RowActionItem = ({action}: ItemProps) => {
             onPress={run}
             disabled={disabled || running}
             accessibilityRole='button'
+            accessibilityLabel={label}
             accessibilityState={{disabled: disabled || running, busy: running}}
-            style={({pressed}) => [style.item, pressed && style.itemPressed]}
+            style={({pressed}) => [style.item, pressed && (isDanger ? style.dangerItemPressed : style.itemPressed)]}
             testID={`apps_form_row_actions.${action.name}`}
         >
-            <Text style={[style.text, disabled && style.textDisabled]}>
-                {action.modal_label || action.label || action.name}
+            {isCompassIconName(icon) && (
+                <CompassIcon
+                    name={icon}
+                    size={ICON_SIZE}
+                    color={color}
+                    testID={`apps_form_row_actions.${action.name}.icon`}
+                />
+            )}
+            <Text style={textStyle}>
+                {label}
             </Text>
             {running && <Loading size='small'/>}
         </Pressable>
     );
 };
 
+type CardProps = {
+    actions: AppField[];
+    danger?: boolean;
+};
+
+const ActionsCard = ({actions, danger = false}: CardProps) => {
+    const theme = useTheme();
+    const style = getStyleSheet(theme);
+
+    return (
+        <View
+            style={[style.card, danger && style.dangerCard]}
+            testID={danger ? 'apps_form_row_actions.danger' : 'apps_form_row_actions.default'}
+        >
+            {actions.map((action, index) => (
+                <React.Fragment key={action.name}>
+                    {index > 0 && <View style={[style.separator, danger && style.dangerSeparator]}/>}
+                    <RowActionItem action={action}/>
+                </React.Fragment>
+            ))}
+        </View>
+    );
+};
+
 type Props = {
     actions: AppField[];
+
+    // The grid container's actions_label, shared by all its rows.
+    label?: string;
 };
 
 /**
  * A row's action buttons, set apart from its fields in their own section, so
  * they don't read as more inputs and none of them looks like the button that
- * finishes the form.
+ * finishes the form. Destructive actions get a card of their own, below the
+ * rest, so they aren't one slip away from a harmless one.
  */
-const AppsFormRowActions = ({actions}: Props) => {
+const AppsFormRowActions = ({actions, label}: Props) => {
     const theme = useTheme();
     const style = getStyleSheet(theme);
+    const regular = actions.filter((a) => a.action_button_style !== DANGER_STYLE);
+    const danger = actions.filter((a) => a.action_button_style === DANGER_STYLE);
 
     return (
         <View
             style={style.section}
             testID='apps_form_row_actions'
         >
-            <FormattedText
-                id='interactive_dialog.row.actions'
-                defaultMessage='Actions'
-                style={style.heading}
-            />
-            <View style={style.card}>
-                {actions.map((action, index) => (
-                    <React.Fragment key={action.name}>
-                        {index > 0 && <View style={style.separator}/>}
-                        <RowActionItem action={action}/>
-                    </React.Fragment>
-                ))}
-            </View>
+            {label ? (
+                <Text
+                    style={style.heading}
+                    testID='apps_form_row_actions.heading'
+                >
+                    {label}
+                </Text>
+            ) : (
+                <FormattedText
+                    id='interactive_dialog.row.actions'
+                    defaultMessage='Actions'
+                    style={style.heading}
+                    testID='apps_form_row_actions.heading'
+                />
+            )}
+            {regular.length > 0 && <ActionsCard actions={regular}/>}
+            {danger.length > 0 && (
+                <ActionsCard
+                    actions={danger}
+                    danger={true}
+                />
+            )}
         </View>
     );
 };

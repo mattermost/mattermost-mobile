@@ -2,7 +2,7 @@
 // See LICENSE.txt for license information.
 
 import {useDatabase} from '@nozbe/watermelondb/react';
-import React, {useCallback, useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {defineMessages, useIntl} from 'react-intl';
 import {Pressable, Text, View} from 'react-native';
 import {of as of$} from 'rxjs';
@@ -13,6 +13,7 @@ import {AppFieldTypes} from '@constants/apps';
 import {useTheme} from '@context/theme';
 import {observeCurrentUser} from '@queries/servers/user';
 import {getDateValue} from '@utils/date_utils';
+import {getDialogStyleColor} from '@utils/dialog_style';
 import {isAppSelectOption} from '@utils/dialog_utils';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 import {secureGetFromRecord} from '@utils/types';
@@ -193,6 +194,25 @@ export function displayCellValue(field: AppField | undefined, value: AppFormValu
     return String(value);
 }
 
+/**
+ * The style of a single select's or radio's chosen option. A chosen option
+ * rarely carries its style (a pick from the selector keeps only its label and
+ * value), so it is looked up among the field's options by value.
+ */
+export function selectedOptionStyle(field: AppField, value: AppFormValue | undefined): string | undefined {
+    if (!BADGE_TYPES.has(field.type || '') || Array.isArray(value)) {
+        return undefined;
+    }
+    const selected = isAppSelectOption(value) ? value.value : value;
+    if (selected === undefined || selected === null || selected === '') {
+        return undefined;
+    }
+    if (isAppSelectOption(value) && value.style) {
+        return value.style;
+    }
+    return field.options?.find((o) => o.value === selected)?.style;
+}
+
 const isRow = (child: AppField) => child.type === AppFieldTypes.COLLAPSIBLE;
 
 const rowFields = (row: AppField, excludeName?: string): AppField[] =>
@@ -270,6 +290,7 @@ const AppsFormCards = ({field, gridPath, renderField, rowTitle, values, errors, 
         const summaryFields = rest.filter((f) => f !== badgeField).slice(0, SUMMARY_FIELD_COUNT);
         const badgeLabel = badgeField?.label || badgeField?.name || '';
         const badgeValue = badgeField ? summarize(badgeField) : '';
+        const styleColor = (f: AppField) => getDialogStyleColor(selectedOptionStyle(f, f.name ? secureGetFromRecord(values, f.name) : undefined), theme);
 
         return (
             <RowCard
@@ -278,7 +299,8 @@ const AppsFormCards = ({field, gridPath, renderField, rowTitle, values, errors, 
                 title={titleField ? rowTitle(row) : row.label || row.name || ''}
                 badge={badgeField ? badgeValue || intl.formatMessage(messages.noBadge, {label: badgeLabel.toLocaleLowerCase(intl.locale)}) : undefined}
                 badgeEmpty={!badgeValue}
-                pairs={summaryFields.map((f) => ({name: f.name || '', label: f.label || f.name || '', value: summarize(f)}))}
+                badgeColor={badgeField && badgeValue ? styleColor(badgeField) : undefined}
+                pairs={summaryFields.map((f) => ({name: f.name || '', label: f.label || f.name || '', value: summarize(f), color: styleColor(f)}))}
                 errorCount={countErrors(fields, errors)}
                 onOpenRow={onOpenRow}
             />
@@ -305,18 +327,23 @@ type RowCardProps = {
     // The badge's text, or undefined when the row has no select to show.
     badge?: string;
     badgeEmpty: boolean;
-    pairs: Array<{name: string; label: string; value: string}>;
+
+    // The badge's colour from its chosen option's style; the default tint when unset.
+    badgeColor?: string;
+    pairs: Array<{name: string; label: string; value: string; color?: string}>;
     errorCount: number;
     onOpenRow: (rowKey: string) => void;
 };
 
-const RowCard = ({rowKey, title, badge, badgeEmpty, pairs, errorCount, onOpenRow}: RowCardProps) => {
+const RowCard = ({rowKey, title, badge, badgeEmpty, badgeColor, pairs, errorCount, onOpenRow}: RowCardProps) => {
     const intl = useIntl();
     const theme = useTheme();
     const style = getStyleFromTheme(theme);
     const onPress = useCallback(() => onOpenRow(rowKey), [onOpenRow, rowKey]);
     const notSet = intl.formatMessage(messages.notSet);
     const errorText = errorCount > 0 ? intl.formatMessage(messages.errorCount, {count: errorCount}) : '';
+    const badgeStyle = useMemo(() => (badgeColor ? {backgroundColor: changeOpacity(badgeColor, 0.12)} : undefined), [badgeColor]);
+    const badgeTextStyle = useMemo(() => (badgeColor ? {color: badgeColor} : undefined), [badgeColor]);
 
     // A screen reader hears the card as one button, so its label carries
     // everything the card shows.
@@ -345,11 +372,11 @@ const RowCard = ({rowKey, title, badge, badgeEmpty, pairs, errorCount, onOpenRow
                     </Text>
                     {badge !== undefined && (
                         <View
-                            style={[style.badge, badgeEmpty && style.badgeEmpty]}
+                            style={[style.badge, badgeEmpty && style.badgeEmpty, badgeStyle]}
                             testID={`apps_form_cards.row.${rowKey}.badge`}
                         >
                             <Text
-                                style={[style.badgeText, badgeEmpty && style.badgeTextEmpty]}
+                                style={[style.badgeText, badgeEmpty && style.badgeTextEmpty, badgeTextStyle]}
                                 numberOfLines={1}
                             >
                                 {badge}
@@ -359,7 +386,7 @@ const RowCard = ({rowKey, title, badge, badgeEmpty, pairs, errorCount, onOpenRow
                 </View>
                 {pairs.length > 0 && (
                     <View style={style.pairs}>
-                        {pairs.map(({name, label, value}) => (
+                        {pairs.map(({name, label, value, color}) => (
                             <View
                                 key={name}
                                 style={style.pair}
@@ -372,7 +399,7 @@ const RowCard = ({rowKey, title, badge, badgeEmpty, pairs, errorCount, onOpenRow
                                     {label}
                                 </Text>
                                 <Text
-                                    style={[style.pairValue, !value && style.pairValueEmpty]}
+                                    style={[style.pairValue, !value && style.pairValueEmpty, Boolean(value && color) && {color}]}
                                     numberOfLines={1}
                                 >
                                     {value || notSet}
