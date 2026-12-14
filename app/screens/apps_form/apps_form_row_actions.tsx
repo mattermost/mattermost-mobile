@@ -39,7 +39,7 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     },
     dangerCard: {
         backgroundColor: changeOpacity(theme.errorTextColor, 0.08),
-        borderColor: theme.errorTextColor,
+        borderColor: changeOpacity(theme.errorTextColor, 0.16),
     },
     item: {
         alignItems: 'center',
@@ -59,7 +59,7 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
         height: 1,
     },
     dangerSeparator: {
-        backgroundColor: changeOpacity(theme.errorTextColor, 0.24),
+        backgroundColor: changeOpacity(theme.errorTextColor, 0.16),
     },
     text: {
         color: theme.buttonBg,

@@ -48,12 +48,25 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
             ...typography('Body', 75, 'Regular'),
             color: theme.centerChannelColor,
         },
+        scroll: {
+            flex: 1,
+        },
+
+        // Columns share any spare width so the rows span the container, and
+        // scroll once they no longer fit at their minimum width.
+        scrollContent: {
+            flexGrow: 1,
+        },
+        grid: {
+            flexGrow: 1,
+        },
         headerRow: {
             flexDirection: 'row',
             height: MATRIX_HEADER_HEIGHT,
         },
         headerCell: {
-            width: COLUMN_WIDTH,
+            flexBasis: COLUMN_WIDTH,
+            flexGrow: 1,
             justifyContent: 'flex-end',
             alignItems: 'center',
             paddingBottom: 6,
@@ -71,7 +84,8 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
             borderColor: changeOpacity(theme.centerChannelColor, 0.1),
         },
         cell: {
-            width: COLUMN_WIDTH,
+            flexBasis: COLUMN_WIDTH,
+            flexGrow: 1,
             justifyContent: 'center',
             alignItems: 'center',
         },
@@ -285,9 +299,11 @@ function CheckboxMatrixSetting({
                 <ScrollView
                     horizontal={true}
                     showsHorizontalScrollIndicator={true}
+                    style={style.scroll}
+                    contentContainerStyle={style.scrollContent}
                     testID={`${testID}.matrix.${id}.scroll`}
                 >
-                    <View>
+                    <View style={style.grid}>
                         <View style={style.headerRow}>
                             {columns.map((column, i) => (
                                 <View

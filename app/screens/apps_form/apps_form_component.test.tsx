@@ -606,7 +606,7 @@ describe('AppsFormComponent grid layout', () => {
 
         const dangerStyle = StyleSheet.flatten(danger.props.style);
         expect(dangerStyle.backgroundColor).toBe(changeOpacity(theme.errorTextColor, 0.08));
-        expect(dangerStyle.borderColor).toBe(theme.errorTextColor);
+        expect(dangerStyle.borderColor).toBe(changeOpacity(theme.errorTextColor, 0.16));
         expect(StyleSheet.flatten(getByText('Cancel order').props.style).color).toBe(theme.errorTextColor);
         expect(StyleSheet.flatten(getByText('Track').props.style).color).toBe(theme.onlineIndicator);
         expect(StyleSheet.flatten(getByText('Details').props.style).color).toBe(theme.buttonBg);
@@ -853,7 +853,7 @@ describe('AppsFormComponent grid layout', () => {
         expect(StyleSheet.flatten(getByText('Not set').props.style).color).toBe(changeOpacity(theme.centerChannelColor, 0.48));
 
         const chevron = getByTestId('apps_form_cards.row.row1').findAll(
-            (node) => StyleSheet.flatten(node.props.style)?.color === theme.buttonBg && node.props.name === 'chevron-right',
+            (node) => StyleSheet.flatten(node.props.style)?.color === changeOpacity(theme.centerChannelColor, 0.64) && node.props.name === 'chevron-right',
         );
         expect(chevron.length).toBeGreaterThan(0);
     });

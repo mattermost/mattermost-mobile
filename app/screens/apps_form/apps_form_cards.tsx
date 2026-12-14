@@ -88,7 +88,6 @@ const getStyleFromTheme = makeStyleSheetFromTheme((theme: Theme) => ({
     header: {
         alignItems: 'center',
         flexDirection: 'row',
-        flexWrap: 'wrap',
         gap: 8,
     },
     title: {
@@ -99,6 +98,10 @@ const getStyleFromTheme = makeStyleSheetFromTheme((theme: Theme) => ({
     badge: {
         backgroundColor: changeOpacity(theme.buttonBg, 0.08),
         borderRadius: 4,
+        flexShrink: 0,
+
+        // The title gives way first, but a long status can't push it off the line.
+        maxWidth: '50%',
         paddingHorizontal: 8,
         paddingVertical: 2,
     },
@@ -135,7 +138,7 @@ const getStyleFromTheme = makeStyleSheetFromTheme((theme: Theme) => ({
         ...typography('Body', 75),
     },
     chevron: {
-        color: theme.buttonBg,
+        color: changeOpacity(theme.centerChannelColor, 0.64),
     },
 }));
 
