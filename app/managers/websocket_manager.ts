@@ -271,9 +271,11 @@ class WebsocketManagerSingleton {
      * revalidated. The network client detects the change natively (including a Wi-Fi to Wi-Fi switch
      * or a VPN toggle) and has already reset those attributes, so the revalidation request carries
      * the new values. It only reports servers that collect session attributes.
+     * Expiring marks each cached decision as outdated: it is still rendered, so a control does not flip
+     * to its default and back, while the open channel asks the server for a fresh one.
      */
     private expireNetworkBoundDecisions = (serverUrls: string[]) => {
-        logDebug('WebSocketManager: network changed, expiring render permissions', serverUrls.length);
+        logDebug('WebSocketManager.expireNetworkBoundDecisions: network changed, cached permission decisions marked for refetch on servers', serverUrls.length);
         for (const serverUrl of serverUrls) {
             RenderPermissionsStore.expireServer(serverUrl);
         }
