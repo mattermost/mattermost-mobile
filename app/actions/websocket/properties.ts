@@ -14,6 +14,7 @@ import {isPropertyValueTombstone, isWithheldPropertyValue} from '@utils/properti
 
 import type {PropertyValueModel} from '@database/models/server';
 import type ServerDataOperator from '@database/operator/server_data_operator';
+import type {Database} from '@nozbe/watermelondb';
 
 export async function handlePropertyFieldCreatedOrUpdated(serverUrl: string, msg: WebSocketMessage) {
     const data = msg.data as {property_field?: string; object_type?: string};
@@ -81,7 +82,19 @@ function valueLockKey(serverUrl: string, targetType: string, targetId: string) {
 }
 
 // Stamping delete_at is how the operator is told to remove a row; it has no
-// delete-by-query path for values.
+// delete-by-query path for values. Takes no lock: the caller holds the ones it needs.
+async function deleteStoredValues(operator: ServerDataOperator, stale: PropertyValueModel[], description: string) {
+    if (!stale.length) {
+        return;
+    }
+
+    const models = await operator.handlePropertyValues({
+        values: stale.map((v) => ({id: v.id, delete_at: Date.now()} as PropertyValue)),
+        prepareRecordsOnly: true,
+    });
+    await operator.batchRecords(models, description, true);
+}
+
 async function destroyValues(serverUrl: string, operator: ServerDataOperator, stale: PropertyValueModel[], description: string) {
     if (!stale.length) {
         return;
@@ -89,18 +102,27 @@ async function destroyValues(serverUrl: string, operator: ServerDataOperator, st
 
     const lockKeys = [...new Set(stale.map((value) => valueLockKey(serverUrl, value.targetType, value.targetId)).filter(Boolean))].sort();
 
-    const commit = async () => {
-        const models = await operator.handlePropertyValues({
-            values: stale.map((v) => ({id: v.id, delete_at: Date.now()} as PropertyValue)),
-            prepareRecordsOnly: true,
-        });
-        await operator.batchRecords(models, description, true);
-    };
     const withLock = (index: number): Promise<void> => {
         const key = lockKeys[index];
-        return key ? EphemeralStore.runExclusive(key, () => withLock(index + 1)) : commit();
+        return key ? EphemeralStore.runExclusive(key, () => withLock(index + 1)) : deleteStoredValues(operator, stale, description);
     };
     await withLock(0);
+}
+
+// Removes the stored value each event row points at, by its target, field and group, so it
+// cannot reach another group's rows. The lookup runs inside the target's lock: a fetch in
+// flight holds it, and looking up before that fetch commits would miss the row it is about to
+// store.
+async function deleteValuesMatching(serverUrl: string, database: Database, operator: ServerDataOperator, rows: Array<PropertyValue<string>>) {
+    for (const row of rows) {
+        const removeMatches = async () => {
+            const stale = await getPropertyValuesByTargetAndField(database, row.target_id, row.field_id, row.group_id);
+            await deleteStoredValues(operator, stale, 'handlePropertyValuesUpdated');
+        };
+        const lockKey = valueLockKey(serverUrl, row.target_type, row.target_id);
+        // eslint-disable-next-line no-await-in-loop -- one target lock at a time, in event order
+        await (lockKey ? EphemeralStore.runExclusive(lockKey, removeMatches) : removeMatches());
+    }
 }
 
 async function refetchTargetValues(serverUrl: string, objectType: string | undefined, targetId: string) {
@@ -172,9 +194,7 @@ export async function handlePropertyValuesUpdated(serverUrl: string, msg: WebSoc
             }
 
             if (tombstones.length) {
-                // The tombstone carries its group id, so this cannot reach another group's rows.
-                const stale = (await Promise.all(tombstones.map((t) => getPropertyValuesByTargetAndField(database, t.target_id, t.field_id, t.group_id)))).flat();
-                await destroyValues(serverUrl, operator, stale, 'handlePropertyValuesUpdated');
+                await deleteValuesMatching(serverUrl, database, operator, tombstones);
             }
 
             if (withheld.length) {
@@ -188,6 +208,10 @@ export async function handlePropertyValuesUpdated(serverUrl: string, msg: WebSoc
                     }
                 }
                 if (ownWithheld.length) {
+                    // Drop what was stored before the value was withheld, so it is not shown
+                    // when the refetch is skipped or fails; the refetch restores what the
+                    // receiver may still read.
+                    await deleteValuesMatching(serverUrl, database, operator, ownWithheld);
                     await refetchTargetValues(serverUrl, data.object_type ?? ownWithheld[0].target_type, data.target_id ?? ownWithheld[0].target_id);
                 }
             }

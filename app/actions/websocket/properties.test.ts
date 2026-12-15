@@ -4,6 +4,7 @@
 import {Q, type Database} from '@nozbe/watermelondb';
 
 import {setAccessControlGroupId} from '@actions/local/channel_attributes';
+import {channelAttributeWriteLockKey} from '@actions/remote/channel_attributes';
 import {fetchAccessControlAttributeFields, fetchChannelAttributeValues} from '@actions/remote/classification';
 import {MM_TABLES} from '@constants/database';
 import DatabaseManager from '@database/manager';
@@ -415,6 +416,39 @@ describe('handlePropertyValuesUpdated', () => {
             expect(await getStoredValues(database, channelId)).toHaveLength(0);
             expect(mockedFetchChannelAttributeValues).toHaveBeenCalledTimes(1);
             expect(mockedFetchChannelAttributeValues).toHaveBeenCalledWith(serverUrl, channelId, true);
+        });
+
+        it('should remove a value stored by a fetch that was in flight when its tombstone arrived', async () => {
+            const {operator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+
+            // A channel fetch holds the lock while its request is out; its response, sent
+            // before the delete, still carries the value.
+            let respond: () => void = () => undefined;
+            const responded = new Promise<void>((resolve) => {
+                respond = resolve;
+            });
+            const fetchInFlight = EphemeralStore.runExclusive(channelAttributeWriteLockKey(serverUrl, channelId), async () => {
+                await responded;
+                await operator.handlePropertyValues({values: [channelValue('f1', 'a')], prepareRecordsOnly: false});
+            });
+
+            const handled = handlePropertyValuesUpdated(serverUrl, valuesMessage([tombstone('f1')]));
+            respond();
+            await Promise.all([fetchInFlight, handled]);
+
+            expect(await getStoredValues(database, channelId)).toHaveLength(0);
+        });
+
+        it('should remove the stored value of a field that becomes withheld, then refetch the channel', async () => {
+            const {operator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+            await operator.handlePropertyValues({values: [channelValue('f1', 'a'), channelValue('f2', 'b')], prepareRecordsOnly: false});
+
+            await handlePropertyValuesUpdated(serverUrl, valuesMessage([channelValue('f1', {withheld: true})]));
+
+            const stored = await getStoredValues(database, channelId);
+            expect(stored).toHaveLength(1);
+            expect(stored[0].fieldId).toBe('f2');
+            expect(mockedFetchChannelAttributeValues).toHaveBeenCalledTimes(1);
         });
 
         it('should neither store nor refetch a withheld value from another group', async () => {
