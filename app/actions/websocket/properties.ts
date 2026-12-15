@@ -5,11 +5,12 @@ import {channelAttributeWriteLockKey} from '@actions/remote/channel_attributes';
 import {accessControlWriteLockKey, fetchAccessControlAttributeFields, fetchChannelAttributeValues} from '@actions/remote/classification';
 import {CHANNEL_ATTRIBUTE_OBJECT_TYPE, OWNED_OBJECT_TYPES} from '@constants/channel_attributes';
 import DatabaseManager from '@database/manager';
-import {getAccessControlGroupId, getPropertyValuesByFieldId} from '@queries/servers/properties';
+import {getAccessControlGroupId, getPropertyValuesByFieldId, getPropertyValuesByTargetAndField} from '@queries/servers/properties';
 import EphemeralStore from '@store/ephemeral_store';
 import {getFullErrorMessage} from '@utils/errors';
 import {safeParseJSON} from '@utils/helpers';
 import {logDebug, logError} from '@utils/log';
+import {isPropertyValueTombstone, isWithheldPropertyValue} from '@utils/properties';
 
 import type {PropertyValueModel} from '@database/models/server';
 import type ServerDataOperator from '@database/operator/server_data_operator';
@@ -67,6 +68,18 @@ export async function handlePropertyFieldDeleted(serverUrl: string, msg: WebSock
     }
 }
 
+// Values that write to the same target share a lock with the fetch that reads them, so a
+// write cannot land between that fetch's request and its prune. Other targets need none.
+function valueLockKey(serverUrl: string, targetType: string, targetId: string) {
+    if (targetType === 'channel') {
+        return channelAttributeWriteLockKey(serverUrl, targetId);
+    }
+    if (targetType === 'system') {
+        return accessControlWriteLockKey(serverUrl);
+    }
+    return '';
+}
+
 // Stamping delete_at is how the operator is told to remove a row; it has no
 // delete-by-query path for values.
 async function destroyValues(serverUrl: string, operator: ServerDataOperator, stale: PropertyValueModel[], description: string) {
@@ -74,15 +87,7 @@ async function destroyValues(serverUrl: string, operator: ServerDataOperator, st
         return;
     }
 
-    const lockKeys = [...new Set(stale.map((value) => {
-        if (value.targetType === 'channel') {
-            return channelAttributeWriteLockKey(serverUrl, value.targetId);
-        }
-        if (value.targetType === 'system') {
-            return accessControlWriteLockKey(serverUrl);
-        }
-        return '';
-    }).filter(Boolean))].sort();
+    const lockKeys = [...new Set(stale.map((value) => valueLockKey(serverUrl, value.targetType, value.targetId)).filter(Boolean))].sort();
 
     const commit = async () => {
         const models = await operator.handlePropertyValues({
@@ -98,6 +103,16 @@ async function destroyValues(serverUrl: string, operator: ServerDataOperator, st
     await withLock(0);
 }
 
+async function refetchTargetValues(serverUrl: string, objectType: string | undefined, targetId: string) {
+    switch (objectType) {
+        case CHANNEL_ATTRIBUTE_OBJECT_TYPE:
+            await fetchChannelAttributeValues(serverUrl, targetId, true);
+            return;
+        default:
+            logDebug('handlePropertyValuesUpdated', 'Ignoring values refetch for object type', objectType);
+    }
+}
+
 export async function handlePropertyValuesUpdated(serverUrl: string, msg: WebSocketMessage) {
     const data = msg.data as PropertyValuesUpdatedData;
     if (!data.values) {
@@ -110,10 +125,13 @@ export async function handlePropertyValuesUpdated(serverUrl: string, msg: WebSoc
         return;
     }
 
-    // The server sends this event in four shapes, and they need different writes:
+    // The server sends this event in five shapes, and they need different writes:
     //
     //   upsert                -> target_id + only the values just written
-    //   single delete         -> target_id + that one value, delete_at set
+    //   single delete         -> target_id + one row with only the target, group and field
+    //                            ids set: no row id, no delete_at, no value
+    //   withheld value        -> a row whose value is {"withheld": true}, for a receiver
+    //                            that may not read the real one
     //   all values on target  -> target_id + an empty list
     //   all values on a field -> field_id  + an empty list
     //
@@ -125,35 +143,61 @@ export async function handlePropertyValuesUpdated(serverUrl: string, msg: WebSoc
         const {database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
 
         if (values.length) {
-            const persistValues = async () => {
-                const models = await operator.handlePropertyValues({values, prepareRecordsOnly: true});
-                await operator.batchRecords(models, 'handlePropertyValuesUpdated', true);
-            };
-            const targetId = data.target_id ?? values[0].target_id;
-            if (values.some((value) => value.target_type === 'channel')) {
-                // Shares the lock with the REST channel fetch so this upsert cannot
-                // land between that fetch's request and its prune.
-                await EphemeralStore.runExclusive(channelAttributeWriteLockKey(serverUrl, targetId), persistValues);
-                return;
+            const tombstones: Array<PropertyValue<string>> = [];
+            const withheld: Array<PropertyValue<string>> = [];
+            const upserts: Array<PropertyValue<string>> = [];
+            for (const value of values) {
+                if (isPropertyValueTombstone(value)) {
+                    tombstones.push(value);
+                } else if (isWithheldPropertyValue(value)) {
+                    withheld.push(value);
+                } else {
+                    upserts.push(value);
+                }
             }
 
-            if (values.some((value) => value.target_type === 'system')) {
-                await EphemeralStore.runExclusive(accessControlWriteLockKey(serverUrl), persistValues);
-                return;
+            if (upserts.length) {
+                const persistValues = async () => {
+                    const models = await operator.handlePropertyValues({values: upserts, prepareRecordsOnly: true});
+                    await operator.batchRecords(models, 'handlePropertyValuesUpdated', true);
+                };
+                const targetId = data.target_id ?? upserts[0].target_id;
+                const lockTargetType = ['channel', 'system'].find((type) => upserts.some((v) => v.target_type === type)) ?? '';
+                const lockKey = valueLockKey(serverUrl, lockTargetType, targetId);
+                if (lockKey) {
+                    await EphemeralStore.runExclusive(lockKey, persistValues);
+                } else {
+                    await persistValues();
+                }
             }
 
-            await persistValues();
+            if (tombstones.length) {
+                // The tombstone carries its group id, so this cannot reach another group's rows.
+                const stale = (await Promise.all(tombstones.map((t) => getPropertyValuesByTargetAndField(database, t.target_id, t.field_id, t.group_id)))).flat();
+                await destroyValues(serverUrl, operator, stale, 'handlePropertyValuesUpdated');
+            }
+
+            if (withheld.length) {
+                // Never stored: what the receiver may read is decided per viewer, so ask the
+                // server for our group's values on this target, once however many were withheld.
+                const groupId = await getAccessControlGroupId(database);
+                const ownWithheld = withheld.filter((v) => v.group_id === groupId);
+                for (const v of withheld) {
+                    if (v.group_id !== groupId) {
+                        logDebug('handlePropertyValuesUpdated', 'withheld value for another group', v.group_id);
+                    }
+                }
+                if (ownWithheld.length) {
+                    await refetchTargetValues(serverUrl, data.object_type ?? ownWithheld[0].target_type, data.target_id ?? ownWithheld[0].target_id);
+                }
+            }
             return;
         }
 
         if (data.target_id) {
             // The event has no group id, so this clear may belong to another group
             // sharing the table. Refetch our values instead of deleting locally.
-            if (data.object_type !== CHANNEL_ATTRIBUTE_OBJECT_TYPE) {
-                logDebug('handlePropertyValuesUpdated', 'Ignoring cleared values for non-channel object type', data.object_type);
-                return;
-            }
-            await fetchChannelAttributeValues(serverUrl, data.target_id, true);
+            await refetchTargetValues(serverUrl, data.object_type, data.target_id);
             return;
         }
 

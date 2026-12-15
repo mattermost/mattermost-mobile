@@ -342,6 +342,113 @@ describe('handlePropertyValuesUpdated', () => {
         expect(await getStoredValues(database, channelId)).toHaveLength(1);
     });
 
+    describe('value shapes', () => {
+        const channelId = 'channel-shapes';
+        const otherGroupId = 'other_group';
+
+        const valuesMessage = (values: Array<PropertyValue<unknown>>, data?: Record<string, string>) => ({
+            event: 'property_values_updated',
+            data: {values: JSON.stringify(values), object_type: 'channel', target_id: channelId, ...data},
+            broadcast: {},
+            seq: 1,
+        } as WebSocketMessage);
+
+        const channelValue = (fieldId: string, value: unknown, overrides?: Partial<PropertyValue<string>>) => makeValue(fieldId, value as string, {
+            id: `val-${fieldId}`,
+            target_id: channelId,
+            target_type: 'channel',
+            ...overrides,
+        });
+
+        // What DeletePropertyValue broadcasts: no id, no delete_at, no value.
+        const tombstone = (fieldId: string, overrides?: Partial<PropertyValue<string>>) => channelValue(fieldId, null, {id: '', ...overrides});
+
+        beforeEach(async () => {
+            await setAccessControlGroupId(serverUrl, groupId);
+        });
+
+        it('should leave the other values of the channel alone when one value is upserted', async () => {
+            const {operator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+            await operator.handlePropertyValues({values: [channelValue('f1', 'a'), channelValue('f2', 'b')], prepareRecordsOnly: false});
+
+            await handlePropertyValuesUpdated(serverUrl, valuesMessage([channelValue('f1', 'a2', {update_at: 2000})]));
+
+            const stored = await getStoredValues(database, channelId);
+            expect(stored).toHaveLength(2);
+            expect(stored.find((v) => v.fieldId === 'f1')?.value).toBe('a2');
+            expect(stored.find((v) => v.fieldId === 'f2')?.value).toBe('b');
+        });
+
+        it('should remove the stored value for the same target, field and group when a tombstone arrives', async () => {
+            const {operator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+            await operator.handlePropertyValues({
+                values: [
+                    channelValue('f1', 'a'),
+                    channelValue('f2', 'b'),
+                    channelValue('f1', 'other group', {id: 'val-f1-g2', group_id: otherGroupId}),
+                ],
+                prepareRecordsOnly: false,
+            });
+
+            await handlePropertyValuesUpdated(serverUrl, valuesMessage([tombstone('f1')]));
+
+            const stored = await getStoredValues(database, channelId);
+            expect(stored.map((v) => v.id).sort()).toEqual(['val-f1-g2', 'val-f2']);
+        });
+
+        it('should not store a tombstone when no value exists for it', async () => {
+            const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+
+            await handlePropertyValuesUpdated(serverUrl, valuesMessage([tombstone('f1')]));
+
+            expect(await getStoredValues(database, channelId)).toHaveLength(0);
+        });
+
+        it('should not store a withheld value in our group and refetch the channel once, even with two withheld values', async () => {
+            const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+
+            await handlePropertyValuesUpdated(serverUrl, valuesMessage([
+                channelValue('f1', {withheld: true}),
+                channelValue('f2', {withheld: true}),
+            ]));
+
+            expect(await getStoredValues(database, channelId)).toHaveLength(0);
+            expect(mockedFetchChannelAttributeValues).toHaveBeenCalledTimes(1);
+            expect(mockedFetchChannelAttributeValues).toHaveBeenCalledWith(serverUrl, channelId, true);
+        });
+
+        it('should neither store nor refetch a withheld value from another group', async () => {
+            const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+
+            await handlePropertyValuesUpdated(serverUrl, valuesMessage([channelValue('f1', {withheld: true}, {group_id: otherGroupId})]));
+
+            expect(await getStoredValues(database, channelId)).toHaveLength(0);
+            expect(mockedFetchChannelAttributeValues).not.toHaveBeenCalled();
+        });
+
+        it('should apply both the upsert and the tombstone of a mixed list', async () => {
+            const {operator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+            await operator.handlePropertyValues({values: [channelValue('f1', 'a')], prepareRecordsOnly: false});
+
+            await handlePropertyValuesUpdated(serverUrl, valuesMessage([channelValue('f2', 'b'), tombstone('f1')]));
+
+            const stored = await getStoredValues(database, channelId);
+            expect(stored).toHaveLength(1);
+            expect(stored[0].fieldId).toBe('f2');
+        });
+
+        it('should store the upsert of a mixed list and refetch for its withheld value', async () => {
+            const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+
+            await handlePropertyValuesUpdated(serverUrl, valuesMessage([channelValue('f1', 'a'), channelValue('f2', {withheld: true})]));
+
+            const stored = await getStoredValues(database, channelId);
+            expect(stored).toHaveLength(1);
+            expect(stored[0].fieldId).toBe('f1');
+            expect(mockedFetchChannelAttributeValues).toHaveBeenCalledTimes(1);
+        });
+    });
+
     describe('pruning', () => {
         const channelId = 'channel-prune';
 

@@ -93,14 +93,16 @@ const PropertiesHandler = <TBase extends Constructor<ServerDataOperatorBase>>(su
 
     /**
      * handlePropertyValues: Syncs the PropertyValue table from a list of values. Each value's
-     * `delete_at` decides whether it is upserted (0) or deleted (non-zero). When `targetId` is
-     * provided the list is treated as the authoritative set for that target, so stored values
-     * missing from it are pruned as well, scoped to `groupId` when provided.
+     * `delete_at` decides whether it is upserted (0) or deleted (non-zero). An existing value is
+     * only overwritten by one that is not older. When `targetId` or `targetIds` is provided the
+     * list is treated as the authoritative set for those targets, so stored values missing from
+     * it are pruned as well, scoped to `groupId` when provided.
      */
-    handlePropertyValues = async ({values: rawValues, targetId, groupId, prepareRecordsOnly = true}: HandlePropertyValuesArgs): Promise<Model[]> => {
+    handlePropertyValues = async ({values: rawValues, targetId, targetIds, groupId, prepareRecordsOnly = true}: HandlePropertyValuesArgs): Promise<Model[]> => {
         const values = safeArrayCast<PropertyValue>(rawValues);
-        if (!values.length && !targetId) {
-            logWarning('handlePropertyValues was called without any values to sync or a targetId to prune');
+        const pruneTargetIds = [...new Set([...(targetIds ?? []), ...(targetId ? [targetId] : [])])];
+        if (!values.length && !pruneTargetIds.length) {
+            logWarning('handlePropertyValues was called without any values to sync or a target to prune');
             return [];
         }
 
@@ -108,8 +110,8 @@ const PropertiesHandler = <TBase extends Constructor<ServerDataOperatorBase>>(su
         const activeIds = new Set(activeValues.map((v) => v.id));
         const deleteIds = new Set(values.filter((v) => v.delete_at !== 0).map((v) => v.id));
 
-        if (targetId) {
-            const clauses = [Q.where('target_id', targetId)];
+        if (pruneTargetIds.length) {
+            const clauses = [Q.where('target_id', Q.oneOf(pruneTargetIds))];
             if (groupId) {
                 clauses.push(Q.where('group_id', groupId));
             }
@@ -130,6 +132,9 @@ const PropertiesHandler = <TBase extends Constructor<ServerDataOperatorBase>>(su
                 createOrUpdateRawValues: getUniqueRawsBy({raws: activeValues, key: 'id'}),
                 tableName: PROPERTY_VALUE,
                 prepareRecordsOnly: true,
+
+                // >= so the same update_at written twice is still rewritten, which a PATCH echo relies on.
+                shouldUpdate: (e: PropertyValueModel, n: PropertyValue) => n.update_at >= e.updateAt,
             }, 'handlePropertyValues');
             models.push(...upserts);
         }

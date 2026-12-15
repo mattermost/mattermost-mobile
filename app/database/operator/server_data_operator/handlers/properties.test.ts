@@ -227,6 +227,39 @@ describe('*** Operator: Properties Handlers tests ***', () => {
         });
     });
 
+    describe('=> handlePropertyValues (update_at check)', () => {
+        it('should not overwrite a stored value with an older one', async () => {
+            await operator.handlePropertyValues({values: [makeValue({id: 'v1', value: 'newer', update_at: 200})], prepareRecordsOnly: false});
+
+            await operator.handlePropertyValues({values: [makeValue({id: 'v1', value: 'older', update_at: 100})], prepareRecordsOnly: false});
+
+            const stored = await fetchValues();
+            expect(stored).toHaveLength(1);
+            expect(stored[0].value).toBe('newer');
+            expect(stored[0].updateAt).toBe(200);
+        });
+
+        it('should rewrite a stored value that arrives again with the same update_at', async () => {
+            await operator.handlePropertyValues({values: [makeValue({id: 'v1', value: 'first', update_at: 200})], prepareRecordsOnly: false});
+
+            await operator.handlePropertyValues({values: [makeValue({id: 'v1', value: 'echo', update_at: 200})], prepareRecordsOnly: false});
+
+            const stored = await fetchValues();
+            expect(stored).toHaveLength(1);
+            expect(stored[0].value).toBe('echo');
+        });
+
+        it('should overwrite a stored value with a newer one', async () => {
+            await operator.handlePropertyValues({values: [makeValue({id: 'v1', value: 'old', update_at: 100})], prepareRecordsOnly: false});
+
+            await operator.handlePropertyValues({values: [makeValue({id: 'v1', value: 'new', update_at: 200})], prepareRecordsOnly: false});
+
+            const stored = await fetchValues();
+            expect(stored).toHaveLength(1);
+            expect(stored[0].value).toBe('new');
+        });
+    });
+
     describe('=> handlePropertyValues (target sync)', () => {
         it('should upsert active values and delete stale values scoped to the target', async () => {
             await operator.handlePropertyValues({values: [
@@ -260,6 +293,50 @@ describe('*** Operator: Properties Handlers tests ***', () => {
 
             const ids = (await fetchValues()).map((v) => v.id);
             expect(ids).toEqual(['theirs']);
+        });
+
+        it('should prune several targets of one group and leave other targets and other groups alone', async () => {
+            await operator.handlePropertyValues({values: [
+                makeValue({id: 'a-keep', target_id: 'A', field_id: 'f1'}),
+                makeValue({id: 'a-stale', target_id: 'A', field_id: 'f2'}),
+                makeValue({id: 'a-other-group', target_id: 'A', field_id: 'f3', group_id: 'group2'}),
+                makeValue({id: 'b-stale', target_id: 'B', field_id: 'f1'}),
+                makeValue({id: 'c-untouched', target_id: 'C', field_id: 'f1'}),
+            ],
+            prepareRecordsOnly: false});
+
+            await operator.handlePropertyValues({
+                targetIds: ['A', 'B'],
+                groupId: 'group1',
+                values: [makeValue({id: 'a-keep', target_id: 'A', field_id: 'f1'})],
+                prepareRecordsOnly: false,
+            });
+
+            const ids = (await fetchValues()).map((v) => v.id).sort();
+            expect(ids).toEqual(['a-keep', 'a-other-group', 'c-untouched']);
+        });
+
+        it('should prune every target of targetIds when the list of values is empty', async () => {
+            await operator.handlePropertyValues({values: [
+                makeValue({id: 'a1', target_id: 'A'}),
+                makeValue({id: 'b1', target_id: 'B'}),
+                makeValue({id: 'c1', target_id: 'C'}),
+            ],
+            prepareRecordsOnly: false});
+
+            await operator.handlePropertyValues({targetIds: ['A', 'B'], values: [], prepareRecordsOnly: false});
+
+            const ids = (await fetchValues()).map((v) => v.id);
+            expect(ids).toEqual(['c1']);
+        });
+
+        it('should warn and write nothing when there are no values, no targetId and no targetIds', async () => {
+            const spy = jest.spyOn(operator, 'handleRecords');
+
+            const result = await operator.handlePropertyValues({targetIds: [], values: [], prepareRecordsOnly: false});
+
+            expect(result).toEqual([]);
+            expect(spy).not.toHaveBeenCalled();
         });
 
         it('should not write to the database when prepareRecordsOnly is true', async () => {
