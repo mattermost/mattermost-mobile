@@ -837,8 +837,44 @@ describe('AppsFormComponent grid layout', () => {
             expect(prevented()?.[0]).toBe(true);
         });
 
-        it('should stop asking when the form is replaced by anything but a field refresh', () => {
-            const props = getProps(gridForm);
+        it('should keep asking when a refresh dropped by a failed submit returns a form after a later one started', async () => {
+            const refreshForm = oneRowForm([{name: 'cell_order', type: 'text', label: 'Order', refresh: true}]);
+            const refreshOnSelect = jest.fn().mockReturnValue(new Promise(() => undefined));
+            const submit = jest.fn().mockResolvedValue({error: {type: 'error', text: 'Try again'}});
+            const props = {...getProps(refreshForm), refreshOnSelect, submit};
+            const {getByTestId, rerender} = renderWithEverything(<AppsFormComponent {...props}/>, {database, serverUrl});
+            const pressHeaderRight = () => getHeaderSubmit()?.().props.children.props.onPress();
+            const replaceForm = () => rerender(
+                <AppsFormComponent
+                    {...props}
+                    form={{...props.form}}
+                />,
+            );
+
+            openRow(getByTestId);
+            act(() => {
+                mockFieldProps.cell_order.onChange('cell_order', 'SO-9');
+            });
+            act(() => {
+                pressHeaderRight();
+            });
+            await act(async () => {
+                pressHeaderRight();
+            });
+            openRow(getByTestId);
+            act(() => {
+                mockFieldProps.cell_order.onChange('cell_order', 'SO-10');
+            });
+
+            // The first refresh's form, then the second's.
+            replaceForm();
+            replaceForm();
+            expect(prevented()?.[0]).toBe(true);
+        });
+
+        it('should stop asking when a submit replaces the form with the next one', async () => {
+            const submit = jest.fn().mockResolvedValue({data: {type: 'form'}});
+            const props = {...getProps(gridForm), submit};
             const {getByTestId, rerender} = renderWithEverything(<AppsFormComponent {...props}/>, {database, serverUrl});
 
             openRow(getByTestId);
@@ -846,6 +882,13 @@ describe('AppsFormComponent grid layout', () => {
                 mockFieldProps.cell_order.onChange('cell_order', 'SO-9');
             });
             expect(prevented()?.[0]).toBe(true);
+            act(() => {
+                getHeaderSubmit()?.().props.children.props.onPress();
+            });
+            await act(async () => {
+                getHeaderSubmit()?.().props.children.props.onPress();
+            });
+            expect(submit).toHaveBeenCalledTimes(1);
 
             rerender(
                 <AppsFormComponent
@@ -903,6 +946,28 @@ describe('AppsFormComponent grid layout', () => {
 
         expect(getByTestId('apps_form_row_detail.undefined')).toBeTruthy();
         expect(getLastHeaderOption('headerTitle')).toBe('Row');
+    });
+
+    it('should open a nameless row of a grid nested inside an open row', () => {
+        const form = oneRowForm([
+            {name: 'cell_order', type: 'text', label: 'Order'},
+            {
+                name: 'items',
+                type: 'collapsible',
+                label: 'Items',
+                collapsible_config: {
+                    layout: 'grid',
+                    fields: [{type: 'collapsible', label: 'Item', collapsible_config: {fields: [{name: 'item_sku', type: 'text', label: 'SKU'}]}} as AppField],
+                },
+            } as AppField,
+        ]);
+        const {getByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
+
+        openRow(getByTestId);
+
+        // orders 0 > row1 0 > items 1 > item 0
+        openRow(getByTestId, '::pos::0/0/1/0');
+        expect(getLastHeaderOption('headerTitle')).toBe('Item');
     });
 
     // The five core themes the PR checklist requires us to verify against.

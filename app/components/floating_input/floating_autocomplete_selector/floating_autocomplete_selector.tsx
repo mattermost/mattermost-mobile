@@ -1,7 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useIntl} from 'react-intl';
 import {Text, View, type StyleProp, type TextStyle, type ViewStyle} from 'react-native';
 
@@ -95,6 +95,17 @@ function AutoCompleteSelector({
 
     const focusedLabel = Boolean(placeholder || hasSelected);
 
+    // Names of users and channels picked here. Looking one up again can fail
+    // (a channel outside the local database), and the pick already named it.
+    const pickedNamesRef = useRef(new Map<string, string>());
+    const rememberPicked = useCallback((picked: Array<{text: string; value: string}>) => {
+        if (dataSource === ViewConstants.DATA_SOURCE_USERS || dataSource === ViewConstants.DATA_SOURCE_CHANNELS) {
+            for (const {text, value} of picked) {
+                pickedNamesRef.current.set(value, text);
+            }
+        }
+    }, [dataSource]);
+
     const handleSelect = useCallback((newSelection?: Selection) => {
         if (!newSelection) {
             return;
@@ -102,6 +113,7 @@ function AutoCompleteSelector({
 
         if (!Array.isArray(newSelection)) {
             const selectedOption = getTextAndValueFromSelectedItem(newSelection, teammateNameDisplay, intl.locale, dataSource);
+            rememberPicked([selectedOption]);
             setItemText(selectedOption.text);
 
             if (onSelected) {
@@ -111,11 +123,12 @@ function AutoCompleteSelector({
         }
 
         const selectedOptions = newSelection.map((option) => getTextAndValueFromSelectedItem(option, teammateNameDisplay, intl.locale, dataSource));
+        rememberPicked(selectedOptions);
         setItemText(selectedOptions.map((option) => option.text).join(', '));
         if (onSelected) {
             onSelected(selectedOptions);
         }
-    }, [teammateNameDisplay, intl, dataSource, onSelected]);
+    }, [teammateNameDisplay, intl, dataSource, onSelected, rememberPicked]);
 
     const goToSelectorScreen = usePreventDoubleTap(useCallback((() => {
         SettingsStore.setIntegrationsDynamicOptionsCallback(getDynamicOptions);
@@ -134,7 +147,7 @@ function AutoCompleteSelector({
 
         let cancelled = false;
         const items = Array.isArray(selected) ? selected : [selected];
-        Promise.all(items.map((item) => getItemName(serverUrl, item, teammateNameDisplay, intl, dataSource, options))).then((names) => {
+        Promise.all(items.map((item) => pickedNamesRef.current.get(item) ?? getItemName(serverUrl, item, teammateNameDisplay, intl, dataSource, options))).then((names) => {
             if (!cancelled) {
                 setItemText(names.join(', '));
             }

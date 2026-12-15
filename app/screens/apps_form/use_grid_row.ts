@@ -92,6 +92,22 @@ export function findGridRow(fields: AppField[] | undefined, key: string): AppFie
     return findCollapsible(fields, key);
 }
 
+// The '/'-separated index path of `target` (matched by reference) from the
+// form root, the inverse of findFieldByPath.
+export function findFieldPath(fields: AppField[] | undefined, target: AppField, parentPath = ''): string | undefined {
+    for (const [index, field] of (fields || []).entries()) {
+        const path = parentPath ? `${parentPath}/${index}` : `${index}`;
+        if (field === target) {
+            return path;
+        }
+        const found = findFieldPath(field.collapsible_config?.fields, target, path);
+        if (found) {
+            return found;
+        }
+    }
+    return undefined;
+}
+
 // The collapsible that directly holds `child`, matched by reference.
 export function findParentCollapsible(fields: AppField[] | undefined, child: AppField): AppField | undefined {
     for (const field of fields || []) {
@@ -116,8 +132,8 @@ export function findParentCollapsible(fields: AppField[] | undefined, child: App
  * that rebuilds the form from the server does not leave a stale copy of the
  * row on screen.
  *
- * While `locked` the row can't be left: its file fields own their uploads and
- * would cancel them on unmount.
+ * While `locked` no row can be opened or left: switching between the list and
+ * a row unmounts file fields, which cancel their uploads.
  */
 export default function useGridRow(fields: AppField[] | undefined, submitButtons: string | undefined, values: AppFormValues, locked = false) {
     const [openRowName, setOpenRowName] = useState<string | undefined>(undefined);
@@ -147,9 +163,13 @@ export default function useGridRow(fields: AppField[] | undefined, submitButtons
 
     // Open a row, remembering the field tree it was resolved against.
     const openRowByKey = useCallback((key: string) => {
+        if (locked) {
+            logDebug('useGridRow: rows stay closed while an upload is pending');
+            return;
+        }
         openFieldsRef.current = fields;
         setOpenRowName(key);
-    }, [fields]);
+    }, [fields, locked]);
 
     const closeRow = useCallback(() => {
         if (locked) {

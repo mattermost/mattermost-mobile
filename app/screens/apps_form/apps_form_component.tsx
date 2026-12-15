@@ -36,7 +36,7 @@ import InsetFieldContainer from './apps_form_field/inset_field_container';
 import AppsFormRowDetail from './apps_form_row_detail';
 import CollapsibleSection from './collapsible_section';
 import DialogIntroductionText from './dialog_introduction_text';
-import useGridRow from './use_grid_row';
+import useGridRow, {findFieldPath} from './use_grid_row';
 
 import type {AppsFormFieldVariant} from './apps_form_field/apps_form_field';
 
@@ -312,12 +312,11 @@ function AppsFormComponent({
     const userValuesRef = useRef<AppFormValues>({});
     const [edited, setEdited] = useState(false);
 
-    // Field refreshes still awaiting a form. The form each returns carries the
-    // user's unsubmitted edits, so they stay protected by the discard prompt.
-    // Tracked per request, so a stale one settling (including one a submit
-    // already dropped) can't unprotect another in flight.
-    const pendingFieldRefreshesRef = useRef(new Set<number>());
-    const fieldRefreshIdRef = useRef(0);
+    // Set from a submit's start until the form it returns arrives. Only that
+    // form starts clean; any other replacement (such as a field refresh, stale
+    // or not) carries the user's unsubmitted edits, so they stay protected by
+    // the discard prompt.
+    const submitReplacingFormRef = useRef(false);
 
     // The fields as they were when a refresh on return started; set while one is pending.
     const refreshPreviousFieldsRef = useRef<Map<string, AppField> | undefined>(undefined);
@@ -331,10 +330,8 @@ function AppsFormComponent({
     }, []);
 
     useDidUpdate(() => {
-        const pending = pendingFieldRefreshesRef.current;
-        const fromFieldRefresh = pending.size > 0;
-        const [oldest] = pending;
-        pending.delete(oldest);
+        const fromSubmit = submitReplacingFormRef.current;
+        submitReplacingFormRef.current = false;
 
         const previousFields = refreshPreviousFieldsRef.current;
         if (previousFields) {
@@ -354,7 +351,7 @@ function AppsFormComponent({
         }
 
         userValuesRef.current = {};
-        if (!fromFieldRefresh) {
+        if (fromSubmit) {
             setEdited(false);
         }
         dispatchValues({elements: form.fields});
@@ -428,18 +425,10 @@ function AppsFormComponent({
 
         if (field.refresh) {
             cancelRefreshOnReturn();
-            const refreshId = ++fieldRefreshIdRef.current;
-            pendingFieldRefreshesRef.current.add(refreshId);
             refreshOnSelect(field, newValues, value).then((res) => {
                 // Check if component is still mounted before updating state
                 if (!isMountedRef.current) {
                     return;
-                }
-
-                // Only a form response replaces the form, and the form effect
-                // settles that one.
-                if (res.error || res.data?.type !== AppCallResponseTypes.FORM) {
-                    pendingFieldRefreshesRef.current.delete(refreshId);
                 }
 
                 if (res.error) {
@@ -480,8 +469,6 @@ function AppsFormComponent({
                         }));
                 }
             }).catch((err) => {
-                pendingFieldRefreshesRef.current.delete(refreshId);
-
                 // Handle promise rejection gracefully
                 if (isMountedRef.current) {
                     logWarning('RefreshOnSelect failed:', err);
@@ -529,13 +516,18 @@ function AppsFormComponent({
         submittingRef.current = true;
         setSubmitting(true);
         cancelRefreshOnReturn();
-        pendingFieldRefreshesRef.current.clear();
+        submitReplacingFormRef.current = true;
 
         const res = await submit(submission);
 
         // Check if component is still mounted before updating state
         if (!isMountedRef.current) {
             return;
+        }
+
+        // Only a returned form replaces this one, and the form effect consumes the flag.
+        if (res.error || res.data?.type !== AppCallResponseTypes.FORM) {
+            submitReplacingFormRef.current = false;
         }
 
         if (res.error) {
@@ -872,12 +864,13 @@ function AppsFormComponent({
     }, [values, errors, expandVersions, performLookup, onChange, setFieldUploading, channelId, serverUrl, form.submit_buttons, rowTitle, setOpenRowName]);
 
     // A grid row's fields render through the normal field path with full label,
-    // help text and error, laid out inset. An unnamed section among them is
-    // keyed by its position in the row so two of them don't collide.
-    const renderRowDetailField = useCallback(
-        (field: AppField, index: number): React.ReactNode => renderField(field, field.name || `row_detail/${index}`, 0, 'inset'),
-        [renderField],
-    );
+    // help text and error, laid out inset. Each keeps its path from the form
+    // root, so a nested grid's unnamed rows and errored sections resolve.
+    const openRowPath = useMemo(() => (openRow ? findFieldPath(form.fields, openRow) : undefined), [form.fields, openRow]);
+    const renderRowDetailField = useCallback((field: AppField): React.ReactNode => {
+        const index = openRow?.collapsible_config?.fields?.indexOf(field) ?? -1;
+        return renderField(field, childPath(openRowPath ?? '', index), 0, 'inset');
+    }, [renderField, openRow, openRowPath]);
 
     return (
         <SafeAreaView

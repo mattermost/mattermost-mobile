@@ -16,7 +16,7 @@ type Props = {
     // Renders one field the way the form renders any other — label, help
     // text and its own error. A row's screen has the width for all three,
     // which is the point of having one.
-    renderField: (field: AppField, index: number) => React.ReactNode;
+    renderField: (field: AppField) => React.ReactNode;
     excludeName?: string;
 
     // The heading over the row's actions, from its grid container.
@@ -51,7 +51,7 @@ const AppsFormRowDetail = ({row, renderField, excludeName, actionsLabel}: Props)
 
     return (
         <View testID={`apps_form_row_detail.${row.name}`}>
-            {fields.map((f, index) => renderField(f, index))}
+            {fields.map((f) => renderField(f))}
             {actions.length > 0 && (
                 <AppsFormRowActions
                     actions={actions}

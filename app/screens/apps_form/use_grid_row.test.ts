@@ -148,7 +148,7 @@ describe('useGridRow', () => {
         expect(result.current.rowTitle(row)).toBe('SO-1042');
     });
 
-    it('should keep the row open while locked, and close it once unlocked', () => {
+    it('should neither open nor close a row while locked', () => {
         const fields = grid([section('row1', [leaf('cell_a')])]);
         const {result, rerender} = renderHook(
             ({locked}) => useGridRow(fields, undefined, {}, locked),
@@ -158,6 +158,13 @@ describe('useGridRow', () => {
         act(() => {
             result.current.setOpenRowName('row1');
         });
+        expect(result.current.openRow).toBeUndefined();
+
+        rerender({locked: false});
+        act(() => {
+            result.current.setOpenRowName('row1');
+        });
+        rerender({locked: true});
         act(() => {
             result.current.closeRow();
         });

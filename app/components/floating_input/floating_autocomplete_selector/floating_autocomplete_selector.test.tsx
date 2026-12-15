@@ -1,12 +1,16 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {screen, waitFor} from '@testing-library/react-native';
+import {act, fireEvent, screen, waitFor} from '@testing-library/react-native';
 import React from 'react';
 
+import {View as ViewConstants} from '@constants';
+import SettingsStore from '@store/settings_store';
 import {renderWithIntlAndTheme} from '@test/intl-test-helper';
 
 import FloatingAutocompleteSelector from './floating_autocomplete_selector';
+
+jest.mock('@screens/navigation', () => ({navigateToScreen: jest.fn()}));
 
 describe('FloatingAutocompleteSelector', () => {
     const options = [
@@ -33,5 +37,28 @@ describe('FloatingAutocompleteSelector', () => {
 
         rerender(renderSelector(undefined));
         await waitFor(() => expect(screen.queryByText('Shipped')).toBeNull());
+    });
+
+    it('should keep the name of a picked channel that can no longer be looked up', async () => {
+        const selectSpy = jest.spyOn(SettingsStore, 'setIntegrationsSelectCallback');
+        const renderChannel = (selected?: string) => (
+            <FloatingAutocompleteSelector
+                label='Channel'
+                dataSource={ViewConstants.DATA_SOURCE_CHANNELS}
+                selected={selected}
+                teammateNameDisplay='username'
+                testID='channel'
+            />
+        );
+        const {rerender} = renderWithIntlAndTheme(renderChannel());
+
+        fireEvent.press(screen.getByText('Channel'));
+        act(() => {
+            selectSpy.mock.lastCall?.[0]?.({id: 'c1', display_name: 'Uncached'} as Channel);
+        });
+        rerender(renderChannel('c1'));
+
+        await waitFor(() => expect(screen.getByText('Uncached')).toBeVisible());
+        expect(screen.queryByText('Unknown channel')).toBeNull();
     });
 });
