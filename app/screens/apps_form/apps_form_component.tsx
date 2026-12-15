@@ -314,11 +314,10 @@ function AppsFormComponent({
 
     // Field refreshes still awaiting a form. The form each returns carries the
     // user's unsubmitted edits, so they stay protected by the discard prompt.
-    // A count, so one request settling can't unprotect another in flight.
-    const pendingFieldRefreshesRef = useRef(0);
-    const settleFieldRefresh = useCallback(() => {
-        pendingFieldRefreshesRef.current = Math.max(0, pendingFieldRefreshesRef.current - 1);
-    }, []);
+    // Tracked per request, so a stale one settling (including one a submit
+    // already dropped) can't unprotect another in flight.
+    const pendingFieldRefreshesRef = useRef(new Set<number>());
+    const fieldRefreshIdRef = useRef(0);
 
     // The fields as they were when a refresh on return started; set while one is pending.
     const refreshPreviousFieldsRef = useRef<Map<string, AppField> | undefined>(undefined);
@@ -332,8 +331,10 @@ function AppsFormComponent({
     }, []);
 
     useDidUpdate(() => {
-        const fromFieldRefresh = pendingFieldRefreshesRef.current > 0;
-        settleFieldRefresh();
+        const pending = pendingFieldRefreshesRef.current;
+        const fromFieldRefresh = pending.size > 0;
+        const [oldest] = pending;
+        pending.delete(oldest);
 
         const previousFields = refreshPreviousFieldsRef.current;
         if (previousFields) {
@@ -427,7 +428,8 @@ function AppsFormComponent({
 
         if (field.refresh) {
             cancelRefreshOnReturn();
-            pendingFieldRefreshesRef.current++;
+            const refreshId = ++fieldRefreshIdRef.current;
+            pendingFieldRefreshesRef.current.add(refreshId);
             refreshOnSelect(field, newValues, value).then((res) => {
                 // Check if component is still mounted before updating state
                 if (!isMountedRef.current) {
@@ -437,7 +439,7 @@ function AppsFormComponent({
                 // Only a form response replaces the form, and the form effect
                 // settles that one.
                 if (res.error || res.data?.type !== AppCallResponseTypes.FORM) {
-                    settleFieldRefresh();
+                    pendingFieldRefreshesRef.current.delete(refreshId);
                 }
 
                 if (res.error) {
@@ -478,7 +480,7 @@ function AppsFormComponent({
                         }));
                 }
             }).catch((err) => {
-                settleFieldRefresh();
+                pendingFieldRefreshesRef.current.delete(refreshId);
 
                 // Handle promise rejection gracefully
                 if (isMountedRef.current) {
@@ -488,7 +490,7 @@ function AppsFormComponent({
         }
 
         dispatchValues({name, value});
-    }, [form, values, refreshOnSelect, updateErrors, bumpErroredSections, intl, cancelRefreshOnReturn, settleFieldRefresh]);
+    }, [form, values, refreshOnSelect, updateErrors, bumpErroredSections, intl, cancelRefreshOnReturn]);
 
     // Memoize elements conversion for performance; flatten collapsible containers to leaf fields
     const elements = useMemo(() => fieldsAsElements(flattenAppFields(form.fields || [])), [form.fields]);
@@ -527,7 +529,7 @@ function AppsFormComponent({
         submittingRef.current = true;
         setSubmitting(true);
         cancelRefreshOnReturn();
-        pendingFieldRefreshesRef.current = 0;
+        pendingFieldRefreshesRef.current.clear();
 
         const res = await submit(submission);
 

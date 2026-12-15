@@ -795,6 +795,48 @@ describe('AppsFormComponent grid layout', () => {
             expect(prevented()?.[0]).toBe(true);
         });
 
+        it('should keep asking when a refresh dropped by a failed submit fails after a later one started', async () => {
+            const refreshForm = oneRowForm([{name: 'cell_order', type: 'text', label: 'Order', refresh: true}]);
+            let failFirst: (value: unknown) => void = () => undefined;
+            const refreshOnSelect = jest.fn().
+                mockReturnValueOnce(new Promise((resolve) => {
+                    failFirst = resolve;
+                })).
+                mockResolvedValueOnce({data: {type: 'form'}});
+            const submit = jest.fn().mockResolvedValue({error: {type: 'error', text: 'Try again'}});
+            const props = {...getProps(refreshForm), refreshOnSelect, submit};
+            const {getByTestId, rerender} = renderWithEverything(<AppsFormComponent {...props}/>, {database, serverUrl});
+            const pressHeaderRight = () => getHeaderSubmit()?.().props.children.props.onPress();
+
+            openRow(getByTestId);
+            act(() => {
+                mockFieldProps.cell_order.onChange('cell_order', 'SO-9');
+            });
+            act(() => {
+                pressHeaderRight();
+            });
+            await act(async () => {
+                pressHeaderRight();
+            });
+            expect(submit).toHaveBeenCalledTimes(1);
+
+            openRow(getByTestId);
+            await act(async () => {
+                mockFieldProps.cell_order.onChange('cell_order', 'SO-10');
+            });
+            await act(async () => {
+                failFirst({error: {type: 'error', text: 'failed'}});
+            });
+
+            rerender(
+                <AppsFormComponent
+                    {...props}
+                    form={{...props.form}}
+                />,
+            );
+            expect(prevented()?.[0]).toBe(true);
+        });
+
         it('should stop asking when the form is replaced by anything but a field refresh', () => {
             const props = getProps(gridForm);
             const {getByTestId, rerender} = renderWithEverything(<AppsFormComponent {...props}/>, {database, serverUrl});
