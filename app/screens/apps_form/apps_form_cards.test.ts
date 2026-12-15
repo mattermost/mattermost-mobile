@@ -26,4 +26,14 @@ describe('displayCellValue', () => {
 
         expect(displayCellValue(located, value, 'America/Los_Angeles')).toBe(moment.tz(value, 'Asia/Tokyo').format('lll'));
     });
+
+    it('should show option labels for a list of primitive values, keeping unmatched ones', () => {
+        const checks = {
+            name: 'colors',
+            type: AppFieldTypes.CHECKBOX_GROUP,
+            options: [{label: 'Red label', value: 'red'}],
+        } as AppField;
+
+        expect(displayCellValue(checks, ['red', 'teal'])).toBe('Red label, teal');
+    });
 });

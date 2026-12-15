@@ -180,21 +180,19 @@ export function displayCellValue(field: AppField | undefined, value: AppFormValu
         return moment ? moment.format(field.type === AppFieldTypes.DATETIME ? 'lll' : 'll') : String(value);
     }
     if (Array.isArray(value)) {
-        return value.map((entry) => (isAppSelectOption(entry) ? entry.label : String(entry))).filter(Boolean).join(', ');
+        return value.map((entry) => (isAppSelectOption(entry) ? entry.label : optionLabel(field, entry))).filter(Boolean).join(', ');
     }
     if (isAppSelectOption(value)) {
         return value.label || '';
     }
+    return optionLabel(field, value);
+}
 
-    // A select may carry a primitive value (e.g. a server default) rather than a
-    // resolved option; show the matching option's label where there is one.
-    if (field?.options?.length) {
-        const option = field.options.find((o) => o.value === value);
-        if (option) {
-            return option.label || String(value);
-        }
-    }
-    return String(value);
+// A select may carry a primitive value (e.g. a server default) rather than a
+// resolved option; show the matching option's label where there is one.
+function optionLabel(field: AppField | undefined, value: unknown): string {
+    const option = field?.options?.find((o) => o.value === value);
+    return option?.label || String(value);
 }
 
 /**
@@ -304,7 +302,7 @@ const AppsFormCards = ({field, gridPath, renderField, rowTitle, values, errors, 
                 badgeEmpty={!badgeValue}
                 badgeColor={badgeField && badgeValue ? styleColor(badgeField) : undefined}
                 pairs={summaryFields.map((f) => ({name: f.name || '', label: f.label || f.name || '', value: summarize(f), color: styleColor(f)}))}
-                errorCount={countErrors(fields, errors)}
+                errorCount={countErrors((row.collapsible_config?.fields || []).filter((f) => !excludeName || f.name !== excludeName), errors)}
                 onOpenRow={onOpenRow}
             />
         );

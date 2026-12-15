@@ -8,6 +8,8 @@ import {executeDialogAction} from '@actions/remote/integrations';
 import CompassIcon, {isCompassIconName} from '@components/compass_icon';
 import FormattedText from '@components/formatted_text';
 import Loading from '@components/loading';
+import Markdown from '@components/markdown';
+import {Screens} from '@constants';
 import {SNACK_BAR_TYPE} from '@constants/snack_bar';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
@@ -61,10 +63,17 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     dangerSeparator: {
         backgroundColor: changeOpacity(theme.errorTextColor, 0.16),
     },
+    labels: {
+        flex: 1,
+        paddingVertical: 12,
+    },
     text: {
         color: theme.buttonBg,
-        flex: 1,
         ...typography('Body', 200, 'SemiBold'),
+    },
+    description: {
+        color: changeOpacity(theme.centerChannelColor, 0.64),
+        ...typography('Body', 75),
     },
 }));
 
@@ -114,9 +123,20 @@ const RowActionItem = ({action}: ItemProps) => {
                     testID={`apps_form_row_actions.${action.name}.icon`}
                 />
             )}
-            <Text style={textStyle}>
-                {label}
-            </Text>
+            <View style={style.labels}>
+                <Text style={textStyle}>
+                    {label}
+                </Text>
+                {Boolean(action.description) && (
+                    <Markdown
+                        baseTextStyle={style.description}
+                        disableAtMentions={true}
+                        location={Screens.APPS_FORM}
+                        value={action.description}
+                        theme={theme}
+                    />
+                )}
+            </View>
             {running && <Loading size='small'/>}
         </Pressable>
     );

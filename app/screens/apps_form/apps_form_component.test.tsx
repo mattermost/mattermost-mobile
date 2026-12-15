@@ -484,6 +484,20 @@ describe('AppsFormComponent grid layout', () => {
         expect(queryByTestId('apps_form_cards.row.row1.error')).toBeNull();
     });
 
+    it('should count errors inside an unnamed section of a row', async () => {
+        const form = oneRowForm([
+            {name: 'cell_order', type: 'text', label: 'Order', value: 'SO-1042'},
+            {type: 'collapsible', label: 'Address', collapsible_config: {fields: [{name: 'street', type: 'text', label: 'Street', is_required: true}]}} as AppField,
+        ]);
+        const {getByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
+
+        await act(async () => {
+            getHeaderSubmit()?.().props.children.props.onPress();
+        });
+
+        expect(within(getByTestId('apps_form_cards.row.row1.error')).getByText('1 field needs attention')).toBeTruthy();
+    });
+
     it('should render every field type in a card without editing any of them', () => {
         // One field per AppField type. A missing key fails when a type is added.
         const byType: Record<AppFieldType, AppField> = {
@@ -535,7 +549,7 @@ describe('AppsFormComponent grid layout', () => {
 
     it('lists an opened row\'s actions in their own section, apart from its fields', async () => {
         const action = (name: string, label: string) => ({name, type: 'action_button', label, action_button_url: `/${name}`} as AppField);
-        const form = oneRowForm([{name: 'row1_order', type: 'text', label: 'Order'}, action('r1_details', 'Details'), action('r1_track', 'Track')]);
+        const form = oneRowForm([{name: 'row1_order', type: 'text', label: 'Order'}, {...action('r1_details', 'Details'), description: 'Opens the order'}, action('r1_track', 'Track')]);
         const {getByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
 
         openRow(getByTestId);
@@ -545,6 +559,7 @@ describe('AppsFormComponent grid layout', () => {
         const section = getByTestId('apps_form_row_actions');
         expect(getByTestId('apps_form_row_actions.heading')).toHaveTextContent('Actions');
         expect(within(section).getByText('Details')).toBeTruthy();
+        expect(within(section).getByText('Opens the order')).toBeTruthy();
 
         jest.mocked(executeDialogAction).mockResolvedValueOnce({error: new Error('failed')});
         await act(async () => {
