@@ -1,11 +1,14 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import {act} from '@testing-library/react-native';
+import {openAuthSessionAsync} from 'expo-web-browser';
 import React from 'react';
 
 import LocalConfig from '@assets/config.json';
 import Preferences from '@constants/preferences';
 import {renderWithIntl} from '@test/intl-test-helper';
+import {advanceTimers, disableFakeTimers, enableFakeTimers} from '@test/timer_helpers';
 
 import SSOAuthentication from './sso_authentication';
 
@@ -49,6 +52,43 @@ describe('SSO with redirect url', () => {
             // do nothing
         }
         expect(browser).toBeUndefined();
+    });
+});
+
+describe('SSO when the auth session cannot be opened', () => {
+    const baseProps = {
+        doSSOLogin: jest.fn(),
+        doSSOCodeExchange: jest.fn(),
+        loginError: '',
+        loginUrl: 'https://example.mattermost.com/login/sso/saml?action=mobile',
+        serverUrl: 'https://example.mattermost.com',
+        setLoginError: jest.fn(),
+        theme: Preferences.THEMES.denim,
+    };
+
+    beforeEach(() => {
+        enableFakeTimers();
+    });
+
+    afterEach(() => {
+        disableFakeTimers();
+    });
+
+    test('should show the error and "try again" instead of staying on the redirect screen', async () => {
+        jest.mocked(openAuthSessionAsync).mockRejectedValueOnce(new Error('could not present'));
+
+        const {getByTestId, queryByTestId} = renderWithIntl(<SSOAuthentication {...baseProps}/>);
+        expect(getByTestId('mobile.oauth.switch_to_browser')).toBeDefined();
+
+        // The auth session is opened from a 1s timer on mount.
+        await act(async () => {
+            await advanceTimers(1000);
+        });
+
+        expect(getByTestId('mobile.oauth.try_again')).toBeDefined();
+
+        expect(openAuthSessionAsync).toHaveBeenCalledTimes(1);
+        expect(queryByTestId('mobile.oauth.switch_to_browser')).toBeNull();
     });
 });
 
