@@ -273,6 +273,7 @@ function AppsFormComponent({
     const submittingRef = useRef(false);
     const [submitting, setSubmitting] = useState(false);
     const [uploadingFields, setUploadingFieldsState] = useState<Set<string>>(new Set());
+    const rowLocked = uploadingFields.size > 0;
     const intl = useIntl();
     const serverUrl = useServerUrl();
     const [error, setError] = useState('');
@@ -280,7 +281,7 @@ function AppsFormComponent({
     const [values, dispatchValues] = useReducer(valuesReducer, form.fields, initValues);
 
     // Owns which grid row (if any) is open on its own screen.
-    const {openRow, openRowActionsLabel, setOpenRowName, closeRow, rowTitle} = useGridRow(form.fields, form.submit_buttons, values);
+    const {openRow, openRowActionsLabel, setOpenRowName, closeRow, rowTitle} = useGridRow(form.fields, form.submit_buttons, values, rowLocked);
 
     // Tracks per-section expand triggers. Incrementing a key forces the named
     // CollapsibleSection to open even if the user previously collapsed it.
@@ -311,9 +312,13 @@ function AppsFormComponent({
     const userValuesRef = useRef<AppFormValues>({});
     const [edited, setEdited] = useState(false);
 
-    // Set while a field refresh is pending. The form it returns carries the
+    // Field refreshes still awaiting a form. The form each returns carries the
     // user's unsubmitted edits, so they stay protected by the discard prompt.
-    const fieldRefreshPendingRef = useRef(false);
+    // A count, so one request settling can't unprotect another in flight.
+    const pendingFieldRefreshesRef = useRef(0);
+    const settleFieldRefresh = useCallback(() => {
+        pendingFieldRefreshesRef.current = Math.max(0, pendingFieldRefreshesRef.current - 1);
+    }, []);
 
     // The fields as they were when a refresh on return started; set while one is pending.
     const refreshPreviousFieldsRef = useRef<Map<string, AppField> | undefined>(undefined);
@@ -327,8 +332,8 @@ function AppsFormComponent({
     }, []);
 
     useDidUpdate(() => {
-        const fromFieldRefresh = fieldRefreshPendingRef.current;
-        fieldRefreshPendingRef.current = false;
+        const fromFieldRefresh = pendingFieldRefreshesRef.current > 0;
+        settleFieldRefresh();
 
         const previousFields = refreshPreviousFieldsRef.current;
         if (previousFields) {
@@ -422,16 +427,17 @@ function AppsFormComponent({
 
         if (field.refresh) {
             cancelRefreshOnReturn();
-            fieldRefreshPendingRef.current = true;
+            pendingFieldRefreshesRef.current++;
             refreshOnSelect(field, newValues, value).then((res) => {
                 // Check if component is still mounted before updating state
                 if (!isMountedRef.current) {
                     return;
                 }
 
-                // Only a form response replaces the form; clear the flag otherwise.
+                // Only a form response replaces the form, and the form effect
+                // settles that one.
                 if (res.error || res.data?.type !== AppCallResponseTypes.FORM) {
-                    fieldRefreshPendingRef.current = false;
+                    settleFieldRefresh();
                 }
 
                 if (res.error) {
@@ -472,7 +478,7 @@ function AppsFormComponent({
                         }));
                 }
             }).catch((err) => {
-                fieldRefreshPendingRef.current = false;
+                settleFieldRefresh();
 
                 // Handle promise rejection gracefully
                 if (isMountedRef.current) {
@@ -482,7 +488,7 @@ function AppsFormComponent({
         }
 
         dispatchValues({name, value});
-    }, [form, values, refreshOnSelect, updateErrors, bumpErroredSections, intl, cancelRefreshOnReturn]);
+    }, [form, values, refreshOnSelect, updateErrors, bumpErroredSections, intl, cancelRefreshOnReturn, settleFieldRefresh]);
 
     // Memoize elements conversion for performance; flatten collapsible containers to leaf fields
     const elements = useMemo(() => fieldsAsElements(flattenAppFields(form.fields || [])), [form.fields]);
@@ -521,7 +527,7 @@ function AppsFormComponent({
         submittingRef.current = true;
         setSubmitting(true);
         cancelRefreshOnReturn();
-        fieldRefreshPendingRef.current = false;
+        pendingFieldRefreshesRef.current = 0;
 
         const res = await submit(submission);
 
@@ -625,6 +631,7 @@ function AppsFormComponent({
                     <View testID='apps_form_row_detail.done'>
                         <NavigationButton
                             onPress={closeRow}
+                            disabled={rowLocked}
                             iconName='check'
                             iconSize={24}
                             accessibilityLabel={rowDoneLabel}
@@ -654,7 +661,7 @@ function AppsFormComponent({
                 </View>
             ),
         });
-    }, [navigation, hasSubmitButtonsField, submitting, uploadingFields, submitLabel, handleSubmit, openRow, closeRow, rowDoneLabel]);
+    }, [navigation, hasSubmitButtonsField, submitting, uploadingFields, submitLabel, handleSubmit, openRow, closeRow, rowDoneLabel, rowLocked]);
 
     // A grid can hold many rows of edits, and a swipe down, the close button
     // or Android back would drop them all. Ask first. A submit closes the
@@ -700,6 +707,7 @@ function AppsFormComponent({
                 <View testID='apps_form_row_detail.back'>
                     <NavigationButton
                         onPress={closeRow}
+                        disabled={rowLocked}
                         iconName='chevron-left'
                         iconSize={24}
                         accessibilityLabel={backToListLabel}
@@ -714,7 +722,7 @@ function AppsFormComponent({
         // put the form's close button on an open row.
         const frame = requestAnimationFrame(applyHeader);
         return () => cancelAnimationFrame(frame);
-    }, [Boolean(openRow), openRowTitle, formTitle, theme]);
+    }, [Boolean(openRow), openRowTitle, formTitle, theme, rowLocked]);
 
     const performLookup = useCallback(async (name: string, userInput: string): Promise<AppSelectOption[]> => {
         const field = flattenAppFields(form.fields || []).find((f) => f.name === name);

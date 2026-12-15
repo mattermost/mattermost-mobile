@@ -749,6 +749,37 @@ describe('AppsFormComponent grid layout', () => {
             expect(prevented()?.[0]).toBe(true);
         });
 
+        it('should keep asking when an earlier field refresh fails after a later one started', async () => {
+            const refreshForm = oneRowForm([{name: 'cell_order', type: 'text', label: 'Order', refresh: true}]);
+            let failFirst: (value: unknown) => void = () => undefined;
+            const refreshOnSelect = jest.fn().
+                mockReturnValueOnce(new Promise((resolve) => {
+                    failFirst = resolve;
+                })).
+                mockResolvedValueOnce({data: {type: 'form'}});
+            const props = {...getProps(refreshForm), refreshOnSelect};
+            const {getByTestId, rerender} = renderWithEverything(<AppsFormComponent {...props}/>, {database, serverUrl});
+
+            openRow(getByTestId);
+            act(() => {
+                mockFieldProps.cell_order.onChange('cell_order', 'SO-9');
+            });
+            await act(async () => {
+                mockFieldProps.cell_order.onChange('cell_order', 'SO-10');
+            });
+            await act(async () => {
+                failFirst({error: {type: 'error', text: 'failed'}});
+            });
+
+            rerender(
+                <AppsFormComponent
+                    {...props}
+                    form={{...props.form}}
+                />,
+            );
+            expect(prevented()?.[0]).toBe(true);
+        });
+
         it('should stop asking when the form is replaced by anything but a field refresh', () => {
             const props = getProps(gridForm);
             const {getByTestId, rerender} = renderWithEverything(<AppsFormComponent {...props}/>, {database, serverUrl});

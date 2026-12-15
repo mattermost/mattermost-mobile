@@ -65,6 +65,7 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
             height: MATRIX_HEADER_HEIGHT,
         },
         headerCell: {
+            minWidth: COLUMN_WIDTH,
             flexBasis: COLUMN_WIDTH,
             flexGrow: 1,
             justifyContent: 'flex-end',
@@ -84,6 +85,7 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
             borderColor: changeOpacity(theme.centerChannelColor, 0.1),
         },
         cell: {
+            minWidth: COLUMN_WIDTH,
             flexBasis: COLUMN_WIDTH,
             flexGrow: 1,
             justifyContent: 'center',

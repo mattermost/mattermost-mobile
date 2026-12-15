@@ -147,4 +147,26 @@ describe('useGridRow', () => {
 
         expect(result.current.rowTitle(row)).toBe('SO-1042');
     });
+
+    it('should keep the row open while locked, and close it once unlocked', () => {
+        const fields = grid([section('row1', [leaf('cell_a')])]);
+        const {result, rerender} = renderHook(
+            ({locked}) => useGridRow(fields, undefined, {}, locked),
+            {initialProps: {locked: true}},
+        );
+
+        act(() => {
+            result.current.setOpenRowName('row1');
+        });
+        act(() => {
+            result.current.closeRow();
+        });
+        expect(result.current.openRow?.name).toBe('row1');
+
+        rerender({locked: false});
+        act(() => {
+            result.current.closeRow();
+        });
+        expect(result.current.openRow).toBeUndefined();
+    });
 });

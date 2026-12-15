@@ -7,6 +7,7 @@ import {BackHandler} from 'react-native';
 import {AppFieldTypes} from '@constants/apps';
 import useDidUpdate from '@hooks/did_update';
 import {isAppSelectOption} from '@utils/dialog_utils';
+import {logDebug} from '@utils/log';
 import {secureGetFromRecord} from '@utils/types';
 
 // Rows of a grid are collapsibles nested inside the grid container, so finding
@@ -114,8 +115,11 @@ export function findParentCollapsible(fields: AppField[] | undefined, child: App
  * The open row is held by key rather than as the field itself, so a refresh
  * that rebuilds the form from the server does not leave a stale copy of the
  * row on screen.
+ *
+ * While `locked` the row can't be left: its file fields own their uploads and
+ * would cancel them on unmount.
  */
-export default function useGridRow(fields: AppField[] | undefined, submitButtons: string | undefined, values: AppFormValues) {
+export default function useGridRow(fields: AppField[] | undefined, submitButtons: string | undefined, values: AppFormValues, locked = false) {
     const [openRowName, setOpenRowName] = useState<string | undefined>(undefined);
 
     // The field tree the open row was resolved against. A positional key only
@@ -147,7 +151,13 @@ export default function useGridRow(fields: AppField[] | undefined, submitButtons
         setOpenRowName(key);
     }, [fields]);
 
-    const closeRow = useCallback(() => setOpenRowName(undefined), []);
+    const closeRow = useCallback(() => {
+        if (locked) {
+            logDebug('useGridRow: row stays open while an upload is pending');
+            return;
+        }
+        setOpenRowName(undefined);
+    }, [locked]);
 
     // Null a stale positional selection once the fields are replaced. The memo
     // above already hides it this render; this clears the lingering state. A
