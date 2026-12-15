@@ -8,6 +8,7 @@ import {channelAttributeWriteLockKey} from '@actions/remote/channel_attributes';
 import {fetchAccessControlAttributeFields, fetchChannelAttributeValues} from '@actions/remote/classification';
 import {MM_TABLES} from '@constants/database';
 import DatabaseManager from '@database/manager';
+import * as propertyQueries from '@queries/servers/properties';
 import EphemeralStore from '@store/ephemeral_store';
 
 import {handlePropertyFieldCreatedOrUpdated, handlePropertyFieldDeleted, handlePropertyValuesUpdated} from './properties';
@@ -432,11 +433,19 @@ describe('handlePropertyValuesUpdated', () => {
                 await operator.handlePropertyValues({values: [channelValue('f1', 'a')], prepareRecordsOnly: false});
             });
 
+            const lookup = jest.spyOn(propertyQueries, 'getPropertyValuesByTargetAndField');
             const handled = handlePropertyValuesUpdated(serverUrl, valuesMessage([tombstone('f1')]));
+
+            // Let the handler run until it blocks: it must not look up stored rows while the fetch holds the lock.
+            await new Promise(setImmediate);
+            expect(lookup).not.toHaveBeenCalled();
+
             respond();
             await Promise.all([fetchInFlight, handled]);
 
+            expect(lookup).toHaveBeenCalledTimes(1);
             expect(await getStoredValues(database, channelId)).toHaveLength(0);
+            lookup.mockRestore();
         });
 
         it('should remove the stored value of a field that becomes withheld, then refetch the channel', async () => {
