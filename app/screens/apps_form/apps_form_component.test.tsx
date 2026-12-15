@@ -872,6 +872,41 @@ describe('AppsFormComponent grid layout', () => {
             expect(prevented()?.[0]).toBe(true);
         });
 
+        it('should keep asking when a refresh returns a form during a submit that then fails', async () => {
+            const refreshForm = oneRowForm([{name: 'cell_order', type: 'text', label: 'Order', refresh: true}]);
+            let failSubmit: (value: unknown) => void = () => undefined;
+            const submit = jest.fn().mockReturnValue(new Promise((resolve) => {
+                failSubmit = resolve;
+            }));
+            const props = {...getProps(refreshForm), refreshOnSelect: jest.fn().mockReturnValue(new Promise(() => undefined)), submit};
+            const {getByTestId, rerender} = renderWithEverything(<AppsFormComponent {...props}/>, {database, serverUrl});
+            const pressHeaderRight = () => getHeaderSubmit()?.().props.children.props.onPress();
+
+            openRow(getByTestId);
+            act(() => {
+                mockFieldProps.cell_order.onChange('cell_order', 'SO-9');
+            });
+            act(() => {
+                pressHeaderRight();
+            });
+            act(() => {
+                pressHeaderRight();
+            });
+            expect(submit).toHaveBeenCalledTimes(1);
+
+            // The refresh's form lands while the submit is in flight.
+            rerender(
+                <AppsFormComponent
+                    {...props}
+                    form={{...props.form}}
+                />,
+            );
+            await act(async () => {
+                failSubmit({error: {type: 'error', text: 'Try again'}});
+            });
+            expect(prevented()?.[0]).toBe(true);
+        });
+
         it('should stop asking when a submit replaces the form with the next one', async () => {
             const submit = jest.fn().mockResolvedValue({data: {type: 'form'}});
             const props = {...getProps(gridForm), submit};

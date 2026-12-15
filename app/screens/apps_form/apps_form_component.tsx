@@ -310,13 +310,11 @@ function AppsFormComponent({
     // on return so user input survives (including edits made while the refresh was in
     // flight) while untouched fields pick up new server values.
     const userValuesRef = useRef<AppFormValues>({});
-    const [edited, setEdited] = useState(false);
 
-    // Set from a submit's start until the form it returns arrives. Only that
-    // form starts clean; any other replacement (such as a field refresh, stale
-    // or not) carries the user's unsubmitted edits, so they stay protected by
-    // the discard prompt.
-    const submitReplacingFormRef = useRef(false);
+    // Only a submit that returns the next form starts it clean. Any other
+    // replacement, such as a field refresh, carries the user's unsubmitted
+    // edits, so they stay protected by the discard prompt.
+    const [edited, setEdited] = useState(false);
 
     // The fields as they were when a refresh on return started; set while one is pending.
     const refreshPreviousFieldsRef = useRef<Map<string, AppField> | undefined>(undefined);
@@ -330,9 +328,6 @@ function AppsFormComponent({
     }, []);
 
     useDidUpdate(() => {
-        const fromSubmit = submitReplacingFormRef.current;
-        submitReplacingFormRef.current = false;
-
         const previousFields = refreshPreviousFieldsRef.current;
         if (previousFields) {
             refreshPreviousFieldsRef.current = undefined;
@@ -351,9 +346,6 @@ function AppsFormComponent({
         }
 
         userValuesRef.current = {};
-        if (fromSubmit) {
-            setEdited(false);
-        }
         dispatchValues({elements: form.fields});
     }, [form]);
 
@@ -516,18 +508,12 @@ function AppsFormComponent({
         submittingRef.current = true;
         setSubmitting(true);
         cancelRefreshOnReturn();
-        submitReplacingFormRef.current = true;
 
         const res = await submit(submission);
 
         // Check if component is still mounted before updating state
         if (!isMountedRef.current) {
             return;
-        }
-
-        // Only a returned form replaces this one, and the form effect consumes the flag.
-        if (res.error || res.data?.type !== AppCallResponseTypes.FORM) {
-            submitReplacingFormRef.current = false;
         }
 
         if (res.error) {
@@ -562,6 +548,7 @@ function AppsFormComponent({
             case AppCallResponseTypes.FORM:
                 submittingRef.current = false;
                 setSubmitting(false);
+                setEdited(false);
                 return;
             default:
                 updateErrors([], undefined, intl.formatMessage({
