@@ -87,6 +87,9 @@ type Props = {
     attributes: ResolvedChannelAttribute[];
     permissions: ChannelAttributePermissions;
 
+    // Required fields the viewer can set that still have no value; the same set the channel notice uses.
+    missingFieldIds: Set<string>;
+
     // Opens this field's editor once, as soon as Channel Info has settled.
     focusFieldId?: string;
 };
@@ -127,14 +130,15 @@ function validateSubmission(attribute: ResolvedChannelAttribute, value: ChannelA
 /**
  * The CHANNEL ATTRIBUTES block in Channel Info.
  *
- * A required attribute with no value is listed as "Not set" rather than omitted:
- * that empty row is the only thing telling an administrator the channel is
- * incomplete. Optional unset attributes are not listed at all — on the webapp
+ * A required attribute with no value is listed rather than omitted: that empty
+ * row tells an administrator the channel is incomplete. When the viewer can set
+ * it, the row is red with "Select a value" or "Enter a value", like the webapp;
+ * otherwise it reads "Not set". Optional unset attributes are not listed at all — on the webapp
  * they are reached through Add attribute, which is a later story.
  *
  * Failed saves are reported here, beside the row; the editor sheet has no error surface.
  */
-const ChannelInfoAttributes = ({channelId, attributes, permissions, focusFieldId}: Props) => {
+const ChannelInfoAttributes = ({channelId, attributes, permissions, missingFieldIds, focusFieldId}: Props) => {
     const theme = useTheme();
     const styles = getStyleSheet(theme);
     const serverUrl = useServerUrl();
@@ -326,6 +330,7 @@ const ChannelInfoAttributes = ({channelId, attributes, permissions, focusFieldId
                     attribute={attribute}
                     editability={editability}
                     showLockReason={shouldShowLockReason(editability, anyRowEditable)}
+                    missing={editability.editable && !attribute.displayValue && missingFieldIds.has(attribute.field.id)}
                     failed={failedFieldIds.has(attribute.field.id)}
                     onPress={handleRowPress}
                 />

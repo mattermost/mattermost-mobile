@@ -5,6 +5,7 @@ import {act, fireEvent, waitFor} from '@testing-library/react-native';
 import React, {type ComponentProps, type ReactElement} from 'react';
 
 import {setChannelAttributeValue} from '@actions/remote/channel_attributes';
+import {Preferences} from '@constants';
 import DatabaseManager from '@database/manager';
 import {bottomSheet} from '@screens/navigation';
 import {renderWithEverything} from '@test/intl-test-helper';
@@ -62,11 +63,14 @@ const permissions = (overrides: Partial<ChannelAttributePermissions> = {}): Chan
     ...overrides,
 });
 
-const render = (attributes: ResolvedChannelAttribute[], perms = permissions()) => renderWithEverything(
+const NO_MISSING = new Set<string>();
+
+const render = (attributes: ResolvedChannelAttribute[], perms = permissions(), missingFieldIds = NO_MISSING) => renderWithEverything(
     <ChannelInfoAttributes
         channelId={channelId}
         attributes={attributes}
         permissions={perms}
+        missingFieldIds={missingFieldIds}
     />,
     {database, serverUrl},
 );
@@ -127,6 +131,39 @@ describe('ChannelInfoAttributes', () => {
         const {getByTestId} = render([attribute({field: required, rawValue: undefined, option: undefined, displayValue: '', displayValues: []})]);
 
         expect(getByTestId('channel_info.attributes.classification.not_set')).toBeTruthy();
+    });
+
+    describe('missing required values', () => {
+        const required = (type: ChannelAttributeField['type']) => attribute({
+            field: field({type, attrs: {options: OPTIONS, required: true}}),
+            rawValue: undefined,
+            option: undefined,
+            displayValue: '',
+            displayValues: [],
+        });
+
+        it('should ask for a value in red when the viewer can set a missing required select', () => {
+            const {getByTestId, getByText, queryByTestId} = render([required('select')], permissions(), new Set(['cf-1']));
+
+            expect(getByTestId('channel_info.attributes.classification.missing')).toBeTruthy();
+            expect(getByText('Select a value')).toBeTruthy();
+            expect(getByText('classification')).toHaveStyle({color: Preferences.THEMES.denim.errorTextColor});
+            expect(queryByTestId('channel_info.attributes.classification.not_set')).toBeNull();
+            expect(getByTestId('channel_info.attributes.classification.edit')).toHaveProp('accessibilityLabel', 'classification: Select a value');
+        });
+
+        it('should ask to enter a value for a missing required text field', () => {
+            const {getByText} = render([required('text')], permissions(), new Set(['cf-1']));
+
+            expect(getByText('Enter a value')).toBeTruthy();
+        });
+
+        it('should keep Not set when the viewer cannot edit the row, even if the field is missing', () => {
+            const {getByTestId, queryByTestId} = render([required('select')], permissions({canManageChannelProperties: false}), new Set(['cf-1']));
+
+            expect(getByTestId('channel_info.attributes.classification.not_set')).toBeTruthy();
+            expect(queryByTestId('channel_info.attributes.classification.missing')).toBeNull();
+        });
     });
 
     it('should make an editable row pressable', () => {
@@ -361,6 +398,7 @@ describe('ChannelInfoAttributes', () => {
                     channelId={channelId}
                     attributes={[currentAttribute]}
                     permissions={permissions({canManageChannelProperties: false})}
+                    missingFieldIds={NO_MISSING}
                 />,
             );
 
@@ -403,6 +441,7 @@ describe('ChannelInfoAttributes', () => {
                     channelId='other-channel'
                     attributes={[currentAttribute]}
                     permissions={permissions()}
+                    missingFieldIds={NO_MISSING}
                 />,
             );
 
@@ -465,6 +504,7 @@ describe('ChannelInfoAttributes', () => {
                     channelId={channelId}
                     attributes={[currentAttribute]}
                     permissions={permissions({canManageChannelProperties: false})}
+                    missingFieldIds={NO_MISSING}
                 />,
             );
             await submitFromSheet('cf-1', 'level-public');
@@ -483,6 +523,7 @@ describe('ChannelInfoAttributes', () => {
                     channelId={channelId}
                     attributes={[attribute({field: updatedField})]}
                     permissions={permissions()}
+                    missingFieldIds={NO_MISSING}
                 />,
             );
             await submitFromSheet('cf-1', 'level-secret');
@@ -497,6 +538,7 @@ describe('ChannelInfoAttributes', () => {
                 channelId={channelId}
                 attributes={[attribute()]}
                 permissions={perms}
+                missingFieldIds={NO_MISSING}
                 focusFieldId={focusFieldId}
             />,
             {database, serverUrl},
@@ -542,6 +584,7 @@ describe('ChannelInfoAttributes', () => {
                     channelId={channelId}
                     attributes={[attribute()]}
                     permissions={permissions({canManageChannelProperties: false})}
+                    missingFieldIds={NO_MISSING}
                     focusFieldId='cf-1'
                 />,
             );
@@ -563,6 +606,7 @@ describe('ChannelInfoAttributes', () => {
                     channelId={channelId}
                     attributes={[attribute({rawValue: 'level-public', option: OPTIONS[0], displayValue: 'Public'})]}
                     permissions={permissions()}
+                    missingFieldIds={NO_MISSING}
                     focusFieldId='cf-1'
                 />,
             );
