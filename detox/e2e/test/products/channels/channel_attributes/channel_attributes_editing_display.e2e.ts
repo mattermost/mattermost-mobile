@@ -193,7 +193,7 @@ async function openChannel(channelName: string) {
         // # A never policy with nothing set: the server exempts the first write.
         await setupChannelWithAttribute({changePolicy: 'never', required: true});
 
-        await waitFor(ChannelInfoAttributes.getNotSet(FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
+        await waitFor(ChannelInfoAttributes.getMissingValue(FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
 
         // # Set the value.
         await ChannelInfoAttributes.openEditor(FIELD_NAME);
