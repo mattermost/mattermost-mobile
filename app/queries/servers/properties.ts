@@ -6,7 +6,7 @@ import {combineLatest, of as of$, type Observable} from 'rxjs';
 import {distinctUntilChanged, map, switchMap} from 'rxjs/operators';
 
 import {License} from '@constants';
-import {CHANNEL_ATTRIBUTE_OBJECT_TYPE, FEATURE_FLAG_CHANNEL_ATTRIBUTES} from '@constants/channel_attributes';
+import {CHANNEL_ATTRIBUTE_OBJECT_TYPE, FEATURE_FLAG_CHANNEL_ATTRIBUTES, FEATURE_FLAG_CHANNEL_ATTRIBUTES_REQUIRED} from '@constants/channel_attributes';
 import {
     CLASSIFICATIONS_FIELD_NAME,
     CLASSIFICATIONS_SYSTEM_VALUE_TARGET_ID,
@@ -15,7 +15,9 @@ import {
 import {MM_TABLES, SYSTEM_IDENTIFIERS} from '@constants/database';
 import {
     deriveChannelAttributeBanner,
+    renderNativeBannerText,
     resolveChannelAttributes,
+    resolvedAttributesSignature,
     type ChannelAttributeBannerState,
     type ResolvedChannelAttribute,
 } from '@utils/channel_attributes';
@@ -44,26 +46,6 @@ export const getPropertyValuesByFieldId = (database: Database, fieldId: string) 
 };
 
 /**
- * The values stored against one target that belong to the access_control group.
- *
- * Scoped by group on purpose: several features keep per-channel values in this
- * table, so anything that deletes "everything for this target" has to be narrowed
- * or it takes another feature's data with it. Returns nothing when the group id is
- * not yet known, which is the safe direction for a destructive caller.
- */
-export const getAccessControlValuesForTarget = async (database: Database, targetId: string) => {
-    const groupId = await getAccessControlGroupId(database);
-    if (!groupId) {
-        return [];
-    }
-
-    return database.get<PropertyValueModel>(PROPERTY_VALUE).query(
-        Q.where('target_id', targetId),
-        Q.where('group_id', groupId),
-    ).fetch();
-};
-
-/**
  * Returns true when at least one of the two access_control features is on.
  *
  * A pure DB read — no remote I/O — so it belongs in the query layer rather than
@@ -78,18 +60,39 @@ export const isAccessControlPropertiesEnabled = async (database: Database) => {
     return classification === 'true' || channelAttributes === 'true';
 };
 
+const EMPTY_FIELDS: PropertyFieldModel[] = [];
+const EMPTY_VALUES: PropertyValueModel[] = [];
+
 export const observeClassificationFields = (database: Database) => {
-    return database.get<PropertyFieldModel>(PROPERTY_FIELD).query(
-        Q.where('name', CLASSIFICATIONS_FIELD_NAME),
-        Q.where('delete_at', 0),
-    ).observeWithColumns(['update_at', 'delete_at', 'attrs']);
+    return observeAccessControlGroupId(database).pipe(
+        switchMap((groupId) => {
+            if (!groupId) {
+                return of$(EMPTY_FIELDS);
+            }
+
+            return database.get<PropertyFieldModel>(PROPERTY_FIELD).query(
+                Q.where('group_id', groupId),
+                Q.where('name', CLASSIFICATIONS_FIELD_NAME),
+                Q.where('delete_at', 0),
+            ).observeWithColumns(['update_at', 'delete_at', 'attrs']);
+        }),
+    );
 };
 
 export const observePropertyValuesByTargetId = (database: Database, targetId: string) => {
-    return database.get<PropertyValueModel>(PROPERTY_VALUE).query(
-        Q.where('target_id', targetId),
-        Q.where('delete_at', 0),
-    ).observeWithColumns(['value', 'update_at', 'delete_at']);
+    return observeAccessControlGroupId(database).pipe(
+        switchMap((groupId) => {
+            if (!groupId) {
+                return of$(EMPTY_VALUES);
+            }
+
+            return database.get<PropertyValueModel>(PROPERTY_VALUE).query(
+                Q.where('group_id', groupId),
+                Q.where('target_id', targetId),
+                Q.where('delete_at', 0),
+            ).observeWithColumns(['value', 'update_at', 'delete_at']);
+        }),
+    );
 };
 
 export const observeClassificationBannerState = (database: Database) => {
@@ -102,14 +105,13 @@ export const observeClassificationBannerState = (database: Database) => {
     );
 };
 
-const EMPTY_FIELDS: PropertyFieldModel[] = [];
-
 /**
  * Whether channel attributes are available on this server.
  *
  * Gated on the ChannelAttributes flag and an Enterprise Advanced licence. A
  * server that predates the flag does not send it, so the flag read doubles as
- * the version gate and no version constant is needed.
+ * the version gate for the feature itself. Later API contracts, such as
+ * required values on privacy change and restore, still need a version check.
  *
  * Note this is stricter than the server, which gates the access_control group at
  * Enterprise tier. The tighter tier is a product decision; making the two agree
@@ -117,13 +119,32 @@ const EMPTY_FIELDS: PropertyFieldModel[] = [];
  * with Custom Profile Attributes and Classification Markings.
  */
 export const observeChannelAttributesEnabled = (database: Database) => {
-    const flag = observeConfigBooleanValue(database, 'FeatureFlagChannelAttributes', false);
+    const flag = observeConfigBooleanValue(database, FEATURE_FLAG_CHANNEL_ATTRIBUTES, false);
     const isLicensed = observeIsMinimumLicenseTier(database, License.SKU_SHORT_NAME.EnterpriseAdvanced);
 
     return combineLatest([flag, isLicensed]).pipe(
         map(([enabled, licensed]) => enabled && licensed),
         distinctUntilChanged(),
     );
+};
+
+/**
+ * The flag is a kill switch: with it off the server enforces nothing, even on
+ * fields that carry required=true.
+ */
+export const observeChannelAttributesRequiredEnabled = (database: Database) => {
+    const required = observeConfigBooleanValue(database, FEATURE_FLAG_CHANNEL_ATTRIBUTES_REQUIRED, false);
+
+    return combineLatest([observeChannelAttributesEnabled(database), required]).pipe(
+        map(([enabled, requiredEnabled]) => enabled && requiredEnabled),
+        distinctUntilChanged(),
+    );
+};
+
+// The server also requires an Enterprise licence; callers already sit behind
+// the Enterprise Advanced gate of observeChannelAttributesEnabled.
+export const observeClassificationMarkingsEnabled = (database: Database) => {
+    return observeConfigBooleanValue(database, FEATURE_FLAG_CLASSIFICATION_MARKINGS, false);
 };
 
 /**
@@ -167,7 +188,9 @@ export const observeChannelAttributeFields = (database: Database) => {
                 Q.where('group_id', groupId),
                 Q.where('object_type', CHANNEL_ATTRIBUTE_OBJECT_TYPE),
                 Q.where('delete_at', 0),
-            ).observeWithColumns(['update_at', 'delete_at', 'attrs']);
+
+            // update_at alone misses a permission_values patch in the same millisecond.
+            ).observeWithColumns(['update_at', 'delete_at', 'attrs', 'permission_values']);
         }),
     );
 };
@@ -186,61 +209,34 @@ export const observeResolvedChannelAttributes = (
         observeChannelAttributeFields(database),
         observePropertyValuesByTargetId(database, channelId),
     ]).pipe(
-        map(([fields, values]) => resolveChannelAttributes(fields, values)),
-        distinctUntilChanged(resolvedAttributesEqual),
+        map(([fields, values]) => {
+            const attributes = resolveChannelAttributes(fields, values);
+
+            // Snapshot; see resolvedAttributesSignature.
+            return {attributes, signature: resolvedAttributesSignature(attributes)};
+        }),
+        distinctUntilChanged((a, b) => a.signature === b.signature),
+        map(({attributes}) => attributes),
     );
 };
 
 export const observeChannelAttributeBanner = (
     database: Database,
     channelId: string,
-    nativeBannerText?: string,
-    authoredColor?: string,
+    bannerInfo?: ChannelBannerInfo,
 ): Observable<ChannelAttributeBannerState> => {
     return combineLatest([
         observeChannelAttributeFields(database),
         observePropertyValuesByTargetId(database, channelId),
         observeChannelAttributesEnabled(database),
     ]).pipe(
-        map(([fields, values, attributesEnabled]) => deriveChannelAttributeBanner(fields, values, nativeBannerText, authoredColor, attributesEnabled)),
+        map(([fields, values, attributesEnabled]) => ({
+            ...deriveChannelAttributeBanner(fields, values, bannerInfo, attributesEnabled),
+            nativeText: renderNativeBannerText(fields, values, bannerInfo?.text, attributesEnabled),
+        })),
         distinctUntilChanged((a, b) => a.hasBanner === b.hasBanner &&
             a.banner?.text === b.banner?.text &&
-            a.banner?.background_color === b.banner?.background_color),
+            a.banner?.background_color === b.banner?.background_color &&
+            a.nativeText === b.nativeText),
     );
 };
-
-/**
- * Everything the downstream surfaces read, as one string per attribute.
- *
- * The configuration keys have to be in here, not just the rendered value: which
- * surface an attribute appears on is decided *after* this comparator runs, by
- * selectAttributesForAction and selectChannelInfoAttributes reading attrs.actions
- * and attrs.required. Comparing only the value meant an administrator unticking
- * "show in header" produced an emission this treated as identical, so the chip
- * stayed on screen until the app restarted.
- */
-function renderSignature(attribute: ResolvedChannelAttribute): string {
-    const {attrs} = attribute.field;
-    const actions = Array.isArray(attrs?.actions) ? attrs.actions.join(',') : '';
-
-    return [
-        attribute.field.id,
-        attribute.field.name,
-        attribute.field.type,
-        attribute.displayValue,
-        attribute.option?.color ?? '',
-        attribute.unresolvedOptionIds?.join(',') ?? '',
-        actions,
-        attrs?.required === true ? '1' : '0',
-        attrs?.display_name ?? '',
-        typeof attrs?.sort_order === 'number' ? String(attrs.sort_order) : '',
-    ].join('|');
-}
-
-function resolvedAttributesEqual(a: ResolvedChannelAttribute[], b: ResolvedChannelAttribute[]): boolean {
-    if (a.length !== b.length) {
-        return false;
-    }
-
-    return a.every((attribute, index) => renderSignature(attribute) === renderSignature(b[index]));
-}

@@ -1,0 +1,99 @@
+// Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
+// See LICENSE.txt for license information.
+
+// *******************************************************************
+// - [#] indicates a test step (e.g. # Go to a screen)
+// - [*] indicates an assertion (e.g. * Check the title)
+// - Use element testID when selecting an element. Create one if none.
+// *******************************************************************
+
+import {
+    Post,
+    Setup,
+    System,
+} from '@support/server_api';
+import {
+    serverOneUrl,
+    siteOneUrl,
+} from '@support/test_config';
+import {
+    ChannelScreen,
+    ChannelListScreen,
+    HomeScreen,
+    LoginScreen,
+    ServerScreen,
+    ThreadScreen,
+} from '@support/ui/screen';
+import {getRandomId, isIos} from '@support/utils';
+import {expect} from 'detox';
+
+describe('Messaging - Message Draft', () => {
+    const serverOneDisplayName = 'Server 1';
+    const channelsCategory = 'channels';
+    let testChannel: any;
+
+    beforeAll(async () => {
+        const {channel, user} = await Setup.apiInit(siteOneUrl);
+        testChannel = channel;
+
+        // The server computes this; it rose from 16383 to 262144 on server main.
+        await System.apiGetMaxPostSize(siteOneUrl);
+
+        // # Log in to server
+        await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
+        await LoginScreen.login(user);
+    });
+
+    beforeEach(async () => {
+        // * Verify on channel list screen
+        await ChannelListScreen.toBeVisible();
+    });
+
+    afterAll(async () => {
+        // # Log out
+        await HomeScreen.logout();
+    });
+
+    it('MM-T4781_4 - should be able to create a message draft from reply thread', async () => {
+        // # Open a channel screen, post a message, and tap on the post to open reply thread
+        const message = `Message ${getRandomId()}`;
+        await ChannelScreen.open(channelsCategory, testChannel.name);
+        const {post: parentPost} = await ChannelScreen.postMessageAndVerify(message, testChannel.id, siteOneUrl);
+        const {postListPostItem: parentPostListPostItem} = ChannelScreen.getPostListPostItem(parentPost.id, message);
+        await parentPostListPostItem.tap();
+
+        // * Verify on thread screen
+        await ThreadScreen.toBeVisible();
+
+        // # Create a reply message draft
+        const replyMessage = `${message} reply`;
+        await ThreadScreen.postInput.tap();
+        await ThreadScreen.postInput.replaceText(replyMessage);
+
+        // * Verify reply message exists in post draft and is not yet added to post list
+        if (isIos()) {
+            await expect(ThreadScreen.postInput).toHaveValue(replyMessage);
+        } else {
+            await expect(ThreadScreen.postInput).toHaveText(replyMessage);
+        }
+        const {post} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
+        const {postListPostItem: replyPostListPostItem} = ThreadScreen.getPostListPostItem(post.id, replyMessage);
+        await expect(replyPostListPostItem).not.toExist();
+
+        // # Go back to channel screen and tap on parent post again
+        await ThreadScreen.back();
+        await parentPostListPostItem.tap();
+
+        // * Verify reply message draft still exists in post draft
+        if (isIos()) {
+            await expect(ThreadScreen.postInput).toHaveValue(replyMessage);
+        } else {
+            await expect(ThreadScreen.postInput).toHaveText(replyMessage);
+        }
+
+        // # Clear reply post draft and go back to channel list screen
+        await ThreadScreen.postInput.clearText();
+        await ThreadScreen.back();
+        await ChannelScreen.back();
+    });
+});

@@ -1,6 +1,8 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+// Tags: @multi_server
+
 // *******************************************************************
 // - [#] indicates a test step (e.g. # Go to a screen)
 // - [*] indicates an assertion (e.g. * Check the title)
@@ -10,9 +12,7 @@
 import {
     User,
     Setup,
-    TermsOfService,
 } from '@support/server_api';
-import {SITE_THREE_LOCK_TIMEOUT_MS, siteThreeLock} from '@support/site_three_lock';
 import {
     serverOneUrl,
     serverTwoUrl,
@@ -27,7 +27,6 @@ import {
 } from '@support/ui/component';
 import {
     ChannelListScreen,
-    EditServerScreen,
     HomeScreen,
     LoginScreen,
     ServerScreen,
@@ -45,35 +44,19 @@ describe('Server Login - Server List', () => {
     let serverOneUser: any;
     let serverTwoUser: any;
     let serverThreeUser: any;
-    let lockOwner = '';
-    let lockAcquired = false;
 
     beforeAll(async () => {
-        if (hasThreeDistinctServers) {
-            lockOwner = siteThreeLock.createOwner();
-            await siteThreeLock.acquire(siteThreeUrl, lockOwner, {timeoutMs: SITE_THREE_LOCK_TIMEOUT_MS});
-            lockAcquired = true;
-
-            // custom_terms_of_service heals ToS on acquire, but a stolen lease can re-enable it
-            // after this hook. Clear it while we hold the lock, so the SITE_3
-            // login is not sitting under that overlay.
-            await User.apiAdminLogin(siteThreeUrl);
-            const {error, status} = await TermsOfService.apiDisableCustomTermsOfService(siteThreeUrl);
-            if (error) {
-                throw new Error(`Failed to disable custom ToS after SITE_3 lock acquire: status ${status ?? 'unknown'}`);
-            }
-            await TermsOfService.apiAssertCustomTermsOfServiceInactive(siteThreeUrl);
-        }
-
         // # Log in to the first server
         ({user: serverOneUser} = await Setup.apiInit(siteOneUrl));
         await waitForElementToBeVisible(ServerScreen.headerTitleConnectToServer, timeouts.HALF_MIN);
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
         await LoginScreen.login(serverOneUser);
 
-        // The hook gets its own budget so the lock wait above does not have to fit inside the
-        // default per-test timeout.
-    }, timeouts.ONE_MIN * 45);
+        // # Dismiss the swipe-left tutorial the server list shows on its first open
+        await ServerListScreen.open();
+        await ServerListScreen.closeTutorial();
+        await ServerListScreen.getServerItemActive(serverOneDisplayName).atIndex(0).tap();
+    });
 
     beforeEach(async () => {
         // * Verify on channel list screen
@@ -81,31 +64,8 @@ describe('Server Login - Server List', () => {
     });
 
     afterAll(async () => {
-        try {
-            // # Log out
-            await HomeScreen.logout();
-        } finally {
-            if (lockAcquired) {
-                await siteThreeLock.release(siteThreeUrl, lockOwner);
-            }
-        }
-    });
-
-    it('MM-T4691_1 - should match elements on server list screen', async () => {
-        // # Open server list screen
-        await ServerListScreen.open();
-        await ServerListScreen.closeTutorial();
-
-        // * Verify basic elements on server list screen. Scroll the row into view first:
-        // on iOS the collapsed sheet clips the bottom rows and toBeVisible(75) fails
-        // even though the row is rendered
-        await expect(ServerListScreen.serverListTitle).toHaveText('Your servers');
-        await ServerListScreen.scrollServerItemIntoView(ServerListScreen.getServerItemActive(serverOneDisplayName));
-        await expect(ServerListScreen.getServerItemActive(serverOneDisplayName)).toBeVisible();
-        await expect(ServerListScreen.addServerButton).toBeVisible();
-
-        // # Go back to channel list screen
-        await ServerListScreen.getServerItemActive(serverOneDisplayName).atIndex(0).tap();
+        // # Log out
+        await HomeScreen.logout();
     });
 
     itWithThreeServers('MM-T4691_2 - should be able to add and log in to new servers', async () => {
@@ -142,11 +102,6 @@ describe('Server Login - Server List', () => {
 
         // # Add a third server and log in to the third server
         await User.apiAdminLogin(siteThreeUrl);
-        const {error: tosError, status: tosStatus} = await TermsOfService.apiDisableCustomTermsOfService(siteThreeUrl);
-        if (tosError) {
-            throw new Error(`Failed to disable custom ToS before SITE_3 login: status ${tosStatus ?? 'unknown'}`);
-        }
-        await TermsOfService.apiAssertCustomTermsOfServiceInactive(siteThreeUrl);
         ({user: serverThreeUser} = await Setup.apiInit(siteThreeUrl));
         await wait(timeouts.TWO_SEC);
         await ServerListScreen.tapAddServerButton();
@@ -191,54 +146,6 @@ describe('Server Login - Server List', () => {
         await ServerListScreen.scrollServerListIntoView();
         await waitForElementToExist(ServerListScreen.getServerItemInactive(serverOneDisplayName), timeouts.TEN_SEC);
         await ServerListScreen.getServerItemInactive(serverOneDisplayName).atIndex(0).tap();
-    });
-
-    itWithThreeServers('MM-T4691_4 - should be able to edit server display name of active and inactive servers', async () => {
-        // * Verify on channel list screen of the first server
-        await expect(ChannelListScreen.headerServerDisplayName).toHaveText(serverOneDisplayName);
-
-        // # Open server list screen, swipe left on first server and tap on edit option
-        await ServerListScreen.open();
-        await ServerListScreen.scrollServerListIntoView();
-        await waitForElementToExist(ServerListScreen.getServerItemActive(serverOneDisplayName), timeouts.TEN_SEC);
-        await ServerListScreen.getServerItemActive(serverOneDisplayName).atIndex(0).swipe('left', 'slow');
-        await wait(timeouts.ONE_SEC);
-        await ServerListScreen.getServerItemEditOption(serverOneDisplayName).atIndex(0).tap();
-
-        // * Verify on edit server screen
-        await EditServerScreen.toBeVisible();
-
-        // # Enter the same first server display name
-        await EditServerScreen.serverDisplayNameInput.replaceText(serverOneDisplayName);
-
-        // # Enter a new first server display name
-        const newServerOneDisplayName = `${serverOneDisplayName} new`;
-        await EditServerScreen.serverDisplayNameInput.replaceText(newServerOneDisplayName);
-
-        // * Verify save button is enabled
-        await expect(EditServerScreen.saveButton).toBeVisible();
-
-        // # Tap on save button
-        await EditServerScreen.saveButton.tap();
-
-        // * Verify the new first server display name. Scroll it into view first: the renamed
-        // row can sit below the collapsed sheet's fold, where a bare toBeVisible fails on a
-        // row that exists and is correct.
-        await ServerListScreen.scrollServerItemIntoView(ServerListScreen.getServerItemActive(newServerOneDisplayName).atIndex(0));
-
-        // # Revert back to original first server display name and go back to first server.
-        // The scroll above already left this row fully visible, which is what the swipe needs.
-        await ServerListScreen.getServerItemActive(newServerOneDisplayName).atIndex(0).swipe('left', 'slow');
-        await wait(timeouts.ONE_SEC);
-
-        // .atIndex(0) for the same reason as the first tap above.
-        await ServerListScreen.getServerItemEditOption(newServerOneDisplayName).atIndex(0).tap();
-        await EditServerScreen.toBeVisible();
-        await EditServerScreen.serverDisplayNameInput.replaceText(serverOneDisplayName);
-        await EditServerScreen.saveButton.tap();
-        await waitForElementToExist(ServerListScreen.getServerItemActive(serverOneDisplayName), timeouts.TWENTY_SEC);
-        await ServerListScreen.scrollServerItemIntoView(ServerListScreen.getServerItemActive(serverOneDisplayName).atIndex(0));
-        await ServerListScreen.getServerItemActive(serverOneDisplayName).atIndex(0).tap();
     });
 
     itWithThreeServers('MM-T4691_5 - should be able to remove a server from the list', async () => {

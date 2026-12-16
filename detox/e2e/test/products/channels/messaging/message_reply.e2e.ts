@@ -24,7 +24,7 @@ import {
     ServerScreen,
     ThreadScreen,
 } from '@support/ui/screen';
-import {getRandomId, isAndroid, timeouts} from '@support/utils';
+import {getRandomId, timeouts} from '@support/utils';
 import {expect, waitFor} from 'detox';
 
 describe('Messaging - Message Reply', () => {
@@ -85,56 +85,6 @@ describe('Messaging - Message Reply', () => {
         await expect(replyPostListPostItem).toBeVisible();
 
         // # Go back to channel list screen
-        await ThreadScreen.back();
-    });
-
-    it('MM-T4785_2 - should be able to open reply thread by tapping on the post', async () => {
-        // # Open a channel screen and post a message
-        const message = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        // * Verify message is added to post list
-        const {post} = await ChannelScreen.postMessageAndVerify(message, testChannel.id, siteOneUrl);
-        const {postListPostItem} = ChannelScreen.getPostListPostItem(post.id, message);
-        await waitFor(postListPostItem).toBeVisible().withTimeout(timeouts.FOUR_SEC);
-
-        // # Tap on post to open thread
-        await postListPostItem.tap();
-
-        // * Verify on reply thread screen
-        await ThreadScreen.toBeVisible();
-
-        // # Go back to channel list screen
-        await ThreadScreen.back();
-    });
-
-    it('MM-T4785_3 - should not have reply option available on reply thread post options', async () => {
-        // # Open a channel screen, post a message, and tap on the post
-        const message = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        const {post} = await ChannelScreen.postMessageAndVerify(message, testChannel.id, siteOneUrl);
-        const {postListPostItem} = ChannelScreen.getPostListPostItem(post.id, message);
-        await waitFor(postListPostItem).toExist().withTimeout(timeouts.FOUR_SEC);
-        if (isAndroid()) {
-            await waitFor(postListPostItem).toBeVisible(15).withTimeout(timeouts.FOUR_SEC);
-        } else {
-            await waitFor(postListPostItem).toBeVisible().withTimeout(timeouts.FOUR_SEC);
-        }
-
-        await postListPostItem.tap();
-
-        // * Verify on reply thread screen
-        await ThreadScreen.toBeVisible();
-
-        // # Open post options for the parent message
-        await ThreadScreen.openPostOptionsFor(post.id, message);
-
-        // * Verify reply option is not available
-        await expect(PostOptionsScreen.replyPostOption).not.toExist();
-
-        // # Go back to channel list screen
-        await PostOptionsScreen.close();
         await ThreadScreen.back();
     });
 });

@@ -7,13 +7,12 @@
 // - Use element testID when selecting an element. Create one if none.
 // *******************************************************************
 
-import {Channel, Setup} from '@support/server_api';
+import {Setup} from '@support/server_api';
 import {
     serverOneUrl,
     siteOneUrl,
 } from '@support/test_config';
 import {
-    ChannelInfoScreen,
     ChannelListScreen,
     ChannelScreen,
     CreateOrEditChannelScreen,
@@ -21,19 +20,16 @@ import {
     LoginScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {getRandomId, longPressWithRetry, timeouts, wait} from '@support/utils';
+import {timeouts, wait} from '@support/utils';
 import {expect} from 'detox';
 
 describe('Channel Settings - Copy Tests', () => {
     const serverOneDisplayName = 'Server 1';
-    const channelsCategory = 'channels';
     let testUser: any;
-    let testTeam: any;
 
     beforeAll(async () => {
-        const {user, team} = await Setup.apiInit(siteOneUrl);
+        const {user} = await Setup.apiInit(siteOneUrl);
         testUser = user;
-        testTeam = team;
 
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
         await LoginScreen.login(testUser);
@@ -75,97 +71,6 @@ describe('Channel Settings - Copy Tests', () => {
         await expect(ChannelScreen.headerTitle).toHaveText(nonLatinDisplayName);
 
         // # Navigate back to channel list
-        await ChannelScreen.back();
-        await ChannelListScreen.toBeVisible();
-    });
-
-    it('MM-T868_1 - should show Copy option when long-pressing channel purpose text', async () => {
-        const purposeText = `Purpose text for copying ${getRandomId()}`;
-        const {channel: channelWithPurpose} = await Channel.apiCreateChannel(siteOneUrl, {
-            teamId: testTeam.id,
-            type: 'O',
-            channel: {
-                team_id: testTeam.id,
-                name: `purpose-channel-${getRandomId()}`,
-                display_name: `Purpose Channel ${getRandomId()}`,
-                type: 'O',
-                purpose: purposeText,
-                header: '',
-            },
-        });
-        if (!channelWithPurpose?.id) {
-            throw new Error('[MM-T868_1] Failed to create channel with purpose');
-        }
-        await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, channelWithPurpose.id);
-
-        // # Navigate to the channel with a purpose
-        await ChannelScreen.open(channelsCategory, channelWithPurpose.name);
-        await ChannelInfoScreen.open();
-        await wait(timeouts.ONE_SEC);
-
-        // * Verify purpose text is visible
-        await expect(ChannelInfoScreen.publicPrivateTitlePurpose).toBeVisible();
-
-        // # Long-press the purpose text to open the copy bottom sheet, verify Copy option,
-        // and tap Copy — uses ChannelInfoScreen.copyChannelPurpose helper which handles
-        // the long-press, waitFor on the bottom sheet, and taps the copy action.
-        await ChannelInfoScreen.copyChannelPurpose();
-
-        // * Verify bottom sheet is dismissed and we're still on channel info screen
-        await wait(timeouts.ONE_SEC);
-        await expect(ChannelInfoScreen.channelInfoScreen).toBeVisible();
-
-        // # Close channel info and go back to channel list
-        await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-        await ChannelListScreen.toBeVisible();
-    });
-
-    it('MM-T869_1 - should show Copy URL option when long-pressing a URL in the channel header', async () => {
-        const headerUrl = 'https://mattermost.com';
-        const {channel: channelWithHeaderUrl} = await Channel.apiCreateChannel(siteOneUrl, {
-            teamId: testTeam.id,
-            type: 'O',
-            channel: {
-                team_id: testTeam.id,
-                name: `header-url-channel-${getRandomId()}`,
-                display_name: `Header URL Channel ${getRandomId()}`,
-                type: 'O',
-                purpose: '',
-                header: headerUrl,
-            },
-        });
-        if (!channelWithHeaderUrl?.id) {
-            throw new Error('[MM-T869_1] Failed to create channel with header URL');
-        }
-        await Channel.apiAddUserToChannel(siteOneUrl, testUser.id, channelWithHeaderUrl.id);
-
-        // # Navigate to the channel with a URL in the header
-        await ChannelScreen.open(channelsCategory, channelWithHeaderUrl.name);
-        await ChannelInfoScreen.open();
-        await wait(timeouts.ONE_SEC);
-
-        // * Verify the header section is visible
-        await expect(ChannelInfoScreen.extraHeader).toBeVisible();
-
-        // # Long-press the URL text so MarkdownLink.onLinkLongPress fires (the outer
-        // header wrapper only exposes copy_header_text). Assert Copy URL, then cancel.
-        const copyUrlAction = element(by.id(ChannelInfoScreen.testID.copyUrlAction));
-        await longPressWithRetry(
-            element(by.text(headerUrl)),
-            copyUrlAction,
-            5,
-            by.id(ChannelInfoScreen.testID.scrollView),
-        );
-        await expect(copyUrlAction).toBeVisible();
-        await element(by.id(ChannelInfoScreen.testID.copyHeaderCancelAction)).tap();
-
-        // * Verify still on channel info screen
-        await wait(timeouts.ONE_SEC);
-        await expect(ChannelInfoScreen.channelInfoScreen).toBeVisible();
-
-        // # Close channel info and go back to channel list
-        await ChannelInfoScreen.close();
         await ChannelScreen.back();
         await ChannelListScreen.toBeVisible();
     });

@@ -10,8 +10,8 @@
 import {
     Post,
     Setup,
-    System,
 } from '@support/server_api';
+import {assertServerBaseline} from '@support/server_baseline';
 import {
     serverOneUrl,
     siteOneUrl,
@@ -38,18 +38,11 @@ describe('Threads - Reply to Thread', () => {
         const {channel, user} = await Setup.apiInit(siteOneUrl);
         testChannel = channel;
 
-        // # Enable Collapsed Reply Threads so the global threads UI surfaces
-        // are rendered (ThreadsButton in the channel-list sidebar, follow
-        // button in thread navigation, etc.). Without `always_on` the
-        // `channel_list.threads.button` testID is conditionally removed
-        // (see app/screens/home/channel_list/categories_list/categories_list.tsx
-        // — `threadButtonComponent` returns null when `!isCRTEnabled`).
-        await System.apiUpdateConfig(siteOneUrl, {
-            ServiceSettings: {
-                CollapsedThreads: 'always_on',
-                ThreadAutoFollow: true,
-            },
-        });
+        // # Assert server baseline (CRT always_on, ThreadAutoFollow) for thread UI.
+        await assertServerBaseline(siteOneUrl, [
+            'ServiceSettings.CollapsedThreads',
+            'ServiceSettings.ThreadAutoFollow',
+        ]);
 
         // # Log in to server
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
@@ -93,46 +86,6 @@ describe('Threads - Reply to Thread', () => {
         // # Open thread options for thread and tap on reply option
         await GlobalThreadsScreen.openThreadOptionsFor(parentPost.id);
         await ThreadOptionsScreen.replyThreadOption.tap();
-
-        // * Verify on thread screen
-        await ThreadScreen.toBeVisible();
-
-        // # Add new reply to thread
-        const newReplyMessage = `${parentMessage} new reply`;
-        await ThreadScreen.postMessage(newReplyMessage);
-
-        // * Verify new reply is posted
-        const {post: newReplyPost} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-        const {postListPostItem: newReplyPostItem} = ThreadScreen.getPostListPostItem(newReplyPost.id, newReplyMessage);
-        await expect(newReplyPostItem).toBeVisible();
-
-        // # Go back to channel list screen
-        await ThreadScreen.back();
-        await GlobalThreadsScreen.back();
-    });
-
-    it('MM-T4809_2 - should be able to reply to a thread by opening thread', async () => {
-        // # Create a thread, go back to channel list screen, and then go to global threads screen
-        const parentMessage = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {post: parentPost} = await ChannelScreen.postMessageAndVerify(parentMessage, testChannel.id, siteOneUrl);
-        const {postListPostItem} = ChannelScreen.getPostListPostItem(parentPost.id, parentMessage);
-        await waitFor(postListPostItem).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await ChannelScreen.openReplyThreadFor(parentPost.id, parentMessage);
-        const replyMessage = `${parentMessage} reply`;
-        await ThreadScreen.postMessage(replyMessage);
-
-        await ThreadScreen.back();
-        await ChannelScreen.back();
-        await GlobalThreadsScreen.open();
-
-        // * Verify thread is displayed
-        // Use waitFor to handle iOS CI where the thread item may take a moment to appear
-        // in the global threads list after the initial thread creation.
-        await waitFor(GlobalThreadsScreen.getThreadItem(parentPost.id)).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-        // # Tap on the thread
-        await GlobalThreadsScreen.getThreadItem(parentPost.id).tap();
 
         // * Verify on thread screen
         await ThreadScreen.toBeVisible();

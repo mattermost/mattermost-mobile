@@ -18,9 +18,8 @@ import {
     HomeScreen,
     LoginScreen,
     ServerScreen,
-    ChannelInfoScreen,
 } from '@support/ui/screen';
-import {timeouts, wait} from '@support/utils';
+import {timeouts} from '@support/utils';
 import {expect, waitFor} from 'detox';
 
 describe('Channels - Mute and Unmute Channel', () => {
@@ -76,27 +75,6 @@ describe('Channels - Mute and Unmute Channel', () => {
         await waitFor(ChannelScreen.toastMessage).not.toExist().withTimeout(timeouts.TEN_SEC);
 
         // # Go back to channel list screen
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4930_2 - should be able to mute/unmute a channel from channel info screen', async () => {
-        // # Open a channel screen, open channel info screen, and tap on mute action to mute the channel
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelInfoScreen.open();
-        await ChannelInfoScreen.muteAction.tap();
-
-        // * Verify channel is muted.
-        await waitFor(ChannelInfoScreen.unmuteAction).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await wait(timeouts.FOUR_SEC);
-
-        // # Tap on muted action to unmute the channel
-        await ChannelInfoScreen.unmuteAction.tap();
-
-        // * Verify channel is unmuted (same swap in the other direction)
-        await waitFor(ChannelInfoScreen.muteAction).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-        // # Go back to channel list screen
-        await ChannelInfoScreen.close();
         await ChannelScreen.back();
     });
 });

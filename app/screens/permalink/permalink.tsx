@@ -11,6 +11,7 @@ import {type Edge, SafeAreaView, useSafeAreaInsets} from 'react-native-safe-area
 import {getPosts} from '@actions/local/post';
 import {fetchChannelById, joinChannel, switchToChannelById} from '@actions/remote/channel';
 import {fetchPostById, fetchPostInfo, fetchPostsAround, fetchPostThread} from '@actions/remote/post';
+import {openChannelIfNeeded} from '@actions/remote/preference';
 import {addCurrentUserToTeam, fetchTeamByName, removeCurrentUserFromTeam} from '@actions/remote/team';
 import Button from '@components/button';
 import CompassIcon from '@components/compass_icon';
@@ -317,6 +318,7 @@ function Permalink({
     const handlePress = usePreventDoubleTap(useCallback(async() => {
         if (channel) {
             await navigateBack();
+            openChannelIfNeeded(serverUrl, channel.id);
             switchToChannelById(serverUrl, channel.id, channel.teamId);
         }
     }, [channel, serverUrl]));

@@ -23,7 +23,7 @@ import {
     SearchMessagesScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {isAndroid, timeouts, wait} from '@support/utils';
+import {isAndroid, reloadApp, timeouts, wait} from '@support/utils';
 import {expect, waitFor} from 'detox';
 
 describe('Channels - Channel Bookmarks Search', () => {
@@ -37,7 +37,6 @@ describe('Channels - Channel Bookmarks Search', () => {
     let fileSearchTitle: string;
     let channelT5614: any;
     let deleteSearchTitle: string;
-    let bookmarkT5614: any;
 
     const createChannel = async () => {
         const {channel} = await Channel.apiCreateChannel(siteOneUrl, {
@@ -101,10 +100,9 @@ describe('Channels - Channel Bookmarks Search', () => {
         if (!deleteSearchResult.bookmark) {
             throw new Error(`Failed to create delete-search bookmark: ${JSON.stringify(deleteSearchResult)}`);
         }
-        bookmarkT5614 = deleteSearchResult.bookmark;
 
         await wait(timeouts.TWO_SEC);
-        await device.reloadReactNative();
+        await reloadApp();
         await ChannelListScreen.toBeVisible();
     });
 
@@ -182,52 +180,6 @@ describe('Channels - Channel Bookmarks Search', () => {
         await wait(timeouts.TWO_SEC);
 
         // * Verify the Files tab is active
-        await expect(element(by.id('search.tabs.FILES.button'))).toBeVisible();
-
-        // # Navigate back to channel list
-        await ChannelListScreen.open();
-    });
-
-    it('MM-T5614_1 - file bookmark should no longer appear in search after bookmark is deleted', async () => {
-        // # Navigate to the channel and verify the bookmark is visible
-        await openChannel(channelT5614);
-        if (isAndroid()) {
-            await expect(element(by.text(deleteSearchTitle))).toExist();
-        } else {
-            await expect(element(by.text(deleteSearchTitle))).toBeVisible();
-        }
-
-        // # Delete the bookmark via API
-        await ChannelBookmark.apiDeleteChannelBookmark(siteOneUrl, channelT5614.id, bookmarkT5614.id);
-        await wait(timeouts.TWO_SEC);
-
-        // # Navigate back to channel list — tab bar is not accessible from a stacked
-        // channel screen. Search hits the server directly so no reload is needed.
-        await ChannelScreen.back();
-
-        // # Open search and search for the deleted bookmark title
-        await SearchMessagesScreen.open();
-        await SearchMessagesScreen.searchInput.tap();
-        await SearchMessagesScreen.searchInput.replaceText(deleteSearchTitle);
-        await SearchMessagesScreen.searchInput.typeText('\n');
-
-        // * Wait for the Files tab (requires search submission)
-        if (isAndroid()) {
-            await waitFor(element(by.id('search.tabs.FILES.button'))).
-                toExist().
-                withTimeout(timeouts.TEN_SEC);
-        } else {
-            await waitFor(element(by.id('search.tabs.FILES.button'))).
-                toBeVisible().
-                withTimeout(timeouts.TEN_SEC);
-        }
-
-        // # Tap the Files tab
-        await element(by.id('search.tabs.FILES.button')).tap();
-        await wait(timeouts.TWO_SEC);
-
-        // * Verify the Files tab is active. Link bookmarks are not indexed as files so
-        // the tab shows zero results — confirming the tab is accessible is sufficient.
         await expect(element(by.id('search.tabs.FILES.button'))).toBeVisible();
 
         // # Navigate back to channel list

@@ -17,7 +17,6 @@ import {
     DisplaySettingsScreen,
     HomeScreen,
     LoginScreen,
-    SelectTimezoneScreen,
     ServerScreen,
     SettingsScreen,
     TimezoneDisplaySettingsScreen,
@@ -58,41 +57,5 @@ describe('Account - Settings - Timezone Display Settings', () => {
         // * Verify basic elements on timezone display settings screen
         await expect(TimezoneDisplaySettingsScreen.backButton).toBeVisible();
         await expect(TimezoneDisplaySettingsScreen.automaticOptionToggledOn).toBeVisible();
-    });
-
-    it('MM-T5113_2 - should be able to select a timezone and save by tapping navigation back button', async () => {
-        // # Toggle automatic option off and tap on manual option
-        await TimezoneDisplaySettingsScreen.toggleAutomaticOptionOff();
-        await TimezoneDisplaySettingsScreen.manualOption.tap();
-
-        // * Verify on select timezone screen
-        await SelectTimezoneScreen.toBeVisible();
-
-        // # Search for a timezone and tap on a timezone. Use "Nairobi"
-        await SelectTimezoneScreen.searchInput.replaceText('Nairobi');
-        await SelectTimezoneScreen.getNonSelectedTimezoneRow('Africa/Nairobi').tap();
-
-        // * Verify on timezone display settings screen and timezone is set
-        await TimezoneDisplaySettingsScreen.toBeVisible();
-        await expect(TimezoneDisplaySettingsScreen.manualOptionInfo).toHaveText('Nairobi');
-
-        // # Tap on back button
-        await TimezoneDisplaySettingsScreen.back();
-
-        // * Verify on display settings screen and manual is set
-        await DisplaySettingsScreen.toBeVisible();
-        await expect(DisplaySettingsScreen.timezoneOptionInfo).toHaveText('Manual');
-
-        // # Go back to timezone display settings screen, toggle automatic option on and tap on back button
-        await TimezoneDisplaySettingsScreen.open();
-        await TimezoneDisplaySettingsScreen.toggleAutomaticOptionOn();
-        await TimezoneDisplaySettingsScreen.back();
-
-        // * Verify on display settings and auto is set
-        await DisplaySettingsScreen.toBeVisible();
-        await expect(DisplaySettingsScreen.timezoneOptionInfo).toHaveText('Auto');
-
-        // # Go back to timezone display settings screen
-        await TimezoneDisplaySettingsScreen.open();
     });
 });

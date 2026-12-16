@@ -1,18 +1,34 @@
 name: prepare-mobile-build
 description: Action to prepare environment for mobile build
 
+inputs:
+  save-cache:
+    description: "'false' restores caches without saving them, for a run of untrusted code"
+    required: false
+    default: "true"
+
 runs:
   using: composite
   steps:
     # Do not use setup-ruby bundler-cache. It enables Bundler deployment mode,
     # which fails when a GitHub runner platform is missing from Gemfile.lock
     # (e.g. darwin-24 → darwin-25 image bumps). Plain bundle install does not.
-    - uses: ruby/setup-ruby@89f90524b88a01fe6e0b732220432cc6142926af # v1.313.0
+    - uses: ruby/setup-ruby@f9c4492e86def3e644ab32a0ef185eda5b0c20d0 # v1.342.0
 
     # Arch-scoped: vendor/bundle holds compiled native extensions that are not
     # portable across arm64/x86_64. runner.os alone is just "macOS" and spans both.
     - name: Cache Fastlane Ruby gems
+      if: inputs.save-cache != 'false'
       uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+      with:
+        path: fastlane/vendor/bundle
+        key: ${{ runner.os }}-${{ runner.arch }}-fastlane-gems-${{ hashFiles('fastlane/Gemfile.lock', '.ruby-version') }}
+        restore-keys: |
+          ${{ runner.os }}-${{ runner.arch }}-fastlane-gems-
+
+    - name: Restore Fastlane Ruby gems
+      if: inputs.save-cache == 'false'
+      uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
       with:
         path: fastlane/vendor/bundle
         key: ${{ runner.os }}-${{ runner.arch }}-fastlane-gems-${{ hashFiles('fastlane/Gemfile.lock', '.ruby-version') }}
@@ -30,3 +46,5 @@ runs:
 
     - name: ci/prepare-node-deps
       uses: ./.github/actions/prepare-node-deps
+      with:
+        save-cache: ${{ inputs.save-cache }}

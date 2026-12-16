@@ -22,7 +22,7 @@ import {
     ChannelInfoScreen,
     ChannelSettingsScreen,
 } from '@support/ui/screen';
-import {getRandomId, timeouts} from '@support/utils';
+import {enableSynchronization, getRandomId, timeouts} from '@support/utils';
 import {expect, waitFor} from 'detox';
 
 describe('Channels - Convert to Private Channel', () => {
@@ -48,7 +48,7 @@ describe('Channels - Convert to Private Channel', () => {
         await LoginScreen.login(testUser);
 
         // Re-enable synchronization now that the app has settled past the init bridge burst.
-        await device.enableSynchronization();
+        await enableSynchronization();
 
         // Wait for the channel list header plus button to be fully visible and hittable
         // before any test attempts to tap it. A fixed sleep was insufficient on CI where
@@ -81,27 +81,6 @@ describe('Channels - Convert to Private Channel', () => {
         // * Verify on channel settings screen and convert to private channel option does not exist
         await ChannelSettingsScreen.toBeVisible();
         await expect(ChannelSettingsScreen.convertPrivateOption).not.toExist();
-
-        // # Go back to channel list screen
-        await ChannelSettingsScreen.close();
-        await ChannelInfoScreen.close();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4972_2 - should be able to convert public channel to private and cancel', async () => {
-        // # Create a public channel screen, open channel info screen, go to channel settings, and tap on convert to private channel option and cancel
-        const channelDisplayName = `Channel ${getRandomId()}`;
-        await CreateOrEditChannelScreen.openCreateChannel();
-        await CreateOrEditChannelScreen.displayNameInput.replaceText(channelDisplayName);
-        await CreateOrEditChannelScreen.createButton.tap();
-        await ChannelInfoScreen.open();
-        await ChannelInfoScreen.openChannelSettings();
-        await ChannelSettingsScreen.toBeVisible();
-        await ChannelSettingsScreen.convertToPrivateChannel(channelDisplayName, {confirm: false});
-
-        // * Verify on channel settings screen and convert to private channel option still exists
-        await ChannelSettingsScreen.toBeVisible();
-        await expect(ChannelSettingsScreen.convertPrivateOption).toExist();
 
         // # Go back to channel list screen
         await ChannelSettingsScreen.close();

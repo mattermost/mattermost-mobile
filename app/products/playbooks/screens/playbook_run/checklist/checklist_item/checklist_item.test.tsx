@@ -3,6 +3,7 @@
 
 import {act, fireEvent, waitFor} from '@testing-library/react-native';
 import React, {type ComponentProps} from 'react';
+import {Alert} from 'react-native';
 
 import {handleCallsSlashCommand} from '@calls/actions';
 import BaseChip from '@components/chips/base_chip';
@@ -10,6 +11,7 @@ import UserChip from '@components/chips/user_chip';
 import {General, Preferences, Screens} from '@constants';
 import {useServerUrl} from '@context/server';
 import {runChecklistItem, skipChecklistItem, updateChecklistItem} from '@playbooks/actions/remote/checklist';
+import {goToFillRequirements} from '@playbooks/screens/navigation';
 import {bottomSheet, dismissAllRoutesAndPopToScreen} from '@screens/navigation';
 import {renderWithIntl} from '@test/intl-test-helper';
 import TestHelper from '@test/test_helper';
@@ -38,6 +40,9 @@ jest.mocked(ChecklistItemBottomSheet).mockImplementation((props: ComponentProps<
 
 jest.mock('@calls/actions');
 jest.mock('@playbooks/actions/remote/checklist');
+jest.mock('@playbooks/screens/navigation', () => ({
+    goToFillRequirements: jest.fn(),
+}));
 jest.mock('@utils/snack_bar');
 jest.mock('@screens/navigation');
 jest.mock('@utils/navigation');
@@ -58,8 +63,11 @@ describe('ChecklistItem', () => {
     function getBaseProps(): ComponentProps<typeof ChecklistItem> {
         return {
             item: mockItem,
+            timelineEvents: [],
             assignee: mockAssignee,
             teammateNameDisplay: 'username',
+            timezone: '',
+            isMilitaryTime: false,
             channelId: 'channel-id-1',
             checklistNumber: 0,
             itemNumber: 0,
@@ -67,6 +75,7 @@ describe('ChecklistItem', () => {
             isDisabled: false,
             currentUserId: 'user-id-1',
             channelType: General.OPEN_CHANNEL,
+            taskRequirementsEnabled: false,
         };
     }
 
@@ -161,6 +170,34 @@ describe('ChecklistItem', () => {
         await waitFor(() => {
             expect(updateChecklistItem).toHaveBeenCalledWith(serverUrl, props.playbookRunId, props.item.id, props.checklistNumber, props.itemNumber, '');
         });
+    });
+
+    it('should open fill requirements instead of closing when requirements exist', async () => {
+        const props = getBaseProps();
+        props.taskRequirementsEnabled = true;
+        props.item.requirements = [{id: 'req-1', label: 'Ticket URL', value: ''}];
+        props.item.state = '';
+
+        const {getByTestId} = renderWithIntl(<ChecklistItem {...props}/>);
+        const checkbox = getByTestId('checkbox-component');
+
+        act(() => {
+            checkbox.props.onPress();
+        });
+
+        await waitFor(() => {
+            expect(goToFillRequirements).toHaveBeenCalledWith({
+                playbookRunId: props.playbookRunId,
+                itemId: props.item.id,
+                checklistNumber: props.checklistNumber,
+                itemNumber: props.itemNumber,
+                taskTitle: props.item.title,
+                requirements: props.item.requirements,
+                currentState: '',
+                editMode: false,
+            });
+        });
+        expect(updateChecklistItem).not.toHaveBeenCalled();
     });
 
     it('shows snackbar when checklist item fails to toggle', async () => {
@@ -309,7 +346,7 @@ describe('ChecklistItem', () => {
         expect(chip.props.prefix.props.name).toBe('slash-forward');
         expect(chip.props.prefix.props.style).toBeDefined();
 
-        let resolve: (value: {data: boolean}) => void;
+        let resolve: (value: {data: true; command: string}) => void;
         jest.mocked(runChecklistItem).mockImplementationOnce(() => new Promise((r) => {
             resolve = r;
         }));
@@ -322,11 +359,11 @@ describe('ChecklistItem', () => {
             expect(chip.props.prefix.type.displayName).toBe('ActivityIndicator');
             expect(chip.props.prefix.props.size).toBe('small');
             expect(chip.props.prefix.props.color).toBe(Preferences.THEMES.denim.centerChannelColor);
-            expect(runChecklistItem).toHaveBeenCalledWith(serverUrl, props.playbookRunId, props.checklistNumber, props.itemNumber);
+            expect(runChecklistItem).toHaveBeenCalledWith(serverUrl, props.playbookRunId, props.checklistNumber, props.itemNumber, item.id, item.command);
         });
 
         act(() => {
-            resolve({data: true});
+            resolve({data: true, command: item.command ?? ''});
         });
 
         await waitFor(() => {
@@ -345,7 +382,8 @@ describe('ChecklistItem', () => {
         const {getByTestId} = renderWithIntl(<ChecklistItem {...props}/>);
 
         const chip = getByTestId('base-chip-component');
-        jest.mocked(runChecklistItem).mockResolvedValueOnce({data: true});
+        const verifiedCommand = '/call join verified';
+        jest.mocked(runChecklistItem).mockResolvedValueOnce({data: true, command: verifiedCommand});
         jest.mocked(handleCallsSlashCommand).mockResolvedValueOnce({handled: true});
 
         act(() => {
@@ -353,9 +391,38 @@ describe('ChecklistItem', () => {
         });
 
         await waitFor(() => {
-            expect(runChecklistItem).toHaveBeenCalled();
-            expect(handleCallsSlashCommand).toHaveBeenCalledWith(item.command, serverUrl, props.channelId, props.channelType, '', props.currentUserId, expect.anything());
+            expect(runChecklistItem).toHaveBeenCalledWith(serverUrl, props.playbookRunId, props.checklistNumber, props.itemNumber, item.id, item.command);
+            expect(handleCallsSlashCommand).toHaveBeenCalledWith(verifiedCommand, serverUrl, props.channelId, props.channelType, '', props.currentUserId, expect.anything());
         });
+    });
+
+    it('alerts and does not leave the run when the task changed', async () => {
+        const props = getBaseProps();
+        const item = TestHelper.fakePlaybookChecklistItemModel({});
+        item.command = '/echo Hello';
+        item.dueDate = 0;
+        props.item = item;
+
+        const {getByTestId} = renderWithIntl(<ChecklistItem {...props}/>);
+        const chip = getByTestId('base-chip-component');
+        jest.mocked(runChecklistItem).mockResolvedValueOnce({outdated: true});
+        jest.mocked(Alert.alert).mockClear();
+
+        act(() => {
+            chip.props.onPress();
+        });
+
+        await waitFor(() => {
+            expect(Alert.alert).toHaveBeenCalledWith(
+                'Task changed',
+                'This task was updated on the server. Review the latest version before running it again.',
+                [{text: 'OK'}],
+            );
+        });
+        expect(showPlaybookErrorSnackbar).not.toHaveBeenCalled();
+        expect(dismissAllRoutesAndPopToScreen).not.toHaveBeenCalled();
+        expect(handleCallsSlashCommand).not.toHaveBeenCalled();
+        expect(getByTestId('base-chip-component').props.prefix.props.name).toBe('slash-forward');
     });
 
     it('shows snackbar when checklist item command fails to execute', async () => {
@@ -427,8 +494,39 @@ describe('ChecklistItem', () => {
         });
 
         await waitFor(() => {
-            expect(runChecklistItem).toHaveBeenCalledWith(serverUrl, props.playbookRunId, props.checklistNumber, props.itemNumber);
+            expect(runChecklistItem).toHaveBeenCalledWith(serverUrl, props.playbookRunId, props.checklistNumber, props.itemNumber, props.item.id, props.item.command ?? '');
         });
+    });
+
+    it('should render task activity and include its detail row in the bottom-sheet height', () => {
+        const props = getBaseProps();
+        props.activity = {action: 'check', actorUserId: mockAssignee.id, timestamp: Date.now()};
+        props.activityActor = mockAssignee;
+        props.timelineEvents = [{
+            id: 'event-1',
+            playbook_run_id: props.playbookRunId,
+            create_at: 1000,
+            event_at: 1000,
+            event_type: 'task_state_modified',
+            summary: '',
+            details: '{"action":"check"}',
+            post_id: '',
+            subject_user_id: mockAssignee.id,
+            creator_user_id: mockAssignee.id,
+        }];
+
+        const {getByTestId, getByText} = renderWithIntl(<ChecklistItem {...props}/>);
+        expect(getByTestId('playbook_run.checklist_item.task_activity')).toBeVisible();
+
+        fireEvent.press(getByText('Test Item'));
+        const args = jest.mocked(bottomSheet).mock.calls[0] as Parameters<typeof bottomSheet>;
+        expect(args[1]).toEqual([1, 455, '80%']);
+
+        const BottomSheetComponent = args[0];
+        const {getByTestId: getByTestIdInSheet} = renderWithIntl(<BottomSheetComponent/>);
+        const bottomSheetComponent = getByTestIdInSheet('checklist-item-bottom-sheet-component');
+        expect(bottomSheetComponent.props.timelineEvents).toBe(props.timelineEvents);
+        expect(bottomSheetComponent.props.activity).toBeUndefined();
     });
 
     describe('condition icon', () => {

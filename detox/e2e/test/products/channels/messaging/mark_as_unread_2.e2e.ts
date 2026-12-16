@@ -1,0 +1,118 @@
+// Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
+// See LICENSE.txt for license information.
+
+// *******************************************************************
+// - [#] indicates a test step (e.g. # Go to a screen)
+// - [*] indicates an assertion (e.g. * Check the title)
+// - Use element testID when selecting an element. Create one if none.
+// *******************************************************************
+
+import {
+    Channel,
+    Post,
+    Setup,
+    Team,
+    User,
+} from '@support/server_api';
+import {
+    serverOneUrl,
+    siteOneUrl,
+} from '@support/test_config';
+import {
+    ChannelListScreen,
+    ChannelScreen,
+    HomeScreen,
+    LoginScreen,
+    PostOptionsScreen,
+    ServerScreen,
+    ThreadScreen,
+} from '@support/ui/screen';
+import {getRandomId, timeouts, wait} from '@support/utils';
+import {expect, waitFor} from 'detox';
+
+// Prefer ChannelScreen / ThreadScreen.openPostOptionsFor (longPressWithScrollRetry;
+// Android long-presses the inner text target). Local retry loops were less reliable.
+async function openPostOptionsFor(postId: string, message: string, screen: typeof ChannelScreen | typeof ThreadScreen) {
+    await screen.openPostOptionsFor(postId, message);
+}
+
+describe('Messaging - Mark as Unread', () => {
+    const serverOneDisplayName = 'Server 1';
+    const channelsCategory = 'channels';
+    const directMessagesCategory = 'direct_messages';
+    let testChannel: any;
+    let testTeam: any;
+    let testUser: any;
+    let dmChannel: any;
+    let dmMessage: string;
+
+    beforeAll(async () => {
+        const {channel, team, user} = await Setup.apiInit(siteOneUrl);
+        testChannel = channel;
+        testTeam = team;
+        testUser = user;
+
+        // # Create DM channel and post a message BEFORE login so it shows in the sidebar on first load
+        const {user: otherUser} = await User.apiCreateUser(siteOneUrl);
+        if (!otherUser?.id) {
+            throw new Error('[beforeAll] Failed to create otherUser for DM');
+        }
+        await Team.apiAddUserToTeam(siteOneUrl, otherUser.id, testTeam.id);
+        const {channel: dm} = await Channel.apiCreateDirectChannel(siteOneUrl, [testUser.id, otherUser.id]);
+        if (!dm?.id) {
+            throw new Error('[beforeAll] Failed to create DM channel');
+        }
+        dmChannel = dm;
+        dmMessage = `DM message ${getRandomId()}`;
+        await Post.apiCreatePost(siteOneUrl, {channelId: dmChannel.id, message: dmMessage});
+
+        // # Log in to server — the DM channel with a message already exists so it loads into the sidebar
+        await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
+        await LoginScreen.login(testUser);
+
+        // # Open a channel once so the first-visit scheduled post tooltip is dismissed
+        // before MM-T248_1 opens the DM channel by tapping the channel list
+        await ChannelListScreen.toBeVisible();
+        await ChannelScreen.open(channelsCategory, testChannel.name);
+        await ChannelScreen.back();
+    });
+
+    beforeEach(async () => {
+        // * Verify on channel list screen. ChannelListScreen.toBeVisible handles the app's
+        // "Couldn't load categories" error state (taps the app's Retry) and waits for the
+        // categories FlashList, so the sidebar is actually populated here.
+        await ChannelListScreen.toBeVisible();
+    });
+
+    afterAll(async () => {
+        // # Log out
+        await HomeScreen.logout();
+    });
+
+    it('MM-T248_1 - should mark a DM post as unread and show DM channel as unread in channel list', async () => {
+        // # DM channel and message were created in beforeAll before login so they appear in the sidebar
+
+        // # Open the DM channel from the channel list
+        await waitFor(ChannelListScreen.getChannelItemDisplayName(directMessagesCategory, dmChannel.name)).toBeVisible().withTimeout(timeouts.TEN_SEC);
+        await ChannelListScreen.getChannelItemDisplayName(directMessagesCategory, dmChannel.name).tap();
+        await ChannelScreen.toBeVisible();
+
+        // * Verify the DM message is visible
+        const {post: dmPost} = await Post.apiGetLastPostInChannel(siteOneUrl, dmChannel.id);
+        const {postListPostItem: dmPostItem} = ChannelScreen.getPostListPostItem(dmPost.id, dmMessage);
+        await waitFor(dmPostItem).toBeVisible().withTimeout(timeouts.TEN_SEC);
+
+        // # Long-press the DM message and tap "Mark as Unread"
+        await openPostOptionsFor(dmPost.id, dmMessage, ChannelScreen);
+        await waitFor(PostOptionsScreen.markAsUnreadOption).toExist().withTimeout(timeouts.TEN_SEC);
+        await PostOptionsScreen.markAsUnreadOption.tap();
+        await wait(timeouts.TWO_SEC);
+
+        // # Navigate back to the channel list
+        await ChannelScreen.back();
+
+        // * Verify the DM channel is still listed (showing as unread) in the direct messages category
+        await waitFor(ChannelListScreen.getChannelItemDisplayName(directMessagesCategory, dmChannel.name)).toBeVisible().withTimeout(timeouts.TEN_SEC);
+        await expect(ChannelListScreen.getChannelItemDisplayName(directMessagesCategory, dmChannel.name)).toBeVisible();
+    });
+});

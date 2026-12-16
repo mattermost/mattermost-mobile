@@ -10,7 +10,9 @@ import {GLOBAL_IDENTIFIERS, SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import NetworkManager from '@managers/network_manager';
 import WebsocketManager from '@managers/websocket_manager';
+import EphemeralStore from '@store/ephemeral_store';
 import TestHelper from '@test/test_helper';
+import {IntuneAccessDeniedError} from '@utils/intune_errors';
 import {logWarning} from '@utils/log';
 
 import {
@@ -23,6 +25,7 @@ import {
     scheduleSessionNotification,
     sendPasswordResetEmail,
     ssoLogin,
+    ssoLoginWithCodeExchange,
 } from './session';
 
 import type ServerDataOperator from '@database/operator/server_data_operator';
@@ -55,6 +58,7 @@ const mockClient = {
     sendPasswordResetEmail: jest.fn(() => ({status: 200})),
     getMe: jest.fn(() => user1),
     logout: jest.fn(),
+    exchangeSsoLoginCode: jest.fn(async () => ({token: 'exchangedtoken', csrf: 'exchangedcsrf'})),
 };
 
 const mockWebsocketClient = {
@@ -68,6 +72,10 @@ jest.mock('@store/ephemeral_store', () => {
     return {
         ...original,
         getPushProxyVerificationState: mockGetPushProxyVerificationState,
+        clearPendingPreauthSecret: jest.fn(),
+        getPendingPreauthSecret: jest.fn(),
+        setSilentLogout: jest.fn(),
+        clearSilentLogout: jest.fn(),
     };
 });
 
@@ -334,6 +342,27 @@ describe('Session Actions', () => {
             expect(result.failed).toBe(false);
         });
 
+        it('ssoLoginWithCodeExchange - base case', async () => {
+            const challenge = {codeVerifier: 'verifier', state: 'state'};
+            const result = await ssoLoginWithCodeExchange(serverUrl, 'servername', 'diagnosticid', 'logincode', challenge, 'preauth');
+            expect(result.error).toBeUndefined();
+            expect(result.failed).toBe(false);
+            expect(mockClient.exchangeSsoLoginCode).toHaveBeenCalledWith('logincode', 'verifier', 'state');
+            expect(mockClient.setClientCredentials).toHaveBeenCalledWith('exchangedtoken', 'preauth');
+            expect(mockClient.setCSRFToken).toHaveBeenCalledWith('exchangedcsrf');
+        });
+
+        it('ssoLoginWithCodeExchange - handle rejected code exchange', async () => {
+            const exchangeError = new Error('Invalid or expired login code');
+            mockClient.exchangeSsoLoginCode.mockRejectedValueOnce(exchangeError);
+
+            const result = await ssoLoginWithCodeExchange(serverUrl, 'servername', 'diagnosticid', 'logincode', {codeVerifier: 'verifier', state: 'state'});
+            expect(result.error).toBe(exchangeError);
+            expect(result.failed).toBe(true);
+            expect(mockClient.setClientCredentials).not.toHaveBeenCalled();
+            expect(mockClient.getMe).not.toHaveBeenCalled();
+        });
+
         it('findSession - handle not found database', async () => {
             const result = await findSession('foo', []);
             expect(result).toBeUndefined();
@@ -531,6 +560,7 @@ describe('Session Actions', () => {
             // Set up default implementations
             IntuneManager.login.mockResolvedValue(mockTokens);
             IntuneManager.enrollServer.mockReturnValue(undefined);
+            IntuneManager.enrollAndWait.mockResolvedValue('enrolled');
             IntuneManager.isManagedServer.mockReturnValue(false);
 
             mockClient.loginByIntune.mockReset().mockImplementation(() => Promise.resolve(user1));
@@ -549,7 +579,7 @@ describe('Session Actions', () => {
                 'apple_rn-v2:voip-token',
             );
             expect(mockClient.setCSRFToken).toHaveBeenCalledWith('csrfid');
-            expect(IntuneManager.enrollServer).toHaveBeenCalledWith(serverUrl, mockTokens.identity);
+            expect(IntuneManager.enrollAndWait).toHaveBeenCalledWith(serverUrl, mockTokens.identity);
         });
 
         it('should handle 401 token expiration and retry with refreshed token', async () => {
@@ -572,6 +602,23 @@ describe('Session Actions', () => {
                 'apple_rn-v2:standard-token',
                 'apple_rn-v2:voip-token',
             );
+        });
+
+        it('should enroll with the identity of the refreshed tokens after a 401 retry', async () => {
+            const refreshedTokens = {
+                ...mockTokens,
+                accessToken: 'refreshed-access-token',
+                identity: {upn: 'other@example.com', tid: 'tenant-id', oid: 'other-object-id'},
+            };
+
+            mockClient.loginByIntune.mockRejectedValueOnce({status_code: 401} as never).mockResolvedValueOnce(user1);
+            IntuneManager.login.mockResolvedValueOnce(mockTokens).mockResolvedValueOnce(refreshedTokens);
+
+            const result = await nativeEntraLogin(serverUrl, serverDisplayName, serverIdentifier, intuneScope);
+
+            expect(result.failed).toBe(false);
+            expect(IntuneManager.enrollAndWait).toHaveBeenCalledTimes(1);
+            expect(IntuneManager.enrollAndWait).toHaveBeenCalledWith(serverUrl, refreshedTokens.identity);
         });
 
         it('should handle 412 MAM enrollment required', async () => {
@@ -641,7 +688,7 @@ describe('Session Actions', () => {
 
             expect(result.failed).toBe(false);
             expect(IntuneManager.isManagedServer).toHaveBeenCalledWith(serverUrl);
-            expect(IntuneManager.enrollServer).toHaveBeenCalledWith(serverUrl, mockTokens.identity);
+            expect(IntuneManager.enrollAndWait).toHaveBeenCalledWith(serverUrl, mockTokens.identity);
         });
 
         it('should skip MAM enrollment if already managed', async () => {
@@ -651,7 +698,46 @@ describe('Session Actions', () => {
 
             expect(result.failed).toBe(false);
             expect(IntuneManager.isManagedServer).toHaveBeenCalledWith(serverUrl);
-            expect(IntuneManager.enrollServer).not.toHaveBeenCalled();
+            expect(IntuneManager.enrollAndWait).not.toHaveBeenCalled();
+        });
+
+        it.each(['not_protected', 'not_licensed'])('should end the session and fail with an access denied error when enrollment ends as %s', async (outcome) => {
+            IntuneManager.enrollAndWait.mockResolvedValue(outcome);
+            const mockEmit = jest.spyOn(DeviceEventEmitter, 'emit').mockImplementation(() => true);
+
+            const result = await nativeEntraLogin(serverUrl, serverDisplayName, serverIdentifier, intuneScope);
+
+            expect(result.failed).toBe(true);
+            expect(result.error).toBeInstanceOf(IntuneAccessDeniedError);
+            expect((result.error as IntuneAccessDeniedError).reason).toBe(outcome);
+            expect(mockEmit).toHaveBeenCalledWith(Events.SERVER_LOGOUT, {serverUrl, removeServer: true});
+            expect(EphemeralStore.setSilentLogout).toHaveBeenCalledWith(serverUrl);
+            mockEmit.mockRestore();
+        });
+
+        it('should recreate the client when a previous blocked sign-in invalidated it', async () => {
+            const getClientSpy = jest.spyOn(NetworkManager, 'getClient').mockImplementationOnce(() => {
+                throw new Error(`${serverUrl} client not found`);
+            });
+            const createClientSpy = jest.spyOn(NetworkManager, 'createClient').mockResolvedValueOnce(mockClient as any);
+
+            const result = await nativeEntraLogin(serverUrl, serverDisplayName, serverIdentifier, intuneScope);
+
+            expect(createClientSpy).toHaveBeenCalledWith(serverUrl, undefined, undefined);
+            expect(result.failed).toBe(false);
+            getClientSpy.mockRestore();
+            createClientSpy.mockRestore();
+        });
+
+        it.each(['enrolled', 'failed', 'timeout'])('should keep the session when enrollment ends as %s', async (outcome) => {
+            IntuneManager.enrollAndWait.mockResolvedValue(outcome);
+            const mockEmit = jest.spyOn(DeviceEventEmitter, 'emit').mockImplementation(() => true);
+
+            const result = await nativeEntraLogin(serverUrl, serverDisplayName, serverIdentifier, intuneScope);
+
+            expect(result.failed).toBe(false);
+            expect(mockEmit).not.toHaveBeenCalledWith(Events.SERVER_LOGOUT, expect.anything());
+            mockEmit.mockRestore();
         });
 
         it('should handle generic server errors', async () => {

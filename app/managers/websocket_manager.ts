@@ -1,8 +1,9 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import {addSessionAttributesNetworkChangeListener} from '@mattermost/react-native-network-client';
 import NetInfo, {NetInfoStateType, type NetInfoState, type NetInfoSubscription} from '@react-native-community/netinfo';
-import {AppState, type AppStateStatus, type NativeEventSubscription} from 'react-native';
+import {AppState, type AppStateStatus, type EmitterSubscription, type NativeEventSubscription} from 'react-native';
 import {BackgroundTimer} from 'react-native-nitro-bg-timer-plus';
 import {BehaviorSubject} from 'rxjs';
 import {distinctUntilChanged} from 'rxjs/operators';
@@ -17,6 +18,7 @@ import {General} from '@constants';
 import DatabaseManager from '@database/manager';
 import {getCurrentUserId} from '@queries/servers/system';
 import {queryAllUsers} from '@queries/servers/user';
+import RenderPermissionsStore from '@store/render_permissions_store';
 import {toMilliseconds} from '@utils/datetime';
 import {isMainActivity} from '@utils/helpers';
 import {logDebug, logError} from '@utils/log';
@@ -39,6 +41,7 @@ class WebsocketManagerSingleton {
 
     private appStateSubscription: NativeEventSubscription | undefined;
     private netStateSubscription: NetInfoSubscription | undefined;
+    private networkChangeSubscription: EmitterSubscription | undefined;
 
     constructor() {
         this.previousActiveState = AppState.currentState === 'active';
@@ -62,9 +65,11 @@ class WebsocketManagerSingleton {
 
         this.appStateSubscription?.remove();
         this.netStateSubscription?.();
+        this.networkChangeSubscription?.remove();
 
         this.appStateSubscription = AppState.addEventListener('change', this.onAppStateChange);
         this.netStateSubscription = NetInfo.addEventListener(this.onNetStateChange);
+        this.networkChangeSubscription = addSessionAttributesNetworkChangeListener(this.expireNetworkBoundDecisions);
     };
 
     public invalidateClient = async (serverUrl: string) => {
@@ -258,6 +263,22 @@ class WebsocketManagerSingleton {
     private onNetStateChange = (netState: NetInfoState) => {
         const newState = Boolean(netState.isConnected);
         this.handleStateChange(newState, netState.type, this.previousActiveState);
+    };
+
+    /**
+     * Network session attributes (SSID, interface type, VPN state, IP address) feed ABAC decisions
+     * and change with no server event, so render-time decisions taken on the previous network are
+     * revalidated. The network client detects the change natively (including a Wi-Fi to Wi-Fi switch
+     * or a VPN toggle) and has already reset those attributes, so the revalidation request carries
+     * the new values. It only reports servers that collect session attributes.
+     * Expiring marks each cached decision as outdated: it is still rendered, so a control does not flip
+     * to its default and back, while the open channel asks the server for a fresh one.
+     */
+    private expireNetworkBoundDecisions = (serverUrls: string[]) => {
+        logDebug('WebSocketManager.expireNetworkBoundDecisions: network changed, cached permission decisions marked for refetch on servers', serverUrls.length);
+        for (const serverUrl of serverUrls) {
+            RenderPermissionsStore.expireServer(serverUrl);
+        }
     };
 
     private handleStateChange = (currentIsConnected: boolean, currentNetType: NetInfoStateType, currentIsActive: boolean) => {

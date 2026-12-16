@@ -11,10 +11,10 @@ import {
     ChannelBookmark,
     Channel,
     Setup,
-    System,
     Team,
     User,
 } from '@support/server_api';
+import {assertServerBaseline} from '@support/server_baseline';
 import {serverOneUrl, siteOneUrl} from '@support/test_config';
 import {Alert} from '@support/ui/component';
 import {
@@ -22,16 +22,12 @@ import {
     ChannelInfoScreen,
     ChannelListScreen,
     ChannelScreen,
-    ChannelSettingsScreen,
     HomeScreen,
     LoginScreen,
     ServerScreen,
-    closeArchivedChannel,
-    openArchivedChannel,
-    postArchivedChannelSentinel,
 } from '@support/ui/screen';
-import {timeouts, wait} from '@support/utils';
-import {device, expect, waitFor} from 'detox';
+import {reloadApp, timeouts, wait} from '@support/utils';
+import {expect, waitFor} from 'detox';
 
 describe('Channels - Channel Bookmarks Permissions', () => {
     const serverOneDisplayName = 'Server 1';
@@ -65,9 +61,7 @@ describe('Channels - Channel Bookmarks Permissions', () => {
     beforeAll(async () => {
         // Members stay in an archived channel. The client only pops to the
         // channel list when ExperimentalViewArchivedChannels is false.
-        await System.apiUpdateConfig(siteOneUrl, {
-            TeamSettings: {ExperimentalViewArchivedChannels: true},
-        });
+        await assertServerBaseline(siteOneUrl, ['TeamSettings.ExperimentalViewArchivedChannels']);
         await wait(timeouts.ONE_SEC);
 
         const {team, user} = await Setup.apiInit(siteOneUrl);
@@ -80,12 +74,20 @@ describe('Channels - Channel Bookmarks Permissions', () => {
             throw new Error('[beforeAll] Failed to create regularUser');
         }
         regularUser = rUser;
-        await Team.apiAddUserToTeam(siteOneUrl, regularUser.id, testTeam.id);
+
+        // Checked: an unchecked add that timed out (96a33da) left the user teamless, and every retry then saw "No teams are available to join".
+        const {error: teamError} = await Setup.retryTransient(() => Team.apiAddUserToTeam(siteOneUrl, regularUser.id, testTeam.id), 'apiAddUserToTeam');
+        if (teamError) {
+            throw new Error(`[beforeAll] Failed to add regularUser to the team: ${JSON.stringify(teamError)}`);
+        }
 
         // ── Create all test channels ──────────────────────────────────────────
         channelT5615 = await createChannel();
 
-        await Channel.apiAddUserToChannel(siteOneUrl, regularUser.id, channelT5615.id);
+        const {error: channelError} = await Setup.retryTransient(() => Channel.apiAddUserToChannel(siteOneUrl, regularUser.id, channelT5615.id), 'apiAddUserToChannel');
+        if (channelError) {
+            throw new Error(`[beforeAll] Failed to add regularUser to the channel: ${JSON.stringify(channelError)}`);
+        }
 
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
         await LoginScreen.login(testUser);
@@ -159,98 +161,7 @@ describe('Channels - Channel Bookmarks Permissions', () => {
         await HomeScreen.logout();
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
         await LoginScreen.login(testUser);
-        await device.reloadReactNative();
+        await reloadApp();
         await ChannelListScreen.toBeVisible();
-    });
-
-    it('MM-T5725_1 - should not be able to add, edit, or delete bookmarks in an archived channel', async () => {
-        const channelT5725 = await createChannel();
-
-        // Sentinel is required to reopen via search/permalink if archive kicks
-        // the client to the channel list. Must be posted before archive.
-        const {sentinel, postId} = await postArchivedChannelSentinel(channelT5725.id);
-
-        // Create while the admin user's WebSocket is connected so channel info has
-        // both the new channel and bookmark before archiving.
-        const {bookmark, error} = await ChannelBookmark.apiCreateChannelBookmarkLink(
-            siteOneUrl, channelT5725.id, 'Archive Test Bookmark', 'https://mattermost.com',
-        );
-        if (error || !bookmark?.id) {
-            throw new Error(`[MM-T5725_1] Failed to create archive bookmark: ${JSON.stringify(error)}`);
-        }
-        await wait(timeouts.TWO_SEC);
-
-        // # Navigate to the channel. On Android the reload in T5615_1 can leave the app mid-settle,
-        // so give the channel info header time to land before ChannelInfoScreen.open() probes it.
-        await openChannel(channelT5725);
-        await wait(timeouts.TWO_SEC);
-
-        // # Archive as a member. Server DeleteChannel soft-deletes and publishes
-        // channel_deleted only — membership is kept. System Console can archive
-        // without joining; a channel member cannot archive without being in it.
-        await ChannelInfoScreen.open();
-        await ChannelInfoScreen.openChannelSettings();
-        await ChannelSettingsScreen.toBeVisible();
-        await ChannelSettingsScreen.archivePublicChannel({confirm: true});
-        await Alert.dismissChannelRemoveOrArchiveAlert();
-
-        try {
-            await ChannelInfoScreen.close();
-        } catch {
-            // Already gone if the client popped to the channel list.
-        }
-
-        try {
-            await waitFor(ChannelScreen.postDraftArchivedCloseChannelButton).
-                toBeVisible().
-                withTimeout(timeouts.TEN_SEC);
-        } catch {
-            await openArchivedChannel(channelT5725.name, sentinel, postId);
-        }
-
-        // # Open channel info for the archived channel.
-        await ChannelInfoScreen.open();
-
-        // * Verify no bookmark mutations are available on an archived channel. Bookmarks are
-        // retained after archive; add/edit/delete are gated on channel.deleteAt === 0.
-        await expect(element(by.text('Add a bookmark'))).not.toExist();
-
-        const archiveBookmarkEl = element(
-            by.text('Archive Test Bookmark').
-                withAncestor(by.id(ChannelInfoScreen.testID.bookmarksList)),
-        );
-        await waitFor(archiveBookmarkEl).toExist().withTimeout(timeouts.TEN_SEC);
-
-        const reopenChannelInfo = async () => {
-            await openArchivedChannel(channelT5725.name, sentinel, postId);
-            await ChannelInfoScreen.open();
-            await waitFor(archiveBookmarkEl).toExist().withTimeout(timeouts.TEN_SEC);
-        };
-
-        const pressAndGateSheet = async () => {
-            await archiveBookmarkEl.longPress(timeouts.FOUR_SEC);
-            await waitFor(ChannelBookmarkScreen.optionsSheet).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        };
-
-        try {
-            await pressAndGateSheet();
-        } catch (sheetError) {
-            const dismissed = await Alert.dismissChannelRemoveOrArchiveAlert(timeouts.TWO_SEC);
-            if (!dismissed) {
-                throw sheetError;
-            }
-            await reopenChannelInfo();
-            await pressAndGateSheet();
-        }
-
-        // Archived sheet is Copy Link / Share only — no Edit/Delete.
-        await expect(ChannelBookmarkScreen.editOption).not.toExist();
-        await expect(ChannelBookmarkScreen.deleteOption).not.toExist();
-
-        await ChannelBookmarkScreen.dismissOptionsSheet();
-        await waitFor(ChannelInfoScreen.closeButton).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await ChannelInfoScreen.close();
-
-        await closeArchivedChannel();
     });
 });

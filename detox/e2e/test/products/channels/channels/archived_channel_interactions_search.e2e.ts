@@ -1,0 +1,138 @@
+// Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
+// See LICENSE.txt for license information.
+
+// *******************************************************************
+// - [#] indicates a test step (e.g. # Go to a screen)
+// - [*] indicates an assertion (e.g. * Check the title)
+// - Use element testID when selecting an element. Create one if none.
+// *******************************************************************
+
+import {Channel, Post, Setup} from '@support/server_api';
+import {assertServerBaseline} from '@support/server_baseline';
+import {serverOneUrl, siteOneUrl} from '@support/test_config';
+import {Alert} from '@support/ui/component';
+import {
+    ChannelScreen,
+    ChannelListScreen,
+    HomeScreen,
+    LoginScreen,
+    PermalinkScreen,
+    SearchMessagesScreen,
+    ServerScreen,
+} from '@support/ui/screen';
+import {disableSynchronization, enableSynchronization, isIos, timeouts, wait, waitForElementToBeVisible, waitForElementToExist} from '@support/utils';
+
+// Wait for archived channel screen after non-tap navigation (e.g. permalink).
+async function waitForArchivedChannelScreen() {
+    if (isIos()) {
+        await disableSynchronization();
+    }
+    try {
+        await waitForElementToExist(ChannelScreen.channelScreen, timeouts.ONE_MIN);
+        await waitForElementToExist(ChannelScreen.postDraftArchived, timeouts.HALF_MIN);
+    } finally {
+        if (isIos()) {
+            await enableSynchronization();
+        }
+    }
+}
+
+// Android skipped: Detox/Fabric incompatibility with text input on archived channels.
+describe('Channels - Archived Channel Interactions', () => {
+    const serverOneDisplayName = 'Server 1';
+    let testTeam: any;
+    let testUser: any;
+
+    beforeAll(async () => {
+        // # Ensure archived channels are visible in browse channels
+        await assertServerBaseline(siteOneUrl, ['TeamSettings.ExperimentalViewArchivedChannels']);
+        await wait(timeouts.ONE_SEC);
+
+        const {team, user} = await Setup.apiInit(siteOneUrl);
+        testTeam = team;
+        testUser = user;
+
+        // # Log in to server
+        await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
+        await LoginScreen.login(testUser);
+        await ChannelListScreen.toBeVisible();
+    });
+
+    beforeEach(async () => {
+        // # Dismiss any lingering Remove/Archive alerts from prior tests' WebSocket events.
+        await Alert.dismissChannelRemoveOrArchiveAlert();
+
+        // * Verify on channel list screen
+        await ChannelListScreen.toBeVisible();
+    });
+
+    afterAll(async () => {
+        // # Log out
+        await HomeScreen.logout();
+    });
+
+    it('MM-T1679_1 - should be able to open an archived channel from search results', async () => {
+        // # Create a public channel, post a message, and archive it via API
+        const uniqueMessage = `archived-search-test-${Date.now()}`;
+        const {channel: archivedChannel} = await Channel.apiCreateChannel(
+            siteOneUrl,
+            {type: 'O', teamId: testTeam.id},
+        );
+        await Channel.apiAddUserToChannel(
+            siteOneUrl,
+            testUser.id,
+            archivedChannel.id,
+        );
+        await ChannelListScreen.waitForChannelItem('channels', archivedChannel.name);
+        await Post.apiCreatePost(siteOneUrl, {
+            channelId: archivedChannel.id,
+            message: uniqueMessage,
+        });
+        await Channel.apiDeleteChannel(siteOneUrl, archivedChannel.id);
+        await wait(timeouts.FOUR_SEC);
+
+        // # Open search screen and search for the message posted in the archived channel
+        await SearchMessagesScreen.open();
+        await SearchMessagesScreen.searchInput.replaceText(uniqueMessage);
+
+        // * Verify the search result contains the message from the archived channel.
+        // Sync MUST be disabled before tapReturnKey — search keeps the dispatch queue busy.
+        const searchResultText = element(
+            by.
+                text(uniqueMessage).
+                withAncestor(by.id(SearchMessagesScreen.postList.testID.flatList)),
+        );
+
+        await disableSynchronization();
+        try {
+            await SearchMessagesScreen.searchInput.tapReturnKey();
+
+            // Wait via text-only matcher — composed ID+text matchers are unreliable for highlighted text.
+            await waitForElementToBeVisible(searchResultText, timeouts.ONE_MIN);
+        } finally {
+            await enableSynchronization();
+        }
+
+        // # Tap the search result text directly (composed matchers unreliable when text is split).
+        await searchResultText.tap();
+
+        // * Verify the permalink screen opens (search results navigate via showPermalink)
+        await PermalinkScreen.toBeVisible();
+
+        // # Jump to recent messages to open the archived channel in read-only state
+        await PermalinkScreen.jumpToRecentMessages();
+
+        // * Verify the archived channel opens in read-only state.
+        await waitForArchivedChannelScreen();
+
+        // * Verify the close channel button is visible (confirming archived/read-only state)
+        await waitForElementToBeVisible(
+            ChannelScreen.postDraftArchivedCloseChannelButton,
+            timeouts.TEN_SEC,
+        );
+
+        // # Navigate back to channel list (use open() — Android returns to Search otherwise).
+        await ChannelScreen.back();
+        await ChannelListScreen.open();
+    });
+});

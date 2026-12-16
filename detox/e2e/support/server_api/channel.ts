@@ -160,6 +160,23 @@ export const apiDeleteChannel = async (baseUrl: string, channelId: string): Prom
 };
 
 /**
+ * Get a channel.
+ * See https://api.mattermost.com/#operation/GetChannel
+ * @param {string} baseUrl - the base server URL
+ * @param {string} channelId - The channel ID
+ * @return {Object} returns {channel} on success or {error, status} on error
+ */
+export const apiGetChannel = async (baseUrl: string, channelId: string): Promise<any> => {
+    try {
+        const response = await client.get(`${baseUrl}/api/v4/channels/${channelId}`);
+
+        return {channel: response.data};
+    } catch (err) {
+        return getResponseFromError(err);
+    }
+};
+
+/**
  * Get a channel by name.
  * See https://api.mattermost.com/#operation/GetChannelByName
  * @param {string} baseUrl - the base server URL
@@ -247,6 +264,31 @@ export const apiRestoreChannel = async (baseUrl: string, channelId: string): Pro
 };
 
 /**
+ * Update a channel's privacy.
+ * See https://api.mattermost.com/#operation/UpdateChannelPrivacy
+ * @param {string} baseUrl - the base server URL
+ * @param {string} channelId - The channel ID
+ * @param {string} privacy - 'O' for public, 'P' for private
+ * @param {Array} propertyValues - optional required channel attribute values, sent only when non-empty
+ * @return {Object} returns {channel} on success or {error, status} on error
+ */
+export const apiUpdateChannelPrivacy = async (
+    baseUrl: string,
+    channelId: string,
+    privacy: 'O' | 'P',
+    propertyValues?: Array<{field_id: string; value: unknown}>,
+): Promise<any> => {
+    try {
+        const body = propertyValues?.length ? {privacy, property_values: propertyValues} : {privacy};
+        const response = await client.put(`${baseUrl}/api/v4/channels/${channelId}/privacy`, body);
+
+        return {channel: response.data};
+    } catch (err) {
+        return getResponseFromError(err);
+    }
+};
+
+/**
  * Remove user from channel.
  * See https://api.mattermost.com/#operation/RemoveUserFromChannel
  * @param {string} baseUrl - the base server URL
@@ -282,6 +324,27 @@ export const apiViewChannel = async (baseUrl: string, userId: string, channelId:
         );
 
         return {viewed: response.data};
+    } catch (err) {
+        return getResponseFromError(err);
+    }
+};
+
+/**
+ * Update a channel member's scheme roles (promote to or demote from channel admin).
+ * See https://api.mattermost.com/#operation/UpdateChannelMemberSchemeRoles
+ * @param {string} baseUrl - the base server URL
+ * @param {string} userId - The user ID
+ * @param {string} channelId - The channel ID
+ * @param {boolean} schemeAdmin - true to grant channel admin; false to revoke
+ * @return {Object} returns {} on success or {error, status} on error
+ */
+export const apiUpdateChannelMemberSchemeRoles = async (baseUrl: string, userId: string, channelId: string, schemeAdmin: boolean): Promise<any> => {
+    try {
+        await client.put(
+            `${baseUrl}/api/v4/channels/${channelId}/members/${userId}/schemeRoles`,
+            {scheme_admin: schemeAdmin, scheme_user: true},
+        );
+        return {};
     } catch (err) {
         return getResponseFromError(err);
     }
@@ -329,12 +392,15 @@ export const Channel = {
     apiCreateDirectChannel,
     apiCreateGroupChannel,
     apiDeleteChannel,
+    apiGetChannel,
     apiGetChannelByName,
     apiGetChannelsForUser,
     apiGetUnreadMessages,
     apiRestoreChannel,
     apiRemoveUserFromChannel,
     apiShareChannelWithRemote,
+    apiUpdateChannelMemberSchemeRoles,
+    apiUpdateChannelPrivacy,
     apiViewChannel,
     generateRandomChannel,
 };

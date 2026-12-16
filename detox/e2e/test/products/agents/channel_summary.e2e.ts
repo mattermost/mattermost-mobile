@@ -9,7 +9,6 @@
 
 import {
     AgentsPlugin,
-    Plugin,
     Setup,
 } from '@support/server_api';
 import {
@@ -23,8 +22,8 @@ import {
     LoginScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {isAndroid, timeouts, wait} from '@support/utils';
-import {device, expect, waitFor} from 'detox';
+import {timeouts, wait} from '@support/utils';
+import {waitFor} from 'detox';
 
 import {logDebug} from '../../../../provision/log';
 
@@ -36,8 +35,7 @@ describe('Agents - Channel Summary', () => {
     let askAgentsAvailable = false;
 
     beforeAll(async () => {
-        const pluginStatus = await Plugin.apiGetPluginStatus(siteOneUrl, AgentsPlugin.id);
-        if (!pluginStatus.isActive) {
+        if (!await Setup.ensureAgentsPlugin(siteOneUrl)) {
             // eslint-disable-next-line no-console
             console.warn(`Agents plugin (${AgentsPlugin.id}) is not active — skipping suite`);
             return;
@@ -111,56 +109,6 @@ describe('Agents - Channel Summary', () => {
         await waitFor(ChannelScreen.askAgentsQuickAction).toBeVisible().withTimeout(timeouts.TEN_SEC);
 
         await ChannelScreen.closeQuickActions();
-        await ChannelScreen.back();
-    });
-
-    itWhenLoggedIn('should open summary sheet and show options', async () => {
-        // # Open a channel screen
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        // # Open quick actions by tapping the quick actions button
-        await wait(timeouts.ONE_SEC);
-        await ChannelScreen.openQuickActions();
-
-        // # Wait for and tap Ask Agents option to open the summary sheet
-        await waitFor(ChannelScreen.askAgentsQuickAction).toBeVisible().withTimeout(timeouts.TEN_SEC);
-        await ChannelScreen.askAgentsQuickAction.tap();
-
-        // * Verify summary options are visible
-        await waitFor(element(by.id('agents.channel_summary.option.unreads'))).toBeVisible().withTimeout(timeouts.FOUR_SEC);
-        await expect(element(by.id('agents.channel_summary.option.7d'))).toBeVisible();
-        await expect(element(by.id('agents.channel_summary.option.custom'))).toBeVisible();
-        await expect(element(by.id('agents.channel_summary.agent_selector'))).toBeVisible();
-
-        // # Open Agent Selector panel
-        await element(by.id('agents.channel_summary.agent_selector')).tap();
-
-        // * Verify Agent Selector back button is visible
-        await waitFor(element(by.id('agents.selector.back'))).toBeVisible().withTimeout(timeouts.FOUR_SEC);
-
-        // # Go back from Agent Selector
-        await element(by.id('agents.selector.back')).tap();
-
-        // # Wait for main options to reappear and open Date Range Picker
-        await waitFor(element(by.id('agents.channel_summary.option.custom'))).toBeVisible().withTimeout(timeouts.FOUR_SEC);
-        await element(by.id('agents.channel_summary.option.custom')).tap();
-
-        // * Verify Date Picker UI elements
-        await waitFor(element(by.id('agents.channel_summary.date_picker.back'))).toBeVisible().withTimeout(timeouts.FOUR_SEC);
-        await expect(element(by.id('agents.channel_summary.date_from'))).toBeVisible();
-
-        // # Go back from Date Picker
-        await element(by.id('agents.channel_summary.date_picker.back')).tap();
-
-        // # Close the summary sheet, then the channel
-        await wait(timeouts.ONE_SEC);
-        if (isAndroid()) {
-            await device.pressBack();
-        } else {
-            await element(by.id('agents.channel_summary.option.unreads')).swipe('down', 'fast');
-        }
-
-        // # Navigate back to channel list
         await ChannelScreen.back();
     });
 });

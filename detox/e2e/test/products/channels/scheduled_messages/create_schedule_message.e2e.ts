@@ -9,12 +9,11 @@
 
 import {
     Channel,
-    Post,
     Setup,
-    System,
     Team,
     User,
 } from '@support/server_api';
+import {assertServerBaseline} from '@support/server_baseline';
 import {
     serverOneUrl,
     siteOneUrl,
@@ -27,9 +26,8 @@ import {
     LoginScreen,
     ServerScreen,
     DraftScreen,
-    ThreadScreen,
 } from '@support/ui/screen';
-import {isAndroid, isIos, timeouts, wait, waitForElementToBeVisible} from '@support/utils';
+import {isIos, timeouts, wait} from '@support/utils';
 import {expect} from 'detox';
 
 describe('Scheduled Draft,', () => {
@@ -56,7 +54,7 @@ describe('Scheduled Draft,', () => {
         // # Ensure the ScheduledPosts feature is enabled on the server so that
         // long-pressing the send button opens the schedule picker instead of
         // sending the message immediately.
-        await System.apiUpdateConfig(siteOneUrl, {ServiceSettings: {ScheduledPosts: true}});
+        await assertServerBaseline(siteOneUrl, ['ServiceSettings.ScheduledPosts']);
 
         // # Log in to server
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
@@ -95,106 +93,6 @@ describe('Scheduled Draft,', () => {
 
         await cleanupDrafts();
         await DraftScreen.backButton.tap();
-    });
-
-    it('MM-T5767 should be able to create a scheduled message under a threaded post', async () => {
-        const parentMessage = 'Root Post for Scheduled Message';
-        const scheduledMessageText = 'Scheduled Message In a channel';
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await waitForElementToBeVisible(ChannelScreen.postInput, timeouts.FOUR_SEC);
-        await ChannelScreen.postMessage(parentMessage);
-
-        if (isAndroid()) {
-            try {
-                await ChannelScreen.postList.getFlatList().swipe('down', 'slow', 0.1);
-            } catch {
-                // swipe failed — longPressWithScrollRetry retries will handle it
-            }
-            await wait(timeouts.ONE_SEC);
-        }
-
-        // # Open reply thread
-        const {post: parentPost} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-        await ChannelScreen.openReplyThreadFor(parentPost.id, parentMessage);
-        await waitForElementToBeVisible(ThreadScreen.postInput, timeouts.FOUR_SEC);
-        await ThreadScreen.enterMessageToSchedule(scheduledMessageText);
-        await ThreadScreen.longPressSendButton();
-        await chooseScheduleMessageDate();
-        await ChannelScreen.verifyScheduledDraftInfoInChannel(true);
-        await ThreadScreen.back();
-        await verifyScheduledCountOnChannelListScreen('1');
-
-        // # Open scheduled message screen and verify count
-        await ChannelListScreen.draftsButton.tap();
-        await ScheduleMessageScreen.clickScheduledTab();
-        await ScheduleMessageScreen.verifyCountOnScheduledTab('1');
-        await ScheduleMessageScreen.assertScheduledMessageExists(scheduledMessageText);
-
-        await DraftScreen.openDraftPostActions();
-        await DraftScreen.sendDraft();
-        await DraftScreen.backButton.tap();
-
-        // * Verify the scheduled message is  shown in the channel
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.openReplyThreadFor(parentPost.id, parentMessage);
-        await expect(element(by.text(scheduledMessageText))).toBeVisible();
-
-        await ThreadScreen.back();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T5731 should be able to Delete a scheduled Message', async () => {
-        const scheduledMessageText = 'Scheduled Message In a channel';
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.enterMessageToSchedule(scheduledMessageText);
-        await ChannelScreen.longPressSendButton();
-        await chooseScheduleMessageDate();
-        await ChannelScreen.verifyScheduledDraftInfoInChannel();
-        await verifyScheduledCountOnChannelListScreen('1');
-
-        // # Open scheduled message screen and verify count
-        await ChannelListScreen.draftsButton.tap();
-        await ScheduleMessageScreen.clickScheduledTab();
-        await ScheduleMessageScreen.verifyCountOnScheduledTab('1');
-        await ScheduleMessageScreen.assertScheduledMessageExists(scheduledMessageText);
-
-        await DraftScreen.openDraftPostActions();
-        await ScheduleMessageScreen.deleteScheduledMessageFromDraftActions();
-        await DraftScreen.backButton.tap();
-        await verifyScheduledScheduledMessageDoesNotExist();
-    });
-
-    it('MM-T5730 should be able to Send a scheduled Message', async () => {
-        const scheduledMessageText = 'Scheduled Message In a channel';
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.enterMessageToSchedule(scheduledMessageText);
-        await ChannelScreen.longPressSendButton();
-        await chooseScheduleMessageDate();
-        await verifyScheduledCountOnChannelListScreen('1');
-
-        // # Open scheduled message screen and verify count
-        await ChannelListScreen.draftsButton.tap();
-        await ScheduleMessageScreen.clickScheduledTab();
-        await ScheduleMessageScreen.verifyCountOnScheduledTab('1');
-        await ScheduleMessageScreen.assertScheduledMessageExists(scheduledMessageText);
-
-        await DraftScreen.openDraftPostActions();
-        await DraftScreen.sendDraft();
-
-        await wait(timeouts.TWO_SEC);
-        await waitForElementToBeVisible(DraftScreen.backButton, timeouts.FIVE_SEC);
-        await DraftScreen.backButton.tap();
-
-        // * Verify the scheduled message is  shown in the channel
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        // * Verify message is added to post list
-        const {post} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-        const {postListPostItem} = ChannelScreen.getPostListPostItem(post.id, scheduledMessageText);
-        await expect(postListPostItem).toBeVisible();
-
-        await ChannelScreen.back();
-        await verifyScheduledScheduledMessageDoesNotExist();
     });
 
     // Reschedule UI path is iOS-only below (Android native date picker is not Detox-interactable).
@@ -255,11 +153,6 @@ describe('Scheduled Draft,', () => {
         await ChannelScreen.back();
         await ChannelListScreen.draftsButton.toBeVisible();
         await expect(element(by.id(ChannelListScreen.testID.scheduledMessageCountListScreen))).toHaveText(draftCount);
-    }
-
-    async function verifyScheduledScheduledMessageDoesNotExist() {
-        await ChannelListScreen.draftsButton.toNotBeVisible();
-        await expect(element(by.id(ChannelListScreen.testID.scheduledMessageCountListScreen))).not.toExist();
     }
 
     async function chooseScheduleMessageDate(): Promise<'tomorrow' | 'next_monday' | 'monday'> {

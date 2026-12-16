@@ -2,9 +2,9 @@
 // See LICENSE.txt for license information.
 
 import {CustomProfileAttributes, System, User} from '@support/server_api';
-import {safeEnableSynchronization, timeouts, wait, waitForElementToExist} from '@support/utils';
+import {disableSynchronization, enableSynchronization, timeouts, wait, waitForElementToExist} from '@support/utils';
 
-// Keep in sync with detox/provision/custom-profile-attributes.ts
+// Keep in sync with detox/provision/custom-profile-attributes.ts, which creates them on the legacy layout's servers.
 export const USER_ATTRIBUTE_FIELD_NAMES = ['Bio', 'Department', 'Team'] as const;
 
 export type UserAttributesFieldIds = [string, string, string];
@@ -78,30 +78,6 @@ const buildFieldIdByName = (fields: CustomProfileField[] | undefined): Map<strin
     return byName;
 };
 
-const ensureUserAttributeFields = async (siteOneUrl: string): Promise<string | undefined> => {
-    const {fields, error: listError} = await CustomProfileAttributes.apiListCustomProfileAttributeFields(siteOneUrl);
-    if (listError) {
-        return `Could not list custom profile fields: ${JSON.stringify(listError)}`;
-    }
-
-    const byName = buildFieldIdByName(fields as CustomProfileField[]);
-
-    /* eslint-disable no-await-in-loop -- create missing fields sequentially */
-    for (const name of USER_ATTRIBUTE_FIELD_NAMES) {
-        if (byName.has(name)) {
-            continue;
-        }
-
-        const {error: createError} = await CustomProfileAttributes.apiCreateCustomProfileAttributeField(siteOneUrl, {name});
-        if (createError) {
-            return `Failed to create custom profile field "${name}": ${JSON.stringify(createError)}`;
-        }
-    }
-    /* eslint-enable no-await-in-loop */
-
-    return undefined;
-};
-
 const resolveUserAttributeFieldIds = (fields: CustomProfileField[]): UserAttributesFieldIds | undefined => {
     const byName = buildFieldIdByName(fields);
     const missing = USER_ATTRIBUTE_FIELD_NAMES.filter((name) => !byName.has(name));
@@ -134,11 +110,6 @@ export const probeUserAttributesProvision = async (siteOneUrl: string): Promise<
         return {ready: false, reason: flagError};
     }
 
-    const fieldsError = await ensureUserAttributeFields(siteOneUrl);
-    if (fieldsError) {
-        return {ready: false, reason: fieldsError};
-    }
-
     const {fields, error: finalListError} = await CustomProfileAttributes.apiListCustomProfileAttributeFields(siteOneUrl);
     if (finalListError) {
         return {ready: false, reason: `Could not list custom profile fields: ${JSON.stringify(finalListError)}`};
@@ -148,7 +119,7 @@ export const probeUserAttributesProvision = async (siteOneUrl: string): Promise<
     if (!fieldIds) {
         const byName = buildFieldIdByName(fields as CustomProfileField[]);
         const missing = USER_ATTRIBUTE_FIELD_NAMES.filter((name) => !byName.has(name));
-        return {ready: false, reason: `Missing provisioned fields: ${missing.join(', ')}`};
+        return {ready: false, reason: `Missing custom profile fields: ${missing.join(', ')}; the spec must call Setup.ensureCustomProfileAttributeFields first`};
     }
 
     return {ready: true, fieldIds};
@@ -196,7 +167,7 @@ export const waitForEditProfileCustomAttributes = async (firstFieldId: string): 
     const scrollView = element(by.id('edit_profile.scroll_view'));
     const firstInput = getCustomAttributeInput(firstFieldId);
 
-    await device.disableSynchronization();
+    await disableSynchronization();
     try {
         /* eslint-disable no-await-in-loop */
         for (let attempt = 0; attempt < 15; attempt++) {
@@ -215,7 +186,7 @@ export const waitForEditProfileCustomAttributes = async (firstFieldId: string): 
         /* eslint-enable no-await-in-loop */
         await waitForElementToExist(firstInput, timeouts.TEN_SEC);
     } finally {
-        await safeEnableSynchronization();
+        await enableSynchronization();
     }
 };
 
@@ -225,7 +196,7 @@ export const scrollProfileAttributeIntoView = async (
     const titleEl = element(by.text(fieldName).withAncestor(by.id('user_profile.custom_attributes.list')));
     const scrollView = element(by.id('user_profile.scroll_view'));
 
-    await device.disableSynchronization();
+    await disableSynchronization();
     try {
         /* eslint-disable no-await-in-loop */
         for (let attempt = 0; attempt < 15; attempt++) {
@@ -248,6 +219,6 @@ export const scrollProfileAttributeIntoView = async (
         /* eslint-enable no-await-in-loop */
         await waitForElementToExist(titleEl, timeouts.TEN_SEC);
     } finally {
-        await safeEnableSynchronization();
+        await enableSynchronization();
     }
 };

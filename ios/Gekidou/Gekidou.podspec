@@ -12,6 +12,7 @@ Pod::Spec.new do |s|
   s.requires_arc          = true
 
   s.static_framework      = true
+  s.libraries             = 'c++'
 
   # mirror Package.swift deps
   s.dependency 'SQLite.swift', '0.15.4'             # module name: SQLite
@@ -20,4 +21,8 @@ Pod::Spec.new do |s|
   s.pod_target_xcconfig = {
     'BUILD_LIBRARY_FOR_DISTRIBUTION' => 'YES',
   }
+
+  s.test_spec 'Tests' do |tests|
+    tests.source_files = 'Tests/GekidouTests/*.swift'
+  end
 end

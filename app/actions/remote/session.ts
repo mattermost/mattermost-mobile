@@ -20,6 +20,7 @@ import {getCurrentUser} from '@queries/servers/user';
 import EphemeralStore from '@store/ephemeral_store';
 import {getFullErrorMessage, isErrorWithStatusCode, isErrorWithUrl} from '@utils/errors';
 import {getIntlShape} from '@utils/general';
+import {IntuneAccessDeniedError} from '@utils/intune_errors';
 import {logWarning, logError, logDebug} from '@utils/log';
 import {scheduleExpiredNotification} from '@utils/notification';
 import {canReceiveNotifications} from '@utils/push_proxy';
@@ -165,6 +166,7 @@ export const login = async (serverUrl: string, {ldapOnly = false, loginId, mfaTo
         await addPushProxyVerificationStateFromLogin(serverUrl);
         const {error} = await loginEntry({serverUrl});
         await DatabaseManager.setActiveServerDatabase(serverUrl);
+        EphemeralStore.clearPendingPreauthSecret(serverUrl);
         return {error, failed: false};
     } catch (error) {
         return {error, failed: false};
@@ -177,6 +179,7 @@ type LogoutOptions = {
     skipEvents?: boolean;
     logoutOnAlert?: boolean;
     skipAlert?: boolean; // Skip showing alert dialog (for automated wipes)
+    skipNavigation?: boolean; // Clean up the session without leaving the current screen
 };
 
 export const logout = async (
@@ -188,7 +191,13 @@ export const logout = async (
         skipEvents = false,
         logoutOnAlert = false,
         skipAlert = false,
+        skipNavigation = false,
     }: LogoutOptions = {}) => {
+    // Marked before any await: a 401 from the ending session emits its own logout that must not navigate either
+    if (skipNavigation) {
+        EphemeralStore.setSilentLogout(serverUrl);
+    }
+
     if (!skipServerLogout) {
         let loggedOut = false;
         try {
@@ -215,7 +224,7 @@ export const logout = async (
             buttons.push({
                 text: confirm,
                 onPress: logoutOnAlert ? undefined : () => {
-                    logout(serverUrl, intl, {skipEvents, removeServer, logoutOnAlert, skipServerLogout: true});
+                    logout(serverUrl, intl, {skipEvents, removeServer, logoutOnAlert, skipNavigation, skipServerLogout: true});
                 },
             });
             Alert.alert(
@@ -225,6 +234,7 @@ export const logout = async (
             );
 
             if (!logoutOnAlert) {
+                EphemeralStore.clearSilentLogout(serverUrl);
                 return {data: false};
             }
         }
@@ -343,10 +353,14 @@ export const ssoLogin = async (serverUrl: string, serverDisplayName: string, ser
 
 export const ssoLoginWithCodeExchange = async (serverUrl: string, serverDisplayName: string, serverIdentifier: string, loginCode: string, samlChallenge: Pick<SAMLChallenge, 'codeVerifier' | 'state'>, preauthSecret?: string): Promise<LoginActionResponse> => {
     const client = NetworkManager.getClient(serverUrl);
-    const {token, csrf} = await client.exchangeSsoLoginCode(loginCode, samlChallenge.codeVerifier, samlChallenge.state);
-
-    client.setClientCredentials(token, preauthSecret);
-    client.setCSRFToken(csrf);
+    try {
+        const {token, csrf} = await client.exchangeSsoLoginCode(loginCode, samlChallenge.codeVerifier, samlChallenge.state);
+        client.setClientCredentials(token, preauthSecret);
+        client.setCSRFToken(csrf);
+    } catch (error) {
+        logDebug('error on ssoLoginWithCodeExchange', getFullErrorMessage(error));
+        return {error, failed: true};
+    }
 
     const result = await completeSSOLogin(serverUrl, serverDisplayName, serverIdentifier, client);
     return result;
@@ -356,10 +370,17 @@ export const nativeEntraLogin = async (serverUrl: string, serverDisplayName: str
     try {
         // Step 1: Acquire MSAL tokens with IntuneScope
         const tokens = await IntuneManager.login(serverUrl, [intuneScope]);
-        const {accessToken, identity} = tokens;
+        const {accessToken} = tokens;
+        let {identity} = tokens;
 
         // Step 2: POST accessToken to /oauth/intune to exchange for session token
-        const client = NetworkManager.getClient(serverUrl);
+        // A blocked sign-in invalidates the client, so a retry has to recreate it
+        let client;
+        try {
+            client = NetworkManager.getClient(serverUrl);
+        } catch {
+            client = await NetworkManager.createClient(serverUrl, undefined, EphemeralStore.getPendingPreauthSecret(serverUrl));
+        }
         const deviceToken = await getDeviceToken();
         const voipDeviceToken = await getVoIPDeviceToken();
         let csrfToken: string;
@@ -375,6 +396,7 @@ export const nativeEntraLogin = async (serverUrl: string, serverDisplayName: str
                         // Token expired/invalid - try refreshing
                         logDebug('nativeEntraLogin: Token expired, retrying');
                         const refreshedTokens = await IntuneManager.login(serverUrl, [intuneScope]);
+                        identity = refreshedTokens.identity;
                         userData = await client.loginByIntune(refreshedTokens.accessToken, deviceToken, voipDeviceToken);
                         csrfToken = await getCSRFFromCookie(serverUrl);
                         break;
@@ -401,7 +423,12 @@ export const nativeEntraLogin = async (serverUrl: string, serverDisplayName: str
             try {
                 const isManaged = IntuneManager.isManagedServer(serverUrl);
                 if (!isManaged) {
-                    IntuneManager.enrollServer(serverUrl, identity);
+                    const outcome = await IntuneManager.enrollAndWait(serverUrl, identity);
+                    if (outcome === 'not_protected' || outcome === 'not_licensed') {
+                        // The user is not protected by any app protection policy, so the session is ended
+                        await logout(serverUrl, undefined, {removeServer: true, skipAlert: true, skipNavigation: true});
+                        return {error: new IntuneAccessDeniedError(outcome), failed: true};
+                    }
                 }
             } catch (error) {
                 logWarning('Intune MAM enrollment failed, MAM protection may not be configured properly', error);

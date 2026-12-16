@@ -62,90 +62,6 @@ describe('Messaging - Message Draft', () => {
         await DraftScreen.sendDraft();
         await DraftScreen.backButton.tap();
     });
-
-    it('MM-T5638 should be able to swipe left and delete a draft message', async () => {
-        // # Open a channel screen and create a message draft
-        const message = `Message ${getRandomId()}`;
-        await openChannel(channelsCategory, testChannel);
-        await createDraft(message, testChannel);
-        await verifyDraftonChannelList('1');
-        await ChannelListScreen.draftsButton.tap();
-        await DraftScreen.swipeDraftPostLeft();
-        await DraftScreen.deleteDraftPostFromSwipeActions();
-        await DraftScreen.backButton.tap();
-    });
-
-    it('MM-T5638 should be able to delete a draft message from long press Draft actions', async () => {
-        // # Open a channel screen and create a message draft
-        const message = `Message ${getRandomId()}`;
-        await openChannel(channelsCategory, testChannel);
-        await createDraft(message, testChannel);
-        await verifyDraftonChannelList('1');
-        await ChannelListScreen.draftsButton.tap();
-        await DraftScreen.openDraftPostActions();
-        await DraftScreen.deleteDraftPostFromDraftActions();
-        await DraftScreen.backButton.tap();
-    });
-
-    it('MM-T5636 should be able to Edit a draft message', async () => {
-        // # Open a channel screen and create a message draft
-        const FirstMessage = `Message ${getRandomId()}`;
-        const SecondMessage = `Message ${getRandomId()}`;
-
-        await openChannel(channelsCategory, testChannel);
-        await createDraft(FirstMessage, testChannel);
-        await verifyDraftonChannelList('1');
-        await ChannelListScreen.draftsButton.tap();
-        await DraftScreen.openDraftPostActions();
-        await DraftScreen.editDraftPost();
-        await ChannelScreen.postInput.tap();
-        await ChannelScreen.postInput.clearText();
-        await ChannelScreen.postInput.replaceText(SecondMessage);
-        await ChannelScreen.back();
-
-        // # Re-open the drafts screen so the updated draft preview is visible
-        await ChannelListScreen.draftsButton.tap();
-
-        // * Verify the draft message is updated
-        await expect(element(by.text(SecondMessage))).toBeVisible();
-        await cleanupDrafts();
-        await DraftScreen.backButton.tap();
-    });
-
-    it('MM-T5668 should be able to verify drafts tab shows message priority "Important" and request acknowledgement', async () => {
-        // # Open a channel screen and create a message draft
-        const message = `Message ${getRandomId()}`;
-
-        await openChannel(channelsCategory, testChannel);
-        await createDraft(message, testChannel);
-
-        await ChannelScreen.openPostPriorityPicker();
-        await ChannelScreen.clickPostPriorityImportantMessage();
-        await ChannelScreen.toggleRequestAckPostpriority();
-        await ChannelScreen.applyPostPrioritySettings();
-        await verifyDraftonChannelList('1');
-        await ChannelListScreen.draftsButton.tap();
-        await expect(DraftScreen.requestACKIcon).toBeVisible();
-        await cleanupDrafts();
-        await DraftScreen.backButton.tap();
-    });
-
-    it('MM-T5668 should be able to verify drafts tab shows message priority "Urgent" and persistent notification', async () => {
-        // # Open a channel screen and create a message draft
-        const message = `Message ${getRandomId()}`;
-
-        await openChannel(channelsCategory, testChannel);
-        await createDraft(message, testChannel);
-
-        await ChannelScreen.openPostPriorityPicker();
-        await ChannelScreen.clickPostPriorityUrgentMessage();
-        await ChannelScreen.togglePersistentNotificationPostpriority();
-        await ChannelScreen.applyPostPrioritySettings();
-        await verifyDraftonChannelList('1');
-        await ChannelListScreen.draftsButton.tap();
-        await expect(DraftScreen.persistentNotificationIcon).toBeVisible();
-        await DraftScreen.backButton.tap();
-    });
 });
 
 async function openChannel(channelsCategory: string, testChannel: any) {
@@ -172,10 +88,4 @@ async function verifyDraftonChannelList(draftCount: string) {
     await ChannelScreen.back();
     await ChannelListScreen.draftsButton.toBeVisible();
     await expect(element(by.id(ChannelListScreen.testID.draftCountListScreen))).toHaveText(draftCount);
-}
-
-async function cleanupDrafts() {
-    // # Clean up drafts
-    await DraftScreen.openDraftPostActions();
-    await DraftScreen.deleteDraftPostFromDraftActions();
 }

@@ -1,6 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import {addSessionAttributesNetworkChangeListener} from '@mattermost/react-native-network-client';
 import NetInfo from '@react-native-community/netinfo';
 import {AppState} from 'react-native';
 import {BackgroundTimer} from 'react-native-nitro-bg-timer-plus';
@@ -12,6 +13,7 @@ import WebSocketClient from '@client/websocket';
 import DatabaseManager from '@database/manager';
 import {getCurrentUserId} from '@queries/servers/system';
 import {queryAllUsers} from '@queries/servers/user';
+import RenderPermissionsStore from '@store/render_permissions_store';
 import TestHelper from '@test/test_helper';
 import {logError} from '@utils/log';
 
@@ -340,6 +342,29 @@ describe('WebsocketManager', () => {
 
             // Verify that clients are closed when network is disconnected
             expect(manager.getClient(mockServerUrl)?.close).toHaveBeenCalled();
+        });
+
+        it('should revalidate the render-time permission decisions of the servers the network client reports on a network change', () => {
+            // Network session attributes feed ABAC decisions and change with no server event.
+            const expireServer = jest.spyOn(RenderPermissionsStore, 'expireServer');
+            const onNetworkChange = jest.mocked(addSessionAttributesNetworkChangeListener).mock.calls[0][0];
+            const otherServerUrl = 'https://other.example.com';
+
+            onNetworkChange([mockServerUrl, otherServerUrl]);
+
+            expect(expireServer).toHaveBeenCalledTimes(2);
+            expect(expireServer).toHaveBeenCalledWith(mockServerUrl);
+            expect(expireServer).toHaveBeenCalledWith(otherServerUrl);
+            expireServer.mockRestore();
+        });
+
+        it('should replace the network change listener when initialized again', async () => {
+            const subscription = jest.mocked(addSessionAttributesNetworkChangeListener).mock.results[0].value;
+
+            await manager.init(mockCredentials);
+
+            expect(subscription.remove).toHaveBeenCalledTimes(1);
+            expect(addSessionAttributesNetworkChangeListener).toHaveBeenCalledTimes(2);
         });
     });
 

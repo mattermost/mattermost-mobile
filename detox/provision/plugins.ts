@@ -7,6 +7,7 @@ import https from 'node:https';
 import path from 'node:path';
 
 import {DEMO_PLUGIN_VERSION, ensureDemoPluginFixture} from '../shared/demo-plugin-fixture';
+import PREPACKAGED_PLUGINS from '../shared/prepackaged-plugins.json';
 
 import {
     AGENTS_PLUGIN_ID,
@@ -211,6 +212,43 @@ async function waitForDialogCommand(client: MattermostClient, token: string, tea
     logInfo('/dialog command is registered.');
 }
 
+/**
+ * The demo plugin settings entry to write so DialogOnlyMode is on, or null when it already is. Setting
+ * keys are matched case-insensitively, so any spelling of DialogOnlyMode is replaced; other settings are kept.
+ */
+export function demoPluginSettingsPatch(entry: Record<string, unknown>): Record<string, unknown> | null {
+    const isDialogOnlyModeKey = (key: string) => key.toLowerCase() === 'dialogonlymode';
+    const values = Object.entries(entry).filter(([key]) => isDialogOnlyModeKey(key)).map(([, value]) => value);
+    if (values.length > 0 && values.every((value) => value === true)) {
+        return null;
+    }
+    const otherSettings = Object.fromEntries(Object.entries(entry).filter(([key]) => !isDialogOnlyModeKey(key)));
+    return {...otherSettings, DialogOnlyMode: true};
+}
+
+/**
+ * Sets DialogOnlyMode in the demo plugin's settings entry before the plugin is installed, so it starts
+ * without the demo user, the demo channels and the posts for every server event, keeping only /dialog
+ * (demo plugin v0.12.2+). The entry also keeps an older build still running on a reused server (v0.12.1)
+ * out of config saves: without an entry it hands every save back to the server, and that round trip
+ * resets settings it does not know, or that are false, to their defaults.
+ */
+export async function ensureDemoPluginSettingsEntry(client: MattermostClient, token: string): Promise<void> {
+    const res = await client.request<{PluginSettings?: {Plugins?: Record<string, Record<string, unknown> | undefined>}}>('GET', '/api/v4/config', undefined, token);
+    if (res.status !== 200) {
+        throw new Error(`Could not read config to check the ${DEMO_PLUGIN_ID} settings entry (HTTP ${res.status})`);
+    }
+    const settings = demoPluginSettingsPatch(res.data?.PluginSettings?.Plugins?.[DEMO_PLUGIN_ID] ?? {});
+    if (!settings) {
+        return;
+    }
+    const patchRes = await client.request<ApiErrorBody>('PUT', '/api/v4/config/patch', {PluginSettings: {Plugins: {[DEMO_PLUGIN_ID]: settings}}}, token);
+    if (patchRes.status !== 200) {
+        throw new Error(`Could not set DialogOnlyMode in the ${DEMO_PLUGIN_ID} settings entry (HTTP ${patchRes.status})`);
+    }
+    logInfo(`Set DialogOnlyMode in the ${DEMO_PLUGIN_ID} settings entry so it posts nothing and its config hook keeps other settings intact.`);
+}
+
 export async function ensureDemoPluginReady(client: MattermostClient, token: string): Promise<void> {
     await waitForDemoPluginRunning(client, token);
     const teamId = await getCommandVerificationTeamId(client, token);
@@ -271,6 +309,57 @@ async function installAgentsPluginFromMarketplace(client: MattermostClient, toke
     return true;
 }
 
+/**
+ * For e2e-test-stack servers, whose image carries the plugin: enables it when inactive and waits for it to run. It is
+ * never installed or downloaded, so a plugin missing from the server, failed, or not running in time fails provisioning.
+ */
+export async function ensurePrepackagedPlugin(
+    client: MattermostClient,
+    token: string,
+    pluginId: string,
+    {waitMs = 60000, pollMs = 3000}: {waitMs?: number; pollMs?: number} = {},
+): Promise<void> {
+    const pluginsRes = await client.request<PluginsPayload>('GET', '/api/v4/plugins', undefined, token);
+    if (pluginsRes.status >= 400) {
+        throw new Error(`Could not list plugins (HTTP ${pluginsRes.status}): ${(pluginsRes.data as ApiErrorBody).message || ''}`);
+    }
+    const isActive = pluginsRes.data?.active?.some((plugin) => plugin.id === pluginId) ?? false;
+    const isInactive = pluginsRes.data?.inactive?.some((plugin) => plugin.id === pluginId) ?? false;
+    if (!isActive && !isInactive) {
+        throw new Error(`Plugin ${pluginId} is not on the server; e2e-test-stack servers carry it prepackaged.`);
+    }
+
+    if (isInactive) {
+        logInfo(`Plugin ${pluginId} is prepackaged but inactive, enabling...`);
+        const enableRes = await client.request<ApiErrorBody>('POST', `/api/v4/plugins/${encodeURIComponent(pluginId)}/enable`, {}, token).catch((err: unknown) => ({
+            data: {message: err instanceof Error ? err.message : String(err)} as ApiErrorBody,
+            status: 0,
+            headers: {},
+        }));
+        if (enableRes.status === 0 || enableRes.status >= 400) {
+            throw new Error(`Could not enable prepackaged plugin ${pluginId} (HTTP ${enableRes.status}): ${enableRes.data.message || JSON.stringify(enableRes.data)}`);
+        }
+    }
+
+    const deadline = Date.now() + waitMs;
+    /* eslint-disable no-await-in-loop -- poll the plugin's state until it runs */
+    for (;;) {
+        const status = await getPluginStatus(client, token, pluginId);
+        if (status?.state === PLUGIN_STATE_RUNNING) {
+            logInfo(`Plugin ${pluginId} is running (${status.version}).`);
+            return;
+        }
+        if (status?.state === PLUGIN_STATE_FAILED) {
+            throw new Error(`Plugin ${pluginId} is prepackaged but failed: ${status.error || 'unknown error'}`);
+        }
+        if (Date.now() >= deadline) {
+            throw new Error(`Plugin ${pluginId} is prepackaged but not running after ${Math.round(waitMs / 1000)}s (state ${status?.state ?? 'unknown'}).`);
+        }
+        await sleep(pollMs);
+    }
+    /* eslint-enable no-await-in-loop */
+}
+
 export async function ensureAgentsPlugin(client: MattermostClient, token: string): Promise<boolean> {
     const pluginsRes = await client.request<PluginsPayload>('GET', '/api/v4/plugins', undefined, token);
     const status = await getPluginStatus(client, token, AGENTS_PLUGIN_ID);
@@ -313,7 +402,67 @@ export async function ensureAgentsPlugin(client: MattermostClient, token: string
     return false;
 }
 
-async function installPluginFromFile(
+type PluginUploadConfig = {
+    PluginSettings?: {
+        Enable?: boolean;
+        EnableUploads?: boolean;
+        RequirePluginSignature?: boolean;
+    };
+};
+
+/**
+ * Ensures the server accepts unsigned plugin tarball uploads (`POST /api/v4/plugins`).
+ * Patches non-pinned REST-writable `PluginSettings` keys (`Enable`, `RequirePluginSignature`) when needed.
+ * `PluginSettings.EnableUploads` cannot be toggled over the REST config API (HTTP 403), so when it is
+ * disabled this helper logs an actionable warning rather than sending a doomed patch.
+ */
+export async function ensurePluginUploadsEnabled(client: MattermostClient, token: string): Promise<void> {
+    const configRes = await client.request<PluginUploadConfig>('GET', '/api/v4/config', undefined, token);
+    if (configRes.status >= 400 || !configRes.data?.PluginSettings) {
+        return;
+    }
+    const ps = configRes.data.PluginSettings;
+    if (ps.EnableUploads !== true) {
+        logWarn('PluginSettings.EnableUploads is false on this server; Mattermost forbids toggling it via REST (HTTP 403). Enable it in server startup configuration (e.g. MM_PLUGINSETTINGS_ENABLEUPLOADS=true); plugin fixture upload will be rejected.');
+    }
+
+    const envRes = await client.request<PluginUploadConfig>('GET', '/api/v4/config/environment', undefined, token);
+    const envPs = envRes.status < 400 ? envRes.data?.PluginSettings : undefined;
+
+    const patchable: Array<['Enable' | 'RequirePluginSignature', boolean]> = [
+        ['Enable', true],
+        ['RequirePluginSignature', false],
+    ];
+    const patch: Record<string, boolean> = {};
+    const pinned: string[] = [];
+
+    for (const [key, expected] of patchable) {
+        if (ps[key] === expected) {
+            continue;
+        }
+        if (envPs?.[key] === true) {
+            pinned.push(`PluginSettings.${key}=${String(ps[key])}`);
+        } else {
+            patch[key] = expected;
+        }
+    }
+
+    if (pinned.length > 0) {
+        logWarn(`Plugin upload settings are env-pinned on this server (${pinned.join(', ')}); plugin fixture upload may be rejected.`);
+    }
+    if (Object.keys(patch).length === 0) {
+        return;
+    }
+
+    const patchRes = await client.request<ApiErrorBody>('PUT', '/api/v4/config/patch', {PluginSettings: patch}, token);
+    if (patchRes.status >= 400) {
+        logWarn(`Could not enable plugin uploads (HTTP ${patchRes.status}): ${patchRes.data?.message || JSON.stringify(patchRes.data)}`);
+        return;
+    }
+    logInfo(`Updated PluginSettings for plugin fixture upload: ${Object.keys(patch).join(', ')}.`);
+}
+
+export async function installPluginFromFile(
     client: MattermostClient,
     token: string,
     pluginId: string,
@@ -332,6 +481,8 @@ async function installPluginFromFile(
 
     let res: Awaited<ReturnType<typeof uploadMultipartFile<ApiErrorBody>>>;
     try {
+        await ensurePluginUploadsEnabled(client, token);
+
         // The upload endpoint reads `force` from the multipart form, not the query string
         // (api4.uploadPlugin), so a query param is silently dropped and the server answers
         // "A plugin with the same ID is already installed."
@@ -481,5 +632,53 @@ export async function installRequiredPlugin(
         logWarn(`Failed to enable ${pluginId} after install (HTTP ${postInstallEnableRes.status}): ${postInstallEnableRes.data.message || JSON.stringify(postInstallEnableRes.data)}`);
     } else {
         logInfo(`Plugin ${pluginId} installed and enabled from Marketplace.`);
+    }
+}
+
+/** Active plugins that are neither prepackaged nor provisioned for this server. */
+export function strayPluginIds(active: PluginListEntry[] | undefined, provisioned: readonly RequiredPlugin[]): string[] {
+    const keep = new Set<string>([...PREPACKAGED_PLUGINS, ...provisioned.map((plugin) => plugin.id)]);
+    return (active ?? []).map((plugin) => plugin.id).filter((id) => !keep.has(id));
+}
+
+/** Disables stray plugins once per run, so shards on read-only pool servers never have to. */
+export async function disableStrayPlugins(client: MattermostClient, token: string, provisioned: readonly RequiredPlugin[]): Promise<void> {
+    const res = await client.request<PluginsPayload>('GET', '/api/v4/plugins', undefined, token);
+    if (res.status !== 200) {
+        logWarn(`Could not list plugins to disable stray ones (HTTP ${res.status})`);
+        return;
+    }
+    /* eslint-disable no-await-in-loop -- one plugin at a time for clear provisioning logs */
+    for (const id of strayPluginIds(res.data?.active, provisioned)) {
+        const disableRes = await client.request<ApiErrorBody>('POST', `/api/v4/plugins/${encodeURIComponent(id)}/disable`, {}, token);
+        if (disableRes.status === 200) {
+            logInfo(`Disabled stray plugin ${id}`);
+        } else {
+            logWarn(`Failed to disable stray plugin ${id} (HTTP ${disableRes.status}): ${disableRes.data?.message || ''}`);
+        }
+    }
+    /* eslint-enable no-await-in-loop */
+}
+
+/** A violation message when the demo plugin is active on a server that was not provisioned with it. */
+export function demoPluginViolation(active: PluginListEntry[] | undefined, demoPlugin: boolean): string | undefined {
+    if (demoPlugin || !active?.some((plugin) => plugin.id === DEMO_PLUGIN_ID)) {
+        return undefined;
+    }
+    return `${DEMO_PLUGIN_ID} is active on a server provisioned without it; provisioning cannot finish`;
+}
+
+/** Fails provisioning when a server without the demo plugin still runs it, since the baseline no longer covers it. */
+export async function assertDemoPluginAbsent(client: MattermostClient, token: string, demoPlugin: boolean): Promise<void> {
+    if (demoPlugin) {
+        return;
+    }
+    const res = await client.request<PluginsPayload>('GET', '/api/v4/plugins', undefined, token);
+    if (res.status !== 200) {
+        throw new Error(`Could not list plugins to verify ${DEMO_PLUGIN_ID} is absent (HTTP ${res.status})`);
+    }
+    const violation = demoPluginViolation(res.data?.active, demoPlugin);
+    if (violation) {
+        throw new Error(violation);
     }
 }

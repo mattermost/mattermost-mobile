@@ -1,0 +1,136 @@
+// Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
+// See LICENSE.txt for license information.
+
+// *******************************************************************
+// - [#] indicates a test step (e.g. # Go to a screen)
+// - [*] indicates an assertion (e.g. * Check the title)
+// - Use element testID when selecting an element. Create one if none.
+// *******************************************************************
+
+import {
+    Post,
+    Setup,
+} from '@support/server_api';
+import {
+    serverOneUrl,
+    siteOneUrl,
+} from '@support/test_config';
+import {
+    ChannelListScreen,
+    ChannelScreen,
+    HomeScreen,
+    LoginScreen,
+    ServerScreen,
+    TableScreen,
+} from '@support/ui/screen';
+import {isIos} from '@support/utils';
+import {expect, waitFor} from 'detox';
+
+describe('Messaging - Markdown Table', () => {
+    const serverOneDisplayName = 'Server 1';
+    const channelsCategory = 'channels';
+    let testChannel: any;
+
+    beforeAll(async () => {
+        const {channel, user} = await Setup.apiInit(siteOneUrl);
+        testChannel = channel;
+
+        // # Log in to server
+        await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
+        await LoginScreen.login(user);
+    });
+
+    beforeEach(async () => {
+        // * Verify on channel list screen
+        await ChannelListScreen.toBeVisible();
+    });
+
+    afterAll(async () => {
+        // # Log out
+        await HomeScreen.logout();
+    });
+
+    it('MM-T4899_4 - should be able to open markdown table in full view and allow vertical scroll', async () => {
+        // # Open a channel screen and post a markdown table with more rows past vertical view
+        const markdownTable =
+            '| Header | Header | Header VS last |\n' +
+            '| :-- | :-: | --: |\n' +
+            '| Left | Center | Right |\n'.repeat(30) +
+            '| Left | Center | Right VS last |\n';
+        await Post.apiCreatePost(siteOneUrl, {
+            channelId: testChannel.id,
+            message: markdownTable,
+        });
+        await ChannelScreen.open(channelsCategory, testChannel.name);
+
+        // * Verify table is displayed with some bottom rows not visible
+        const {post} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
+        const {postListPostItemTable, postListPostItemTableExpandButton} = ChannelScreen.getPostListPostItem(post.id);
+        await expect(postListPostItemTable).toBeVisible(50);
+        await expect(element(by.text('Header VS last'))).toBeVisible(50);
+        await expect(element(by.text('Right VS last'))).not.toBeVisible();
+
+        // # Expand to full view
+        await waitFor(postListPostItemTableExpandButton).toBeVisible().whileElement(by.id(ChannelScreen.postList.testID.flatList)).scroll(50, 'down');
+        await postListPostItemTableExpandButton.tap();
+        await TableScreen.toBeVisible();
+
+        // The expanded table renders columns wider than the in-channel preview, so
+        // the 3rd column header is off-screen until the table is scrolled right.
+        await waitFor(element(by.text('Header VS last'))).toBeVisible(50).whileElement(by.id(TableScreen.testID.tableScrollView)).scroll(150, 'right');
+        await expect(element(by.text('Right VS last'))).not.toBeVisible();
+
+        // * Verify table screen is scrollable to the bottom
+        const expectedElement = element(by.text('Right VS last'));
+        if (isIos()) {
+            await waitFor(expectedElement).toBeVisible().whileElement(by.id(TableScreen.testID.tableScrollView)).scroll(150, 'down');
+            await expect(element(by.text('Header VS last'))).not.toBeVisible();
+            await waitFor(expectedElement).toBeVisible(50).whileElement(by.id(TableScreen.testID.tableScrollView)).scroll(50, 'down');
+        } else {
+            await expect(expectedElement).toExist();
+        }
+
+        // # Go back to channel list screen
+        await TableScreen.back();
+        await ChannelScreen.back();
+    });
+
+    it('MM-T1442_1 - should display markdown table with multiple row heights correctly', async () => {
+        // # Open a channel screen and post a markdown table with multiple row heights
+        const markdownTable =
+            '| Header | Header | Header |\n' +
+            '| :-- | :-: | --: |\n' +
+            '| Left | Center | Right |\n' +
+            '| Left | Center | Right |\n' +
+            '| This is a super looooooooooooooooooooong string | Center | Right |\n' +
+            '| Left | Center | Right |\n' +
+            '| Left | Center | Right |\n' +
+            '| Left | Center | Right |\n';
+        await Post.apiCreatePost(siteOneUrl, {
+            channelId: testChannel.id,
+            message: markdownTable,
+        });
+        await ChannelScreen.open(channelsCategory, testChannel.name);
+
+        // * Verify markdown table is displayed
+        const {post} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
+        const {postListPostItemTable, postListPostItemTableExpandButton} = ChannelScreen.getPostListPostItem(post.id);
+        await expect(postListPostItemTable).toBeVisible(50);
+
+        // * Verify the long-string row content is visible (it drives row height)
+        await expect(element(by.text('This is a super looooooooooooooooooooong string'))).toBeVisible(50);
+
+        // # Expand to full view
+        await waitFor(postListPostItemTableExpandButton).toBeVisible().whileElement(by.id(ChannelScreen.postList.testID.flatList)).scroll(50, 'down');
+        await postListPostItemTableExpandButton.tap();
+
+        // * Verify on table screen
+        await TableScreen.toBeVisible();
+        await expect(element(by.text('Header')).atIndex(0)).toBeVisible(50);
+        await expect(element(by.text('This is a super looooooooooooooooooooong string'))).toBeVisible(50);
+
+        // # Go back to channel list screen
+        await TableScreen.back();
+        await ChannelScreen.back();
+    });
+});

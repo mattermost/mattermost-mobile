@@ -69,7 +69,7 @@ jest.mock('expo-file-system', () => {
         File: MockFile,
         Directory: MockDirectory,
         Paths: {
-            cache: makeDirectoryInstance('file://test-cache-directory/'),
+            cache: makeDirectoryInstance('file:///test-cache-directory/'),
             document: makeDirectoryInstance('file:///test-directory/'),
         },
     };
@@ -172,7 +172,7 @@ jest.mock('@mattermost/calls-native', () => ({
     },
 }));
 
-jest.mock('react-native-webrtc', () => {
+jest.mock('@livekit/react-native-webrtc', () => {
     const getTracks = jest.fn(() => []);
     const getUserMedia = jest.fn(() => Promise.resolve({getTracks}));
     return {
@@ -183,9 +183,61 @@ jest.mock('react-native-webrtc', () => {
         MediaStream: jest.fn(),
         MediaStreamTrack: jest.fn(),
         RTCSessionDescription: jest.fn(),
+        RTCView: jest.fn(),
         registerGlobals: jest.fn(),
+        AudioDeviceModule: {setMuteMode: jest.fn()},
+        AudioEngineMuteMode: {VoiceProcessing: 0, RestartEngine: 1, InputMixer: 2},
     };
 });
+
+jest.mock('@livekit/react-native', () => ({
+    registerGlobals: jest.fn(),
+}));
+
+// Enum values mirror livekit-client's own enums; Room and LocalAudioTrack are left as
+// bare mocks so individual tests can drive them via mockImplementation.
+jest.mock('livekit-client', () => ({
+    Room: jest.fn(),
+    LocalAudioTrack: jest.fn(),
+    AudioPresets: {speech: {maxBitrate: 24000}},
+    ConnectionQuality: {
+        Excellent: 'excellent',
+        Good: 'good',
+        Poor: 'poor',
+        Lost: 'lost',
+        Unknown: 'unknown',
+    },
+    Track: {
+        Source: {
+            Microphone: 'microphone',
+            ScreenShare: 'screen_share',
+            ScreenShareAudio: 'screen_share_audio',
+        },
+    },
+    RoomEvent: {
+        Connected: 'connected',
+        Disconnected: 'disconnected',
+        TrackMuted: 'trackMuted',
+        TrackUnmuted: 'trackUnmuted',
+        LocalTrackPublished: 'localTrackPublished',
+        TrackSubscribed: 'trackSubscribed',
+        TrackUnsubscribed: 'trackUnsubscribed',
+        ActiveSpeakersChanged: 'activeSpeakersChanged',
+        ParticipantAttributesChanged: 'participantAttributesChanged',
+        DataReceived: 'dataReceived',
+        ConnectionQualityChanged: 'connectionQualityChanged',
+        ParticipantConnected: 'participantConnected',
+        ParticipantDisconnected: 'participantDisconnected',
+        RoomMetadataChanged: 'roomMetadataChanged',
+    },
+    ParticipantKind: {STANDARD: 0, SIP: 3},
+    DisconnectReason: {
+        CLIENT_INITIATED: 1,
+        SERVER_SHUTDOWN: 3,
+        PARTICIPANT_REMOVED: 4,
+        ROOM_DELETED: 5,
+    },
+}));
 
 jest.mock('@nozbe/watermelondb/utils/common/randomId/randomId', () => ({}));
 jest.mock('@nozbe/watermelondb/react/withObservables/garbageCollector', () => {
@@ -196,7 +248,10 @@ jest.mock('@nozbe/watermelondb/react/withObservables/garbageCollector', () => {
 });
 
 /* eslint-disable no-console */
-jest.mock('@database/manager');
+// Loaded as a module, not as a __mocks__ manual mock: Jest registers a manual mock only once it has
+// loaded, so a module reached from the mock's own imports (operator handlers → queries) that imports
+// @database/manager would get a second, empty DatabaseManager.
+jest.mock('@database/manager', () => jest.requireActual('@database/manager/__mocks__'));
 
 jest.mock('@managers/intune_manager', () => ({
     __esModule: true,
@@ -204,14 +259,17 @@ jest.mock('@managers/intune_manager', () => ({
         init: jest.fn(),
         login: jest.fn(),
         enrollServer: jest.fn(),
+        enrollAndWait: jest.fn(() => Promise.resolve('enrolled')),
         unenrollServer: jest.fn(),
         setCurrentIdentity: jest.fn(),
         cleanupAfterWipe: jest.fn(),
         reportWipeComplete: jest.fn(),
-        getPendingWipes: jest.fn(() => Promise.resolve([])),
+        getPendingWipes: jest.fn(() => []),
         getPolicy: jest.fn(() => Promise.resolve(null)),
         isIntuneMAMEnabledForServer: jest.fn(() => Promise.resolve(false)),
+        isIntuneEnabledForConfigAndLicense: jest.fn(() => false),
         isManagedServer: jest.fn(() => Promise.resolve(false)),
+        getOid: jest.fn(() => null),
         subscribeToPolicyChanges: jest.fn(() => ({remove: jest.fn()})),
         subscribeToEnrollmentChanges: jest.fn(() => ({remove: jest.fn()})),
         subscribeToWipeRequests: jest.fn(() => ({remove: jest.fn()})),
@@ -220,6 +278,7 @@ jest.mock('@managers/intune_manager', () => ({
         subscribeToIdentitySwitchRequired: jest.fn(() => ({remove: jest.fn()})),
         subscribeToComplianceFailed: jest.fn(() => ({remove: jest.fn()})),
         subscribeToComplianceCompleted: jest.fn(() => ({remove: jest.fn()})),
+        subscribeToCompanyPortalRequired: jest.fn(() => ({remove: jest.fn()})),
     },
 }));
 
@@ -435,6 +494,7 @@ jest.mock('@mattermost/intune', () => ({
         enrollInMAM: jest.fn(),
         deregisterAndUnenroll: jest.fn(),
         isManagedServer: jest.fn().mockResolvedValue(false),
+        getOid: jest.fn(() => null),
         setCurrentIdentity: jest.fn(),
         getPolicy: jest.fn().mockResolvedValue(null),
         getEnrolledAccount: jest.fn().mockResolvedValue(null),
@@ -634,6 +694,7 @@ jest.mock('@mattermost/react-native-network-client', () => ({
     RetryTypes: {
         EXPONENTIAL_RETRY: 'exponential',
     },
+    addSessionAttributesNetworkChangeListener: jest.fn(() => ({remove: jest.fn()})),
 }));
 
 jest.mock('react-native-safe-area-context', () => mockSafeAreaContext);

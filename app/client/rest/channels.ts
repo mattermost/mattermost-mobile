@@ -9,14 +9,14 @@ import type ClientBase from './base';
 
 export interface ClientChannelsMix {
     getAllChannels: (page?: number, perPage?: number, notAssociatedToGroup?: string, excludeDefaultChannels?: boolean, includeTotalCount?: boolean) => Promise<any>;
-    createChannel: (channel: Channel) => Promise<Channel>;
+    createChannel: (channel: Channel, propertyValues?: PropertyValuePatchItem[]) => Promise<Channel>;
     createDirectChannel: (userIds: string[]) => Promise<Channel>;
     createGroupChannel: (userIds: string[]) => Promise<Channel>;
     deleteChannel: (channelId: string) => Promise<any>;
-    unarchiveChannel: (channelId: string) => Promise<Channel>;
+    unarchiveChannel: (channelId: string, propertyValues?: PropertyValuePatchItem[]) => Promise<Channel>;
     updateChannel: (channel: Channel) => Promise<Channel>;
-    convertChannelToPrivate: (channelId: string) => Promise<Channel>;
-    updateChannelPrivacy: (channelId: string, privacy: any) => Promise<Channel>;
+    convertChannelToPrivate: (channelId: string, propertyValues?: PropertyValuePatchItem[]) => Promise<Channel>;
+    updateChannelPrivacy: (channelId: string, privacy: ChannelType, propertyValues?: PropertyValuePatchItem[]) => Promise<Channel>;
     patchChannel: (channelId: string, channelPatch: Partial<Channel>) => Promise<Channel>;
     updateChannelNotifyProps: (props: ChannelNotifyProps & {channel_id: string; user_id: string}) => Promise<any>;
     setChannelAutotranslation: (channelId: string, enabled: boolean) => Promise<Channel>;
@@ -108,10 +108,14 @@ const ClientChannels = <TBase extends Constructor<ClientBase>>(superclass: TBase
         );
     };
 
-    createChannel = async (channel: Channel) => {
+    // property_values rides the create request itself rather than a second call,
+    // so the server can refuse a channel that would not satisfy its own required
+    // attributes. Omitted entirely when empty: a server with the feature or
+    // licence off 400s a create body that carries the key at all.
+    createChannel = async (channel: Channel, propertyValues?: PropertyValuePatchItem[]) => {
         return this.doFetch(
             `${this.getChannelsRoute()}`,
-            {method: 'post', body: channel},
+            {method: 'post', body: {...channel, ...(propertyValues?.length && {property_values: propertyValues})}},
         );
     };
 
@@ -136,10 +140,10 @@ const ClientChannels = <TBase extends Constructor<ClientBase>>(superclass: TBase
         );
     };
 
-    unarchiveChannel = async (channelId: string) => {
+    unarchiveChannel = async (channelId: string, propertyValues?: PropertyValuePatchItem[]) => {
         return this.doFetch(
             `${this.getChannelRoute(channelId)}/restore`,
-            {method: 'post'},
+            propertyValues?.length ? {method: 'post', body: {property_values: propertyValues}} : {method: 'post'},
         );
     };
 
@@ -150,14 +154,18 @@ const ClientChannels = <TBase extends Constructor<ClientBase>>(superclass: TBase
         );
     };
 
-    convertChannelToPrivate = async (channelId: string) => {
-        this.updateChannelPrivacy(channelId, 'P');
+    convertChannelToPrivate = async (channelId: string, propertyValues?: PropertyValuePatchItem[]) => {
+        return this.updateChannelPrivacy(channelId, 'P', propertyValues);
     };
 
-    updateChannelPrivacy = async (channelId: string, privacy: any) => {
+    // property_values rides the privacy request itself so the server can refuse a
+    // change that would leave the channel without its required attributes.
+    // Omitted entirely when empty: a server with the feature or licence off 400s
+    // a body that carries the key at all.
+    updateChannelPrivacy = async (channelId: string, privacy: ChannelType, propertyValues?: PropertyValuePatchItem[]) => {
         return this.doFetch(
             `${this.getChannelRoute(channelId)}/privacy`,
-            {method: 'put', body: {privacy}},
+            {method: 'put', body: {privacy, ...(propertyValues?.length && {property_values: propertyValues})}},
         );
     };
 

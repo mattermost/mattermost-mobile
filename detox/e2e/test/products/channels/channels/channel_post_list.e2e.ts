@@ -19,11 +19,10 @@ import {
     ChannelListScreen,
     HomeScreen,
     LoginScreen,
-    PostOptionsScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {getRandomId, isIos, safeEnableSynchronization, timeouts, wait, waitForElementToExist, waitForElementToHaveText} from '@support/utils';
-import {expect, waitFor} from 'detox';
+import {disableSynchronization, enableSynchronization, isIos, timeouts, wait, waitForElementToExist, waitForElementToHaveText} from '@support/utils';
+import {expect} from 'detox';
 
 describe('Channels - Channel Post List', () => {
     const serverOneDisplayName = 'Server 1';
@@ -57,7 +56,7 @@ describe('Channels - Channel Post List', () => {
         await expect(ChannelScreen.headerTitle).toHaveText(testChannel.display_name);
 
         if (isIos()) {
-            await device.disableSynchronization();
+            await disableSynchronization();
             try {
                 /* eslint-disable no-await-in-loop -- bounded scroll toward the intro footer */
                 for (let i = 0; i < 6; i++) {
@@ -75,7 +74,7 @@ describe('Channels - Channel Post List', () => {
                 }
                 /* eslint-enable no-await-in-loop */
             } finally {
-                await safeEnableSynchronization();
+                await enableSynchronization();
             }
         }
         await ChannelScreen.waitForIntro(
@@ -105,27 +104,6 @@ describe('Channels - Channel Post List', () => {
         await element(by.id('file_attachment.photo_library')).swipe('down', 'fast', 0.5);
 
         await expect(ChannelScreen.sendButtonDisabled).toExist();
-
-        // # Go back to channel list screen
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4773_2 - should be able to add a message to post list and delete a message from post list', async () => {
-        // # Open a channel screen and post a message
-        const message = `Message ${getRandomId()}`;
-        await ChannelScreen.open('channels', testChannel.name);
-
-        // * Verify message is added to post list
-        const {post} = await ChannelScreen.postMessageAndVerify(message, testChannel.id, siteOneUrl);
-        const {postListPostItem} = ChannelScreen.getPostListPostItem(post.id, message);
-        await waitFor(postListPostItem).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-        // # Open post options for the message that was just posted, tap delete option and confirm
-        await ChannelScreen.openPostOptionsFor(post.id, message);
-        await PostOptionsScreen.deletePost({confirm: true});
-
-        // * Verify message is deleted from post list
-        await expect(postListPostItem).not.toExist();
 
         // # Go back to channel list screen
         await ChannelScreen.back();

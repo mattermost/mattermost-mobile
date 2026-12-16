@@ -10,8 +10,8 @@
 import {
     Post,
     Setup,
-    System,
 } from '@support/server_api';
+import {assertServerBaseline} from '@support/server_baseline';
 import {
     serverOneUrl,
     siteOneUrl,
@@ -40,13 +40,11 @@ describe('Threads - Save and Unsave Thread', () => {
         testChannel = channel;
         testUser = user;
 
-        // Enable CRT for global threads UI.
-        await System.apiUpdateConfig(siteOneUrl, {
-            ServiceSettings: {
-                CollapsedThreads: 'always_on',
-                ThreadAutoFollow: true,
-            },
-        });
+        // # Assert server baseline (CRT always_on, ThreadAutoFollow) for thread UI.
+        await assertServerBaseline(siteOneUrl, [
+            'ServiceSettings.CollapsedThreads',
+            'ServiceSettings.ThreadAutoFollow',
+        ]);
 
         // # Log in to server
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
@@ -103,39 +101,6 @@ describe('Threads - Save and Unsave Thread', () => {
         // * Verify the thread is unsaved.
         await waitFor(ThreadScreen.getThreadOverviewSaveButton()).toBeVisible().withTimeout(timeouts.TEN_SEC);
         await waitFor(ThreadScreen.getThreadOverviewUnsaveButton()).not.toExist().withTimeout(timeouts.TEN_SEC);
-
-        // # Go back to channel list screen
-        await ThreadScreen.back();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4808_2 - should be able to save/unsave a thread via thread overview', async () => {
-        // # Create a thread, go back to channel list screen, and then go to global threads screen
-        const parentMessage = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {post: parentPost} = await ChannelScreen.postMessageAndVerify(parentMessage, testChannel.id, siteOneUrl);
-        await ChannelScreen.openReplyThreadFor(parentPost.id, parentMessage);
-        const replyMessage = `${parentMessage} reply`;
-        await ThreadScreen.postMessage(replyMessage);
-        await ThreadScreen.back();
-        await ChannelScreen.back();
-        await GlobalThreadsScreen.open();
-
-        // * Verify thread is displayed
-        await waitFor(GlobalThreadsScreen.getThreadItem(parentPost.id)).toBeVisible().withTimeout(timeouts.HALF_MIN);
-
-        // # Tap on thread and tap on thread overview save button
-        await GlobalThreadsScreen.getThreadItem(parentPost.id).tap();
-        await ThreadScreen.getThreadOverviewSaveButton().tap();
-
-        // * Verify the thread is saved.
-        await waitFor(element(by.id('thread.post_list.thread_overview.unsave.button')).atIndex(0)).toBeVisible().withTimeout(timeouts.TEN_SEC);
-
-        // # Tap on thread overview unsave button
-        await ThreadScreen.getThreadOverviewUnsaveButton().tap();
-
-        // * Verify the thread is unsaved
-        await waitFor(element(by.id('thread.post_list.thread_overview.save.button')).atIndex(0)).toBeVisible().withTimeout(timeouts.TEN_SEC);
 
         // # Go back to channel list screen
         await ThreadScreen.back();

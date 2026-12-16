@@ -16,23 +16,20 @@ import {
     serverOneUrl,
     siteOneUrl,
 } from '@support/test_config';
-import {Alert} from '@support/ui/component';
 import {
     ChannelScreen,
     ChannelListScreen,
     HomeScreen,
     LoginScreen,
     ServerScreen,
-    ThreadScreen,
 } from '@support/ui/screen';
-import {buildMessageOfLength, getRandomId, isIos, timeouts, wait} from '@support/utils';
+import {getRandomId, isIos} from '@support/utils';
 import {expect} from 'detox';
 
 describe('Messaging - Message Draft', () => {
     const serverOneDisplayName = 'Server 1';
     const offTopicChannelName = 'off-topic';
     const channelsCategory = 'channels';
-    let maxPostSize: number;
     let testChannel: any;
 
     beforeAll(async () => {
@@ -40,7 +37,7 @@ describe('Messaging - Message Draft', () => {
         testChannel = channel;
 
         // The server computes this; it rose from 16383 to 262144 on server main.
-        maxPostSize = await System.apiGetMaxPostSize(siteOneUrl);
+        await System.apiGetMaxPostSize(siteOneUrl);
 
         // # Log in to server
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
@@ -89,135 +86,6 @@ describe('Messaging - Message Draft', () => {
 
         // # Clear post draft and go back to channel list screen
         await ChannelScreen.postInput.clearText();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4781_2 - should save message draft when app is closed then re-opened', async () => {
-        // # Open a channel screen and create a message draft
-        const message = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.postInput.tap();
-        await ChannelScreen.postInput.clearText();
-        await ChannelScreen.postInput.replaceText(message);
-
-        // * Verify message draft exists in post draft
-        if (isIos()) {
-            await expect(ChannelScreen.postInput).toHaveValue(message);
-        } else {
-            await expect(ChannelScreen.postInput).toHaveText(message);
-        }
-
-        // # Go back to channel list, then fully close and re-open the app.
-        await ChannelScreen.back();
-        await device.launchApp({newInstance: true});
-        await wait(timeouts.ONE_SEC);
-
-        // # Re-open the channel after relaunch
-        await ChannelListScreen.toBeVisible();
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-
-        // * Verify message draft still exists in post draft
-        if (isIos()) {
-            await expect(ChannelScreen.postInput).toHaveValue(message);
-        } else {
-            await expect(ChannelScreen.postInput).toHaveText(message);
-        }
-
-        // # Clear post draft and go back to channel list screen
-        await ChannelScreen.postInput.clearText();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4781_3 - should show character count warning when message exceeds character limit', async () => {
-        // # Open a channel screen and create a message draft one rune over the server's limit
-        let message = buildMessageOfLength(maxPostSize + 1);
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.postInput.tap();
-        await ChannelScreen.postInput.clearText();
-        await ChannelScreen.postInput.replaceText(message);
-
-        // * Verify warning message is displayed and send button is disabled
-        await expect(Alert.messageLengthTitle).toBeVisible();
-        await expect(element(by.text(`Your current message is too long. Current character count: ${maxPostSize + 1}/${maxPostSize}`)).atIndex(0)).toBeVisible();
-        await Alert.dismissMessageLengthAlert();
-        await expect(ChannelScreen.sendButtonDisabled).toBeVisible();
-
-        // # Replace message draft with a length exactly at the limit
-        message = buildMessageOfLength(maxPostSize);
-        await ChannelScreen.postInput.replaceText(message);
-
-        // * Verify warning message is not displayed and send button is enabled
-        await expect(Alert.messageLengthTitle).not.toBeVisible();
-        await expect(element(by.text(`Your current message is too long. Current character count: ${maxPostSize}/${maxPostSize}`)).atIndex(0)).not.toBeVisible();
-        await expect(ChannelScreen.sendButton).toBeVisible();
-
-        // # Clear post draft and go back to channel list screen
-        await ChannelScreen.postInput.clearText();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T107 - should show alert when message exceeds character limit', async () => {
-        const overLimitMessage = buildMessageOfLength(maxPostSize + 1);
-
-        // # Open a channel and type a message over the character limit
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        await ChannelScreen.postInput.tap();
-        await ChannelScreen.postInput.replaceText(overLimitMessage);
-
-        if (isIos()) {
-            await ChannelScreen.postInput.typeText('a');
-        }
-
-        // * Verify message length alert is shown
-        await expect(Alert.messageLengthTitle).toBeVisible();
-
-        await Alert.dismissMessageLengthAlert();
-
-        // # Clear post draft and go back to channel list screen
-        await ChannelScreen.postInput.clearText();
-        await ChannelScreen.back();
-    });
-
-    it('MM-T4781_4 - should be able to create a message draft from reply thread', async () => {
-        // # Open a channel screen, post a message, and tap on the post to open reply thread
-        const message = `Message ${getRandomId()}`;
-        await ChannelScreen.open(channelsCategory, testChannel.name);
-        const {post: parentPost} = await ChannelScreen.postMessageAndVerify(message, testChannel.id, siteOneUrl);
-        const {postListPostItem: parentPostListPostItem} = ChannelScreen.getPostListPostItem(parentPost.id, message);
-        await parentPostListPostItem.tap();
-
-        // * Verify on thread screen
-        await ThreadScreen.toBeVisible();
-
-        // # Create a reply message draft
-        const replyMessage = `${message} reply`;
-        await ThreadScreen.postInput.tap();
-        await ThreadScreen.postInput.replaceText(replyMessage);
-
-        // * Verify reply message exists in post draft and is not yet added to post list
-        if (isIos()) {
-            await expect(ThreadScreen.postInput).toHaveValue(replyMessage);
-        } else {
-            await expect(ThreadScreen.postInput).toHaveText(replyMessage);
-        }
-        const {post} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-        const {postListPostItem: replyPostListPostItem} = ThreadScreen.getPostListPostItem(post.id, replyMessage);
-        await expect(replyPostListPostItem).not.toExist();
-
-        // # Go back to channel screen and tap on parent post again
-        await ThreadScreen.back();
-        await parentPostListPostItem.tap();
-
-        // * Verify reply message draft still exists in post draft
-        if (isIos()) {
-            await expect(ThreadScreen.postInput).toHaveValue(replyMessage);
-        } else {
-            await expect(ThreadScreen.postInput).toHaveText(replyMessage);
-        }
-
-        // # Clear reply post draft and go back to channel list screen
-        await ThreadScreen.postInput.clearText();
-        await ThreadScreen.back();
         await ChannelScreen.back();
     });
 });

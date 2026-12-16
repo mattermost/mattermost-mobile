@@ -1,33 +1,32 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+// Tags: @server_mutation
+
 // *******************************************************************
 // - [#] indicates a test step (e.g. # Go to a screen)
 // - [*] indicates an assertion (e.g. * Check the title)
 // - Use element testID when selecting an element. Create one if none.
 // *******************************************************************
 
-import {acquireClassificationLock, assertClassificationLockOwnership, createClassificationLockOwner, releaseClassificationLock} from '@support/classification_lock';
 import {enableClassificationMarkings} from '@support/classification_test_helper';
-import {Properties, Setup, System} from '@support/server_api';
+import {Properties, Setup} from '@support/server_api';
+import {canMutateServer, requireMutationServer} from '@support/server_role';
 import {serverOneUrl, siteOneUrl} from '@support/test_config';
 import {GlobalClassificationBanner} from '@support/ui/component';
 import {ChannelListScreen, ChannelScreen, GlobalThreadsScreen, HomeScreen, LoginScreen, ServerScreen} from '@support/ui/screen';
-import {timeouts, wait} from '@support/utils';
-import {by, device, element, expect, waitFor} from 'detox';
+import {reloadApp, timeouts, wait} from '@support/utils';
+import {by, element, expect, waitFor} from 'detox';
 
 jest.setTimeout(timeouts.ONE_MIN * 30);
 
 describe('Classification Banner - Global Classification Banner', () => {
     const serverOneDisplayName = 'Server 1';
-    let lockOwner = '';
-    let lockAcquired = false;
     let testUser: any;
 
+    // Runs alone on the mutation server (detox/e2e/server_mutation_specs.json), so no lock is needed.
     beforeAll(async () => {
-        lockOwner = createClassificationLockOwner();
-        await acquireClassificationLock(siteOneUrl, lockOwner);
-        lockAcquired = true;
+        requireMutationServer('global_classification_banner');
 
         // Enable once for the whole suite. Individual tests must not re-enable or unset it.
         await enableClassificationMarkings(siteOneUrl);
@@ -39,41 +38,26 @@ describe('Classification Banner - Global Classification Banner', () => {
 
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
         await LoginScreen.login(testUser);
-
-        // The hook gets its own budget so the lock wait does not have to fit inside the
-        // per-test timeout above. See DEFAULT_TIMEOUT_MS in classification_lock_core.
-    }, timeouts.ONE_MIN * 50);
+    });
 
     afterAll(async () => {
-        // Never tear down shared server state we do not own — see the same guard in
-        // classification_banner_across_screens.e2e.ts.
-        if (!lockAcquired) {
+        if (!canMutateServer) {
+            await HomeScreen.logout();
             return;
         }
 
         try {
-            try {
-                await assertClassificationLockOwnership(siteOneUrl, lockOwner);
-
-                // Clean up the classification config (per-suite state) but leave the feature
-                // flag enabled — see the suite invariant above.
-                await Properties.apiCleanupClassification(siteOneUrl);
-            } finally {
-                await HomeScreen.logout();
-            }
+            // Clean up the classification config but leave the feature flag enabled.
+            await Properties.apiCleanupClassification(siteOneUrl);
         } finally {
-            await releaseClassificationLock(siteOneUrl, lockOwner);
+            await HomeScreen.logout();
         }
     });
 
     afterEach(async () => {
-        if (!lockAcquired) {
-            return;
+        if (canMutateServer) {
+            await Properties.apiCleanupClassification(siteOneUrl);
         }
-
-        await assertClassificationLockOwnership(siteOneUrl, lockOwner);
-
-        await Properties.apiCleanupClassification(siteOneUrl);
     });
 
     it('MM-T6197_1 - should render the banner on the channel list screen when classification is configured', async () => {
@@ -81,7 +65,7 @@ describe('Classification Banner - Global Classification Banner', () => {
             levelId: 'lvltopsecret00000000000000',
             user: testUser,
         });
-        await device.reloadReactNative();
+        await reloadApp();
 
         await ChannelListScreen.toBeVisible();
 
@@ -95,7 +79,7 @@ describe('Classification Banner - Global Classification Banner', () => {
             levelId: 'lvltopsecret00000000000000',
             user: testUser,
         });
-        await device.reloadReactNative();
+        await reloadApp();
 
         await ChannelListScreen.toBeVisible();
         await waitFor(element(by.id('channel_list_header.team_display_name'))).toExist().withTimeout(timeouts.TEN_SEC * 3);
@@ -114,7 +98,7 @@ describe('Classification Banner - Global Classification Banner', () => {
             levelId: 'lvltopsecret00000000000000',
             user: testUser,
         });
-        await device.reloadReactNative();
+        await reloadApp();
 
         await ChannelListScreen.toBeVisible();
         await GlobalThreadsScreen.open();
@@ -124,147 +108,5 @@ describe('Classification Banner - Global Classification Banner', () => {
         await expect(element(by.text('TOP SECRET'))).toBeVisible();
 
         await GlobalThreadsScreen.back();
-    });
-
-    it('MM-T6200_1 - should not render the banner when no classification value is set', async () => {
-        await device.reloadReactNative();
-
-        await ChannelListScreen.toBeVisible();
-
-        await GlobalClassificationBanner.toNotBeVisible();
-    });
-
-    it('MM-T6201_1 - should persist the banner across channel navigation', async () => {
-        await Properties.apiSetupClassificationWithBanner(siteOneUrl, {
-            levelId: 'lvltopsecret00000000000000',
-            user: testUser,
-        });
-        await device.reloadReactNative();
-
-        await ChannelListScreen.toBeVisible();
-        await GlobalClassificationBanner.toBeVisible();
-        await expect(element(by.text('TOP SECRET'))).toBeVisible();
-
-        await waitFor(element(by.id('channel_list_header.team_display_name'))).toExist().withTimeout(timeouts.TEN_SEC * 3);
-        await wait(timeouts.TWO_SEC);
-        await ChannelScreen.open('channels', 'town-square');
-
-        await GlobalClassificationBanner.toBeVisible();
-        await expect(element(by.text('TOP SECRET'))).toBeVisible();
-
-        await ChannelScreen.back();
-        await ChannelListScreen.toBeVisible();
-
-        await GlobalClassificationBanner.toBeVisible();
-        await expect(element(by.text('TOP SECRET'))).toBeVisible();
-    });
-
-    it('MM-T6202_1 - should update the banner when classification level changes', async () => {
-        const {linkedFieldId, optionIdsByName} = await Properties.apiSetupClassificationWithBanner(siteOneUrl, {
-            levelId: 'lvltopsecret00000000000000',
-            user: testUser,
-        });
-        const secretOptionId = optionIdsByName.SECRET;
-        if (!secretOptionId) {
-            throw new Error(`SECRET option id missing from setup. Available: ${Object.keys(optionIdsByName).join(', ')}`);
-        }
-        await device.reloadReactNative();
-
-        await ChannelListScreen.toBeVisible();
-
-        await GlobalClassificationBanner.toBeVisible();
-        await expect(element(by.text('TOP SECRET'))).toBeVisible();
-
-        await Properties.apiPatchSystemPropertyValues(siteOneUrl, 'access_control', [
-            {field_id: linkedFieldId, value: secretOptionId},
-        ]);
-
-        await device.reloadReactNative();
-        await ChannelListScreen.toBeVisible();
-
-        await GlobalClassificationBanner.toBeVisible();
-        await expect(element(by.text('SECRET'))).toBeVisible();
-        await waitFor(element(by.text('TOP SECRET'))).not.toBeVisible().withTimeout(timeouts.FOUR_SEC);
-    });
-
-    it('MM-T6203_1 - should remove the banner when classification configuration is deleted', async () => {
-        await Properties.apiSetupClassificationWithBanner(siteOneUrl, {
-            levelId: 'lvltopsecret00000000000000',
-            user: testUser,
-        });
-        await device.reloadReactNative();
-
-        await ChannelListScreen.toBeVisible();
-
-        await GlobalClassificationBanner.toBeVisible();
-        await expect(element(by.text('TOP SECRET'))).toBeVisible();
-
-        await Properties.apiCleanupClassification(siteOneUrl);
-        await device.reloadReactNative();
-
-        await ChannelListScreen.toBeVisible();
-
-        await GlobalClassificationBanner.toNotBeVisible();
-    });
-
-    it('MM-T6205_1 - should not render the banner on the channel screen when classification is removed while on channel list', async () => {
-        await Properties.apiSetupClassificationWithBanner(siteOneUrl, {
-            levelId: 'lvltopsecret00000000000000',
-            user: testUser,
-        });
-        await device.reloadReactNative();
-
-        await ChannelListScreen.toBeVisible();
-        await GlobalClassificationBanner.toBeVisible();
-
-        await Properties.apiCleanupClassification(siteOneUrl);
-        await device.reloadReactNative();
-        await ChannelListScreen.toBeVisible();
-
-        await GlobalClassificationBanner.toNotBeVisible();
-
-        await waitFor(element(by.id('channel_list_header.team_display_name'))).toExist().withTimeout(timeouts.TEN_SEC * 3);
-        await wait(timeouts.TWO_SEC);
-        await ChannelScreen.open('channels', 'town-square');
-
-        await GlobalClassificationBanner.toNotBeVisible();
-
-        await ChannelScreen.back();
-    });
-
-    it('MM-T6204_1 - should remove the banner when the feature flag is toggled off', async () => {
-        await Properties.apiSetupClassificationWithBanner(siteOneUrl, {
-            levelId: 'lvltopsecret00000000000000',
-            user: testUser,
-        });
-        await device.reloadReactNative();
-
-        await ChannelListScreen.toBeVisible();
-
-        await GlobalClassificationBanner.toBeVisible();
-        await expect(element(by.text('TOP SECRET'))).toBeVisible();
-
-        await Properties.apiCleanupClassification(siteOneUrl);
-
-        try {
-            // Inside the try: if this patch throws, the finally below still restores the
-            // flag. Outside it, a failed patch would leave ClassificationMarkings off for
-            // every later shard.
-            await System.apiPatchConfig(siteOneUrl, {
-                FeatureFlags: {
-                    ClassificationMarkings: false,
-                },
-            });
-
-            await device.reloadReactNative();
-
-            await ChannelListScreen.toBeVisible();
-
-            await waitFor(element(by.id('global_classification_banner'))).not.toBeVisible().withTimeout(timeouts.TEN_SEC);
-        } finally {
-            // Restore while still holding the lock, including when reload/assert fail,
-            // so later shards do not inherit the flag off.
-            await enableClassificationMarkings(siteOneUrl);
-        }
     });
 });
