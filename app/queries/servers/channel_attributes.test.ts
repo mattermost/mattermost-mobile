@@ -76,7 +76,7 @@ const makeField = (overrides?: Partial<PropertyField>): PropertyField => ({
 const seedFields = (fields: PropertyField[]) => operator.handlePropertyFields({fields, prepareRecordsOnly: false});
 
 // First server version that accepts creator-tier values on create and values on group message conversion.
-const PENDING_ATTRIBUTES_SERVER_VERSION = '12.3.0';
+const PENDING_ATTRIBUTES_SERVER_VERSION = '12.2.0';
 
 const seedFlags = async ({requiredEnforced = true, classificationAvailable = true, version = '12.2.0'} = {}) => {
     await operator.handleSystem({
@@ -236,7 +236,7 @@ describe('observeCreatableChannelAttributeFields', () => {
     });
 
     it('should drop a required creator-tier field on a server that refuses it on create', async () => {
-        await seedFlags({version: '12.2.0'});
+        await seedFlags({version: '12.1.0'});
         await seedUser('system_user');
         await seedFields([makeField({id: 'f1', permission_values: 'creator'})]);
 
@@ -638,7 +638,7 @@ describe('observeRequiredAttributesToAskForGroupMessageConversion', () => {
     });
 
     it('should ask for nothing on a server that ignores conversion values', async () => {
-        await seedFlags({version: '12.2.0'});
+        await seedFlags({version: '12.1.0'});
         await seedUser('system_user');
         await seedFields([makeField({id: 'f1', permission_values: 'admin', attrs: {required: true, options: OPTIONS}})]);
 

@@ -12,8 +12,9 @@ export const RENDER_PERMISSIONS_VERSION = [12, 0, 0];
 export const CHANNEL_READ_ACCESS_VERSION = [12, 2, 0];
 
 // First release that lets a creator set creator and everyone level channel attributes on create,
-// and accepts property_values on group message conversion (mattermost/mattermost#40252).
-export const PENDING_CHANNEL_ATTRIBUTES_VERSION = [12, 3, 0];
+// and accepts property_values on group message conversion (mattermost/mattermost#40252, cherry-picked to 12.2 in
+// mattermost/mattermost#40544).
+export const PENDING_CHANNEL_ATTRIBUTES_VERSION = [12, 2, 0];
 
 // First release whose privacy change and restore endpoints read property_values (mattermost/mattermost#40252,
 // cherry-picked to 12.2 in mattermost/mattermost#40544). Older servers with the ChannelAttributesRequired flag

@@ -16,7 +16,7 @@ import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
 import {requiredChannelAttributeMessages, useRequiredChannelAttributeValues} from '@hooks/required_channel_attribute_values';
 import {usePreventDoubleTap} from '@hooks/utils';
-import {getServerError, isErrorWithMessage, isServerError} from '@utils/errors';
+import {getServerError, isErrorWithMessage} from '@utils/errors';
 import {logError} from '@utils/log';
 import {makeStyleSheetFromTheme} from '@utils/theme';
 import {displayUsername} from '@utils/user';
@@ -93,7 +93,7 @@ export const ConvertGMToChannelForm = ({
 
         const {updatedChannel, error} = await convertGroupMessageToPrivateChannel(serverUrl, channelId, selectedTeam.id, newChannelName, propertyValues);
         if (error) {
-            if (isServerError(error) && error.server_error_id === ServerErrors.DUPLICATE_CHANNEL_NAME && isErrorWithMessage(error)) {
+            if (getServerError(error) === ServerErrors.DUPLICATE_CHANNEL_NAME && isErrorWithMessage(error)) {
                 setChannelNameErrorMessage(error.message);
             } else if (getServerError(error) === MISSING_REQUIRED_ATTRIBUTES_ERROR_ID) {
                 // The local field list was stale; refetch it so the form asks for what the server wants.
