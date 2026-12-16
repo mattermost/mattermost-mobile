@@ -79,7 +79,7 @@ const getHeaderSubmit = () => {
     return undefined;
 };
 
-const getLastHeaderOption = (key: string) => mockSetOptions.mock.calls.findLast(([o]) => o && key in o)?.[0][key];
+const getLastHeaderOption = (key: string) => [...mockSetOptions.mock.calls].reverse().find(([o]: [Record<string, unknown> | undefined]) => o && key in o)?.[0][key];
 
 // The submit testID sits on a wrapper View (to constrain the Detox hit area), so
 // the actual onPress lives on its Pressable child. fireEvent.press does not
@@ -104,7 +104,12 @@ jest.mock('@actions/remote/command', () => ({
     handleGotoLocation: jest.fn(),
 }));
 
-type MockFieldProps = {name: string; value: AppFormValue; onChange: (name: string, value: AppFormValue) => void};
+type MockFieldProps = {
+    name: string;
+    value: AppFormValue;
+    onChange: (name: string, value: AppFormValue) => void;
+    setFieldUploading: (fieldName: string, uploading: boolean) => void;
+};
 
 // Latest props each field rendered with, keyed by field name.
 const mockFieldProps: Record<string, MockFieldProps> = {};
@@ -699,7 +704,7 @@ describe('AppsFormComponent grid layout', () => {
 
     describe('closing a grid with unsubmitted edits', () => {
         const action = {type: 'GO_BACK'};
-        const prevented = () => jest.mocked(usePreventRemove).mock.calls.at(-1);
+        const prevented = () => jest.mocked(usePreventRemove).mock.lastCall;
         const editAndLeave = () => {
             const {getByTestId} = renderWithEverything(<AppsFormComponent {...getProps(gridForm)}/>, {database, serverUrl});
             expect(prevented()?.[0]).toBe(false);
@@ -1158,7 +1163,7 @@ describe('AppsFormComponent refresh on return', () => {
 
     it('should not restore a value when a removed field returns in a later refresh', async () => {
         const props = {...getProps(), refreshForm: jest.fn().mockResolvedValue({data: {type: 'form'}})};
-        const formWithoutNotes = {title: 'Cargo', fields: formBefore.fields.filter((f) => f.name !== 'notes')} as AppForm;
+        const formWithoutNotes = {title: 'Cargo', fields: formBefore.fields?.filter((f) => f.name !== 'notes')} as AppForm;
         const {rerender} = renderWithEverything(
             <AppsFormComponent
                 {...props}
