@@ -11,11 +11,16 @@ import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import TestHelper from '@test/test_helper';
 
-import {observeChannelAttributeCreationBlocked, observeChannelAttributePermissions, observeCreatableChannelAttributeFields} from './channel_attributes';
+import {
+    observeChannelAttributeCreationBlocked,
+    observeChannelAttributePermissions,
+    observeCreatableChannelAttributeFields,
+    observeRequiredAttributesToAskForChannel,
+} from './channel_attributes';
 
 import type ServerDataOperator from '@database/operator/server_data_operator';
 import type {Database} from '@nozbe/watermelondb';
-import type {ChannelAttributeField} from '@utils/channel_attributes';
+import type {ChannelAttributeField, RequiredAttributesToAsk} from '@utils/channel_attributes';
 
 const serverUrl = 'channel-attributes.query.test.com';
 const channelId = 'channel-1';
@@ -69,7 +74,7 @@ const makeField = (overrides?: Partial<PropertyField>): PropertyField => ({
 
 const seedFields = (fields: PropertyField[]) => operator.handlePropertyFields({fields, prepareRecordsOnly: false});
 
-const seedFlags = async ({requiredEnforced = true, classificationAvailable = true} = {}) => {
+const seedFlags = async ({requiredEnforced = true, classificationAvailable = true, version = '12.2.0'} = {}) => {
     await operator.handleSystem({
         systems: [{id: SYSTEM_IDENTIFIERS.LICENSE, value: {IsLicensed: 'true', SkuShortName: License.SKU_SHORT_NAME.EnterpriseAdvanced}}],
         prepareRecordsOnly: false,
@@ -80,6 +85,7 @@ const seedFlags = async ({requiredEnforced = true, classificationAvailable = tru
             {id: FEATURE_FLAG_CHANNEL_ATTRIBUTES, value: 'true'},
             {id: FEATURE_FLAG_CHANNEL_ATTRIBUTES_REQUIRED, value: String(requiredEnforced)},
             {id: FEATURE_FLAG_CLASSIFICATION_MARKINGS, value: String(classificationAvailable)},
+            {id: 'Version', value: version},
         ],
         configsToDelete: [],
         prepareRecordsOnly: false,
@@ -430,5 +436,131 @@ describe('observeChannelAttributeCreationBlocked', () => {
         subscription.unsubscribe();
 
         expect(emissions).toEqual([true, false]);
+    });
+});
+
+describe('observeRequiredAttributesToAskForChannel', () => {
+    const teamId = 'team-1';
+    const OPTIONS = [{id: 'opt-a', name: 'A'}, {id: 'opt-b', name: 'B'}];
+
+    // A team admin who is not a member of the channel: no channel roles, only team roles.
+    const seedTeamAdmin = async () => {
+        await seedUser('system_user');
+        await operator.handleMyTeam({myTeams: [{id: teamId, roles: 'team_user team_admin'}], prepareRecordsOnly: false});
+        await seedRole('system_user', []);
+        await seedRole('team_user', []);
+        await seedRole('team_admin', [Permissions.MANAGE_CHANNEL_ROLES]);
+    };
+
+    const seedValue = (fieldId: string, value: string) => operator.handlePropertyValues({
+        values: [{
+            id: `value-${fieldId}`,
+            group_id: groupId,
+            field_id: fieldId,
+            target_id: channelId,
+            target_type: 'channel',
+            value,
+            create_at: 1000,
+            update_at: 1000,
+            delete_at: 0,
+        }],
+        prepareRecordsOnly: false,
+    });
+
+    beforeEach(async () => {
+        await setAccessControlGroupId(serverUrl, groupId);
+        await seedFlags();
+    });
+
+    it('should still resolve the fields to ask for on an archived channel', async () => {
+        await seedTeamAdmin();
+        await seedChannel({team_id: teamId, delete_at: 1234});
+        await seedFields([makeField({id: 'f1', permission_values: 'admin', attrs: {required: true, options: OPTIONS}})]);
+
+        const result = await firstValueFrom(observeRequiredAttributesToAskForChannel(database, channelId));
+
+        expect(result.fields.map((f) => f.id)).toEqual(['f1']);
+    });
+
+    it('should let a team admin who is not a channel member set an admin field through team roles', async () => {
+        await seedTeamAdmin();
+        await seedChannel({team_id: teamId});
+        await seedFields([makeField({id: 'f1', permission_values: 'admin', attrs: {required: true, options: OPTIONS}})]);
+
+        const result = await firstValueFrom(observeRequiredAttributesToAskForChannel(database, channelId));
+
+        expect(result).toEqual({fields: [expect.objectContaining({id: 'f1'})], blocked: false, flagged: false});
+    });
+
+    it('should flag a member field for a team admin who is not a channel member', async () => {
+        await seedTeamAdmin();
+        await seedChannel({team_id: teamId});
+        await seedFields([makeField({id: 'f1', permission_values: 'member', attrs: {required: true, options: OPTIONS}})]);
+
+        const result = await firstValueFrom(observeRequiredAttributesToAskForChannel(database, channelId));
+
+        expect(result).toEqual({fields: [], blocked: false, flagged: true});
+    });
+
+    it('should let the channel creator set a creator field', async () => {
+        await seedUser('system_user');
+        await seedRole('system_user', []);
+        await seedChannel({team_id: teamId, creator_id: userId});
+        await seedFields([makeField({id: 'f1', permission_values: 'creator' as unknown as PermissionLevel, attrs: {required: true, options: OPTIONS}})]);
+
+        const result = await firstValueFrom(observeRequiredAttributesToAskForChannel(database, channelId));
+
+        expect(result.fields.map((f) => f.id)).toEqual(['f1']);
+    });
+
+    it('should re-emit without the field once its value arrives', async () => {
+        await seedTeamAdmin();
+        await seedChannel({team_id: teamId});
+        await seedFields([makeField({id: 'f1', permission_values: 'admin', attrs: {required: true, options: OPTIONS}})]);
+
+        const emissions: RequiredAttributesToAsk[] = [];
+        const subscription = observeRequiredAttributesToAskForChannel(database, channelId).subscribe((result) => {
+            emissions.push(result);
+        });
+
+        await seedValue('f1', 'opt-a');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        subscription.unsubscribe();
+
+        expect(emissions[0].fields.map((f) => f.id)).toEqual(['f1']);
+        expect(emissions[emissions.length - 1].fields).toHaveLength(0);
+    });
+
+    it('should resolve to nothing on a DM', async () => {
+        await seedUser('system_admin');
+        await seedRole('system_admin', [Permissions.MANAGE_SYSTEM]);
+        await seedChannel({type: General.DM_CHANNEL});
+        await seedFields([makeField({id: 'f1', permission_values: 'admin', attrs: {required: true, options: OPTIONS}})]);
+
+        const result = await firstValueFrom(observeRequiredAttributesToAskForChannel(database, channelId));
+
+        expect(result).toEqual({fields: [], blocked: false, flagged: false});
+    });
+
+    it('should resolve to nothing while required attributes are not enforced', async () => {
+        await seedFlags({requiredEnforced: false});
+        await seedTeamAdmin();
+        await seedChannel({team_id: teamId});
+        await seedFields([makeField({id: 'f1', permission_values: 'admin', attrs: {required: true, options: OPTIONS}})]);
+
+        const result = await firstValueFrom(observeRequiredAttributesToAskForChannel(database, channelId));
+
+        expect(result).toEqual({fields: [], blocked: false, flagged: false});
+    });
+
+    it('should resolve to nothing on a server whose privacy and restore endpoints ignore the values', async () => {
+        await seedFlags({version: '12.1.0'});
+        await seedTeamAdmin();
+        await seedChannel({team_id: teamId});
+        await seedFields([makeField({id: 'f1', permission_values: 'admin', attrs: {required: true, options: OPTIONS}})]);
+
+        const result = await firstValueFrom(observeRequiredAttributesToAskForChannel(database, channelId));
+
+        expect(result).toEqual({fields: [], blocked: false, flagged: false});
     });
 });

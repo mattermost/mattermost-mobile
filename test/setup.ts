@@ -69,7 +69,7 @@ jest.mock('expo-file-system', () => {
         File: MockFile,
         Directory: MockDirectory,
         Paths: {
-            cache: makeDirectoryInstance('file://test-cache-directory/'),
+            cache: makeDirectoryInstance('file:///test-cache-directory/'),
             document: makeDirectoryInstance('file:///test-directory/'),
         },
     };
@@ -267,6 +267,7 @@ jest.mock('@managers/intune_manager', () => ({
         getPendingWipes: jest.fn(() => []),
         getPolicy: jest.fn(() => Promise.resolve(null)),
         isIntuneMAMEnabledForServer: jest.fn(() => Promise.resolve(false)),
+        isIntuneEnabledForConfigAndLicense: jest.fn(() => false),
         isManagedServer: jest.fn(() => Promise.resolve(false)),
         getOid: jest.fn(() => null),
         subscribeToPolicyChanges: jest.fn(() => ({remove: jest.fn()})),
@@ -693,6 +694,7 @@ jest.mock('@mattermost/react-native-network-client', () => ({
     RetryTypes: {
         EXPONENTIAL_RETRY: 'exponential',
     },
+    addSessionAttributesNetworkChangeListener: jest.fn(() => ({remove: jest.fn()})),
 }));
 
 jest.mock('react-native-safe-area-context', () => mockSafeAreaContext);

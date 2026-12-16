@@ -36,6 +36,13 @@ export const MAX_PROPERTY_VALUE_PATCH_ITEMS = 50;
 // Types whose stored value is an option id, so it can point at a renamed or removed option.
 export const OPTION_BACKED_FIELD_TYPES = new Set<string>(['select', 'multiselect', 'rank']);
 
+// Types the server has an editor for (its channelAttributeHasEditor). A missing
+// required value of any other type never blocks a change; the server skips it.
+export const SERVER_EDITOR_FIELD_TYPES = new Set<string>(['text', 'select', 'multiselect', 'rank', 'graph']);
+
+// attrs keys naming the identity provider that syncs a field's values.
+export const PROPERTY_SYNC_SOURCE_ATTRS = ['ldap', 'saml', 'openid'] as const;
+
 // Matches the server limit; longer input gets a 400, not a trim.
 export const PROPERTY_TEXT_VALUE_MAX_LENGTH = 64;
 
@@ -71,4 +78,6 @@ export const NEUTRAL_CHIP_HEADER_TEXT = '#1D2433';
 // access_control group. Used to scope deletions and field-event fanout to only
 // the rows that belong here — the group is shared with user/session fields that
 // belong to other features.
-export const OWNED_OBJECT_TYPES = new Set<PropertyFieldObjectType>([CLASSIFICATIONS_SYSTEM_OBJECT_TYPE, CHANNEL_ATTRIBUTE_OBJECT_TYPE]);
+const OWNED_OBJECT_TYPE_LIST = [CLASSIFICATIONS_SYSTEM_OBJECT_TYPE, CHANNEL_ATTRIBUTE_OBJECT_TYPE] as const;
+export type OwnedObjectType = typeof OWNED_OBJECT_TYPE_LIST[number];
+export const OWNED_OBJECT_TYPES = new Set<PropertyFieldObjectType>(OWNED_OBJECT_TYPE_LIST);

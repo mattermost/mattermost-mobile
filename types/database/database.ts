@@ -345,7 +345,15 @@ export type HandlePropertyFieldsArgs = PrepareOnly & {
 
 export type HandlePropertyValuesArgs = PrepareOnly & {
   values?: PropertyValue[];
+
+  // Treats the list as the authoritative set for this target: stored values
+  // missing from it are pruned. Shorthand for targetIds: [targetId].
   targetId?: string;
+
+  // Same as targetId, for several targets in one query.
+  targetIds?: string[];
+
+  // Limits the prune to this group's values.
   groupId?: string;
 };
 

@@ -7,6 +7,7 @@ import {Platform, SectionList, type SectionListRenderItemInfo, StyleSheet} from 
 import Animated, {FadeInDown, FadeOutUp, useAnimatedStyle, type SharedValue} from 'react-native-reanimated';
 
 import {switchToChannelById} from '@actions/remote/channel';
+import {openChannelIfNeeded} from '@actions/remote/preference';
 import ChannelItem from '@components/channel_item';
 import {useServerUrl} from '@context/server';
 
@@ -57,6 +58,7 @@ const UnfilteredList = ({close, keyboardHeight, recentChannels, showTeamName, te
 
     const onPress = useCallback(async (c: Channel | ChannelModel) => {
         await close();
+        openChannelIfNeeded(serverUrl, c.id);
         switchToChannelById(serverUrl, c.id);
     }, [serverUrl, close]);
 

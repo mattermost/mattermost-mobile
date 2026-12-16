@@ -1,20 +1,38 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import {act, fireEvent, waitFor} from '@testing-library/react-native';
+import {openAuthSessionAsync} from 'expo-web-browser';
 import React from 'react';
+import {Linking} from 'react-native';
 
 import LocalConfig from '@assets/config.json';
+import ClientError from '@client/rest/error';
+import {Sso} from '@constants';
+import LaunchType from '@constants/launch';
 import Preferences from '@constants/preferences';
+import DatabaseManager from '@database/manager';
+import NetworkManager from '@managers/network_manager';
+import {navigateToScreen} from '@screens/navigation';
 import {renderWithIntl} from '@test/intl-test-helper';
+import {advanceTimers, disableFakeTimers, enableFakeTimers} from '@test/timer_helpers';
 
 import SSOAuthentication from './sso_authentication';
 
+import SsoScreen from './index';
+
 jest.mock('@utils/url', () => {
     return {
+        ...jest.requireActual('@utils/url'),
         tryOpenURL: () => null,
         sanitizeUrl: (url: string) => url.replace(/\/+$/, '').toLowerCase(),
     };
 });
+jest.mock('@hooks/android_back_handler', () => jest.fn());
+jest.mock('@hooks/screen_transition_animation', () => ({useScreenTransitionAnimation: jest.fn(() => ({}))}));
+jest.mock('@init/credentials', () => ({getPreauthSecret: jest.fn()}));
+jest.mock('@screens/background', () => ({__esModule: true, default: () => null}));
+jest.mock('@screens/navigation', () => ({navigateBack: jest.fn(), navigateToScreen: jest.fn()}));
 
 describe('SSO with redirect url', () => {
     const baseProps = {
@@ -49,6 +67,111 @@ describe('SSO with redirect url', () => {
             // do nothing
         }
         expect(browser).toBeUndefined();
+    });
+});
+
+describe('SSO sign-in failures after the callback', () => {
+    const serverUrl = 'https://example.mattermost.com';
+    const callbackUrl = `${LocalConfig.AuthUrlSchemeDev}callback`;
+    const forbidden = new ClientError(serverUrl, {
+        message: 'You do not have the appropriate permissions.',
+        url: '/api/v4/users/me',
+        status_code: 403,
+    });
+
+    const mockClient = {
+        exchangeSsoLoginCode: jest.fn(),
+        getMe: jest.fn(),
+        setClientCredentials: jest.fn(),
+        setCSRFToken: jest.fn(),
+    };
+
+    const baseProps = {
+        config: {} as Partial<ClientConfig>,
+        license: {} as Partial<ClientLicense>,
+        serverDisplayName: 'Server',
+        serverUrl,
+        ssoType: Sso.SAML,
+        theme: Preferences.THEMES.denim,
+        launchType: LaunchType.AddServer,
+    };
+
+    beforeEach(async () => {
+        enableFakeTimers();
+        await DatabaseManager.init([]);
+        jest.spyOn(NetworkManager, 'getClient').mockReturnValue(mockClient as unknown as ReturnType<typeof NetworkManager.getClient>);
+    });
+
+    afterEach(async () => {
+        disableFakeTimers();
+        await DatabaseManager.destroyServerDatabase(serverUrl);
+    });
+
+    const openBrowserAndReturn = async () => {
+        await act(async () => {
+            await advanceTimers(1000);
+        });
+    };
+
+    it('should replace the success screen with the error when loading the user fails after the in-app browser callback', async () => {
+        mockClient.getMe.mockRejectedValueOnce(forbidden);
+        jest.mocked(openAuthSessionAsync).mockResolvedValueOnce({type: 'success', url: `${callbackUrl}?MMAUTHTOKEN=token&MMCSRF=csrf`});
+
+        const {getByTestId, getByText, queryByTestId} = renderWithIntl(<SsoScreen {...baseProps}/>);
+        await openBrowserAndReturn();
+
+        await waitFor(() => expect(getByTestId('mobile.oauth.switch_to_browser.error_title')).toBeTruthy());
+        expect(getByText(/You do not have the appropriate permissions/)).toBeTruthy();
+        expect(getByTestId('mobile.oauth.try_again')).toBeTruthy();
+        expect(queryByTestId('mobile.oauth.success.title')).toBeNull();
+        expect(mockClient.setClientCredentials).toHaveBeenCalledWith('token', undefined);
+        expect(navigateToScreen).not.toHaveBeenCalled();
+    });
+
+    it('should start a new sign-in when Try again is pressed after a failure', async () => {
+        mockClient.getMe.mockRejectedValueOnce(forbidden);
+        jest.mocked(openAuthSessionAsync).
+            mockResolvedValueOnce({type: 'success', url: `${callbackUrl}?MMAUTHTOKEN=token&MMCSRF=csrf`}).
+            mockReturnValueOnce(new Promise(() => undefined));
+
+        const {getByTestId, queryByTestId} = renderWithIntl(<SsoScreen {...baseProps}/>);
+        await openBrowserAndReturn();
+        await waitFor(() => expect(getByTestId('mobile.oauth.try_again')).toBeTruthy());
+
+        await act(async () => {
+            fireEvent.press(getByTestId('mobile.oauth.try_again'));
+        });
+
+        expect(openAuthSessionAsync).toHaveBeenCalledTimes(2);
+        expect(queryByTestId('mobile.oauth.switch_to_browser.error_title')).toBeNull();
+        expect(getByTestId('mobile.oauth.switch_to_browser')).toBeTruthy();
+    });
+
+    it('should show the error when the login code exchange is rejected after the external browser callback', async () => {
+        mockClient.exchangeSsoLoginCode.mockRejectedValueOnce(new ClientError(serverUrl, {
+            message: 'Invalid or expired login code.',
+            url: '/api/v4/users/login/sso/code-exchange',
+            status_code: 400,
+        }));
+
+        const {getByTestId, getByText, queryByTestId} = renderWithIntl(
+            <SsoScreen
+                {...baseProps}
+                config={{MobileExternalBrowser: 'true'}}
+            />,
+        );
+        const onURLChange = jest.mocked(Linking.addEventListener).mock.lastCall?.[1];
+
+        await act(async () => {
+            onURLChange?.({url: `${callbackUrl}?login_code=code&srv=${encodeURIComponent(serverUrl)}`});
+        });
+
+        await waitFor(() => expect(getByTestId('mobile.oauth.switch_to_browser.error_title')).toBeTruthy());
+        expect(getByText(/Invalid or expired login code/)).toBeTruthy();
+        expect(getByTestId('mobile.oauth.try_again')).toBeTruthy();
+        expect(queryByTestId('mobile.oauth.success.title')).toBeNull();
+        expect(mockClient.getMe).not.toHaveBeenCalled();
+        expect(navigateToScreen).not.toHaveBeenCalled();
     });
 });
 
