@@ -313,8 +313,10 @@ function AppsFormComponent({
 
     // Only a submit that returns the next form starts it clean. Any other
     // replacement, such as a field refresh, carries the user's unsubmitted
-    // edits, so they stay protected by the discard prompt.
+    // edits, so they stay protected by the discard prompt. Edits made while the
+    // submit was in flight can come back in a later refresh, so they keep it too.
     const [edited, setEdited] = useState(false);
+    const editRevisionRef = useRef(0);
 
     // The fields as they were when a refresh on return started; set while one is pending.
     const refreshPreviousFieldsRef = useRef<Map<string, AppField> | undefined>(undefined);
@@ -402,6 +404,7 @@ function AppsFormComponent({
         const newValues = {...values, [name]: value};
         userValuesRef.current[name] = value;
         if (values[name] !== value) {
+            editRevisionRef.current++;
             setEdited(true);
 
             // An edit answers the field's error, and a grid card counts the
@@ -508,6 +511,7 @@ function AppsFormComponent({
         submittingRef.current = true;
         setSubmitting(true);
         cancelRefreshOnReturn();
+        const submittedRevision = editRevisionRef.current;
 
         const res = await submit(submission);
 
@@ -548,7 +552,9 @@ function AppsFormComponent({
             case AppCallResponseTypes.FORM:
                 submittingRef.current = false;
                 setSubmitting(false);
-                setEdited(false);
+                if (editRevisionRef.current === submittedRevision) {
+                    setEdited(false);
+                }
                 return;
             default:
                 updateErrors([], undefined, intl.formatMessage({

@@ -938,6 +938,43 @@ describe('AppsFormComponent grid layout', () => {
             );
             expect(prevented()?.[0]).toBe(false);
         });
+
+        it('should keep asking when the user edits while a submit that replaces the form is in flight', async () => {
+            const refreshForm = oneRowForm([{name: 'cell_order', type: 'text', label: 'Order', refresh: true}]);
+            let resolveSubmit: (value: unknown) => void = () => undefined;
+            const submit = jest.fn().mockReturnValue(new Promise((resolve) => {
+                resolveSubmit = resolve;
+            }));
+            const props = {...getProps(refreshForm), refreshOnSelect: jest.fn().mockReturnValue(new Promise(() => undefined)), submit};
+            const {getByTestId, rerender} = renderWithEverything(<AppsFormComponent {...props}/>, {database, serverUrl});
+            const pressHeaderRight = () => getHeaderSubmit()?.().props.children.props.onPress();
+
+            openRow(getByTestId);
+            act(() => {
+                mockFieldProps.cell_order.onChange('cell_order', 'SO-9');
+            });
+            act(() => {
+                pressHeaderRight();
+            });
+            act(() => {
+                pressHeaderRight();
+            });
+            expect(submit).toHaveBeenCalledTimes(1);
+
+            act(() => {
+                mockFieldProps.cell_order.onChange('cell_order', 'SO-10');
+            });
+            await act(async () => {
+                resolveSubmit({data: {type: 'form'}});
+            });
+            rerender(
+                <AppsFormComponent
+                    {...props}
+                    form={{...props.form}}
+                />,
+            );
+            expect(prevented()?.[0]).toBe(true);
+        });
     });
 
     it('should show the fields of an unnamed section in the row view', () => {
