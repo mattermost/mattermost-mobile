@@ -460,6 +460,18 @@ describe('handlePropertyValuesUpdated', () => {
             expect(mockedFetchChannelAttributeValues).toHaveBeenCalledTimes(1);
         });
 
+        it('should remove the stored system value that becomes withheld, then force the field fetch that restores the banner', async () => {
+            const {operator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+            await operator.handlePropertyValues({values: [makeValue('banner', 'level-1')], prepareRecordsOnly: false});
+
+            await handlePropertyValuesUpdated(serverUrl, valuesMessage([makeValue('banner', {withheld: true} as unknown as string)], {object_type: 'system', target_id: 'system'}));
+
+            expect(await getStoredValues(database, 'system')).toHaveLength(0);
+            expect(fetchAccessControlAttributeFields).toHaveBeenCalledTimes(1);
+            expect(fetchAccessControlAttributeFields).toHaveBeenCalledWith(serverUrl, true);
+            expect(mockedFetchChannelAttributeValues).not.toHaveBeenCalled();
+        });
+
         it('should neither store nor refetch a withheld value from another group', async () => {
             const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
 
@@ -540,9 +552,18 @@ describe('handlePropertyValuesUpdated', () => {
             await handlePropertyValuesUpdated(serverUrl, clearedMessage({target_id: 'user-id', object_type: 'user'}));
 
             expect(mockedFetchChannelAttributeValues).not.toHaveBeenCalled();
+            expect(fetchAccessControlAttributeFields).not.toHaveBeenCalled();
 
             const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
             expect(await getStoredValues(database, channelId)).toHaveLength(2);
+        });
+
+        it('should force the field fetch, which carries the system values, when the system target is cleared', async () => {
+            await handlePropertyValuesUpdated(serverUrl, clearedMessage({target_id: 'system', object_type: 'system'}));
+
+            expect(fetchAccessControlAttributeFields).toHaveBeenCalledTimes(1);
+            expect(fetchAccessControlAttributeFields).toHaveBeenCalledWith(serverUrl, true);
+            expect(mockedFetchChannelAttributeValues).not.toHaveBeenCalled();
         });
 
         it('should still trigger reconciliation when the group id is not known yet', async () => {

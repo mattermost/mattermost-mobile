@@ -3,7 +3,8 @@
 
 import {channelAttributeWriteLockKey} from '@actions/remote/channel_attributes';
 import {accessControlWriteLockKey, fetchAccessControlAttributeFields, fetchChannelAttributeValues} from '@actions/remote/classification';
-import {CHANNEL_ATTRIBUTE_OBJECT_TYPE, OWNED_OBJECT_TYPES} from '@constants/channel_attributes';
+import {CHANNEL_ATTRIBUTE_OBJECT_TYPE, OWNED_OBJECT_TYPES, type OwnedObjectType} from '@constants/channel_attributes';
+import {CLASSIFICATIONS_SYSTEM_OBJECT_TYPE} from '@constants/classification';
 import DatabaseManager from '@database/manager';
 import {getAccessControlGroupId, getPropertyValuesByFieldId, getPropertyValuesByTargetAndField} from '@queries/servers/properties';
 import EphemeralStore from '@store/ephemeral_store';
@@ -125,14 +126,23 @@ async function deleteValuesMatching(serverUrl: string, database: Database, opera
     }
 }
 
+// One forced fetch per object type whose values we store. A type added to OWNED_OBJECT_TYPES
+// without an entry here fails to compile, so a withheld or cleared value is never deleted
+// without being fetched again.
+const REFETCH_VALUES: Record<OwnedObjectType, (serverUrl: string, targetId: string) => Promise<unknown>> = {
+    [CHANNEL_ATTRIBUTE_OBJECT_TYPE]: (serverUrl, targetId) => fetchChannelAttributeValues(serverUrl, targetId, true),
+    [CLASSIFICATIONS_SYSTEM_OBJECT_TYPE]: (serverUrl) => fetchAccessControlAttributeFields(serverUrl, true),
+};
+
+const isOwnedObjectType = (type: string | undefined): type is OwnedObjectType => OWNED_OBJECT_TYPES.has(type as PropertyFieldObjectType);
+
+// Called with no lock held: the fetches take the target's lock themselves.
 async function refetchTargetValues(serverUrl: string, objectType: string | undefined, targetId: string) {
-    switch (objectType) {
-        case CHANNEL_ATTRIBUTE_OBJECT_TYPE:
-            await fetchChannelAttributeValues(serverUrl, targetId, true);
-            return;
-        default:
-            logDebug('handlePropertyValuesUpdated', 'Ignoring values refetch for object type', objectType);
+    if (!isOwnedObjectType(objectType)) {
+        logDebug('handlePropertyValuesUpdated', 'Ignoring values refetch for object type', objectType);
+        return;
     }
+    await REFETCH_VALUES[objectType](serverUrl, targetId);
 }
 
 export async function handlePropertyValuesUpdated(serverUrl: string, msg: WebSocketMessage) {
