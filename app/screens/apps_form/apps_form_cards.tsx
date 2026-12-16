@@ -57,6 +57,9 @@ type Props = {
     // Names excluded from the cards (the form's submit buttons field).
     excludeName?: string;
     onOpenRow: (rowKey: string) => void;
+
+    // Set while an upload is pending; opening a row would cancel it.
+    disabled?: boolean;
 };
 
 const getStyleFromTheme = makeStyleSheetFromTheme((theme: Theme) => ({
@@ -77,6 +80,9 @@ const getStyleFromTheme = makeStyleSheetFromTheme((theme: Theme) => ({
     },
     cardPressed: {
         backgroundColor: changeOpacity(theme.buttonBg, 0.08),
+    },
+    cardDisabled: {
+        opacity: 0.64,
     },
     cardInvalid: {
         borderColor: theme.errorTextColor,
@@ -235,7 +241,7 @@ const countErrors = (fields: AppField[], errors: {[name: string]: string}): numb
  * A container with no row children falls back to rendering its children
  * plainly, so a malformed form still shows its fields.
  */
-const AppsFormCards = ({field, gridPath, renderField, rowTitle, values, errors, excludeName, onOpenRow}: Props) => {
+const AppsFormCards = ({field, gridPath, renderField, rowTitle, values, errors, excludeName, onOpenRow, disabled = false}: Props) => {
     const intl = useIntl();
     const theme = useTheme();
     const style = getStyleFromTheme(theme);
@@ -304,6 +310,7 @@ const AppsFormCards = ({field, gridPath, renderField, rowTitle, values, errors, 
                 pairs={summaryFields.map((f) => ({name: f.name || '', label: f.label || f.name || '', value: summarize(f), color: styleColor(f)}))}
                 errorCount={countErrors((row.collapsible_config?.fields || []).filter((f) => !excludeName || f.name !== excludeName), errors)}
                 onOpenRow={onOpenRow}
+                disabled={disabled}
             />
         );
     });
@@ -334,9 +341,10 @@ type RowCardProps = {
     pairs: Array<{name: string; label: string; value: string; color?: string}>;
     errorCount: number;
     onOpenRow: (rowKey: string) => void;
+    disabled: boolean;
 };
 
-const RowCard = ({rowKey, title, badge, badgeEmpty, badgeColor, pairs, errorCount, onOpenRow}: RowCardProps) => {
+const RowCard = ({rowKey, title, badge, badgeEmpty, badgeColor, pairs, errorCount, onOpenRow, disabled}: RowCardProps) => {
     const intl = useIntl();
     const theme = useTheme();
     const style = getStyleFromTheme(theme);
@@ -358,9 +366,11 @@ const RowCard = ({rowKey, title, badge, badgeEmpty, badgeColor, pairs, errorCoun
     return (
         <Pressable
             onPress={onPress}
+            disabled={disabled}
             accessibilityRole='button'
             accessibilityLabel={accessibilityLabel}
-            style={({pressed}) => [style.card, errorCount > 0 && style.cardInvalid, pressed && style.cardPressed]}
+            accessibilityState={{disabled}}
+            style={({pressed}) => [style.card, errorCount > 0 && style.cardInvalid, pressed && style.cardPressed, disabled && style.cardDisabled]}
             testID={`apps_form_cards.row.${rowKey}`}
         >
             <View style={style.content}>

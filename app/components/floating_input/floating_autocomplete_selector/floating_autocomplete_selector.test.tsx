@@ -60,5 +60,17 @@ describe('FloatingAutocompleteSelector', () => {
 
         await waitFor(() => expect(screen.getByText('Uncached')).toBeVisible());
         expect(screen.queryByText('Unknown channel')).toBeNull();
+
+        // Refreshed into a static select whose option shares the picked ID.
+        rerender(
+            <FloatingAutocompleteSelector
+                label='Channel'
+                options={[{text: 'Static label', value: 'c1'}]}
+                selected='c1'
+                teammateNameDisplay='username'
+                testID='channel'
+            />,
+        );
+        await waitFor(() => expect(screen.getByText('Static label')).toBeVisible());
     });
 });

@@ -983,6 +983,26 @@ describe('AppsFormComponent grid layout', () => {
         expect(getLastHeaderOption('headerTitle')).toBe('Row');
     });
 
+    it('should disable the cards while an upload elsewhere in the form is pending', () => {
+        const form = oneRowForm([{name: 'cell_order', type: 'text', label: 'Order'}]);
+        form.fields = [...(form.fields || []), {name: 'attachment', type: 'file', label: 'Attachment'} as AppField];
+        const {getByTestId, queryByTestId} = renderWithEverything(<AppsFormComponent {...getProps(form)}/>, {database, serverUrl});
+
+        act(() => {
+            mockFieldProps.attachment.setFieldUploading('attachment', true);
+        });
+        const card = getByTestId('apps_form_cards.row.row1');
+        expect(card.props.accessibilityState).toEqual({disabled: true});
+        openRow(getByTestId);
+        expect(queryByTestId('apps_form_row_detail.row1')).toBeNull();
+
+        act(() => {
+            mockFieldProps.attachment.setFieldUploading('attachment', false);
+        });
+        openRow(getByTestId);
+        expect(getByTestId('apps_form_row_detail.row1')).toBeTruthy();
+    });
+
     it('should open a nameless row of a grid nested inside an open row', () => {
         const form = oneRowForm([
             {name: 'cell_order', type: 'text', label: 'Order'},

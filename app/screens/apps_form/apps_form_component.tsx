@@ -787,6 +787,7 @@ function AppsFormComponent({
                         rowTitle={rowTitle}
                         renderField={(f) => renderField(f, f.name || '')}
                         onOpenRow={setOpenRowName}
+                        disabled={rowLocked}
                     />
                 );
             }
@@ -848,7 +849,7 @@ function AppsFormComponent({
                 variant={variant}
             />
         );
-    }, [values, errors, expandVersions, performLookup, onChange, setFieldUploading, channelId, serverUrl, form.submit_buttons, rowTitle, setOpenRowName]);
+    }, [values, errors, expandVersions, performLookup, onChange, setFieldUploading, channelId, serverUrl, form.submit_buttons, rowTitle, setOpenRowName, rowLocked]);
 
     // A grid row's fields render through the normal field path with full label,
     // help text and error, laid out inset. Each keeps its path from the form

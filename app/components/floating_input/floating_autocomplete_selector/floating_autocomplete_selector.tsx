@@ -97,14 +97,17 @@ function AutoCompleteSelector({
 
     // Names of users and channels picked here. Looking one up again can fail
     // (a channel outside the local database), and the pick already named it.
+    // Keyed by source as well, so a field that changes source on a refresh
+    // never shows another source's name.
     const pickedNamesRef = useRef(new Map<string, string>());
+    const namesPicked = dataSource === ViewConstants.DATA_SOURCE_USERS || dataSource === ViewConstants.DATA_SOURCE_CHANNELS;
     const rememberPicked = useCallback((picked: Array<{text: string; value: string}>) => {
-        if (dataSource === ViewConstants.DATA_SOURCE_USERS || dataSource === ViewConstants.DATA_SOURCE_CHANNELS) {
+        if (namesPicked) {
             for (const {text, value} of picked) {
-                pickedNamesRef.current.set(value, text);
+                pickedNamesRef.current.set(`${dataSource}:${value}`, text);
             }
         }
-    }, [dataSource]);
+    }, [dataSource, namesPicked]);
 
     const handleSelect = useCallback((newSelection?: Selection) => {
         if (!newSelection) {
@@ -147,7 +150,7 @@ function AutoCompleteSelector({
 
         let cancelled = false;
         const items = Array.isArray(selected) ? selected : [selected];
-        Promise.all(items.map((item) => pickedNamesRef.current.get(item) ?? getItemName(serverUrl, item, teammateNameDisplay, intl, dataSource, options))).then((names) => {
+        Promise.all(items.map((item) => (namesPicked ? pickedNamesRef.current.get(`${dataSource}:${item}`) : undefined) ?? getItemName(serverUrl, item, teammateNameDisplay, intl, dataSource, options))).then((names) => {
             if (!cancelled) {
                 setItemText(names.join(', '));
             }
@@ -155,7 +158,7 @@ function AutoCompleteSelector({
         return () => {
             cancelled = true;
         };
-    }, [dataSource, teammateNameDisplay, intl, options, selected, serverUrl]);
+    }, [dataSource, namesPicked, teammateNameDisplay, intl, options, selected, serverUrl]);
 
     const inputStyle = useMemo(() => {
         const res: StyleProp<ViewStyle> = [style.input];
