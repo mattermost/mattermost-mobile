@@ -7,6 +7,7 @@ import Autocomplete from './autocomplete';
 import CameraQuickAction from './camera_quick_action';
 import ChannelAttributeForm from './channel_attribute_form';
 import ChannelAttributeLabels from './channel_attribute_labels';
+import ChannelAttributesMissingNotice from './channel_attributes_missing_notice';
 import ChannelInfoAttributes from './channel_info_attributes';
 import FileQuickAction from './file_quick_action';
 import GlobalClassificationBanner from './global_classification_banner';
@@ -30,6 +31,7 @@ export {
     CameraQuickAction,
     ChannelAttributeForm,
     ChannelAttributeLabels,
+    ChannelAttributesMissingNotice,
     ChannelInfoAttributes,
     FileQuickAction,
     GlobalClassificationBanner,

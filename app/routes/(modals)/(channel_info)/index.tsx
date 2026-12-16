@@ -12,11 +12,12 @@ type ChannelInfoRouteProps = {
     title: string;
     channelId: string;
     groupCallsAllowed: boolean;
+    focusAttributeFieldId?: string;
 }
 
 export default function ChannelInfoRoute() {
     const navigation = useNavigation();
-    const {title, channelId, groupCallsAllowed} = usePropsFromParams<ChannelInfoRouteProps>();
+    const {title, channelId, groupCallsAllowed, focusAttributeFieldId} = usePropsFromParams<ChannelInfoRouteProps>();
     const theme = useTheme();
 
     useNavigationHeader({
@@ -31,6 +32,7 @@ export default function ChannelInfoRoute() {
         <ChannelInfoScreen
             channelId={channelId}
             groupCallsAllowed={groupCallsAllowed}
+            focusAttributeFieldId={focusAttributeFieldId}
         />
     );
 }

@@ -14,6 +14,7 @@ import type {WithDatabaseArgs} from '@typings/database/database';
 
 type Props = WithDatabaseArgs & {
     channelId: string;
+    focusFieldId?: string;
 }
 
 const EMPTY: ResolvedChannelAttribute[] = [];

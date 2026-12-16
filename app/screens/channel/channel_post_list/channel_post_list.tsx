@@ -27,6 +27,7 @@ type Props = {
     contentContainerStyle?: StyleProp<AnimatedStyle<ViewStyle>>;
     isCRTEnabled: boolean;
     lastViewedAt: number;
+    moreMessagesMinTop: number;
     posts: PostModel[];
     shouldShowJoinLeaveMessages: boolean;
 }
@@ -39,7 +40,7 @@ const styles = StyleSheet.create({
 
 const ChannelPostList = ({
     channelId, contentContainerStyle, isCRTEnabled,
-    lastViewedAt, posts, shouldShowJoinLeaveMessages,
+    lastViewedAt, moreMessagesMinTop, posts, shouldShowJoinLeaveMessages,
 }: Props) => {
     const appState = useAppState();
     const isTablet = useIsTablet();
@@ -138,6 +139,7 @@ const ChannelPostList = ({
             footer={intro}
             lastViewedAt={lastViewedAt}
             location={Screens.CHANNEL}
+            moreMessagesMinTop={moreMessagesMinTop}
             onEndReached={onEndReached}
             onViewableItemsChanged={onViewablePostsChanged}
             posts={posts}
