@@ -57,6 +57,7 @@ import TestHelper from '@test/test_helper';
 import type {CallJobState, CallsVersionInfo} from '@mattermost/calls/lib/types';
 
 const mockClient = {
+    callsPluginId: 'com.mattermost.calls',
     getCalls: jest.fn(() => [
         {
             call: {
@@ -254,6 +255,7 @@ describe('Actions.Calls', () => {
             ]
         ));
         mockClient.enableChannelCalls.mockClear();
+        mockClient.callsPluginId = 'com.mattermost.calls';
 
         // Reset rather than clear: tests that set a persistent channel here must not leak it
         // into the tests that follow.
@@ -1397,6 +1399,27 @@ describe('Actions.Calls', () => {
         expect(disabledResult).toBeUndefined();
         expect(mockClient.getCallsConfig).toHaveBeenCalledTimes(1);
         expect(mockClient.getCalls).toHaveBeenCalledTimes(1);
+    });
+
+    it('checkIsCallsPluginEnabled detects the v2 plugin id', async () => {
+        mockClient.getPluginsManifests.mockReturnValueOnce([{id: 'com.mattermost.calls_v2'}]);
+        const result = await CallsActions.checkIsCallsPluginEnabled('server1');
+        expect(result.data).toBe(true);
+        expect(mockClient.callsPluginId).toBe('com.mattermost.calls_v2');
+    });
+
+    it('checkIsCallsPluginEnabled prefers v2 when both are enabled', async () => {
+        mockClient.getPluginsManifests.mockReturnValueOnce([{id: 'com.mattermost.calls'}, {id: 'com.mattermost.calls_v2'}]);
+        await CallsActions.checkIsCallsPluginEnabled('server1');
+        expect(mockClient.callsPluginId).toBe('com.mattermost.calls_v2');
+    });
+
+    it('checkIsCallsPluginEnabled keeps the previous plugin id when none is enabled', async () => {
+        mockClient.callsPluginId = 'com.mattermost.calls_v2';
+        mockClient.getPluginsManifests.mockReturnValueOnce([]);
+        const result = await CallsActions.checkIsCallsPluginEnabled('server1');
+        expect(result.data).toBe(false);
+        expect(mockClient.callsPluginId).toBe('com.mattermost.calls_v2');
     });
 
     it('checkIsCallsPluginEnabled', async () => {
