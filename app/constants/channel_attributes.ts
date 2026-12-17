@@ -78,6 +78,9 @@ export const NEUTRAL_CHIP_HEADER_TEXT = '#1D2433';
 // access_control group. Used to scope deletions and field-event fanout to only
 // the rows that belong here — the group is shared with user/session fields that
 // belong to other features.
-const OWNED_OBJECT_TYPE_LIST = [CLASSIFICATIONS_SYSTEM_OBJECT_TYPE, CHANNEL_ATTRIBUTE_OBJECT_TYPE] as const;
+//
+// 'post' is the value of POST_ATTRIBUTE_OBJECT_TYPE, spelled out because that file
+// imports this one for the group name.
+const OWNED_OBJECT_TYPE_LIST = [CLASSIFICATIONS_SYSTEM_OBJECT_TYPE, CHANNEL_ATTRIBUTE_OBJECT_TYPE, 'post'] as const;
 export type OwnedObjectType = typeof OWNED_OBJECT_TYPE_LIST[number];
 export const OWNED_OBJECT_TYPES = new Set<PropertyFieldObjectType>(OWNED_OBJECT_TYPE_LIST);

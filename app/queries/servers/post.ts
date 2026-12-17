@@ -21,7 +21,7 @@ import type PostModel from '@typings/database/models/servers/post';
 import type PostInChannelModel from '@typings/database/models/servers/posts_in_channel';
 import type PostsInThreadModel from '@typings/database/models/servers/posts_in_thread';
 
-const {SERVER: {POST, POSTS_IN_CHANNEL, POSTS_IN_THREAD}} = MM_TABLES;
+const {SERVER: {POST, POSTS_IN_CHANNEL, POSTS_IN_THREAD, PROPERTY_VALUE}} = MM_TABLES;
 
 const DEFAULT_BURN_ON_READ_DURATION_SECONDS = '600';
 const DEFAULT_BURN_ON_READ_MAXIMUM_TTL_SECONDS = '604800';
@@ -37,6 +37,18 @@ export const prepareDeletePost = async (post: PostModel): Promise<Model[]> => {
         } catch {
             // Record not found, do nothing
         }
+    }
+
+    // Attribute values are keyed by post id in a table of their own, so no relation reaches them.
+    // Another target type can hold the same id, so the type is part of the match.
+    try {
+        const values = await post.database.get(PROPERTY_VALUE).query(
+            Q.where('target_id', post.id),
+            Q.where('target_type', 'post'),
+        ).fetch();
+        preparedModels.push(...values.map((value) => value.prepareDestroyPermanently()));
+    } catch {
+        // Values not found, do nothing
     }
 
     // If the post is a root post, delete the postsInThread model

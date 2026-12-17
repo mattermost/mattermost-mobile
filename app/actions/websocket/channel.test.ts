@@ -2,8 +2,8 @@
 // See LICENSE.txt for license information.
 
 import {addChannelToDefaultCategory, handleConvertedGMCategories} from '@actions/local/category';
-import {markChannelAsViewed, removeCurrentUserFromChannel, setChannelDeleteAt, storeMyChannelsForTeam, updateChannelInfoFromChannel, updateMyChannelFromWebsocket, deletePostsForChannel} from '@actions/local/channel';
-import {storePostsForChannel} from '@actions/local/post';
+import {markChannelAsViewed, removeCurrentUserFromChannel, setChannelDeleteAt, storeMyChannelsForTeam, updateChannelInfoFromChannel, updateLastPostAt, updateMyChannelFromWebsocket, updateMyChannelLastFetchedAt, deletePostsForChannel} from '@actions/local/channel';
+import {batchRecordsAndDeleteRevokedFiles, storePostsForChannel} from '@actions/local/post';
 import {fetchMyChannel, fetchChannelById, fetchMissingDirectChannelsInfo} from '@actions/remote/channel';
 import {fetchPostsForChannel} from '@actions/remote/post';
 import {fetchRolesIfNeeded} from '@actions/remote/role';
@@ -11,7 +11,8 @@ import {fetchUsersByIds, updateUsersNoLongerVisible} from '@actions/remote/user'
 import {invalidateRedactionForChannelMembership} from '@actions/websocket/access_control';
 import {leaveCall} from '@calls/actions/calls';
 import {getCurrentCall} from '@calls/state';
-import {General} from '@constants';
+import {ActionType, General} from '@constants';
+import {MM_TABLES, SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import {deleteChannelMembership, getChannelById, getCurrentChannel, getMyChannel, prepareMyChannelsForTeam} from '@queries/servers/channel';
 import {setCurrentTeamId, getCurrentChannelId, getCurrentTeamId, getCurrentUserId, canViewArchivedChannels} from '@queries/servers/system';
@@ -21,6 +22,7 @@ import TestHelper from '@test/test_helper';
 
 import {handleChannelCreatedEvent, handleChannelUnarchiveEvent, handleChannelConvertedEvent, handleChannelUpdatedEvent, handleChannelViewedEvent, handleMultipleChannelsViewedEvent, handleChannelMemberUpdatedEvent, handleChannelDeletedEvent, handleDirectAddedEvent, handleUserAddedToChannelEvent, handleUserRemovedFromChannelEvent} from './channel';
 
+import type {PropertyValueModel} from '@database/models/server';
 import type ServerDataOperator from '@database/operator/server_data_operator';
 import type ChannelModel from '@typings/database/models/servers/channel';
 
@@ -500,7 +502,52 @@ describe('WebSocket Channel Actions', () => {
             expect(prepareMyChannelsForTeam).toHaveBeenCalled();
             expect(addChannelToDefaultCategory).toHaveBeenCalledWith(serverUrl, channel, true);
             expect(fetchPostsForChannel).toHaveBeenCalledWith(serverUrl, channelId, true);
-            expect(storePostsForChannel).toHaveBeenCalledWith(serverUrl, channelId, [{}], ['order'], 'prev_id', 'action', [{}], true, undefined);
+            expect(storePostsForChannel).toHaveBeenCalledWith(serverUrl, channelId, [{}], ['order'], 'prev_id', 'action', [{}], true, undefined, undefined);
+        });
+
+        it('should take no attribute values for a post a websocket event wrote to after the catch-up fetch started', async () => {
+            const {operator: dbOperator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+            const Actual = jest.requireActual('@store/ephemeral_store').default;
+            jest.mocked(EphemeralStore.createPostAttributeValuesTouchedCheck).mockImplementation(Actual.createPostAttributeValuesTouchedCheck);
+
+            // The real storing and committing, with the channel bookkeeping around them stubbed.
+            const actualPost = jest.requireActual('@actions/local/post');
+            jest.mocked(storePostsForChannel).mockImplementation(actualPost.storePostsForChannel);
+            jest.mocked(batchRecordsAndDeleteRevokedFiles).mockImplementation(actualPost.batchRecordsAndDeleteRevokedFiles);
+            jest.mocked(updateMyChannelLastFetchedAt).mockResolvedValue({member: undefined} as never);
+            jest.mocked(updateLastPostAt).mockResolvedValue({member: undefined} as never);
+
+            await dbOperator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.ACCESS_CONTROL_GROUP_ID, value: 'ac'}], prepareRecordsOnly: false});
+            const value = (postId: string, v: string): PropertyValue<unknown> => ({
+                id: `val-${postId}`, field_id: 'f1', target_id: postId, target_type: 'post', group_id: 'ac', value: v, create_at: 1, update_at: 1, delete_at: 0,
+            });
+            await dbOperator.handlePropertyValues({values: [value('touched', 'live'), value('untouched', 'live')], prepareRecordsOnly: false});
+            const hydrated = (id: string) => TestHelper.fakePost({
+                id,
+                channel_id: channelId,
+                metadata: {property_values: [value(id, 'old')], property_values_unavailable: false},
+            });
+
+            const valuesRequestedAt = Date.now();
+            Actual.markPostAttributeValuesTouched(serverUrl, 'touched');
+            (getCurrentUser as jest.Mock).mockResolvedValue({id: userId});
+            mockedFetchMyChannel.mockResolvedValue({channels: [channel], memberships: [{} as any]});
+            mockedPrepareMyChannelsForTeam.mockResolvedValue([[] as any]);
+            (addChannelToDefaultCategory as jest.Mock).mockResolvedValue({models: []});
+            (fetchPostsForChannel as jest.Mock).mockResolvedValue({
+                posts: [hydrated('touched'), hydrated('untouched')],
+                order: ['touched', 'untouched'],
+                authors: [],
+                actionType: ActionType.POSTS.RECEIVED_SINCE,
+                previousPostId: '',
+                valuesRequestedAt,
+            });
+
+            await handleUserAddedToChannelEvent(serverUrl, msg);
+
+            expect(storePostsForChannel).toHaveBeenCalledWith(serverUrl, channelId, expect.any(Array), ['touched', 'untouched'], '', ActionType.POSTS.RECEIVED_SINCE, [], true, undefined, valuesRequestedAt);
+            const stored = await database.get<PropertyValueModel>(MM_TABLES.SERVER.PROPERTY_VALUE).query().fetch();
+            expect(Object.fromEntries(stored.map((v) => [v.targetId, v.value]))).toEqual({touched: 'live', untouched: 'old'});
         });
 
         it('should handle user added to channel event for current user - already joining', async () => {

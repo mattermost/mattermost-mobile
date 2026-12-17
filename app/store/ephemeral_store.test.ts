@@ -374,3 +374,57 @@ describe('EphemeralStore', () => {
         });
     });
 });
+
+describe('EphemeralStore post attribute values touched', () => {
+    const serverUrl = 'touched.test.com';
+
+    beforeEach(() => {
+        jest.useFakeTimers({doNotFake: ['nextTick']});
+        jest.setSystemTime(10_000);
+    });
+
+    afterEach(() => {
+        jest.useRealTimers();
+    });
+
+    it('should report 0 for a post no event wrote to', () => {
+        expect(EphemeralStore.getPostAttributeValuesTouchedAt(serverUrl, 'post1')).toBe(0);
+    });
+
+    it('should remember the client time of the last write, per server and post', () => {
+        EphemeralStore.markPostAttributeValuesTouched(serverUrl, 'post1');
+        jest.setSystemTime(11_000);
+        EphemeralStore.markPostAttributeValuesTouched(serverUrl, 'post1');
+
+        expect(EphemeralStore.getPostAttributeValuesTouchedAt(serverUrl, 'post1')).toBe(11_000);
+        expect(EphemeralStore.getPostAttributeValuesTouchedAt(serverUrl, 'post2')).toBe(0);
+        expect(EphemeralStore.getPostAttributeValuesTouchedAt('other.server.com', 'post1')).toBe(0);
+    });
+
+    it('should tell a post written to at or after the request started from one written to before', () => {
+        EphemeralStore.markPostAttributeValuesTouched(serverUrl, 'before');
+        jest.setSystemTime(10_500);
+        const requestedAt = Date.now();
+        jest.setSystemTime(10_600);
+        EphemeralStore.markPostAttributeValuesTouched(serverUrl, 'after');
+
+        const touchedSince = EphemeralStore.createPostAttributeValuesTouchedCheck(serverUrl, requestedAt);
+
+        expect(touchedSince('before')).toBe(false);
+        expect(touchedSince('after')).toBe(true);
+        expect(touchedSince('never')).toBe(false);
+    });
+
+    it('should drop old entries once the map is large, and keep the recent ones', () => {
+        for (let i = 0; i < 200; i++) {
+            EphemeralStore.markPostAttributeValuesTouched(serverUrl, `old${i}`);
+        }
+        jest.setSystemTime(10_000 + toMilliseconds({minutes: 6}));
+        EphemeralStore.markPostAttributeValuesTouched(serverUrl, 'recent');
+        EphemeralStore.markPostAttributeValuesTouched(serverUrl, 'recent2');
+
+        expect(EphemeralStore.getPostAttributeValuesTouchedAt(serverUrl, 'old0')).toBe(0);
+        expect(EphemeralStore.getPostAttributeValuesTouchedAt(serverUrl, 'recent')).toBeGreaterThan(0);
+        expect(EphemeralStore.getPostAttributeValuesTouchedAt(serverUrl, 'recent2')).toBeGreaterThan(0);
+    });
+});

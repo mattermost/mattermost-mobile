@@ -46,7 +46,7 @@ export async function processChannelPostsByTeam(
 
         for (const [i, result] of chunkResults.entries()) {
             if (result.status === 'fulfilled') {
-                const {posts, order, previousPostId, authors, actionType, redactionVerifiedEpoch} = result.value;
+                const {posts, order, previousPostId, authors, actionType, redactionVerifiedEpoch, valuesRequestedAt} = result.value;
 
                 // Each channel carries its own epoch; the combined batch below cannot hold one for all.
                 if (posts?.length) {
@@ -69,6 +69,7 @@ export async function processChannelPostsByTeam(
                             authors || [],
                             isCRTEnabled,
                             redactionVerifiedEpoch,
+                            valuesRequestedAt,
                         ),
                     );
                 }

@@ -4,14 +4,16 @@
 import {Q} from '@nozbe/watermelondb';
 
 import {ActionType} from '@constants';
-import {MM_TABLES} from '@constants/database';
+import {MM_TABLES, SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import {queryPostsById, queryPostsChunk} from '@queries/servers/post';
+import EphemeralStore from '@store/ephemeral_store';
 import TestHelper from '@test/test_helper';
 
 import {fetchPostAuthors, fetchPostsForChannel} from './post';
 import {processChannelPostsByTeam} from './post.auxiliary';
 
+import type {PropertyValueModel} from '@database/models/server';
 import type ServerDataOperator from '@database/operator/server_data_operator';
 import type PostsInChannelModel from '@typings/database/models/servers/posts_in_channel';
 
@@ -122,6 +124,34 @@ describe('post.auxilary', () => {
         expect(after.length).toBe(1);
         expect(after[0].earliest).toBe(1000);
         expect(after[0].latest).toBe(9000);
+    });
+
+    it('should take no attribute values for a post a websocket event wrote to after its fetch started', async () => {
+        await operator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.ACCESS_CONTROL_GROUP_ID, value: 'ac'}], prepareRecordsOnly: false});
+        const value = (postId: string, text: string): PropertyValue<unknown> => ({
+            id: `val-${postId}`, field_id: 'f1', target_id: postId, target_type: 'post', group_id: 'ac', value: text, create_at: 1, update_at: 1, delete_at: 0,
+        });
+        await operator.handlePropertyValues({values: [value('touched', 'live'), value('untouched', 'live')], prepareRecordsOnly: false});
+        const hydrated = (id: string) => TestHelper.fakePost({
+            id,
+            channel_id: 'channelid1',
+            user_id: user1.id,
+            metadata: {property_values: [value(id, 'old')], property_values_unavailable: false},
+        });
+
+        // The prefetch request starts, then an event writes to one of the posts, then the response is stored.
+        const valuesRequestedAt = Date.now();
+        EphemeralStore.markPostAttributeValuesTouched(serverUrl, 'touched');
+        (fetchPostsForChannel as jest.Mock).mockResolvedValue({
+            posts: [hydrated('touched'), hydrated('untouched')],
+            order: ['touched', 'untouched'],
+            valuesRequestedAt,
+        });
+
+        await processChannelPostsByTeam(serverUrl, ['channelid1']);
+
+        const stored = await operator.database.get<PropertyValueModel>(MM_TABLES.SERVER.PROPERTY_VALUE).query().fetch();
+        expect(Object.fromEntries(stored.map((v) => [v.targetId, v.value]))).toEqual({touched: 'live', untouched: 'old'});
     });
 
     it('should still batch record even if some posts are returning errors', async () => {

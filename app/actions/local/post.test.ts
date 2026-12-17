@@ -34,7 +34,7 @@ import type {RevokedFile} from '@typings/database/database';
 import type MyChannelModel from '@typings/database/models/servers/my_channel';
 import type PostsInThreadModel from '@typings/database/models/servers/posts_in_thread';
 
-const {SERVER: {DRAFT, FILE, MY_CHANNEL, POST, POSTS_IN_CHANNEL, POSTS_IN_THREAD, REACTION, THREAD, THREAD_PARTICIPANT, THREADS_IN_TEAM}} = MM_TABLES;
+const {SERVER: {DRAFT, FILE, MY_CHANNEL, POST, POSTS_IN_CHANNEL, POSTS_IN_THREAD, PROPERTY_VALUE, REACTION, THREAD, THREAD_PARTICIPANT, THREADS_IN_TEAM}} = MM_TABLES;
 
 const serverUrl = 'baseHandler.test.com';
 let operator: ServerDataOperator;
@@ -428,6 +428,20 @@ describe('deletePosts', () => {
     });
 });
 
+describe('deletePosts: property values', () => {
+    it('should delete the post attribute values of the deleted ids, and only the post ones', async () => {
+        const unsafeExecute = jest.spyOn(operator.database.adapter, 'unsafeExecute').mockResolvedValue();
+
+        await deletePosts(serverUrl, ['post1', 'post2']);
+
+        expect(unsafeExecute).toHaveBeenCalledWith({
+            sqls: expect.arrayContaining([
+                [`DELETE FROM ${PROPERTY_VALUE} WHERE target_type = 'post' AND target_id IN (?,?)`, ['post1', 'post2']],
+            ]),
+        });
+    });
+});
+
 describe('getUsersCountFromMentions', () => {
     it('handle not found database', async () => {
         const num = await getUsersCountFromMentions('foo', []);
@@ -640,6 +654,7 @@ describe('deletePostsInChannelsByCutoff', () => {
             sqls: [
                 [`DELETE FROM ${REACTION} WHERE post_id IN (${postSubquery})`, [channelId]],
                 [`DELETE FROM ${FILE} WHERE post_id IN (${postSubquery})`, [channelId]],
+                [`DELETE FROM ${PROPERTY_VALUE} WHERE target_type = 'post' AND target_id IN (${postSubquery})`, [channelId]],
                 [`DELETE FROM ${POSTS_IN_THREAD} WHERE latest < ${CUTOFF} AND ${rootInChannelsExists}`, [channelId]],
                 [`UPDATE ${POSTS_IN_THREAD} SET earliest = ${CUTOFF} WHERE earliest < ${CUTOFF} AND ${rootInChannelsExists}`, [channelId]],
                 [`DELETE FROM ${THREAD} WHERE id IN (${postSubquery})`, [channelId]],

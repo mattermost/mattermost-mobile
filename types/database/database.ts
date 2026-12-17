@@ -98,6 +98,11 @@ export type HandlePostsArgs = {
   // Supplied only for responses that went through ABAC sanitization; local mutations omit it so the
   // stored value is preserved. Never sent to the server.
   redactionVerifiedEpoch?: number;
+
+  // Says whether a websocket event wrote a post's attribute values after the request that
+  // fetched the post started. Such a post takes no values from the response: nothing is
+  // stored for it and nothing is pruned. Omit it when the posts did not come from a fetch.
+  postValuesTouchedSince?: (postId: string) => boolean;
 };
 
 // Threaded from handlePosts to the transformer on the raw itself, because transformers take no

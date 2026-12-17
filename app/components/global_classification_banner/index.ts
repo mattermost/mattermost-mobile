@@ -4,7 +4,7 @@
 import {withDatabase, withObservables} from '@nozbe/watermelondb/react';
 import {map} from 'rxjs/operators';
 
-import {observeChannelAttributesEnabled, observeClassificationBannerState} from '@queries/servers/properties';
+import {observeChannelAttributesEnabled, observeClassificationBannerState, observePostAttributesEnabled} from '@queries/servers/properties';
 import {observeConfigBooleanValue} from '@queries/servers/system';
 
 import GlobalClassificationBannerContainer, {GLOBAL_BANNER_PORTAL_HOST} from './global_classification_banner_container';
@@ -19,6 +19,7 @@ const enhanced = withObservables([], ({database}: WithDatabaseArgs) => {
         color: state$.pipe(map((s) => s.color)),
         classificationEnabled: observeConfigBooleanValue(database, 'FeatureFlagClassificationMarkings'),
         channelAttributesEnabled: observeChannelAttributesEnabled(database),
+        postAttributesEnabled: observePostAttributesEnabled(database),
     };
 });
 

@@ -1,0 +1,221 @@
+// Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
+// See LICENSE.txt for license information.
+
+import {Q, type Database} from '@nozbe/watermelondb';
+
+import {setAccessControlGroupId} from '@actions/local/channel_attributes';
+import {resyncStaleOptions} from '@actions/remote/classification';
+import {License} from '@constants';
+import {MM_TABLES, SYSTEM_IDENTIFIERS} from '@constants/database';
+import DatabaseManager from '@database/manager';
+import NetworkManager from '@managers/network_manager';
+import EphemeralStore from '@store/ephemeral_store';
+import TestHelper from '@test/test_helper';
+
+import {fetchPostAttributeValues, postAttributeWriteLockKey, resyncPostAttributeOptions} from './post_attributes';
+
+import type {PropertyValueModel} from '@database/models/server';
+import type ServerDataOperator from '@database/operator/server_data_operator';
+
+jest.mock('@actions/remote/classification', () => ({
+    resyncStaleOptions: jest.fn(),
+}));
+
+const serverUrl = 'post-attributes.test.com';
+const groupId = 'access_control_group';
+const postId = 'post1';
+
+const mockClient = {
+    getPropertyValues: jest.fn(),
+};
+
+const makeValue = (fieldId: string, value: unknown, overrides?: Partial<PropertyValue<unknown>>): PropertyValue<unknown> => ({
+    id: `val-${fieldId}`,
+    field_id: fieldId,
+    target_id: postId,
+    target_type: 'post',
+    group_id: groupId,
+    value,
+    create_at: 1,
+    update_at: 1,
+    delete_at: 0,
+    ...overrides,
+});
+
+let database: Database;
+let operator: ServerDataOperator;
+
+const storedValues = async (targetId = postId) => {
+    const records = await database.get<PropertyValueModel>(MM_TABLES.SERVER.PROPERTY_VALUE).query(Q.where('target_id', targetId)).fetch();
+    return records.map((r) => [r.id, r.value]).sort();
+};
+
+const enablePostAttributes = async (enabled = true) => {
+    await operator.handleSystem({
+        systems: [{id: SYSTEM_IDENTIFIERS.LICENSE, value: {IsLicensed: 'true', SkuShortName: License.SKU_SHORT_NAME.EnterpriseAdvanced}}],
+        prepareRecordsOnly: false,
+    });
+    await operator.handleConfigs({
+        configs: [{id: 'BuildEnterpriseReady', value: 'true'}, {id: 'FeatureFlagPostAttributes', value: enabled ? 'true' : 'false'}],
+        configsToDelete: [],
+        prepareRecordsOnly: false,
+    });
+};
+
+beforeAll(() => {
+    // @ts-expect-error mock client
+    NetworkManager.getClient = () => mockClient;
+});
+
+beforeEach(async () => {
+    await DatabaseManager.init([serverUrl]);
+    ({database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl));
+    jest.clearAllMocks();
+    mockClient.getPropertyValues.mockResolvedValue([]);
+    await setAccessControlGroupId(serverUrl, groupId);
+    await operator.handlePosts({
+        actionType: 'POSTS_RECEIVED_NEW',
+        order: [postId],
+        posts: [TestHelper.fakePost({id: postId, channel_id: 'channel1'})],
+        prepareRecordsOnly: false,
+    });
+});
+
+afterEach(async () => {
+    await DatabaseManager.destroyServerDatabase(serverUrl);
+});
+
+describe('fetchPostAttributeValues', () => {
+    it('should store the values the server returns and prune the ones it does not, in our group only', async () => {
+        await enablePostAttributes();
+        await operator.handlePropertyValues({
+            values: [makeValue('stale', 'x'), makeValue('other', 'boards', {id: 'val-boards', group_id: 'boards_group'})],
+            prepareRecordsOnly: false,
+        });
+        mockClient.getPropertyValues.mockResolvedValueOnce([makeValue('fresh', 'y')]);
+
+        const result = await fetchPostAttributeValues(serverUrl, postId);
+
+        expect(result).toEqual({});
+        expect(mockClient.getPropertyValues).toHaveBeenCalledWith('access_control', 'post', postId);
+        expect(await storedValues()).toEqual([['val-boards', 'boards'], ['val-fresh', 'y']]);
+    });
+
+    it('should make no request for a post that is not stored', async () => {
+        await enablePostAttributes();
+
+        await fetchPostAttributeValues(serverUrl, 'unknown-post');
+
+        expect(mockClient.getPropertyValues).not.toHaveBeenCalled();
+    });
+
+    it('should make no request when post attributes are off', async () => {
+        await enablePostAttributes(false);
+
+        await fetchPostAttributeValues(serverUrl, postId);
+
+        expect(mockClient.getPropertyValues).not.toHaveBeenCalled();
+    });
+
+    it('should make one request for two refetches of the same post at the same time', async () => {
+        await enablePostAttributes();
+
+        await Promise.all([fetchPostAttributeValues(serverUrl, postId), fetchPostAttributeValues(serverUrl, postId)]);
+
+        expect(mockClient.getPropertyValues).toHaveBeenCalledTimes(1);
+    });
+
+    it('should make a new request once the one in flight is done', async () => {
+        await enablePostAttributes();
+
+        await fetchPostAttributeValues(serverUrl, postId);
+        await fetchPostAttributeValues(serverUrl, postId);
+
+        expect(mockClient.getPropertyValues).toHaveBeenCalledTimes(2);
+    });
+
+    it('should hold the post\'s lock around the request', async () => {
+        await enablePostAttributes();
+        const events: string[] = [];
+        let queued: Promise<void> = Promise.resolve();
+        mockClient.getPropertyValues.mockImplementationOnce(async () => {
+            // Anything that takes the lock queues behind the fetch, which is still holding it here.
+            queued = EphemeralStore.runExclusive(postAttributeWriteLockKey(serverUrl, postId), async () => {
+                events.push('lock taken by someone else');
+            });
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            events.push('request done');
+            return [];
+        });
+
+        await fetchPostAttributeValues(serverUrl, postId);
+        await queued;
+
+        expect(events).toEqual(['request done', 'lock taken by someone else']);
+    });
+
+    it('should wait for the lock of the post before it makes the request', async () => {
+        await enablePostAttributes();
+        let release: () => void = () => undefined;
+        const held = EphemeralStore.runExclusive(postAttributeWriteLockKey(serverUrl, postId), () => new Promise<void>((resolve) => {
+            release = resolve;
+        }));
+
+        const fetched = fetchPostAttributeValues(serverUrl, postId);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(mockClient.getPropertyValues).not.toHaveBeenCalled();
+
+        release();
+        await Promise.all([held, fetched]);
+        expect(mockClient.getPropertyValues).toHaveBeenCalledTimes(1);
+    });
+
+    it('should return the error, and store nothing, when the request fails', async () => {
+        await enablePostAttributes();
+        mockClient.getPropertyValues.mockRejectedValueOnce(new Error('boom'));
+
+        const result = await fetchPostAttributeValues(serverUrl, postId);
+
+        expect(result.error).toBeDefined();
+        expect(await storedValues()).toEqual([]);
+    });
+
+    it('should only merge the values while the group id is unknown', async () => {
+        await enablePostAttributes();
+        await setAccessControlGroupId(serverUrl, '');
+        await operator.handlePropertyValues({values: [makeValue('kept', 'x')], prepareRecordsOnly: false});
+        mockClient.getPropertyValues.mockResolvedValueOnce([makeValue('fresh', 'y')]);
+
+        await fetchPostAttributeValues(serverUrl, postId);
+
+        expect(await storedValues()).toEqual([['val-fresh', 'y'], ['val-kept', 'x']]);
+    });
+});
+
+describe('resyncPostAttributeOptions', () => {
+    const mockedResync = jest.mocked(resyncStaleOptions);
+
+    it('should ask for a field refetch with the unresolved option ids of each field', async () => {
+        await resyncPostAttributeOptions(serverUrl, [{fieldId: 'f1', optionIds: ['o1', 'o2']}]);
+
+        expect(mockedResync).toHaveBeenCalledTimes(1);
+        expect(mockedResync).toHaveBeenCalledWith(serverUrl, database, [{field_id: 'f1', value: ['o1', 'o2']}]);
+    });
+
+    it('should not ask again for an option whose refetch is in flight', async () => {
+        let finish: () => void = () => undefined;
+        mockedResync.mockImplementationOnce(() => new Promise<void>((resolve) => {
+            finish = resolve;
+        }));
+
+        const first = resyncPostAttributeOptions(serverUrl, [{fieldId: 'f1', optionIds: ['o1']}]);
+        await resyncPostAttributeOptions(serverUrl, [{fieldId: 'f1', optionIds: ['o1']}]);
+        expect(mockedResync).toHaveBeenCalledTimes(1);
+
+        await resyncPostAttributeOptions(serverUrl, [{fieldId: 'f1', optionIds: ['o1', 'o2']}]);
+        expect(mockedResync).toHaveBeenLastCalledWith(serverUrl, database, [{field_id: 'f1', value: ['o2']}]);
+
+        finish();
+        await first;
+    });
+});

@@ -226,7 +226,7 @@ export async function refreshChannelAttributeData(serverUrl: string, channelId?:
  * per-option guard is what stops an option that is genuinely gone server-side
  * from causing a refetch loop.
  */
-async function resyncStaleOptions(serverUrl: string, database: Database, values: Array<PropertyValue<string>>) {
+export async function resyncStaleOptions(serverUrl: string, database: Database, values: Array<Pick<PropertyValue<unknown>, 'field_id' | 'value'>>) {
     // A multiselect value is an array, so both shapes have to be flattened before
     // anything can be compared against a field's option list.
     // Cache key is fieldId:optionId — scoped to the field so a short option ID

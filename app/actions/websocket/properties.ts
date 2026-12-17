@@ -3,8 +3,10 @@
 
 import {channelAttributeWriteLockKey} from '@actions/remote/channel_attributes';
 import {accessControlWriteLockKey, fetchAccessControlAttributeFields, fetchChannelAttributeValues} from '@actions/remote/classification';
+import {fetchPostAttributeValues, postAttributeWriteLockKey} from '@actions/remote/post_attributes';
 import {CHANNEL_ATTRIBUTE_OBJECT_TYPE, OWNED_OBJECT_TYPES, type OwnedObjectType} from '@constants/channel_attributes';
 import {CLASSIFICATIONS_SYSTEM_OBJECT_TYPE} from '@constants/classification';
+import {POST_ATTRIBUTE_OBJECT_TYPE} from '@constants/post_attributes';
 import DatabaseManager from '@database/manager';
 import {getAccessControlGroupId, getPropertyValuesByFieldId, getPropertyValuesByTargetAndField} from '@queries/servers/properties';
 import EphemeralStore from '@store/ephemeral_store';
@@ -76,10 +78,23 @@ function valueLockKey(serverUrl: string, targetType: string, targetId: string) {
     if (targetType === 'channel') {
         return channelAttributeWriteLockKey(serverUrl, targetId);
     }
+    if (targetType === POST_ATTRIBUTE_OBJECT_TYPE) {
+        return postAttributeWriteLockKey(serverUrl, targetId);
+    }
     if (targetType === 'system') {
         return accessControlWriteLockKey(serverUrl);
     }
     return '';
+}
+
+// A post list fetched before this write must not apply its older values over it, so each
+// websocket write to a post's values notes the time, before it commits.
+function markPostValuesTouched(serverUrl: string, targets: Array<{targetType: string; targetId: string}>) {
+    for (const {targetType, targetId} of targets) {
+        if (targetType === POST_ATTRIBUTE_OBJECT_TYPE) {
+            EphemeralStore.markPostAttributeValuesTouched(serverUrl, targetId);
+        }
+    }
 }
 
 // Stamping delete_at is how the operator is told to remove a row; it has no
@@ -101,6 +116,8 @@ async function destroyValues(serverUrl: string, operator: ServerDataOperator, st
         return;
     }
 
+    markPostValuesTouched(serverUrl, stale);
+
     const lockKeys = [...new Set(stale.map((value) => valueLockKey(serverUrl, value.targetType, value.targetId)).filter(Boolean))].sort();
 
     const withLock = (index: number): Promise<void> => {
@@ -115,6 +132,8 @@ async function destroyValues(serverUrl: string, operator: ServerDataOperator, st
 // flight holds it, and looking up before that fetch commits would miss the row it is about to
 // store.
 async function deleteValuesMatching(serverUrl: string, database: Database, operator: ServerDataOperator, rows: Array<PropertyValue<string>>) {
+    markPostValuesTouched(serverUrl, rows.map((row) => ({targetType: row.target_type, targetId: row.target_id})));
+
     for (const row of rows) {
         const removeMatches = async () => {
             const stale = await getPropertyValuesByTargetAndField(database, row.target_id, row.field_id, row.group_id);
@@ -132,6 +151,11 @@ async function deleteValuesMatching(serverUrl: string, database: Database, opera
 const REFETCH_VALUES: Record<OwnedObjectType, (serverUrl: string, targetId: string) => Promise<unknown>> = {
     [CHANNEL_ATTRIBUTE_OBJECT_TYPE]: (serverUrl, targetId) => fetchChannelAttributeValues(serverUrl, targetId, true),
     [CLASSIFICATIONS_SYSTEM_OBJECT_TYPE]: (serverUrl) => fetchAccessControlAttributeFields(serverUrl, true),
+    [POST_ATTRIBUTE_OBJECT_TYPE]: (serverUrl, targetId) => {
+        // The refetch writes the post's values, so a post list fetched before this event is stale.
+        EphemeralStore.markPostAttributeValuesTouched(serverUrl, targetId);
+        return fetchPostAttributeValues(serverUrl, targetId);
+    },
 };
 
 const isOwnedObjectType = (type: string | undefined): type is OwnedObjectType => OWNED_OBJECT_TYPES.has(type as PropertyFieldObjectType);
@@ -194,7 +218,8 @@ export async function handlePropertyValuesUpdated(serverUrl: string, msg: WebSoc
                     await operator.batchRecords(models, 'handlePropertyValuesUpdated', true);
                 };
                 const targetId = data.target_id ?? upserts[0].target_id;
-                const lockTargetType = ['channel', 'system'].find((type) => upserts.some((v) => v.target_type === type)) ?? '';
+                const lockTargetType = ['channel', POST_ATTRIBUTE_OBJECT_TYPE, 'system'].find((type) => upserts.some((v) => v.target_type === type)) ?? '';
+                markPostValuesTouched(serverUrl, upserts.map((v) => ({targetType: v.target_type, targetId: v.target_id})));
                 const lockKey = valueLockKey(serverUrl, lockTargetType, targetId);
                 if (lockKey) {
                     await EphemeralStore.runExclusive(lockKey, persistValues);

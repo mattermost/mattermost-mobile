@@ -12,6 +12,8 @@ import {toMilliseconds} from '@utils/datetime';
 
 const TIME_TO_CLEAR_WEBSOCKET_ACTIONS = toMilliseconds({seconds: 30});
 const TIME_TO_CLEAR_RECENTLY_UNSAVED_SAVED_POSTS = toMilliseconds({minutes: 2});
+const POST_ATTRIBUTE_TOUCHED_TTL = toMilliseconds({minutes: 5});
+const POST_ATTRIBUTE_TOUCHED_MAX_ENTRIES = 200;
 
 export type PendingChannelAccessChecks = {
     teamIds: Set<string>;
@@ -82,6 +84,11 @@ class EphemeralStoreSingleton {
     // repeated channel switch does not refetch. Values stay fresh afterwards via
     // websocket events; the set is cleared when the connection drops.
     private channelAttributeValuesSynced: {[serverUrl: string]: BehaviorSubject<Set<string>>} = {};
+
+    // When a websocket event last wrote a post's attribute values, by client time. A post
+    // fetch that started before that time must not apply its (older) values. Only recent
+    // entries matter, since a request does not outlive them; see markPostAttributeValuesTouched.
+    private postAttributeValuesTouchedAt: {[serverUrl: string]: Map<string, number>} = {};
 
     // Permalink previews whose linked post fetch already ran, keyed per server. Cleared on logout:
     // keys embed the redaction epoch, which restarts from the same values once the database is
@@ -593,6 +600,37 @@ class EphemeralStoreSingleton {
     // Emits an empty set rather than dropping the subject, so open observers see the reset.
     clearChannelAttributeValuesSynced = (serverUrl: string) => {
         this.channelAttributeValuesSynced[serverUrl]?.next(new Set());
+    };
+
+    markPostAttributeValuesTouched = (serverUrl: string, postId: string) => {
+        const now = Date.now();
+        if (!this.postAttributeValuesTouchedAt[serverUrl]) {
+            this.postAttributeValuesTouchedAt[serverUrl] = new Map();
+        }
+        const touched = this.postAttributeValuesTouchedAt[serverUrl];
+        touched.set(postId, now);
+
+        // Drop what no request in flight can still be older than, so the map does not grow
+        // with every post whose values ever changed.
+        if (touched.size > POST_ATTRIBUTE_TOUCHED_MAX_ENTRIES) {
+            for (const [id, at] of touched) {
+                if (now - at > POST_ATTRIBUTE_TOUCHED_TTL) {
+                    touched.delete(id);
+                }
+            }
+        }
+    };
+
+    getPostAttributeValuesTouchedAt = (serverUrl: string, postId: string) => {
+        return this.postAttributeValuesTouchedAt[serverUrl]?.get(postId) ?? 0;
+    };
+
+    /**
+     * A check for handlePosts: whether a post's values were written by a websocket event
+     * at or after `requestedAt`, the client time a post fetch started.
+     */
+    createPostAttributeValuesTouchedCheck = (serverUrl: string, requestedAt: number) => {
+        return (postId: string) => this.getPostAttributeValuesTouchedAt(serverUrl, postId) >= requestedAt;
     };
 
     hasLinkedPostFetchAttempt = (serverUrl: string, attemptKey: string) => {

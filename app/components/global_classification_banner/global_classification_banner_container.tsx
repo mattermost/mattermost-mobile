@@ -28,11 +28,12 @@ type Props = {
     color: string;
     classificationEnabled: boolean;
     channelAttributesEnabled: boolean;
+    postAttributesEnabled: boolean;
     hostName: string;
     children: React.ReactNode;
 }
 
-export default function GlobalClassificationBannerContainer({visible, levelName, color, classificationEnabled, channelAttributesEnabled, hostName, children}: Props) {
+export default function GlobalClassificationBannerContainer({visible, levelName, color, classificationEnabled, channelAttributesEnabled, postAttributesEnabled, hostName, children}: Props) {
     const serverUrl = useServerUrl();
     const realInsets = useSafeAreaInsets();
 
@@ -54,19 +55,21 @@ export default function GlobalClassificationBannerContainer({visible, levelName,
     // config_changed websocket). A server switch is a cache-respecting mount, not
     // a flag flip, so the previous values are scoped per server.
     //
-    // Both flags matter: the fetch is what publishes the property group id, and
+    // Every flag matters: the fetch is what publishes the property group id, and
     // without forcing it, turning channel attributes on mid-session left the chips
-    // and Channel Info rows empty until the one-hour cache expired.
-    const prev = useRef({serverUrl, classification: classificationEnabled, attributes: channelAttributesEnabled});
+    // and Channel Info rows empty until the one-hour cache expired. Post attributes
+    // are fetched by the same request, so they are in the same position.
+    const prev = useRef({serverUrl, classification: classificationEnabled, attributes: channelAttributesEnabled, posts: postAttributesEnabled});
     useEffect(() => {
         const sameServer = prev.current.serverUrl === serverUrl;
         const flagChanged = sameServer && (
             prev.current.classification !== classificationEnabled ||
-            prev.current.attributes !== channelAttributesEnabled
+            prev.current.attributes !== channelAttributesEnabled ||
+            prev.current.posts !== postAttributesEnabled
         );
-        prev.current = {serverUrl, classification: classificationEnabled, attributes: channelAttributesEnabled};
+        prev.current = {serverUrl, classification: classificationEnabled, attributes: channelAttributesEnabled, posts: postAttributesEnabled};
         fetchAccessControlAttributeFields(serverUrl, flagChanged);
-    }, [serverUrl, classificationEnabled, channelAttributesEnabled]);
+    }, [serverUrl, classificationEnabled, channelAttributesEnabled, postAttributesEnabled]);
 
     return (
         <>
