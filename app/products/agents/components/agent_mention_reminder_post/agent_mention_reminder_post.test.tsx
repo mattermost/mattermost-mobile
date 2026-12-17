@@ -30,7 +30,8 @@ jest.mock('@hooks/utils', () => ({
 }));
 
 const LINK_TESTID = 'agents.agent_mention_reminder_post.loop_in_link';
-const botProps = {bot_username: 'ai-bot', bot_display_name: 'AI Bot', target_post_id: 'target-1'};
+const TARGET_POST_ID = 'a1b2c3d4e5f6g7h8i9j0k1l2m3';
+const botProps = {bot_username: 'ai-bot', bot_display_name: 'AI Bot', target_post_id: TARGET_POST_ID};
 
 const makePost = (props: Record<string, unknown>, message = 'raw reminder message'): PostModel =>
     TestHelper.fakePostModel({id: 'reminder-1', message, props}) as PostModel;
@@ -52,7 +53,7 @@ describe('AgentMentionReminderPost', () => {
     });
 
     it('should fall back to the bot username when no display name is provided', () => {
-        const {getByText} = renderWithIntlAndTheme(<AgentMentionReminderPost post={makePost({bot_username: 'ai-bot', target_post_id: 'target-1'})}/>);
+        const {getByText} = renderWithIntlAndTheme(<AgentMentionReminderPost post={makePost({bot_username: 'ai-bot', target_post_id: TARGET_POST_ID})}/>);
 
         expect(getByText('click here to loop in @ai-bot')).toBeTruthy();
     });
@@ -77,6 +78,40 @@ describe('AgentMentionReminderPost', () => {
         expect(queryByTestId(LINK_TESTID)).toBeNull();
     });
 
+    it.each<unknown>([
+        '',
+        null,
+        '../x',
+        '%2e%2e/x',
+        '%252e%252e%252fx',
+        'a?b',
+        'a#b',
+        'a/b',
+        'a\\b',
+        'target-1',
+        'a'.repeat(25),
+        'a'.repeat(27),
+        'A'.repeat(26),
+        `${TARGET_POST_ID}/../x`,
+        `../${TARGET_POST_ID}`,
+        `${TARGET_POST_ID}\n`,
+        `${'a'.repeat(25)}\u0430`,
+        123,
+        [TARGET_POST_ID],
+        {toString: () => TARGET_POST_ID},
+    ])('should render the raw message with no link when target_post_id is %p', (targetPostId) => {
+        const hasLoopedInSpy = jest.spyOn(loopInStore, 'hasLoopedIn');
+        const {getByText, queryByTestId} = renderWithIntlAndTheme(
+            <AgentMentionReminderPost post={makePost({bot_username: 'ai-bot', target_post_id: targetPostId}, 'You must @mention an agent.')}/>,
+        );
+
+        expect(getByText('You must @mention an agent.')).toBeTruthy();
+        expect(queryByTestId(LINK_TESTID)).toBeNull();
+        expect(hasLoopedInSpy).not.toHaveBeenCalled();
+        expect(loopInAgent).not.toHaveBeenCalled();
+        hasLoopedInSpy.mockRestore();
+    });
+
     it('should fire loop-in once, guard re-entry while pending, then show the confirmation on success', async () => {
         let resolveLoop: (value: {error?: unknown}) => void = () => {};
         (loopInAgent as jest.Mock).mockReturnValue(new Promise((resolve) => {
@@ -92,7 +127,7 @@ describe('AgentMentionReminderPost', () => {
         // Pending: the request fired once with the target post id + bot username,
         // and the confirmation is not shown yet.
         expect(loopInAgent).toHaveBeenCalledTimes(1);
-        expect(loopInAgent).toHaveBeenCalledWith('https://test.mattermost.com', 'target-1', 'ai-bot');
+        expect(loopInAgent).toHaveBeenCalledWith('https://test.mattermost.com', TARGET_POST_ID, 'ai-bot');
         expect(queryByText('Looped in @AI Bot.')).toBeNull();
 
         // A second tap while pending is a no-op.
@@ -136,5 +171,24 @@ describe('AgentMentionReminderPost', () => {
         const remounted = renderWithIntlAndTheme(<AgentMentionReminderPost post={makePost(botProps)}/>);
         expect(remounted.getByText('Looped in @AI Bot.')).toBeTruthy();
         expect(remounted.queryByTestId(LINK_TESTID)).toBeNull();
+    });
+
+    it('should render the raw message with no link when a previously valid target_post_id updates to an invalid value', async () => {
+        (loopInAgent as jest.Mock).mockResolvedValue({});
+
+        const {getByTestId, getByText, queryByTestId, rerender} = renderWithIntlAndTheme(
+            <AgentMentionReminderPost post={makePost(botProps, 'You must @mention an agent.')}/>,
+        );
+        await act(async () => {
+            fireEvent.press(getByTestId(LINK_TESTID));
+        });
+        expect(getByText('Looped in @AI Bot.')).toBeTruthy();
+
+        rerender(
+            <AgentMentionReminderPost post={makePost({...botProps, target_post_id: '../x'}, 'You must @mention an agent.')}/>,
+        );
+        expect(getByText('You must @mention an agent.')).toBeTruthy();
+        expect(queryByTestId(LINK_TESTID)).toBeNull();
+        expect(loopInAgent).toHaveBeenCalledTimes(1);
     });
 });
