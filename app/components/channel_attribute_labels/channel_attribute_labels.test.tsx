@@ -83,6 +83,28 @@ describe('ChannelAttributeLabels', () => {
         expect(getByText('+1')).toBeTruthy();
     });
 
+    it('should announce hidden placeholders as missing values, apart from hidden values', () => {
+        const {getByTestId, rerender} = renderWithIntlAndTheme(
+            <ChannelAttributeLabels
+                attributes={[resolved('field-1', 'classification', ['SECRET'])]}
+                missingFields={[missing('field-2', 'sensitivity'), missing('field-3', 'region')]}
+                onSetValuePress={jest.fn()}
+            />,
+        );
+
+        expect(getByTestId('channel_attribute_labels.overflow')).toHaveProp('accessibilityLabel', '1 missing attribute value');
+
+        rerender(
+            <ChannelAttributeLabels
+                attributes={[resolved('field-1', 'program', ['ROOT', 'LEVEL2', 'LEVEL3'])]}
+                missingFields={[missing('field-2', 'sensitivity'), missing('field-3', 'region')]}
+                onSetValuePress={jest.fn()}
+            />,
+        );
+
+        expect(getByTestId('channel_attribute_labels.overflow')).toHaveProp('accessibilityLabel', '1 more attribute value and 2 missing attribute values');
+    });
+
     it('should list overflowed placeholders in the overflow sheet', () => {
         const {getByTestId} = renderWithIntlAndTheme(
             <ChannelAttributeLabels
