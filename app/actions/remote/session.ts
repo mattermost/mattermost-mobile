@@ -353,10 +353,14 @@ export const ssoLogin = async (serverUrl: string, serverDisplayName: string, ser
 
 export const ssoLoginWithCodeExchange = async (serverUrl: string, serverDisplayName: string, serverIdentifier: string, loginCode: string, samlChallenge: Pick<SAMLChallenge, 'codeVerifier' | 'state'>, preauthSecret?: string): Promise<LoginActionResponse> => {
     const client = NetworkManager.getClient(serverUrl);
-    const {token, csrf} = await client.exchangeSsoLoginCode(loginCode, samlChallenge.codeVerifier, samlChallenge.state);
-
-    client.setClientCredentials(token, preauthSecret);
-    client.setCSRFToken(csrf);
+    try {
+        const {token, csrf} = await client.exchangeSsoLoginCode(loginCode, samlChallenge.codeVerifier, samlChallenge.state);
+        client.setClientCredentials(token, preauthSecret);
+        client.setCSRFToken(csrf);
+    } catch (error) {
+        logDebug('error on ssoLoginWithCodeExchange', getFullErrorMessage(error));
+        return {error, failed: true};
+    }
 
     const result = await completeSSOLogin(serverUrl, serverDisplayName, serverIdentifier, client);
     return result;

@@ -10,6 +10,7 @@ import {CLASSIFICATIONS_GROUP_NAME, CLASSIFICATIONS_SYSTEM_VALUE_TARGET_ID} from
 import {MM_TABLES} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import NetworkManager from '@managers/network_manager';
+import {getAccessControlGroupId} from '@queries/servers/properties';
 import {getConfigValue} from '@queries/servers/system';
 import EphemeralStore from '@store/ephemeral_store';
 
@@ -581,6 +582,56 @@ describe('fetchAccessControlAttributeFields', () => {
             const values = await getStoredValues(database, CLASSIFICATIONS_SYSTEM_VALUE_TARGET_ID);
             expect(values).toHaveLength(1);
             expect(values[0].value).toBe('opt-top-secret');
+        });
+
+        it('should search for the system and channel fields when only ChannelAttributes is on', async () => {
+            setConfig({FeatureFlagChannelAttributes: 'true', Version: '11.10.0'});
+            mockClient.searchPropertyFields.mockResolvedValueOnce([systemField, channelField]);
+            mockClient.getSystemPropertyValues.mockResolvedValueOnce([]);
+
+            await fetchAccessControlAttributeFields(serverUrl);
+
+            expect(mockClient.searchPropertyFields).toHaveBeenCalledWith(CLASSIFICATIONS_GROUP_NAME, expect.objectContaining({
+                object_types: ['system', 'channel'],
+            }));
+            expect(mockClient.getSystemPropertyValues).toHaveBeenCalledTimes(1);
+        });
+
+        it('should remove the fields and clear the group id when every flag is off', async () => {
+            const {operator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+            await operator.handlePropertyFields({fields: [systemField, channelField], prepareRecordsOnly: false});
+            await setAccessControlGroupId(serverUrl, CLASSIFICATIONS_GROUP_NAME);
+
+            setConfig({FeatureFlagClassificationMarkings: 'false', FeatureFlagChannelAttributes: 'false', Version: '11.10.0'});
+            await fetchAccessControlAttributeFields(serverUrl);
+
+            expect(mockClient.searchPropertyFields).not.toHaveBeenCalled();
+            expect(await getStoredFields(database)).toHaveLength(0);
+            expect(await getAccessControlGroupId(database)).toBe('');
+        });
+
+        it('should store the group id when the fields are fetched', async () => {
+            setConfig({FeatureFlagChannelAttributes: 'true', Version: '11.10.0'});
+            mockClient.searchPropertyFields.mockResolvedValueOnce([systemField, channelField]);
+            mockClient.getSystemPropertyValues.mockResolvedValueOnce([]);
+
+            await fetchAccessControlAttributeFields(serverUrl);
+
+            const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+            expect(await getAccessControlGroupId(database)).toBe(CLASSIFICATIONS_GROUP_NAME);
+        });
+
+        it('should keep the group id when a feature is on but the search returns no fields', async () => {
+            const {operator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+            await operator.handlePropertyFields({fields: [systemField], prepareRecordsOnly: false});
+            await setAccessControlGroupId(serverUrl, CLASSIFICATIONS_GROUP_NAME);
+
+            setConfig({FeatureFlagChannelAttributes: 'true', Version: '11.10.0'});
+            mockClient.searchPropertyFields.mockResolvedValueOnce([]);
+            await fetchAccessControlAttributeFields(serverUrl);
+
+            expect(await getStoredFields(database)).toHaveLength(0);
+            expect(await getAccessControlGroupId(database)).toBe(CLASSIFICATIONS_GROUP_NAME);
         });
 
         it('should clear stale data when the search returns no fields', async () => {

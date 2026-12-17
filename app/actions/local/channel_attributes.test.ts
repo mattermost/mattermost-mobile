@@ -1,10 +1,11 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {CHANNEL_ATTRIBUTE_OBJECT_TYPE} from '@constants/channel_attributes';
+import {CHANNEL_ATTRIBUTE_OBJECT_TYPE, FEATURE_FLAG_CHANNEL_ATTRIBUTES} from '@constants/channel_attributes';
 import {CLASSIFICATIONS_FIELD_NAME, CLASSIFICATIONS_SYSTEM_OBJECT_TYPE} from '@constants/classification';
 import {MM_TABLES} from '@constants/database';
 import DatabaseManager from '@database/manager';
+import {getAccessControlGroupId} from '@queries/servers/properties';
 
 import {removeStoredFields, setAccessControlGroupId} from './channel_attributes';
 
@@ -158,6 +159,64 @@ describe('removeStoredFields', () => {
         const fields = await getFields(database);
         expect(fields).toHaveLength(1);
         expect(fields[0].id).toBe('foreign');
+    });
+
+    describe('with object types', () => {
+        const seedFields = async () => {
+            const {operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+            await operator.handlePropertyFields({
+                fields: [
+                    makeField('cls-field', {name: CLASSIFICATIONS_FIELD_NAME, object_type: CLASSIFICATIONS_SYSTEM_OBJECT_TYPE}),
+                    makeField('ca-field', {name: 'region', object_type: CHANNEL_ATTRIBUTE_OBJECT_TYPE}),
+                    makeField('user-field', {name: 'dept', object_type: 'user'}),
+                ],
+                prepareRecordsOnly: false,
+            });
+            await setAccessControlGroupId(serverUrl, accessControlGroupId);
+        };
+
+        it('should remove only the fields of the given object types and keep the group id while an owned field is left', async () => {
+            await seedFields();
+            const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+
+            await removeStoredFields(serverUrl, [CHANNEL_ATTRIBUTE_OBJECT_TYPE]);
+
+            const fields = await getFields(database);
+            expect(fields.map((f) => f.id).sort()).toEqual(['cls-field', 'user-field']);
+            expect(await getAccessControlGroupId(database)).toBe(accessControlGroupId);
+        });
+
+        it('should clear the group id once no owned field is left and no owned type is enabled', async () => {
+            await seedFields();
+            const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+
+            await removeStoredFields(serverUrl, [CLASSIFICATIONS_SYSTEM_OBJECT_TYPE, CHANNEL_ATTRIBUTE_OBJECT_TYPE]);
+
+            const fields = await getFields(database);
+            expect(fields.map((f) => f.id)).toEqual(['user-field']);
+            expect(await getAccessControlGroupId(database)).toBe('');
+        });
+
+        it('should keep the group id when an owned type is still enabled', async () => {
+            await seedFields();
+            const {operator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+            await operator.handleConfigs({configs: [{id: FEATURE_FLAG_CHANNEL_ATTRIBUTES, value: 'true'}], configsToDelete: [], prepareRecordsOnly: false});
+
+            await removeStoredFields(serverUrl, [CLASSIFICATIONS_SYSTEM_OBJECT_TYPE, CHANNEL_ATTRIBUTE_OBJECT_TYPE]);
+
+            expect(await getFields(database)).toHaveLength(1);
+            expect(await getAccessControlGroupId(database)).toBe(accessControlGroupId);
+        });
+
+        it('should remove nothing and keep the group id when no object type is given', async () => {
+            await seedFields();
+            const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+
+            await removeStoredFields(serverUrl, []);
+
+            expect(await getFields(database)).toHaveLength(3);
+            expect(await getAccessControlGroupId(database)).toBe(accessControlGroupId);
+        });
     });
 
     it('should propagate error and leave the field untouched when the batch write fails', async () => {

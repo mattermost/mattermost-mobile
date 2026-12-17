@@ -9,6 +9,7 @@ import {License} from '@constants';
 import {CHANNEL_ATTRIBUTE_OBJECT_TYPE, FEATURE_FLAG_CHANNEL_ATTRIBUTES, FEATURE_FLAG_CHANNEL_ATTRIBUTES_REQUIRED} from '@constants/channel_attributes';
 import {
     CLASSIFICATIONS_FIELD_NAME,
+    CLASSIFICATIONS_SYSTEM_OBJECT_TYPE,
     CLASSIFICATIONS_SYSTEM_VALUE_TARGET_ID,
     FEATURE_FLAG_CLASSIFICATION_MARKINGS,
 } from '@constants/classification';
@@ -45,19 +46,33 @@ export const getPropertyValuesByFieldId = (database: Database, fieldId: string) 
     return database.get<PropertyValueModel>(PROPERTY_VALUE).query(Q.where('field_id', fieldId)).fetch();
 };
 
+export const getPropertyValuesByTargetAndField = (database: Database, targetId: string, fieldId: string, groupId: string) => {
+    return database.get<PropertyValueModel>(PROPERTY_VALUE).query(
+        Q.where('target_id', targetId),
+        Q.where('field_id', fieldId),
+        Q.where('group_id', groupId),
+    ).fetch();
+};
+
 /**
- * Returns true when at least one of the two access_control features is on.
+ * The object types of the access_control group that are on for this server: the
+ * system and channel fields when Classification or ChannelAttributes is on.
  *
  * A pure DB read — no remote I/O — so it belongs in the query layer rather than
  * in the remote action file that imports it.
  */
-export const isAccessControlPropertiesEnabled = async (database: Database) => {
+export const getEnabledAccessControlObjectTypes = async (database: Database): Promise<PropertyFieldObjectType[]> => {
     const [classification, channelAttributes] = await Promise.all([
         getConfigValue(database, FEATURE_FLAG_CLASSIFICATION_MARKINGS),
         getConfigValue(database, FEATURE_FLAG_CHANNEL_ATTRIBUTES),
     ]);
 
-    return classification === 'true' || channelAttributes === 'true';
+    const types: PropertyFieldObjectType[] = [];
+    if (classification === 'true' || channelAttributes === 'true') {
+        types.push(CLASSIFICATIONS_SYSTEM_OBJECT_TYPE, CHANNEL_ATTRIBUTE_OBJECT_TYPE);
+    }
+
+    return types;
 };
 
 const EMPTY_FIELDS: PropertyFieldModel[] = [];
