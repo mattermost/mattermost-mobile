@@ -117,21 +117,25 @@ describe('fetchPostAttributeValues', () => {
         expect(mockClient.getPropertyValues).not.toHaveBeenCalled();
     });
 
-    it('should make one request for two refetches of the same post at the same time', async () => {
+    it('should read again for a refetch asked for while another is in flight, and keep the later answer', async () => {
         await enablePostAttributes();
 
-        await Promise.all([fetchPostAttributeValues(serverUrl, postId), fetchPostAttributeValues(serverUrl, postId)]);
+        // The first request was answered before the change that the second event announces.
+        let answerFirst: (values: Array<PropertyValue<unknown>>) => void = () => undefined;
+        mockClient.getPropertyValues.
+            mockImplementationOnce(() => new Promise((resolve) => {
+                answerFirst = resolve;
+            })).
+            mockResolvedValueOnce([makeValue('f1', 'new', {update_at: 2})]);
 
-        expect(mockClient.getPropertyValues).toHaveBeenCalledTimes(1);
-    });
-
-    it('should make a new request once the one in flight is done', async () => {
-        await enablePostAttributes();
-
-        await fetchPostAttributeValues(serverUrl, postId);
-        await fetchPostAttributeValues(serverUrl, postId);
+        const first = fetchPostAttributeValues(serverUrl, postId);
+        const second = fetchPostAttributeValues(serverUrl, postId);
+        await TestHelper.wait(0);
+        answerFirst([makeValue('f1', 'old')]);
+        await Promise.all([first, second]);
 
         expect(mockClient.getPropertyValues).toHaveBeenCalledTimes(2);
+        expect(await storedValues()).toEqual([['val-f1', 'new']]);
     });
 
     it('should hold the post\'s lock around the request', async () => {

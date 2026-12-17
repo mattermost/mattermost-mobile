@@ -170,6 +170,31 @@ describe('handlePosts: post attribute values', () => {
         expect(await storedValues('untouched')).toEqual(['val-untouched-f1']);
     });
 
+    it('should store the post and keep a websocket value created after handlePosts prepared the posts and before the caller commits them', async () => {
+        const post = makePost('p1', {metadata: {property_values: [makeValue('p1', 'f1', 'fetched', {update_at: 2000})], property_values_unavailable: false}});
+
+        const {models} = await handle([post], {prepareRecordsOnly: true, postValuesTouchedSince: () => false});
+
+        // A websocket event creates the same value while the caller is still fetching authors.
+        await seed([makeValue('p1', 'f1', 'from websocket', {update_at: 3000})]);
+        await operator.batchRecords(models, 'test', true);
+
+        expect((await storedPost('p1')).id).toBe('p1');
+        const stored = await database.get<PropertyValueModel>(PROPERTY_VALUE).find('val-p1-f1');
+        expect(stored.value).toBe('from websocket');
+    });
+
+    it('should not write the values of a post that a websocket event touched while handlePosts ran', async () => {
+        await seed([makeValue('p1', 'f1', 'kept')]);
+        const post = makePost('p1', {metadata: {property_values: [makeValue('p1', 'f2', 'fetched')], property_values_unavailable: false}});
+
+        // Not touched when the post is read, touched by the time its values are written.
+        let checks = 0;
+        await handle([post], {postValuesTouchedSince: () => ++checks > 1});
+
+        expect(await storedValues('p1')).toEqual(['val-p1-f1']);
+    });
+
     it('should take no values from a superseded post', async () => {
         await handle([makePost('p1')], {redactionVerifiedEpoch: 5});
         const post = makePost('p1', {metadata: {property_values: [makeValue('p1', 'f1', 'a')], property_values_unavailable: false}});

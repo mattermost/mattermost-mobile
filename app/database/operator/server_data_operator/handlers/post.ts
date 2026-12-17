@@ -22,6 +22,7 @@ import {getCurrentTeamId, isRedactionEnforced} from '@queries/servers/system';
 import FileModel from '@typings/database/models/servers/file';
 import ScheduledPostModel from '@typings/database/models/servers/scheduled_post';
 import {isUnrevealedBoRPost} from '@utils/bor';
+import {getFullErrorMessage} from '@utils/errors';
 import {safeParseJSON} from '@utils/helpers';
 import {logDebug, logWarning} from '@utils/log';
 
@@ -492,6 +493,46 @@ const PostHandler = <TBase extends Constructor<ServerDataOperatorBase & Properti
     };
 
     /**
+     * Writes the attribute values taken out of fetched posts, in a write of their own rather than
+     * in the caller's batch. The values are not stored on the post: they go in the PropertyValue
+     * table, which the chips observe by post id.
+     *
+     * The caller may commit its batch long after handlePosts returns (after fetching authors, or
+     * a whole chunk of channels later), and a websocket write to the same post can commit in
+     * between. Writes run one at a time, and the websocket path marks the post touched before it
+     * prepares its own write, so checking again inside this write is enough: a websocket write
+     * either lands after this one, or is seen here and the post is skipped.
+     *
+     * Another group can hold values for the same post id, so the prune is scoped to ours, and
+     * skipped (merge only) until the group id is known.
+     */
+    writePostPropertyValues = async (values: PropertyValue[], authoritativeTargets: Set<string>, touchedSince?: (postId: string) => boolean) => {
+        try {
+            await this.database.write(async (writer) => {
+                const isFresh = (postId: string) => !touchedSince?.(postId);
+                const freshValues = values.filter((value) => isFresh(value.target_id));
+                const groupId = await getAccessControlGroupId(this.database);
+                const pruneTargets = groupId ? [...authoritativeTargets].filter(isFresh) : [];
+                if (!freshValues.length && !pruneTargets.length) {
+                    return;
+                }
+
+                const models = await this.handlePropertyValues({
+                    values: freshValues,
+                    ...(pruneTargets.length ? {targetIds: pruneTargets, groupId} : {}),
+                    prepareRecordsOnly: true,
+                });
+                if (models.length) {
+                    await writer.batch(...models);
+                }
+            }, 'handlePosts property values');
+        } catch (error) {
+            // The posts are still stored; the values come back with the next fetch of the post.
+            logWarning('handlePosts: could not store post attribute values', getFullErrorMessage(error));
+        }
+    };
+
+    /**
      * handlePosts: Handler responsible for the Create/Update operations occurring on the Post table from the 'Server' schema
      * @param {HandlePostsArgs} handlePosts
      * @param {string} handlePosts.actionType
@@ -722,17 +763,8 @@ const PostHandler = <TBase extends Constructor<ServerDataOperatorBase & Properti
             }
         });
 
-        // The values are not stored on the post: they go in the PropertyValue table, which the
-        // chips observe by post id. Another group can hold values for the same post id, so the
-        // prune is scoped to ours, and skipped (merge only) until the group id is known.
-        const accessControlGroupId = await getAccessControlGroupId(this.database);
-        const pruneValueTargets = accessControlGroupId ? [...authoritativeValueTargets] : [];
-        if (propertyValues.length || pruneValueTargets.length) {
-            batch.push(...await this.handlePropertyValues({
-                values: propertyValues,
-                ...(pruneValueTargets.length ? {targetIds: pruneValueTargets, groupId: accessControlGroupId} : {}),
-                prepareRecordsOnly: true,
-            }));
+        if (propertyValues.length || authoritativeValueTargets.size) {
+            await this.writePostPropertyValues(propertyValues, authoritativeValueTargets, postValuesTouchedSince);
         }
 
         if (emojis.length) {

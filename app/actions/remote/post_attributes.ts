@@ -15,8 +15,6 @@ import {logDebug, logError} from '@utils/log';
 
 export const postAttributeWriteLockKey = (serverUrl: string, postId: string) => `post-attributes:${serverUrl}:${postId}`;
 
-const inFlight = new Map<string, Promise<{error?: unknown}>>();
-
 async function doFetch(serverUrl: string, postId: string): Promise<{error?: unknown}> {
     try {
         const {database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
@@ -62,18 +60,11 @@ async function doFetch(serverUrl: string, postId: string): Promise<{error?: unkn
 
 /**
  * Refetches one post's attribute values, for a websocket event that says they changed in a
- * way the event can't describe. Only for a post we hold, and one request per post at a time.
+ * way the event can't describe. Only for a post we hold. Calls for the same post are not
+ * merged: each one queues on the post's lock, so the last read starts after the last event.
  */
 export function fetchPostAttributeValues(serverUrl: string, postId: string) {
-    const key = postAttributeWriteLockKey(serverUrl, postId);
-    const existing = inFlight.get(key);
-    if (existing) {
-        return existing;
-    }
-
-    const request = doFetch(serverUrl, postId).finally(() => inFlight.delete(key));
-    inFlight.set(key, request);
-    return request;
+    return doFetch(serverUrl, postId);
 }
 
 const resyncing = new Set<string>();
