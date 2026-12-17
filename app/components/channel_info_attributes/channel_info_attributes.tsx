@@ -283,19 +283,21 @@ const ChannelInfoAttributes = ({channelId, attributes, permissions, missingField
         handleRowPressRef.current = handleRowPress;
     }, [handleRowPress]);
 
-    // Decided once: websocket updates and re-renders must not reopen the editor.
+    // Opened once: websocket updates and re-renders must not reopen the editor. Until the
+    // row shows up as editable it keeps checking, as the field or the permissions that make
+    // it editable may arrive after Channel Info opens.
     useEffect(() => {
         if (!focusFieldId || focusHandled.current) {
             return;
         }
-        focusHandled.current = true;
 
         const row = rows.find(({attribute}) => attribute.field.id === focusFieldId);
         if (!row?.editability.editable) {
-            logDebug('ChannelInfoAttributes', 'focused attribute is not listed or not editable', focusFieldId);
+            logDebug('ChannelInfoAttributes', 'focused attribute is not listed or not editable yet', focusFieldId);
             return;
         }
 
+        focusHandled.current = true;
         focusTimer.current = setTimeout(() => {
             // Re-read at fire time: a websocket may have locked the field during the delay.
             const current = byFieldIdRef.current.get(focusFieldId);

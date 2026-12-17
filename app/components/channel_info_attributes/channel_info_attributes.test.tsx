@@ -576,6 +576,29 @@ describe('ChannelInfoAttributes', () => {
             expect(mockedBottomSheet).not.toHaveBeenCalled();
         });
 
+        it('should open the editor once the focused field becomes editable after Channel Info opens', () => {
+            const result = renderFocused('cf-1', permissions({canManageChannelProperties: false}));
+            act(() => {
+                jest.runOnlyPendingTimers();
+            });
+
+            result.rerender(
+                <ChannelInfoAttributes
+                    channelId={channelId}
+                    attributes={[attribute()]}
+                    permissions={permissions()}
+                    missingFieldIds={NO_MISSING}
+                    focusFieldId='cf-1'
+                />,
+            );
+            act(() => {
+                jest.runOnlyPendingTimers();
+            });
+
+            expect(mockedBottomSheet).toHaveBeenCalledTimes(1);
+            expect(sheetProps().attribute.field.id).toBe('cf-1');
+        });
+
         it('should not open the editor when the field is locked before the delay ends', () => {
             const result = renderFocused('cf-1');
 
