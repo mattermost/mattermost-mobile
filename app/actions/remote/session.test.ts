@@ -25,6 +25,7 @@ import {
     scheduleSessionNotification,
     sendPasswordResetEmail,
     ssoLogin,
+    ssoLoginWithCodeExchange,
 } from './session';
 
 import type ServerDataOperator from '@database/operator/server_data_operator';
@@ -57,6 +58,7 @@ const mockClient = {
     sendPasswordResetEmail: jest.fn(() => ({status: 200})),
     getMe: jest.fn(() => user1),
     logout: jest.fn(),
+    exchangeSsoLoginCode: jest.fn(async () => ({token: 'exchangedtoken', csrf: 'exchangedcsrf'})),
 };
 
 const mockWebsocketClient = {
@@ -338,6 +340,27 @@ describe('Session Actions', () => {
             expect(result).toBeDefined();
             expect(result.error).toBeDefined();
             expect(result.failed).toBe(false);
+        });
+
+        it('ssoLoginWithCodeExchange - base case', async () => {
+            const challenge = {codeVerifier: 'verifier', state: 'state'};
+            const result = await ssoLoginWithCodeExchange(serverUrl, 'servername', 'diagnosticid', 'logincode', challenge, 'preauth');
+            expect(result.error).toBeUndefined();
+            expect(result.failed).toBe(false);
+            expect(mockClient.exchangeSsoLoginCode).toHaveBeenCalledWith('logincode', 'verifier', 'state');
+            expect(mockClient.setClientCredentials).toHaveBeenCalledWith('exchangedtoken', 'preauth');
+            expect(mockClient.setCSRFToken).toHaveBeenCalledWith('exchangedcsrf');
+        });
+
+        it('ssoLoginWithCodeExchange - handle rejected code exchange', async () => {
+            const exchangeError = new Error('Invalid or expired login code');
+            mockClient.exchangeSsoLoginCode.mockRejectedValueOnce(exchangeError);
+
+            const result = await ssoLoginWithCodeExchange(serverUrl, 'servername', 'diagnosticid', 'logincode', {codeVerifier: 'verifier', state: 'state'});
+            expect(result.error).toBe(exchangeError);
+            expect(result.failed).toBe(true);
+            expect(mockClient.setClientCredentials).not.toHaveBeenCalled();
+            expect(mockClient.getMe).not.toHaveBeenCalled();
         });
 
         it('findSession - handle not found database', async () => {

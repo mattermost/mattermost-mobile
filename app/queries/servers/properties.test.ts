@@ -12,6 +12,8 @@ import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 
 import {
+    getEnabledAccessControlObjectTypes,
+    getPropertyValuesByTargetAndField,
     observeChannelAttributeBanner,
     observeChannelAttributeFields,
     observeChannelAttributesRequiredEnabled,
@@ -421,5 +423,50 @@ describe('feature flag observables', () => {
 
             expect(emissions).toEqual([false, true]);
         });
+    });
+});
+
+describe('getPropertyValuesByTargetAndField', () => {
+    it('should return only the values of that target, field and group', async () => {
+        await seedValues([
+            makeValue({id: 'match', target_id: 'ch1', target_type: 'channel', field_id: 'f1'}),
+            makeValue({id: 'other-field', target_id: 'ch1', target_type: 'channel', field_id: 'f2'}),
+            makeValue({id: 'other-target', target_id: 'ch2', target_type: 'channel', field_id: 'f1'}),
+            makeValue({id: 'other-group', target_id: 'ch1', target_type: 'channel', field_id: 'f1', group_id: 'other_group'}),
+        ]);
+
+        const values = await getPropertyValuesByTargetAndField(database, 'ch1', 'f1', groupId);
+
+        expect(values).toHaveLength(1);
+        expect(values[0].id).toBe('match');
+    });
+});
+
+describe('access control object types', () => {
+    const seedConfig = (configs: Array<{id: string; value: string}>) => operator.handleConfigs({
+        configs,
+        configsToDelete: [],
+        prepareRecordsOnly: false,
+    });
+
+    it('should enable the system and channel types when ChannelAttributes is on', async () => {
+        await seedConfig([{id: FEATURE_FLAG_CHANNEL_ATTRIBUTES, value: 'true'}]);
+
+        expect(await getEnabledAccessControlObjectTypes(database)).toEqual(['system', 'channel']);
+    });
+
+    it('should enable the system and channel types when only Classification is on', async () => {
+        await seedConfig([{id: FEATURE_FLAG_CLASSIFICATION_MARKINGS, value: 'true'}]);
+
+        expect(await getEnabledAccessControlObjectTypes(database)).toEqual(['system', 'channel']);
+    });
+
+    it('should enable no type when every flag is off', async () => {
+        await seedConfig([
+            {id: FEATURE_FLAG_CLASSIFICATION_MARKINGS, value: 'false'},
+            {id: FEATURE_FLAG_CHANNEL_ATTRIBUTES, value: 'false'},
+        ]);
+
+        expect(await getEnabledAccessControlObjectTypes(database)).toEqual([]);
     });
 });

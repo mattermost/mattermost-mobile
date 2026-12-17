@@ -35,6 +35,7 @@ import {
     getTranscriptionUri,
     getPhoneCallPropsFromPost,
     getDialablePhones,
+    normalizeCallsWebSocketEvent,
 } from './utils';
 
 import type {CustomAttribute} from '@typings/api/custom_profile_attributes';
@@ -463,6 +464,17 @@ describe('isHostControlsAllowed and areGroupCallsAllowed', () => {
     it('returns false for undefined values', () => {
         expect(isHostControlsAllowed({} as CallsConfigState)).toBe(false);
         expect(areGroupCallsAllowed({} as CallsConfigState)).toBe(false);
+    });
+});
+
+describe('normalizeCallsWebSocketEvent', () => {
+    it.each([
+        ['custom_com.mattermost.calls_v2_user_joined', 'custom_com.mattermost.calls_user_joined'],
+        ['custom_com.mattermost.calls_user_joined', 'custom_com.mattermost.calls_user_joined'],
+        ['custom_com.mattermost.apps_refresh_bindings', 'custom_com.mattermost.apps_refresh_bindings'],
+        ['posted', 'posted'],
+    ])('maps %s to %s', (event, expected) => {
+        expect(normalizeCallsWebSocketEvent(event)).toBe(expected);
     });
 });
 

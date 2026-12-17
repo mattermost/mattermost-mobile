@@ -60,6 +60,18 @@ extension Database {
         return false
     }
     
+    func updateLastViewedAt(_ serverUrl: String, channelId: String, timestamp: Int64) {
+        do {
+            let db = try getDatabaseForServer(serverUrl)
+            let id = Expression<String>("id")
+            let lastViewedAt = Expression<Int64?>("last_viewed_at")
+            let channel = myChannelTable.where(id == channelId && (lastViewedAt ?? 0) < timestamp)
+            try db.run(channel.update(lastViewedAt <- timestamp))
+        } catch {
+            GekidouLogger.shared.log(.error, "Gekidou Database: Failed to update last_viewed_at for channel %{public}@ - %{public}@", channelId, error.localizedDescription)
+        }
+    }
+
     public func getCurrentChannelWithTeam<T: Codable>(_ serverUrl: String) -> T? {
         do {
             let channelId = try queryCurrentChannelId(serverUrl)

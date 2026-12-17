@@ -3,6 +3,7 @@
 
 import {fetchMyChannel, switchToChannelById} from '@actions/remote/channel';
 import {fetchPostById} from '@actions/remote/post';
+import {openChannelIfNeeded} from '@actions/remote/preference';
 import {fetchMyTeam} from '@actions/remote/team';
 import {fetchAndSwitchToThread} from '@actions/remote/thread';
 import {refetchCurrentUser} from '@actions/remote/user';
@@ -117,6 +118,7 @@ export async function pushNotificationEntry(serverUrl: string, notification: Not
     const isThreadNotification = isCRTEnabled && Boolean(rootId);
 
     if (myChannel && myTeam) {
+        openChannelIfNeeded(serverUrl, channelId, groupLabel);
         if (isThreadNotification) {
             let post: PostModel | Post | undefined = await getPostById(database, rootId);
             if (!post) {

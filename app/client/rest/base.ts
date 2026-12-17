@@ -9,6 +9,8 @@ import ClientTracking from './tracking';
 import type {APIClientInterface} from '@mattermost/react-native-network-client';
 
 export default class ClientBase extends ClientTracking {
+    callsPluginId: string = Calls.PluginId;
+
     constructor(apiClient: APIClientInterface, serverUrl: string, bearerToken?: string, csrfToken?: string, preauthSecret?: string) {
         super(apiClient);
 
@@ -212,7 +214,7 @@ export default class ClientBase extends ClientTracking {
     }
 
     getCallsRoute() {
-        return this.getPluginRoute(Calls.PluginId);
+        return this.getPluginRoute(this.callsPluginId);
     }
 
     getPerformanceRoute() {

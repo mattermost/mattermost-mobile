@@ -21,7 +21,7 @@ import {
     LoginScreen,
     ServerScreen,
 } from '@support/ui/screen';
-import {getRandomId, reloadApp, timeouts, wait} from '@support/utils';
+import {getRandomId, reloadApp, timeouts} from '@support/utils';
 import {expect, waitFor} from 'detox';
 
 jest.setTimeout(timeouts.ONE_MIN * 30);
@@ -30,6 +30,7 @@ jest.setTimeout(timeouts.ONE_MIN * 30);
 const OPTION_IDS = {
     low: 'missingindlow0000000000000'.slice(0, 26),
     high: 'missingindhigh000000000000'.slice(0, 26),
+    signal: 'missingindsignal0000000000'.slice(0, 26),
 } as const;
 
 const FIELD_OPTIONS = [
@@ -39,6 +40,9 @@ const FIELD_OPTIONS = [
 
 // Shared servers only allow optional fields named <name>_<6 hex> (see server_api/pool_guard.ts).
 const FIELD_NAME = `missingind_${getRandomId(6)}`;
+
+// An optional field with a value, so its header chip shows once the channel's values have synced.
+const SIGNAL_FIELD_NAME = `missingsig_${getRandomId(6)}`;
 
 const channelsCategory = 'channels';
 
@@ -52,10 +56,10 @@ async function switchToTeam(teamId: string) {
     await waitFor(ChannelListScreen.getTeamItemSelected(teamId)).toExist().withTimeout(timeouts.TEN_SEC);
 }
 
-// Channel Info opens with the field's editor already up, once its opening transition settles.
+// Channel Info opens with the field's editor already up. Wait for the sheet, not the screen:
+// on iOS the sheet covers enough of Channel Info that the screen fails the visibility threshold.
 async function pickFromFocusedEditor(optionId: string) {
-    await ChannelInfoScreen.toBeVisible();
-    await waitFor(ChannelInfoAttributes.getEditorSheet(FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
+    await waitFor(ChannelInfoAttributes.getEditorSheet(FIELD_NAME)).toBeVisible().withTimeout(timeouts.HALF_MIN);
     await ChannelInfoAttributes.selectOption(FIELD_NAME, optionId);
     await ChannelInfoScreen.close();
 }
@@ -78,7 +82,7 @@ async function pickFromFocusedEditor(optionId: string) {
         requireMutationServer('channel_attributes_missing_indicators');
 
         // An interrupted run may have left a required field behind.
-        await Properties.apiCleanupChannelAttributeFields(siteOneUrl, [FIELD_NAME]);
+        await Properties.apiCleanupChannelAttributeFields(siteOneUrl, [FIELD_NAME, SIGNAL_FIELD_NAME]);
         await assertServerBaseline(siteOneUrl, ['FeatureFlags.ChannelAttributes']);
         await setChannelAttributesRequired(siteOneUrl, true);
 
@@ -91,6 +95,13 @@ async function pickFromFocusedEditor(optionId: string) {
             actions: ['display_label_header'],
             required: true,
         }));
+        const {channelFieldId: signalFieldId} = await Properties.apiSetupChannelAttributeField(siteOneUrl, {
+            fieldName: SIGNAL_FIELD_NAME,
+            fieldType: 'select',
+            options: [{id: OPTION_IDS.signal, name: 'SYNCED', color: '#0000FF', rank: 1}],
+            permissionValues: 'admin',
+            actions: ['display_label_header'],
+        });
 
         ({user: testUser} = await User.apiCreateUser(siteOneUrl, {prefix: 'user'}));
         ({user: memberUser} = await User.apiCreateUser(siteOneUrl, {prefix: 'member'}));
@@ -108,6 +119,7 @@ async function pickFromFocusedEditor(optionId: string) {
         // # The second user is a plain member of team C and its Off-Topic.
         await Team.apiAddUserToTeam(siteOneUrl, memberUser.id, teamC.id);
         await Channel.apiAddUserToChannel(siteOneUrl, memberUser.id, teamCOffTopic.id);
+        await Properties.apiSetChannelAttributeValue(siteOneUrl, teamCOffTopic.id, signalFieldId, OPTION_IDS.signal);
 
         await reloadApp();
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
@@ -117,7 +129,7 @@ async function pickFromFocusedEditor(optionId: string) {
     afterAll(async () => {
         let cleanupError: unknown;
         try {
-            await Properties.apiCleanupChannelAttributeFields(siteOneUrl, [FIELD_NAME]);
+            await Properties.apiCleanupChannelAttributeFields(siteOneUrl, [FIELD_NAME, SIGNAL_FIELD_NAME]);
         } catch (error) {
             cleanupError ??= error;
         }
@@ -201,11 +213,12 @@ async function pickFromFocusedEditor(optionId: string) {
         await HomeScreen.logout();
         await ServerScreen.connectToServer(serverOneUrl, serverOneDisplayName);
         await LoginScreen.login(memberUser);
-        await switchToTeam(teamC.id);
+
+        // The member is only on team C, so there is no team sidebar to switch with.
         await ChannelScreen.open(channelsCategory, teamCOffTopic.name);
 
-        // * Neither the notice nor a placeholder chip appears once the channel has settled.
-        await wait(timeouts.TWO_SEC);
+        // * Once the channel's values have synced, neither the notice nor a placeholder chip appears.
+        await waitFor(ChannelAttributeLabels.getChipValue(SIGNAL_FIELD_NAME)).toHaveText('SYNCED').withTimeout(timeouts.TEN_SEC);
         await expect(ChannelAttributesMissingNotice.notice).not.toExist();
         await expect(ChannelAttributeLabels.getSetValueChip(FIELD_NAME)).not.toExist();
 

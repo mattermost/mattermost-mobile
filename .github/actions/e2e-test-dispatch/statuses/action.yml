@@ -14,7 +14,13 @@ inputs:
     default: ""
   reason:
     description: The decide reason, which chooses the status description
-    required: true
+    required: false
+    default: ""
+  only-lanes:
+    description: >-
+      Comma-separated lanes to post "not run on pull requests" for, instead of the skip status on every required context
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -27,4 +33,5 @@ runs:
         SHA: ${{ inputs.sha }}
         PR: ${{ inputs.pr }}
         REASON: ${{ inputs.reason }}
+        ONLY_LANES: ${{ inputs.only-lanes }}
       run: bash "${{ github.action_path }}/../run.sh" statuses
