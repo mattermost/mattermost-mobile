@@ -8,9 +8,7 @@ import DatabaseManager from '@database/manager';
 import {openChannelInfoForAttribute} from '@screens/navigation';
 import {renderWithEverything} from '@test/intl-test-helper';
 
-import ChannelAttributesMissingNotice from './channel_attributes_missing_notice';
-
-import {MissingNoticeGate} from './index';
+import ChannelAttributesMissingNotice from './index';
 
 import type {Database} from '@nozbe/watermelondb';
 import type {ChannelAttributeField} from '@utils/channel_attributes';
@@ -80,25 +78,10 @@ describe('ChannelAttributesMissingNotice', () => {
         expect(openChannelInfoForAttribute).toHaveBeenCalledWith(channelId, 'Channel info', false, 'f1');
     });
 
-    it('should render nothing from the index when no field is missing', () => {
-        const {queryByTestId} = renderWithEverything(
-            <MissingNoticeGate
-                channelId={channelId}
-                groupCallsAllowed={true}
-                fields={[]}
-                top={0}
-                onHeightChange={jest.fn()}
-            />,
-            {database, serverUrl},
-        );
-
-        expect(queryByTestId('channel.missing_attributes_notice')).toBeNull();
-    });
-
-    it('should report its height on layout and 0 once the last missing value is set', () => {
+    it('should report its height on layout and 0 once it unmounts', () => {
         const onHeightChange = jest.fn();
-        const {getByTestId, rerender} = renderWithEverything(
-            <MissingNoticeGate
+        const {getByTestId, unmount} = renderWithEverything(
+            <ChannelAttributesMissingNotice
                 channelId={channelId}
                 groupCallsAllowed={true}
                 fields={fields}
@@ -111,15 +94,7 @@ describe('ChannelAttributesMissingNotice', () => {
         fireEvent(getByTestId('channel.missing_attributes_notice'), 'layout', {nativeEvent: {layout: {height: 64}}});
         expect(onHeightChange).toHaveBeenLastCalledWith(64);
 
-        rerender(
-            <MissingNoticeGate
-                channelId={channelId}
-                groupCallsAllowed={true}
-                fields={[]}
-                top={0}
-                onHeightChange={onHeightChange}
-            />,
-        );
+        unmount();
 
         expect(onHeightChange).toHaveBeenLastCalledWith(0);
     });

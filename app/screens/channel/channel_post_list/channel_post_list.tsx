@@ -2,7 +2,7 @@
 // See LICENSE.txt for license information.
 
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {type StyleProp, StyleSheet, type ViewStyle, type ViewToken, DeviceEventEmitter} from 'react-native';
+import {type StyleProp, StyleSheet, View, type ViewStyle, type ViewToken, DeviceEventEmitter} from 'react-native';
 import {type Edge, SafeAreaView} from 'react-native-safe-area-context';
 
 import {markChannelAsRead, unsetActiveChannelOnServer} from '@actions/remote/channel';
@@ -30,6 +30,9 @@ type Props = {
     moreMessagesMinTop: number;
     posts: PostModel[];
     shouldShowJoinLeaveMessages: boolean;
+
+    // Room to leave above the oldest content for whatever overlays the top of the list.
+    topInset: number;
 }
 
 const edges: Edge[] = [];
@@ -40,7 +43,7 @@ const styles = StyleSheet.create({
 
 const ChannelPostList = ({
     channelId, contentContainerStyle, isCRTEnabled,
-    lastViewedAt, moreMessagesMinTop, posts, shouldShowJoinLeaveMessages,
+    lastViewedAt, moreMessagesMinTop, posts, shouldShowJoinLeaveMessages, topInset,
 }: Props) => {
     const appState = useAppState();
     const isTablet = useIsTablet();
@@ -129,7 +132,18 @@ const ChannelPostList = ({
         EphemeralStore.setCurrentChannelOldestVisibleCreateAt(undefined);
     }, []);
 
-    const intro = useMemo(() => (<Intro channelId={channelId}/>), [channelId]);
+    // The list is inverted, so its footer is the top of the conversation.
+    const intro = useMemo(() => (
+        <>
+            {topInset > 0 &&
+            <View
+                style={{height: topInset}}
+                testID='channel.post_list.top_inset'
+            />
+            }
+            <Intro channelId={channelId}/>
+        </>
+    ), [channelId, topInset]);
 
     const postList = (
         <PostList
