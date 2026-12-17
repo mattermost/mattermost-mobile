@@ -17,6 +17,9 @@ import {renderWithIntl, waitFor} from '@test/intl-test-helper';
 
 import ChannelHeader from './header';
 
+import type ChannelAttributeLabels from '@components/channel_attribute_labels';
+import type {ChannelAttributeField} from '@utils/channel_attributes';
+
 jest.mock('@components/navigation_header', () => ({
     __esModule: true,
     default: jest.fn(),
@@ -67,6 +70,7 @@ describe('ChannelHeader', () => {
             isPlaybooksEnabled: true,
             isChannelAutotranslated: false,
             channelAttributes: [],
+            missingAttributeFields: [],
             dmUserPhones: [],
         };
     }
@@ -365,6 +369,35 @@ describe('ChannelHeader', () => {
         await waitFor(() => {
             expect(ephemeralGetSpy).toHaveBeenCalledWith(serverUrl, 'channel-id');
             expect(fetchPlaybookRunsForChannel).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('missing attribute placeholders', () => {
+        const missingField = {id: 'field-1', name: 'sensitivity', type: 'select', attrs: {required: true}, permissionValues: 'admin'} as ChannelAttributeField;
+
+        function getSubtitleComponent(navHeader: {props: unknown}) {
+            return (navHeader.props as ComponentProps<typeof NavigationHeader>).subtitleComponent as React.ReactElement<ComponentProps<typeof ChannelAttributeLabels>> | undefined;
+        }
+
+        it('should render the labels when only missing fields exist', () => {
+            const props = getBaseProps();
+            props.missingAttributeFields = [missingField];
+
+            const {getByTestId} = renderWithIntl(<ChannelHeader {...props}/>);
+
+            const subtitleComponent = getSubtitleComponent(getByTestId('navigation-header'));
+            expect(subtitleComponent?.props.attributes).toHaveLength(0);
+            expect(subtitleComponent?.props.missingFields).toEqual([missingField]);
+        });
+
+        it('should not render placeholder chips in a DM', () => {
+            const props = getBaseProps();
+            props.channelType = General.DM_CHANNEL;
+            props.missingAttributeFields = [missingField];
+
+            const {getByTestId} = renderWithIntl(<ChannelHeader {...props}/>);
+
+            expect(getSubtitleComponent(getByTestId('navigation-header'))).toBeUndefined();
         });
     });
 });

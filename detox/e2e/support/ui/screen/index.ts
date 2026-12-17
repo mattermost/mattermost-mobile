@@ -23,6 +23,7 @@ import ChannelRequiredAttributesScreen from './channel_required_attributes';
 import ChannelSettingsScreen from './channel_settings';
 import ClockDisplaySettingsScreen from './clock_display_settings';
 import CodeScreen from './code';
+import ConvertGmToChannelScreen from './convert_gm_to_channel';
 import CreateDirectMessageScreen from './create_direct_message';
 import CreateOrEditChannelScreen from './create_or_edit_channel';
 import CustomStatusScreen from './custom_status';
@@ -84,6 +85,7 @@ export {
     ChannelSettingsScreen,
     ClockDisplaySettingsScreen,
     CodeScreen,
+    ConvertGmToChannelScreen,
     CreateDirectMessageScreen,
     CreateOrEditChannelScreen,
     CustomStatusScreen,

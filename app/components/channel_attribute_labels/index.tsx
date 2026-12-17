@@ -11,10 +11,17 @@ import {NEUTRAL_CHIP_HEADER_BG, NEUTRAL_CHIP_HEADER_TEXT} from '@constants/chann
 import {useTheme} from '@context/theme';
 import {usePreventDoubleTap} from '@hooks/utils';
 import BottomSheetContent, {TITLE_HEIGHT} from '@screens/bottom_sheet/content';
-import {bottomSheet} from '@screens/navigation';
-import {flattenChannelAttributesToChips, groupChannelAttributeChipsByField, type ChannelAttributeChipGroup, type ResolvedChannelAttribute} from '@utils/channel_attributes';
+import {bottomSheet, dismissBottomSheet} from '@screens/navigation';
+import {
+    flattenChannelAttributesToChips,
+    getPropertyFieldLabel,
+    groupChannelAttributeChipsByField,
+    type ChannelAttributeChipGroup,
+    type ChannelAttributeField,
+    type ResolvedChannelAttribute,
+} from '@utils/channel_attributes';
 import {bottomSheetSnapPoint} from '@utils/helpers';
-import {makeStyleSheetFromTheme} from '@utils/theme';
+import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 import {typography} from '@utils/typography';
 
 const CHIP_TEST_ID_PREFIX = 'channel_attribute_labels.chip';
@@ -24,7 +31,8 @@ const CHIP_TEST_ID_PREFIX = 'channel_attribute_labels.chip';
 const SHEET_CHIP_TEST_ID_PREFIX = 'channel_attribute_labels.overflow_sheet.chip';
 
 // Maximum number of individual value chips to show inline, counted across all
-// attributes rather than per attribute — a single multi-valued attribute (e.g.
+// attributes rather than per attribute (placeholders for missing required values
+// count too, after the values) — a single multi-valued attribute (e.g.
 // a graph field with several selected nodes) can exceed this on its own, and
 // the excess still goes to the +N overflow sheet the same as it would for
 // several single-valued attributes. Two keeps the header subtitle row
@@ -39,6 +47,8 @@ const SHEET_MAX_ROWS = 5;
 // only to size the sheet's initial snap point — not a measurement.
 const CHIPS_PER_LINE_ESTIMATE = 4;
 
+const NO_MISSING_FIELDS: ChannelAttributeField[] = [];
+
 const messages = defineMessages({
     overflow: {
         id: 'channel_attributes.labels.overflow',
@@ -51,6 +61,10 @@ const messages = defineMessages({
     sheetTitle: {
         id: 'channel_attributes.labels.sheet_title',
         defaultMessage: 'Channel Attributes',
+    },
+    setValue: {
+        id: 'channel_attributes.labels.set_value',
+        defaultMessage: 'Set {label}',
     },
 });
 
@@ -75,6 +89,27 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     pressed: {
         opacity: 0.72,
     },
+    setValue: {
+        paddingHorizontal: 6,
+        borderRadius: 4,
+        borderWidth: 1,
+        borderStyle: 'dashed',
+        borderColor: changeOpacity(theme.sidebarHeaderTextColor, 0.64),
+        backgroundColor: 'transparent',
+        justifyContent: 'center',
+    },
+    setValueText: {
+        ...typography('Body', 25, 'SemiBold'),
+        color: changeOpacity(theme.sidebarHeaderTextColor, 0.64),
+    },
+
+    // The overflow sheet sits on the center channel background, not the header.
+    setValueSheet: {
+        borderColor: changeOpacity(theme.centerChannelColor, 0.64),
+    },
+    setValueSheetText: {
+        color: changeOpacity(theme.centerChannelColor, 0.64),
+    },
     sheetRow: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -92,7 +127,73 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
 
 type Props = {
     attributes: ResolvedChannelAttribute[];
+
+    // Missing required fields the viewer can fix, shown as dashed "Set {label}" placeholders.
+    missingFields?: ChannelAttributeField[];
+    onSetValuePress?: (fieldId: string) => void;
 };
+
+type SetValueChipProps = {
+    field: ChannelAttributeField;
+    onPress?: (fieldId: string) => void;
+    inSheet?: boolean;
+    testID: string;
+};
+
+const SetValueChip = React.memo(({field, onPress, inSheet = false, testID}: SetValueChipProps) => {
+    const theme = useTheme();
+    const styles = getStyleSheet(theme);
+
+    const handlePress = useCallback(() => {
+        onPress?.(field.id);
+    }, [field.id, onPress]);
+    const textStyle = useMemo(() => [styles.setValueText, inSheet && styles.setValueSheetText], [inSheet, styles]);
+
+    return (
+        <Pressable
+            onPress={handlePress}
+            style={({pressed}) => [styles.setValue, inSheet && styles.setValueSheet, pressed && styles.pressed]}
+            accessibilityRole='button'
+            testID={testID}
+        >
+            <FormattedText
+                {...messages.setValue}
+                values={{label: getPropertyFieldLabel(field)}}
+                style={textStyle}
+                numberOfLines={1}
+            />
+        </Pressable>
+    );
+});
+SetValueChip.displayName = 'SetValueChip';
+
+type MissingFieldRowProps = {
+    field: ChannelAttributeField;
+    onPress: (fieldId: string) => void;
+};
+
+const MissingFieldRow = React.memo(({field, onPress}: MissingFieldRowProps) => {
+    const theme = useTheme();
+    const styles = getStyleSheet(theme);
+
+    return (
+        <View style={styles.sheetRow}>
+            <Text
+                style={styles.sheetLabel}
+                numberOfLines={1}
+            >
+                {getPropertyFieldLabel(field)}
+            </Text>
+            <SetValueChip
+                field={field}
+                onPress={onPress}
+                inSheet={true}
+                testID={`${SHEET_CHIP_TEST_ID_PREFIX}.${field.name}.set_value`}
+            />
+        </View>
+    );
+});
+MissingFieldRow.displayName = 'MissingFieldRow';
 
 type AttributeGroupRowProps = {
     group: ChannelAttributeChipGroup;
@@ -135,10 +236,13 @@ AttributeGroupRow.displayName = 'AttributeGroupRow';
  * header attribute with all of its values, not only the hidden ones, so a
  * multi-valued attribute split across the header and the overflow reads whole.
  *
+ * Missing required values the viewer can fix follow the value chips as dashed
+ * "Set {label}" placeholders, which share the inline cap and the overflow sheet.
+ *
  * Chips are informational. Nothing here enforces access, and no string may
  * suggest otherwise.
  */
-const ChannelAttributeLabels = ({attributes}: Props) => {
+const ChannelAttributeLabels = ({attributes, missingFields = NO_MISSING_FIELDS, onSetValuePress}: Props) => {
     const intl = useIntl();
     const theme = useTheme();
     const styles = getStyleSheet(theme);
@@ -149,11 +253,18 @@ const ChannelAttributeLabels = ({attributes}: Props) => {
     const chipItems = useMemo(() => flattenChannelAttributesToChips(attributes, CHIP_TEST_ID_PREFIX), [attributes]);
     const visibleCount = Math.min(chipItems.length, MAX_VISIBLE_CHIP_VALUES);
     const visible = useMemo(() => chipItems.slice(0, visibleCount), [chipItems, visibleCount]);
-    const overflowCount = chipItems.length - visibleCount;
+    const visibleMissingCount = Math.min(missingFields.length, MAX_VISIBLE_CHIP_VALUES - visibleCount);
+    const visibleMissing = useMemo(() => missingFields.slice(0, visibleMissingCount), [missingFields, visibleMissingCount]);
+    const overflowCount = (chipItems.length - visibleCount) + (missingFields.length - visibleMissingCount);
     const sheetGroups = useMemo(
         () => groupChannelAttributeChipsByField(flattenChannelAttributesToChips(attributes, SHEET_CHIP_TEST_ID_PREFIX)),
         [attributes],
     );
+
+    const onSheetSetValuePress = useCallback(async (fieldId: string) => {
+        await dismissBottomSheet();
+        onSetValuePress?.(fieldId);
+    }, [onSetValuePress]);
 
     const showOverflow = usePreventDoubleTap(useCallback(() => {
         const renderContent = () => (
@@ -169,6 +280,13 @@ const ChannelAttributeLabels = ({attributes}: Props) => {
                         group={group}
                     />
                 ))}
+                {missingFields.map((field) => (
+                    <MissingFieldRow
+                        key={field.id}
+                        field={field}
+                        onPress={onSheetSetValuePress}
+                    />
+                ))}
             </BottomSheetContent>
         );
 
@@ -177,7 +295,7 @@ const ChannelAttributeLabels = ({attributes}: Props) => {
         // always be SHEET_ROW_HEIGHT. This is a rough estimate, not a measurement.
         const estimatedRows = sheetGroups.reduce(
             (total, group) => total + Math.max(1, Math.ceil(group.items.length / CHIPS_PER_LINE_ESTIMATE)),
-            0,
+            missingFields.length,
         );
         const height = bottomSheetSnapPoint(Math.min(estimatedRows, SHEET_MAX_ROWS), SHEET_ROW_HEIGHT) + (2 * TITLE_HEIGHT);
 
@@ -190,9 +308,9 @@ const ChannelAttributeLabels = ({attributes}: Props) => {
         }
 
         bottomSheet(renderContent, snapPoints);
-    }, [intl, sheetGroups]));
+    }, [intl, missingFields, onSheetSetValuePress, sheetGroups]));
 
-    if (chipItems.length === 0) {
+    if (chipItems.length === 0 && missingFields.length === 0) {
         return null;
     }
 
@@ -209,6 +327,15 @@ const ChannelAttributeLabels = ({attributes}: Props) => {
                     color={item.color}
                     variant='header'
                     testID={item.testID}
+                />
+            ))}
+
+            {visibleMissing.map((field) => (
+                <SetValueChip
+                    key={field.id}
+                    field={field}
+                    onPress={onSetValuePress}
+                    testID={`${CHIP_TEST_ID_PREFIX}.${field.name}.set_value`}
                 />
             ))}
 

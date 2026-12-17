@@ -22,10 +22,10 @@ type PropertyFieldObjectType = 'card' | 'post' | 'channel' | 'user' | 'system' |
 
 type PropertyFieldTargetLevel = 'system' | 'team' | 'channel';
 
-// Mirrors model.PermissionLevel. An empty string means the server fills in the
+// Mirrors the server's model.PermissionLevel. An empty string means the server fills in the
 // default for the field's object type, which for a channel field is 'member'
 // (see defaultPermissionValuesForObjectType in the server's property hooks).
-type PermissionLevel = 'none' | 'sysadmin' | 'admin' | 'member' | '';
+type PermissionLevel = 'none' | 'sysadmin' | 'admin' | 'creator' | 'member' | 'everyone' | '';
 
 // How a channel attribute's value may move once it is set, mirroring
 // attrs.change_policy. The directional policies compare option ranks, so the
