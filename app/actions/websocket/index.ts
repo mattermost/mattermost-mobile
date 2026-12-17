@@ -124,8 +124,9 @@ async function doReconnect(serverUrl: string, groupLabel?: BaseRequestGroupLabel
         // would have reported it are gone. Dropping the per-channel dedupe makes
         // the next visit to each channel refetch them — but the channel already on
         // screen is never re-entered, so it is refetched explicitly or it would
-        // keep showing what it had when the connection dropped.
-        EphemeralStore.clearChannelAttributeValuesSynced(serverUrl);
+        // keep showing what it had when the connection dropped. The indicators keep
+        // judging the stored values meanwhile, so they don't blink out on reconnect.
+        EphemeralStore.markChannelAttributeValuesStale(serverUrl);
         if (currentChannelId) {
             fetchChannelAttributeValues(serverUrl, currentChannelId);
         }

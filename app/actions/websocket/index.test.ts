@@ -186,6 +186,10 @@ describe('WebSocket Index Actions', () => {
             expect(AppsManager.refreshAppBindings).toHaveBeenCalled();
             expect(handlePlaybookReconnect).toHaveBeenCalledWith(serverUrl);
             expect(SessionAttributesManager.refreshManifest).toHaveBeenCalledWith(serverUrl);
+
+            // Clearing would hide the missing-value indicators until the refetch lands.
+            expect(EphemeralStore.markChannelAttributeValuesStale).toHaveBeenCalledWith(serverUrl);
+            expect(EphemeralStore.clearChannelAttributeValuesSynced).not.toHaveBeenCalled();
             expect(RNUtils.beginDatabaseActivity).toHaveBeenCalledWith(serverUrl, 'doReconnect');
             expect(RNUtils.endDatabaseActivity).toHaveBeenCalledWith('token-1');
         });
