@@ -56,10 +56,10 @@ async function switchToTeam(teamId: string) {
     await waitFor(ChannelListScreen.getTeamItemSelected(teamId)).toExist().withTimeout(timeouts.TEN_SEC);
 }
 
-// Channel Info opens with the field's editor already up, once its opening transition settles.
+// Channel Info opens with the field's editor already up. Wait for the sheet, not the screen:
+// on iOS the sheet covers enough of Channel Info that the screen fails the visibility threshold.
 async function pickFromFocusedEditor(optionId: string) {
-    await ChannelInfoScreen.toBeVisible();
-    await waitFor(ChannelInfoAttributes.getEditorSheet(FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
+    await waitFor(ChannelInfoAttributes.getEditorSheet(FIELD_NAME)).toBeVisible().withTimeout(timeouts.HALF_MIN);
     await ChannelInfoAttributes.selectOption(FIELD_NAME, optionId);
     await ChannelInfoScreen.close();
 }
