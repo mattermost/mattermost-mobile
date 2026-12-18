@@ -78,7 +78,6 @@ class ChannelInfoScreen {
     attributes = element(by.id(this.testID.attributes));
 
     getAttributeRow = (fieldName: string) => element(by.id(`${this.testID.attributes}.${fieldName}`));
-    getAttributeNotSet = (fieldName: string) => element(by.id(`${this.testID.attributes}.${fieldName}.not_set`));
 
     getDirectMessageTitle = (userId: string) => {
         const directMessageTitleTestId = `${this.testID.directMessageTitlePrefix}${userId}`;

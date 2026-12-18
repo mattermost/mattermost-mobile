@@ -208,6 +208,22 @@ describe('removeStoredFields', () => {
             expect(await getAccessControlGroupId(database)).toBe(accessControlGroupId);
         });
 
+        it('should keep the group id while a post field is left, and remove the post fields with every owned type by default', async () => {
+            await seedFields();
+            const {operator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+            await operator.handlePropertyFields({fields: [makeField('post-field', {name: 'status', object_type: 'post'})], prepareRecordsOnly: false});
+
+            await removeStoredFields(serverUrl, [CLASSIFICATIONS_SYSTEM_OBJECT_TYPE, CHANNEL_ATTRIBUTE_OBJECT_TYPE]);
+
+            expect((await getFields(database)).map((f) => f.id).sort()).toEqual(['post-field', 'user-field']);
+            expect(await getAccessControlGroupId(database)).toBe(accessControlGroupId);
+
+            await removeStoredFields(serverUrl);
+
+            expect((await getFields(database)).map((f) => f.id)).toEqual(['user-field']);
+            expect(await getAccessControlGroupId(database)).toBe('');
+        });
+
         it('should remove nothing and keep the group id when no object type is given', async () => {
             await seedFields();
             const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);

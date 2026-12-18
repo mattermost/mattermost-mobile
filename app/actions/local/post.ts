@@ -12,6 +12,7 @@ import {queryFilesForPosts} from '@queries/servers/file';
 import {countUsersFromMentions, getPostById, prepareDeletePost, queryNewestThreadReplies, queryPostsById} from '@queries/servers/post';
 import {getCurrentUserId, isRedactionEnforced} from '@queries/servers/system';
 import {getIsCRTEnabled, prepareThreadsFromReceivedPosts} from '@queries/servers/thread';
+import EphemeralStore from '@store/ephemeral_store';
 import {deleteDownloadedFiles} from '@utils/file';
 import {generateId} from '@utils/general';
 import {safeParseJSON} from '@utils/helpers';
@@ -28,7 +29,7 @@ import type PostsInChannelModel from '@typings/database/models/servers/posts_in_
 import type PostsInThreadModel from '@typings/database/models/servers/posts_in_thread';
 import type UserModel from '@typings/database/models/servers/user';
 
-const {SERVER: {DRAFT, FILE, MY_CHANNEL, POST, POSTS_IN_CHANNEL, POSTS_IN_THREAD, REACTION, THREAD, THREAD_PARTICIPANT, THREADS_IN_TEAM}} = MM_TABLES;
+const {SERVER: {DRAFT, FILE, MY_CHANNEL, POST, POSTS_IN_CHANNEL, POSTS_IN_THREAD, PROPERTY_VALUE, REACTION, THREAD, THREAD_PARTICIPANT, THREADS_IN_TEAM}} = MM_TABLES;
 
 export const sendAddToChannelEphemeralPost = async (serverUrl: string, user: UserModel, addedUsernames: string[], messages: string[], channeId: string, postRootId = '') => {
     try {
@@ -234,6 +235,7 @@ export async function prepareModelsForChannelPosts(
     authors: UserProfile[],
     isCRTEnabled: boolean,
     redactionVerifiedEpoch?: number,
+    valuesRequestedAt?: number,
 ): Promise<{models: Model[]; revokedFiles: RevokedFile[]}> {
     const {operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
     const models = [];
@@ -245,6 +247,7 @@ export async function prepareModelsForChannelPosts(
         previousPostId,
         prepareRecordsOnly: true,
         redactionVerifiedEpoch,
+        postValuesTouchedSince: valuesRequestedAt === undefined ? undefined : EphemeralStore.createPostAttributeValuesTouchedCheck(serverUrl, valuesRequestedAt),
     });
     models.push(...postModels);
 
@@ -303,7 +306,7 @@ export async function batchRecordsAndDeleteRevokedFiles(serverUrl: string, model
 
 export async function storePostsForChannel(
     serverUrl: string, channelId: string, posts: Post[], order: string[], previousPostId: string,
-    actionType: string, authors: UserProfile[], prepareRecordsOnly = false, redactionVerifiedEpoch?: number,
+    actionType: string, authors: UserProfile[], prepareRecordsOnly = false, redactionVerifiedEpoch?: number, valuesRequestedAt?: number,
 ) {
     try {
         const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
@@ -320,6 +323,7 @@ export async function storePostsForChannel(
             authors,
             isCRTEnabled,
             redactionVerifiedEpoch,
+            valuesRequestedAt,
         );
 
         if (models.length && !prepareRecordsOnly) {
@@ -421,6 +425,7 @@ export async function deletePosts(serverUrl: string, postIds: string[]) {
                     [`DELETE FROM ${REACTION} where post_id IN (${placeholders})`, postIds],
                     [`DELETE FROM ${FILE} where post_id IN (${placeholders})`, postIds],
                     [`DELETE FROM ${DRAFT} where root_id IN (${placeholders})`, postIds],
+                    [`DELETE FROM ${PROPERTY_VALUE} WHERE target_type = 'post' AND target_id IN (${placeholders})`, postIds],
 
                     [`DELETE FROM ${POSTS_IN_THREAD} where root_id IN (${placeholders})`, postIds],
 
@@ -481,6 +486,9 @@ export async function deletePostsInChannelsByCutoff(
                 sqls: [
                     [`DELETE FROM ${REACTION} WHERE post_id IN (${postSubquery})`, postConditionArgs],
                     [`DELETE FROM ${FILE} WHERE post_id IN (${postSubquery})`, postConditionArgs],
+
+                    // Before the posts are deleted: the subquery reads them.
+                    [`DELETE FROM ${PROPERTY_VALUE} WHERE target_type = 'post' AND target_id IN (${postSubquery})`, postConditionArgs],
 
                     // PostsInThread bookkeeping, delete or update values depending on replies left in the thread after the cutoff
                     [`DELETE FROM ${POSTS_IN_THREAD} WHERE latest < ${cutoff} AND ${rootInChannelsExists}`, channelIds],

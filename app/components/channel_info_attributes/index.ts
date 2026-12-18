@@ -6,9 +6,9 @@ import {combineLatest, of as of$} from 'rxjs';
 import {distinctUntilChanged, map, switchMap} from 'rxjs/operators';
 
 import ChannelInfoAttributes from '@components/channel_info_attributes/channel_info_attributes';
-import {observeChannelAttributePermissions} from '@queries/servers/channel_attributes';
+import {observeChannelAttributePermissions, observeFixableMissingChannelAttributes} from '@queries/servers/channel_attributes';
 import {observeChannelAttributesEnabled, observeResolvedChannelAttributes} from '@queries/servers/properties';
-import {channelInfoAttributesSignature, selectChannelInfoAttributes, type ResolvedChannelAttribute} from '@utils/channel_attributes';
+import {channelInfoAttributesSignature, selectChannelInfoAttributes, type ChannelAttributeField, type ResolvedChannelAttribute} from '@utils/channel_attributes';
 
 import type {WithDatabaseArgs} from '@typings/database/database';
 
@@ -18,6 +18,8 @@ type Props = WithDatabaseArgs & {
 }
 
 const EMPTY: ResolvedChannelAttribute[] = [];
+
+const toFieldIds = (fields: ChannelAttributeField[]) => new Set(fields.map((field) => field.id));
 
 const enhanced = withObservables(['channelId'], ({channelId, database}: Props) => {
     const permissions = observeChannelAttributePermissions(database, channelId);
@@ -40,7 +42,11 @@ const enhanced = withObservables(['channelId'], ({channelId, database}: Props) =
         map(({listed}) => listed),
     );
 
-    return {attributes, permissions};
+    const missingFieldIds = observeFixableMissingChannelAttributes(database, channelId).pipe(
+        map(toFieldIds),
+    );
+
+    return {attributes, permissions, missingFieldIds};
 });
 
 export default withDatabase(enhanced(ChannelInfoAttributes));

@@ -49,6 +49,25 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
         textTransform: 'uppercase',
         letterSpacing: 0.2,
     },
+
+    // Under a post: 18pt tall, and it gives way to the row (flexShrink) instead of cutting itself
+    // at a fixed length. A coloured chip is uppercased, as a marking; a neutral one shows the
+    // value as stored.
+    postContainer: {
+        paddingHorizontal: 5,
+        paddingVertical: 1,
+        flexShrink: 1,
+    },
+    postText: {
+        ...typography('Body', 25, 'SemiBold'),
+        letterSpacing: 0.2,
+    },
+    postTextUppercase: {
+        textTransform: 'uppercase',
+    },
+    postNeutralText: {
+        color: theme.centerChannelColor,
+    },
     neutralText: {
         color: changeOpacity(theme.centerChannelColor, 0.75),
     },
@@ -69,14 +88,18 @@ type Props = {
     // neutral treatment rather than guessing at a readable foreground.
     color?: string;
 
+    // The foreground for `color`, when it isn't derived from it: a palette colour that is
+    // not hex, such as a theme colour with some opacity, can't be measured.
+    textColor?: string;
+
     // False where the label is already visible beside the chip, so it is not
     // announced twice.
     announceLabel?: boolean;
 
     // 'header' for chips inside the dark channel header; 'info' (default) for
-    // chips on a light surface such as Channel Info or the overflow sheet; 'option' in a picker.
-    // Only affects the neutral fallback colors — option colors are unchanged.
-    variant?: 'header' | 'info' | 'option';
+    // chips on a light surface such as Channel Info or the overflow sheet; 'option' in a picker;
+    // 'post' under a post. Only affects the neutral fallback colors — option colors are unchanged.
+    variant?: 'header' | 'info' | 'option' | 'post';
 
     testID?: string;
 };
@@ -92,31 +115,37 @@ type Props = {
  * A chip is information, not a control. It reports nothing about access, and no
  * string here may suggest otherwise.
  */
-const AttributeChip = ({label, value, color, announceLabel = true, variant = 'info', testID}: Props) => {
+const AttributeChip = ({label, value, color, textColor, announceLabel = true, variant = 'info', testID}: Props) => {
     const theme = useTheme();
     const styles = getStyleSheet(theme);
 
+    const isPost = variant === 'post';
     const {containerStyle, textStyle} = useMemo(() => {
+        const baseContainer = isPost ? [styles.container, styles.postContainer] : styles.container;
+        const baseText = isPost ? styles.postText : styles.text;
         if (color) {
-            const foreground = getContrastingSimpleColor(color);
+            const foreground = textColor ?? getContrastingSimpleColor(color);
             if (foreground) {
                 return {
-                    containerStyle: [styles.container, {backgroundColor: color}],
-                    textStyle: [styles.text, {color: foreground}],
+                    containerStyle: [baseContainer, {backgroundColor: color}],
+                    textStyle: [baseText, isPost && styles.postTextUppercase, {color: foreground}],
                 };
             }
         }
 
         // Malformed hex or no color: use the neutral fallback for this variant.
         const neutralBg = variant === 'header' ? styles.neutralContainerHeader : styles.neutralContainer;
-        const neutralFg = variant === 'header' ? styles.neutralTextHeader : styles.neutralText;
+        let neutralFg = variant === 'header' ? styles.neutralTextHeader : styles.neutralText;
+        if (isPost) {
+            neutralFg = styles.postNeutralText;
+        }
         return {
-            containerStyle: [styles.container, neutralBg],
-            textStyle: [styles.text, neutralFg],
+            containerStyle: [baseContainer, neutralBg],
+            textStyle: [baseText, neutralFg],
         };
-    }, [color, variant, styles]);
+    }, [color, textColor, variant, isPost, styles]);
 
-    const displayValue = variant !== 'option' && value.length > MAX_CHARS ? `${value.slice(0, MAX_CHARS)}…` : value;
+    const displayValue = variant !== 'option' && !isPost && value.length > MAX_CHARS ? `${value.slice(0, MAX_CHARS)}…` : value;
 
     return (
         <View

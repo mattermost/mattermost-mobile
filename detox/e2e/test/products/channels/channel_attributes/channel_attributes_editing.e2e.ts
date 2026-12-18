@@ -18,7 +18,7 @@ import {hasChannelAttributes, serverOneUrl, siteOneUrl} from '@support/test_conf
 import {ChannelInfoAttributes} from '@support/ui/component';
 import {ChannelInfoScreen, ChannelListScreen, ChannelScreen, HomeScreen, LoginScreen, ServerScreen} from '@support/ui/screen';
 import {getRandomId, reloadApp, timeouts, wait} from '@support/utils';
-import {waitFor} from 'detox';
+import {expect, waitFor} from 'detox';
 
 jest.setTimeout(timeouts.ONE_MIN * 30);
 
@@ -199,8 +199,9 @@ async function openChannel(channelName: string) {
     it('MM-T6320_1 - should set a value from the Set attribute sheet and persist it to the server', async () => {
         const {channelFieldId, channel} = await setupChannelWithAttribute({changePolicy: 'any', required: true});
 
-        // * The attribute starts unset.
-        await waitFor(ChannelInfoAttributes.getNotSet(FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
+        // * The attribute starts unset, and as a required value the channel admin can set, it asks for one.
+        await waitFor(ChannelInfoAttributes.getMissingValue(FIELD_NAME)).toHaveText('Select a value').withTimeout(timeouts.TEN_SEC);
+        await expect(ChannelInfoAttributes.getNotSet(FIELD_NAME)).not.toExist();
 
         // # Open the sheet and pick a value.
         await ChannelInfoAttributes.openEditor(FIELD_NAME);

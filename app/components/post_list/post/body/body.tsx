@@ -20,6 +20,7 @@ import AddMembers from './add_members';
 import Content from './content';
 import Failed from './failed';
 import Message from './message';
+import PostAttributes from './post_attributes';
 import Reactions from './reactions';
 import RedactedFilesPlaceholder from './redacted_files_placeholder';
 import UnverifiedFilesPlaceholder from './unverified_files_placeholder';
@@ -237,6 +238,11 @@ const Body = ({
                 style={style.messageBody}
                 onLayout={measureBody ? onLayout : undefined}
             >
+                <PostAttributes
+                    post={post}
+                    location={location}
+                    showAddReaction={showAddReaction}
+                />
                 {message}
                 {hasContent &&
                 <Content

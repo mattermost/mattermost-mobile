@@ -19,6 +19,7 @@ import {getMyChannel, prepareMissingChannelsForAllTeams, queryAllMyChannel} from
 import {queryAllCustomEmojis} from '@queries/servers/custom_emoji';
 import {getFilesByIds, queryFilesForPost} from '@queries/servers/file';
 import {getPostById, getRecentPostsInChannel, queryPostsInChannel} from '@queries/servers/post';
+import {getPostAttributesPropertyGroup, isPostAttributesEnabled} from '@queries/servers/properties';
 import {getCurrentUserId} from '@queries/servers/system';
 import {getIsCRTEnabled, prepareThreadsFromReceivedPosts} from '@queries/servers/thread';
 import {queryAllUsers} from '@queries/servers/user';
@@ -38,6 +39,7 @@ import {processChannelPostsByTeam} from './post.auxiliary';
 import {forceLogoutIfNecessary} from './session';
 
 import type {Client} from '@client/rest';
+import type {Database} from '@nozbe/watermelondb';
 import type Model from '@nozbe/watermelondb/Model';
 import type PostModel from '@typings/database/models/servers/post';
 
@@ -50,6 +52,10 @@ type PostsRequest = {
     // Dispatch-time epoch, so a fetchOnly caller committing the models itself stamps the same value.
     // Undefined when ABAC is not enforced.
     redactionVerifiedEpoch?: number;
+
+    // Client time the request started, so a fetchOnly caller committing the posts itself can
+    // tell handlePosts which posts a websocket event wrote to since.
+    valuesRequestedAt?: number;
 }
 
 export type PostsForChannel = PostsRequest & {
@@ -69,6 +75,14 @@ type PostsObjectsRequest = {
 type AuthorsRequest = {
     authors?: UserProfile[];
     error?: unknown;
+}
+
+/**
+ * What a post fetch needs to ask for post attribute values: the property group to hydrate with
+ * (undefined while post attributes are off) and the client time the request starts.
+ */
+async function getPostValuesRequest(database: Database) {
+    return {propertyGroup: await getPostAttributesPropertyGroup(database), valuesRequestedAt: Date.now()};
 }
 
 export async function createPost(serverUrl: string, post: Partial<Post>, files: FileInfo[] = []): Promise<{data?: boolean; post?: Post; error?: unknown}> {
@@ -328,7 +342,11 @@ export async function fetchPostsForChannel(serverUrl: string, channelId: string,
         const postsInChannel = await getRecentPostsInChannel(database, channelId);
 
         const since = myChannel?.lastFetchedAt || postsInChannel?.[0]?.createAt || 0;
-        const needsReverification = Boolean(since) && (forceReverification || await hasUnverifiedAttachmentPosts(database, channelId, postsInChannel.slice(0, General.POST_CHUNK_SIZE)));
+
+        // A post's attribute values change without moving its update_at, so a since fetch never
+        // returns them. The newest page carries them, once per channel per session.
+        const needsValuesPage = !fetchOnly && !EphemeralStore.getPostAttributeValuesSynced(serverUrl, channelId) && await isPostAttributesEnabled(database);
+        const needsReverification = Boolean(since) && (forceReverification || needsValuesPage || await hasUnverifiedAttachmentPosts(database, channelId, postsInChannel.slice(0, General.POST_CHUNK_SIZE)));
         if (since) {
             postAction = fetchPostsSince(serverUrl, channelId, since, true, groupLabel);
             actionType = ActionType.POSTS.RECEIVED_SINCE;
@@ -352,9 +370,12 @@ export async function fetchPostsForChannel(serverUrl: string, channelId: string,
                 await storePostsForChannel(
                     serverUrl, channelId,
                     data.posts, data.order, data.previousPostId ?? '',
-                    actionType, authors, false, data.redactionVerifiedEpoch,
+                    actionType, authors, false, data.redactionVerifiedEpoch, data.valuesRequestedAt,
                 );
             }
+        }
+        if (!fetchOnly && actionType === ActionType.POSTS.RECEIVED_IN_CHANNEL) {
+            EphemeralStore.setPostAttributeValuesSynced(serverUrl, channelId);
         }
 
         // A since-fetch is the only path that receives deletions, and handlePosts destroys
@@ -371,6 +392,9 @@ export async function fetchPostsForChannel(serverUrl: string, channelId: string,
                     await database.write(() => intervals[0].destroyPermanently());
 
                     const page = await fetchPosts(serverUrl, channelId, 0, General.POST_CHUNK_SIZE, false, groupLabel);
+                    if (!page.error) {
+                        EphemeralStore.setPostAttributeValuesSynced(serverUrl, channelId);
+                    }
                     return {...page, actionType: ActionType.POSTS.RECEIVED_IN_CHANNEL, channelId};
                 }
             }
@@ -383,10 +407,12 @@ export async function fetchPostsForChannel(serverUrl: string, channelId: string,
             const {error: reverifyError} = await fetchPosts(serverUrl, channelId, 0, General.POST_CHUNK_SIZE, false, groupLabel);
             if (reverifyError) {
                 logDebug('fetchPostsForChannel: could not re-verify the newest page', channelId, getFullErrorMessage(reverifyError));
+            } else {
+                EphemeralStore.setPostAttributeValuesSynced(serverUrl, channelId);
             }
         }
 
-        return {posts: data.posts, order: data.order, authors, actionType, previousPostId: data.previousPostId, channelId, redactionVerifiedEpoch: data.redactionVerifiedEpoch};
+        return {posts: data.posts, order: data.order, authors, actionType, previousPostId: data.previousPostId, channelId, redactionVerifiedEpoch: data.redactionVerifiedEpoch, valuesRequestedAt: data.valuesRequestedAt};
     } catch (error) {
         logDebug('error on fetchPostsForChannel', getFullErrorMessage(error));
         return {error};
@@ -504,7 +530,8 @@ export async function fetchPosts(serverUrl: string, channelId: string, page = 0,
         const client = NetworkManager.getClient(serverUrl);
         const isCRTEnabled = await getIsCRTEnabled(database);
         const redactionVerifiedEpoch = await captureRedactionEpoch(serverUrl);
-        const data = await client.getPosts(channelId, page, perPage, isCRTEnabled, isCRTEnabled, groupLabel);
+        const {propertyGroup, valuesRequestedAt} = await getPostValuesRequest(database);
+        const data = await client.getPosts(channelId, page, perPage, isCRTEnabled, isCRTEnabled, groupLabel, propertyGroup);
         const result = processPostsFetched(data);
         if (!fetchOnly && result.posts.length) {
             const {models, revokedFiles} = await operator.handlePosts({
@@ -512,6 +539,7 @@ export async function fetchPosts(serverUrl: string, channelId: string, page = 0,
                 actionType: ActionType.POSTS.RECEIVED_IN_CHANNEL,
                 prepareRecordsOnly: true,
                 redactionVerifiedEpoch,
+                postValuesTouchedSince: EphemeralStore.createPostAttributeValuesTouchedCheck(serverUrl, valuesRequestedAt),
             });
 
             const {authors} = await fetchPostAuthors(serverUrl, result.posts, true, groupLabel);
@@ -534,7 +562,7 @@ export async function fetchPosts(serverUrl: string, channelId: string, page = 0,
                 await batchRecordsAndDeleteRevokedFiles(serverUrl, models, revokedFiles, 'fetchPosts');
             }
         }
-        return {...result, redactionVerifiedEpoch};
+        return {...result, redactionVerifiedEpoch, valuesRequestedAt};
     } catch (error) {
         logDebug('error on fetchPosts', getFullErrorMessage(error));
         forceLogoutIfNecessary(serverUrl, error);
@@ -555,7 +583,8 @@ export async function fetchPostsBefore(serverUrl: string, channelId: string, pos
         const {database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
         const isCRTEnabled = await getIsCRTEnabled(database);
         const redactionVerifiedEpoch = await captureRedactionEpoch(serverUrl);
-        const data = await client.getPostsBefore(channelId, postId, 0, perPage, isCRTEnabled, isCRTEnabled);
+        const {propertyGroup, valuesRequestedAt} = await getPostValuesRequest(database);
+        const data = await client.getPostsBefore(channelId, postId, 0, perPage, isCRTEnabled, isCRTEnabled, propertyGroup);
         const result = processPostsFetched(data);
         if (result.posts.length && !fetchOnly) {
             try {
@@ -564,6 +593,7 @@ export async function fetchPostsBefore(serverUrl: string, channelId: string, pos
                     ...result,
                     prepareRecordsOnly: true,
                     redactionVerifiedEpoch,
+                    postValuesTouchedSince: EphemeralStore.createPostAttributeValuesTouchedCheck(serverUrl, valuesRequestedAt),
                 });
                 const {authors} = await fetchPostAuthors(serverUrl, result.posts, true);
                 if (authors?.length) {
@@ -586,7 +616,7 @@ export async function fetchPostsBefore(serverUrl: string, channelId: string, pos
                 logError('FETCH POSTS BEFORE ERROR', error);
             }
         }
-        return {...result, redactionVerifiedEpoch};
+        return {...result, redactionVerifiedEpoch, valuesRequestedAt};
     } catch (error) {
         logDebug('error on fetchPostsBefore', getFullErrorMessage(error));
         forceLogoutIfNecessary(serverUrl, error as ClientErrorProps);
@@ -615,7 +645,8 @@ export async function revalidatePostsBefore(serverUrl: string, channelId: string
         const {database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
         const isCRTEnabled = await getIsCRTEnabled(database);
         const redactionVerifiedEpoch = await captureRedactionEpoch(serverUrl);
-        const data = await client.getPostsBefore(channelId, anchorPostId, 0, General.POST_CHUNK_SIZE, isCRTEnabled, isCRTEnabled);
+        const {propertyGroup, valuesRequestedAt} = await getPostValuesRequest(database);
+        const data = await client.getPostsBefore(channelId, anchorPostId, 0, General.POST_CHUNK_SIZE, isCRTEnabled, isCRTEnabled, propertyGroup);
         const result = processPostsFetched(data);
         if (!result.posts.length) {
             return {};
@@ -627,6 +658,7 @@ export async function revalidatePostsBefore(serverUrl: string, channelId: string
             prepareRecordsOnly: true,
             skipPostsInChannel: true,
             redactionVerifiedEpoch,
+            postValuesTouchedSince: EphemeralStore.createPostAttributeValuesTouchedCheck(serverUrl, valuesRequestedAt),
         });
         const {authors} = await fetchPostAuthors(serverUrl, result.posts, true);
         if (authors?.length) {
@@ -652,7 +684,8 @@ export async function fetchPostsSince(serverUrl: string, channelId: string, sinc
 
         const isCRTEnabled = await getIsCRTEnabled(database);
         const redactionVerifiedEpoch = await captureRedactionEpoch(serverUrl);
-        const data = await client.getPostsSince(channelId, since, isCRTEnabled, isCRTEnabled, groupLabel);
+        const {propertyGroup, valuesRequestedAt} = await getPostValuesRequest(database);
+        const data = await client.getPostsSince(channelId, since, isCRTEnabled, isCRTEnabled, groupLabel, propertyGroup);
         const result = processPostsFetched(data);
         if (!fetchOnly) {
             const {models, revokedFiles} = await operator.handlePosts({
@@ -660,6 +693,7 @@ export async function fetchPostsSince(serverUrl: string, channelId: string, sinc
                 actionType: ActionType.POSTS.RECEIVED_SINCE,
                 prepareRecordsOnly: true,
                 redactionVerifiedEpoch,
+                postValuesTouchedSince: EphemeralStore.createPostAttributeValuesTouchedCheck(serverUrl, valuesRequestedAt),
             });
 
             const {authors} = await fetchPostAuthors(serverUrl, result.posts, true, groupLabel);
@@ -679,7 +713,7 @@ export async function fetchPostsSince(serverUrl: string, channelId: string, sinc
             }
             await batchRecordsAndDeleteRevokedFiles(serverUrl, models, revokedFiles, 'fetchPostsSince');
         }
-        return {...result, redactionVerifiedEpoch};
+        return {...result, redactionVerifiedEpoch, valuesRequestedAt};
     } catch (error) {
         logDebug('error on fetchPostsSince', getFullErrorMessage(error));
         forceLogoutIfNecessary(serverUrl, error as ClientErrorProps);
@@ -763,11 +797,13 @@ export async function fetchPostThread(serverUrl: string, postId: string, options
 
         const isCRTEnabled = await getIsCRTEnabled(database);
         const redactionVerifiedEpoch = await captureRedactionEpoch(serverUrl);
+        const {propertyGroup, valuesRequestedAt} = await getPostValuesRequest(database);
 
         // Not doing any version check as server versions below 6.7 will ignore the additional params from the client.
         const data = await client.getPostThread(postId, {
             collapsedThreads: isCRTEnabled,
             collapsedThreadsExtended: isCRTEnabled,
+            propertyGroup,
             ...options,
         }, groupLabel);
         const result = processPostsFetched(data);
@@ -777,6 +813,7 @@ export async function fetchPostThread(serverUrl: string, postId: string, options
                 actionType: ActionType.POSTS.RECEIVED_IN_THREAD,
                 prepareRecordsOnly: true,
                 redactionVerifiedEpoch,
+                postValuesTouchedSince: EphemeralStore.createPostAttributeValuesTouchedCheck(serverUrl, valuesRequestedAt),
             });
 
             const {authors} = await fetchPostAuthors(serverUrl, result.posts, true, groupLabel);
@@ -809,17 +846,19 @@ export async function fetchPostThread(serverUrl: string, postId: string, options
 export async function fetchPostsAround(serverUrl: string, channelId: string, postId: string, perPage = General.POST_AROUND_CHUNK_SIZE, isCRTEnabled = false) {
     try {
         const client = NetworkManager.getClient(serverUrl);
-        const {operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+        const {database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
         const redactionVerifiedEpoch = await captureRedactionEpoch(serverUrl);
+        const {propertyGroup, valuesRequestedAt} = await getPostValuesRequest(database);
 
         const [after, post, before] = await Promise.all<PostsObjectsRequest>([
-            client.getPostsAfter(channelId, postId, 0, perPage, isCRTEnabled, isCRTEnabled),
+            client.getPostsAfter(channelId, postId, 0, perPage, isCRTEnabled, isCRTEnabled, propertyGroup),
             client.getPostThread(postId, {
                 collapsedThreads: isCRTEnabled,
                 collapsedThreadsExtended: isCRTEnabled,
                 fetchAll: true,
+                propertyGroup,
             }),
-            client.getPostsBefore(channelId, postId, 0, perPage, isCRTEnabled, isCRTEnabled),
+            client.getPostsBefore(channelId, postId, 0, perPage, isCRTEnabled, isCRTEnabled, propertyGroup),
         ]);
 
         const preData: PostResponse = {
@@ -852,6 +891,7 @@ export async function fetchPostsAround(serverUrl: string, channelId: string, pos
                 ...data,
                 prepareRecordsOnly: true,
                 redactionVerifiedEpoch,
+                postValuesTouchedSince: EphemeralStore.createPostAttributeValuesTouchedCheck(serverUrl, valuesRequestedAt),
             });
 
             models.push(...postModels);
@@ -947,7 +987,8 @@ export async function fetchPostById(serverUrl: string, postId: string, fetchOnly
         const {database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
 
         const redactionVerifiedEpoch = await captureRedactionEpoch(serverUrl);
-        const post = await client.getPost(postId, groupLabel);
+        const {propertyGroup, valuesRequestedAt} = await getPostValuesRequest(database);
+        const post = await client.getPost(postId, groupLabel, propertyGroup);
         if (!fetchOnly) {
             const models: Model[] = [];
             const {authors} = await fetchPostAuthors(serverUrl, [post], true, groupLabel);
@@ -958,6 +999,7 @@ export async function fetchPostById(serverUrl: string, postId: string, fetchOnly
                 prepareRecordsOnly: true,
                 skipPostsInChannel,
                 redactionVerifiedEpoch,
+                postValuesTouchedSince: EphemeralStore.createPostAttributeValuesTouchedCheck(serverUrl, valuesRequestedAt),
             });
             models.push(...postModels);
 
