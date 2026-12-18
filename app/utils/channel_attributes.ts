@@ -768,14 +768,15 @@ export function selectChannelInfoAttributes(
 
 /**
  * What Channel Info's Add attribute offers: the optional attributes with no stored value
- * that this viewer could set. Required ones are already listed as rows, so they are left out.
+ * that this viewer could set. Required ones are already listed as rows, so they are left out,
+ * and so are source-managed ones, since the server refuses every session write to them.
  */
 export function selectAddableChannelAttributes(
     attributes: ResolvedChannelAttribute[],
     permissions: ChannelAttributePermissions,
 ): ResolvedChannelAttribute[] {
     const addable = attributes.filter(({field, rawValue}) => {
-        if (isPropertyValueSet(rawValue) || isPropertyFieldRequired(field)) {
+        if (isPropertyValueSet(rawValue) || isPropertyFieldRequired(field) || isChannelAttributeSourceManaged(field)) {
             return false;
         }
         return getAttributeEditability(field, rawValue, canEditAttributeField(field, permissions)).editable;

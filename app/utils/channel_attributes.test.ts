@@ -344,10 +344,11 @@ describe('selectAddableChannelAttributes', () => {
     const required = field({id: '3', name: 'c', permissionValues: 'member', attrs: {options: CLASSIFICATION_OPTIONS, required: true}});
     const sysadminTier = field({id: '4', name: 'd', permissionValues: 'sysadmin', attrs: {options: CLASSIFICATION_OPTIONS}});
     const graph = field({id: '5', name: 'e', type: 'graph', permissionValues: 'member', attrs: {options: CLASSIFICATION_OPTIONS}});
+    const sourceManaged = field({id: '6', name: 'f', permissionValues: 'member', attrs: {options: CLASSIFICATION_OPTIONS, protected: true}});
     const optionalSetValue = {fieldId: '2', value: 'level-secret'} as ChannelAttributeValue;
 
-    it('should offer only the optional unset attributes the viewer can set, leaving out required ones', () => {
-        const resolved = resolveChannelAttributes([optional, optionalSet, required, sysadminTier, graph], [optionalSetValue]);
+    it('should offer only the optional unset attributes the viewer can set, leaving out required and source-managed ones', () => {
+        const resolved = resolveChannelAttributes([optional, optionalSet, required, sysadminTier, graph, sourceManaged], [optionalSetValue]);
 
         expect(selectAddableChannelAttributes(resolved, ADMIN_PERMS).map((a) => a.field.id)).toEqual(['1']);
     });
