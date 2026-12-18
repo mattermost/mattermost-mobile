@@ -2,6 +2,7 @@
 // See LICENSE.txt for license information.
 
 import React, {useCallback, useMemo, useRef, useState} from 'react';
+import {useIntl} from 'react-intl';
 import {View} from 'react-native';
 import Tooltip from 'react-native-walkthrough-tooltip';
 
@@ -17,6 +18,7 @@ import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 type Props = {
     testID: string;
     disabled: boolean;
+    compact?: boolean;
     sendMessage: () => void;
     showScheduledPostOptions: () => void;
     scheduledPostFeatureTooltipWatched: boolean;
@@ -40,6 +42,17 @@ const getStyleSheet = makeStyleSheetFromTheme((theme) => {
             alignItems: 'center',
             justifyContent: 'center',
         },
+        compactTarget: {
+            width: 44,
+            height: 44,
+            alignItems: 'center',
+            justifyContent: 'center',
+        },
+        compactButton: {
+            width: 36,
+            height: 36,
+            borderRadius: 18,
+        },
         scheduledPostTooltipStyle: {
             shadowColor: '#000',
             shadowOffset: {width: 0, height: 2},
@@ -55,12 +68,14 @@ const getStyleSheet = makeStyleSheetFromTheme((theme) => {
 const SendButton: React.FC<Props> = ({
     testID,
     disabled,
+    compact = false,
     sendMessage,
     showScheduledPostOptions,
     scheduledPostFeatureTooltipWatched,
     scheduledPostEnabled,
 }: Props) => {
     const theme = useTheme();
+    const intl = useIntl();
     const sendButtonTestID = `${testID}.send.button` + (disabled ? '.disabled' : '');
     const style = getStyleSheet(theme);
 
@@ -85,7 +100,7 @@ const SendButton: React.FC<Props> = ({
         storeScheduledPostTutorial();
     }, []);
 
-    const viewStyle = useMemo(() => [style.sendButton, disabled ? style.disableButton : {}], [disabled, style]);
+    const viewStyle = useMemo(() => [style.sendButton, compact && style.compactButton, disabled ? style.disableButton : {}], [compact, disabled, style]);
 
     const buttonColor = disabled ? changeOpacity(theme.buttonColor, 0.5) : theme.buttonColor;
 
@@ -95,7 +110,9 @@ const SendButton: React.FC<Props> = ({
         <TouchableWithFeedback
             testID={sendButtonTestID}
             onPress={sendMessageWithDoubleTapPrevention}
-            style={style.sendButtonContainer}
+            accessibilityLabel={intl.formatMessage({id: 'send_message.confirm.send', defaultMessage: 'Send'})}
+            accessibilityRole='button'
+            style={compact ? style.compactTarget : style.sendButtonContainer}
             type={'opacity'}
             disabled={disabled}
             onLongPress={scheduledPostEnabled ? showScheduledPostOptions : undefined}
@@ -110,7 +127,7 @@ const SendButton: React.FC<Props> = ({
                 <View style={viewStyle}>
                     <CompassIcon
                         name='send'
-                        size={24}
+                        size={compact ? 21 : 24}
                         color={buttonColor}
                     />
                 </View>

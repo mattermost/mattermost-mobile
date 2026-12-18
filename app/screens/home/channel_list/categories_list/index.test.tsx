@@ -1,8 +1,10 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {act, cleanup, waitFor} from '@testing-library/react-native';
+import {act, cleanup, waitFor, within} from '@testing-library/react-native';
 import React from 'react';
+import {StyleSheet} from 'react-native';
+import {SafeAreaInsetsContext, SafeAreaView} from 'react-native-safe-area-context';
 
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import {useIsInitialSync} from '@hooks/is_initial_sync';
@@ -42,8 +44,8 @@ describe('components/categories_list', () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    it('should render', async () => {
-        const wrapper = renderWithEverything(
+    it('keeps the add button and channel list inside the same horizontal safe area', async () => {
+        const {UNSAFE_getByType: getByType} = renderWithEverything(
             <CategoriesList
                 moreThanOneTeam={false}
                 hasChannels={true}
@@ -53,9 +55,29 @@ describe('components/categories_list', () => {
             />,
             {database},
         );
-        await waitFor(() => {
-            expect(wrapper.toJSON()).toBeTruthy();
-        });
+        const safeArea = getByType(SafeAreaView);
+        expect(safeArea.props.edges).toEqual(expect.arrayContaining(['left', 'right']));
+        expect(await within(safeArea).findByTestId('channel_list_header.plus.button')).toBeOnTheScreen();
+        expect(within(safeArea).getByTestId('channel_list.scroll_view')).toBeOnTheScreen();
+    });
+
+    it.each([[59, 0], [84, 12]])('only pads the inset beyond the team sidebar when the left inset is %i pt', (left, paddingLeft) => {
+        const {UNSAFE_getByType: getByType} = renderWithEverything(
+            <SafeAreaInsetsContext.Provider value={{left, right: 59, top: 0, bottom: 0}}>
+                <CategoriesList
+                    moreThanOneTeam={true}
+                    hasChannels={true}
+                    draftsCount={0}
+                    scheduledPostHasError={false}
+                    scheduledPostCount={0}
+                />
+            </SafeAreaInsetsContext.Provider>,
+            {database},
+        );
+
+        const safeArea = getByType(SafeAreaView);
+        expect(safeArea.props.edges).toEqual(['right']);
+        expect(StyleSheet.flatten(safeArea.props.style).paddingLeft).toBe(paddingLeft);
     });
 
     it('should render channel list with thread menu', async () => {

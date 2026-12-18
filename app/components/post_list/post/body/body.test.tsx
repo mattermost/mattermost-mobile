@@ -1,13 +1,15 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import {fireEvent} from '@testing-library/react-native';
 import React from 'react';
-import {View} from 'react-native';
+import {StyleSheet, View} from 'react-native';
 
 import Files from '@components/files';
+import ProgressiveImage from '@components/progressive_image';
 import {Screens} from '@constants';
 import Preferences from '@constants/preferences';
-import {renderWithIntlAndTheme} from '@test/intl-test-helper';
+import {renderWithEverything, renderWithIntlAndTheme} from '@test/intl-test-helper';
 import TestHelper from '@test/test_helper';
 
 import Acknowledgements from './acknowledgements';
@@ -64,21 +66,24 @@ describe('Body attachment render state', () => {
     const theme = Preferences.THEMES.denim;
 
     type Options = {
+        message?: string;
+        attachments?: MessageAttachment[];
         filesInfo?: FileInfo[];
         isRedactionVerified?: boolean;
         isPendingOrFailed?: boolean;
         isChannelWriteDenied?: boolean;
     };
 
-    const renderBody = (metadata: PostMetadata, options: Options = {}) => {
+    const body = (metadata: PostMetadata, options: Options = {}) => {
         const {filesInfo = [], isRedactionVerified = true, isPendingOrFailed = false, isChannelWriteDenied = false} = options;
         const post = TestHelper.fakePostModel({
             id: 'post-id',
-            message: 'a message',
+            message: options.message ?? 'a message',
+            props: {attachments: options.attachments},
             metadata,
         });
 
-        return renderWithIntlAndTheme(
+        return (
             <Body
                 appsEnabled={false}
                 mmBlocksEnabled={false}
@@ -98,10 +103,11 @@ describe('Body attachment render state', () => {
                 post={post}
                 theme={theme}
                 isChannelAutotranslated={false}
-            />,
+            />
         );
     };
 
+    const renderBody = (...args: Parameters<typeof body>) => renderWithIntlAndTheme(body(...args));
     const aFile = [{id: 'fileid', name: 'a.png', extension: 'png'} as FileInfo];
 
     it('should render the post attributes above the message, with the post and where it is shown', () => {
@@ -111,6 +117,70 @@ describe('Body attachment render state', () => {
         expect(getByTestId('post-attributes')).toBeTruthy();
         expect(renderOrder).toEqual(['post_attributes', 'message']);
         expect(PostAttributes).toHaveBeenCalledWith(expect.objectContaining({location: Screens.CHANNEL, post: expect.objectContaining({id: 'post-id'})}), undefined);
+    });
+
+    it('fits a linked image to the conversation pane without an uploaded file', async () => {
+        const {database} = await TestHelper.setupServerDatabase();
+        const url = 'https://example.com/preview.png';
+        const metadata: PostMetadata = {
+            embeds: [{type: 'image', url, data: {}}],
+            images: {[url]: {width: 1000, height: 200}},
+        };
+        const {getByTestId, UNSAFE_getByType: getByType} = renderWithEverything(body(metadata, {message: url}), {database});
+
+        for (const width of [275, 474, 275]) {
+            fireEvent(getByTestId('message'), 'layout', {nativeEvent: {layout: {width}}});
+            expect(StyleSheet.flatten(getByType(ProgressiveImage).props.style).width).toBe(width);
+        }
+    });
+
+    it('fits an attachment image inside the card padding and borders as the pane resizes', async () => {
+        const {database} = await TestHelper.setupServerDatabase();
+        const url = 'https://example.com/chart.png';
+        const metadata: PostMetadata = {
+            embeds: [{type: 'message_attachment', url, data: {}}],
+            images: {[url]: {width: 1000, height: 200}},
+        };
+        const attachments = [{id: 1, image_url: url}];
+        const {getByTestId, UNSAFE_getByType: getByType} = renderWithEverything(body(metadata, {attachments}), {database});
+
+        for (const [width, imageWidth] of [[275, 247], [474, 446], [24, 0], [275, 247]]) {
+            fireEvent(getByTestId('message'), 'layout', {nativeEvent: {layout: {width}}});
+            expect(StyleSheet.flatten(getByType(ProgressiveImage).props.style).width).toBe(imageWidth);
+        }
+    });
+
+    it('passes the pane width to markdown images without an embed or uploaded file', () => {
+        const url = 'https://example.com/inline.png';
+        const images = {[url]: {width: 1000, height: 200}};
+        const {getByTestId} = renderBody({images}, {message: `![preview](${url})`});
+
+        fireEvent(getByTestId('message'), 'layout', {nativeEvent: {layout: {width: 275}}});
+        expect(jest.mocked(Message).mock.lastCall?.[0].layoutWidth).toBe(275);
+    });
+
+    it('sizes inline files to the post body when the conversation pane resizes', () => {
+        const {getByTestId} = renderBody({} as PostMetadata, {filesInfo: aFile});
+
+        for (const width of [474, 275, 474]) {
+            fireEvent(getByTestId('files'), 'layout', {nativeEvent: {layout: {width}}});
+            expect(jest.mocked(Files).mock.lastCall?.[0].layoutWidth).toBe(width);
+        }
+    });
+
+    it('keeps the message width current while files are hidden pending verification', () => {
+        const metadata = {} as PostMetadata;
+        const {getByTestId, queryByTestId, rerender} = renderBody(metadata, {filesInfo: aFile});
+        fireEvent(getByTestId('files'), 'layout', {nativeEvent: {layout: {width: 474}}});
+        expect(jest.mocked(Message).mock.lastCall?.[0].layoutWidth).toBe(474);
+
+        rerender(body(metadata, {filesInfo: aFile, isRedactionVerified: false}));
+        expect(queryByTestId('files')).toBeNull();
+        fireEvent(getByTestId('message'), 'layout', {nativeEvent: {layout: {width: 275}}});
+        expect(jest.mocked(Message).mock.lastCall?.[0].layoutWidth).toBe(275);
+
+        rerender(body(metadata, {filesInfo: aFile}));
+        expect(jest.mocked(Files).mock.lastCall?.[0].layoutWidth).toBe(275);
     });
 
     it('should render the placeholder when the post has redacted files', () => {

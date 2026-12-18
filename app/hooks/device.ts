@@ -47,6 +47,10 @@ export function useWindowDimensions() {
     return dimensions;
 }
 
+export function useVerticalBar() {
+    return Boolean(useContext(DeviceContext).verticalBar);
+}
+
 export function useIsTablet() {
     const {isSplit, isTablet} = useContext(DeviceContext);
     return isTablet && !isSplit;
