@@ -36,3 +36,20 @@ index 15a5ab7..39fa004 100644
          }
        }
      }
+diff --git a/node_modules/react-native/React/CoreModules/RCTAppState.mm b/node_modules/react-native/React/CoreModules/RCTAppState.mm
+index 1998115..10c48f1 100644
+--- a/node_modules/react-native/React/CoreModules/RCTAppState.mm
++++ b/node_modules/react-native/React/CoreModules/RCTAppState.mm
+@@ -120,6 +120,12 @@ - (void)handleAppStateDidChange:(NSNotification *)notification
+     newState = @"inactive";
+   } else if ([notification.name isEqualToString:UIApplicationWillEnterForegroundNotification]) {
+     newState = @"background";
++  } else if ([notification.name isEqualToString:UIApplicationDidBecomeActiveNotification]) {
++    // Under the UIScene lifecycle, applicationState can lag the notification, so take the
++    // state from the notification itself rather than reading it back from UIApplication.
++    newState = @"active";
++  } else if ([notification.name isEqualToString:UIApplicationDidEnterBackgroundNotification]) {
++    newState = @"background";
+   } else {
+     newState = RCTCurrentAppState();
+   }
