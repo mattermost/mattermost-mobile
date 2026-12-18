@@ -117,6 +117,10 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
         return Array.from(byName.values());
     }, []);
 
+    // Values are keyed by field name, so fields inside collapsible sections must be
+    // reachable by name when values are converted back into a submission.
+    const currentElements = useMemo(() => flattenDialogElements(currentConfig?.dialog?.elements || []), [currentConfig?.dialog?.elements]);
+
     // Per-field FILE values from earlier multiform steps (field name → comma-joined IDs).
     const [accumulatedFileFields, setAccumulatedFileFields] = useState<Record<string, string>>({});
 
@@ -188,15 +192,15 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
                 // instead of maintaining a second, divergent implementation.
                 const {submission: multiformSubmission, errors: conversionErrors} = convertAppFormValuesToDialogSubmission(
                     allValues,
-                    mergeElements(accumulatedElements, currentConfig.dialog.elements || []),
+                    mergeElements(accumulatedElements, currentElements),
                 );
 
                 if (conversionErrors.length > 0) {
                     logDebug('[DialogRouter.handleSubmit] multiform conversion errors', conversionErrors);
                 }
 
-                const {submission: stepSubmission} = convertAppFormValuesToDialogSubmission(values, currentConfig.dialog.elements || []);
-                const mergedFileFields = mergeFileFieldValues(accumulatedFileFields, stepSubmission as {[x: string]: string}, currentConfig.dialog.elements);
+                const {submission: stepSubmission} = convertAppFormValuesToDialogSubmission(values, currentElements);
+                const mergedFileFields = mergeFileFieldValues(accumulatedFileFields, stepSubmission as {[x: string]: string}, currentElements);
                 const fileIds = flattenFileFieldValues(mergedFileFields);
 
                 legacySubmission = {
@@ -230,10 +234,10 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
                 // these values must be converted at final submit.
                 const newAccumulatedValues = {...accumulatedValues, ...values};
                 setAccumulatedValues(newAccumulatedValues);
-                setAccumulatedElements(mergeElements(accumulatedElements, currentConfig.dialog.elements || []));
+                setAccumulatedElements(mergeElements(accumulatedElements, currentElements));
 
-                const {submission: stepSubmission} = convertAppFormValuesToDialogSubmission(values, currentConfig.dialog.elements || []);
-                setAccumulatedFileFields(mergeFileFieldValues(accumulatedFileFields, stepSubmission as {[x: string]: string}, currentConfig.dialog.elements));
+                const {submission: stepSubmission} = convertAppFormValuesToDialogSubmission(values, currentElements);
+                setAccumulatedFileFields(mergeFileFieldValues(accumulatedFileFields, stepSubmission as {[x: string]: string}, currentElements));
 
                 // Use the raw dialog data from server - it's already in the correct format!
                 const newDialogConfig: InteractiveDialogConfig = {
@@ -271,7 +275,7 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
                 },
             };
         }
-    }, [currentConfig, serverUrl, intl, accumulatedValues, accumulatedElements, mergeElements, accumulatedFileFields]);
+    }, [currentConfig, currentElements, serverUrl, intl, accumulatedValues, accumulatedElements, mergeElements, accumulatedFileFields]);
 
     // Memoize form conversion to avoid recalculation on every render
     const appForm = useMemo(() => {
@@ -402,11 +406,11 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
                 // Accumulate values from field refresh for preservation
                 const newAccumulatedValues = {...accumulatedValues, ...values};
                 setAccumulatedValues(newAccumulatedValues);
-                setAccumulatedElements(mergeElements(accumulatedElements, currentConfig.dialog.elements || []));
+                setAccumulatedElements(mergeElements(accumulatedElements, currentElements));
                 setPrefillValues(newAccumulatedValues);
 
-                const {submission: refreshedSubmission} = convertAppFormValuesToDialogSubmission(values, currentConfig.dialog.elements || []);
-                setAccumulatedFileFields(mergeFileFieldValues(accumulatedFileFields, refreshedSubmission as {[x: string]: string}, currentConfig.dialog.elements));
+                const {submission: refreshedSubmission} = convertAppFormValuesToDialogSubmission(values, currentElements);
+                setAccumulatedFileFields(mergeFileFieldValues(accumulatedFileFields, refreshedSubmission as {[x: string]: string}, currentElements));
 
                 // Update the dialog config state with new form data
                 const newConfig = {
@@ -441,7 +445,7 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
         } catch (error) {
             return makeRefreshError(error);
         }
-    }, [currentConfig, accumulatedValues, accumulatedElements, mergeElements, accumulatedFileFields, requestRefresh, makeRefreshError]);
+    }, [currentConfig, currentElements, accumulatedValues, accumulatedElements, mergeElements, accumulatedFileFields, requestRefresh, makeRefreshError]);
 
     // Re-fetches the whole form without a selected field when a dialog stacked on top
     // of this one closes (refresh_on_return).

@@ -577,6 +577,84 @@ describe('DialogRouter', () => {
                 confirmed: true,
             });
         });
+
+        const sectionElement = (name: string, elements: DialogElement[]): DialogElement => ({
+            ...textElement(name),
+            type: 'collapsible',
+            collapsible_config: {elements},
+        });
+
+        it('should keep values of fields inside collapsible sections from an earlier step', async () => {
+            mockInteractiveDialogAdapter.convertResponseToAppCall.mockReturnValueOnce({
+                data: {
+                    type: 'form',
+                    form: {
+                        callback_id: 'test-callback',
+                        title: 'Step 2',
+                        elements: [sectionElement('step_two_section', [sectionElement('inner', stepTwoElements as DialogElement[])])],
+                    },
+                },
+            } as any);
+            mockInteractiveDialogAdapter.convertResponseToAppCall.mockReturnValueOnce({
+                data: {type: 'ok'},
+            } as any);
+
+            renderWithIntl(
+                <DialogRouter
+                    config={{...stepOneConfig, dialog: {...stepOneConfig.dialog, elements: [sectionElement('step_one_section', [textElement('first_name')])]}}}
+                    channelId='channel-id-1'
+                />,
+            );
+
+            const stepOneSubmit = mockAppsFormComponent.mock.calls[0][0].submit;
+            await act(async () => {
+                await stepOneSubmit({first_name: 'Ada'});
+            });
+
+            const stepTwoSubmit = mockAppsFormComponent.mock.calls[mockAppsFormComponent.mock.calls.length - 1][0].submit;
+            await act(async () => {
+                await stepTwoSubmit({confirmed: true});
+            });
+
+            const finalCall = mockSubmitInteractiveDialog.mock.calls[mockSubmitInteractiveDialog.mock.calls.length - 1];
+            expect(finalCall[1].submission).toEqual({
+                first_name: 'Ada',
+                confirmed: true,
+            });
+        });
+
+        it('should submit values of fields inside collapsible sections after a field refresh', async () => {
+            const elements = [textElement('first_name'), sectionElement('details', [textElement('nickname')])];
+            mockSubmitInteractiveDialog.mockResolvedValueOnce({
+                data: {type: 'form', form: {...stepOneConfig.dialog, elements}},
+            });
+            mockInteractiveDialogAdapter.convertResponseToAppCall.mockReturnValueOnce({
+                data: {type: 'ok'},
+            } as any);
+
+            renderWithIntl(
+                <DialogRouter
+                    config={{...stepOneConfig, dialog: {...stepOneConfig.dialog, elements}}}
+                    channelId='channel-id-1'
+                />,
+            );
+
+            const refreshOnSelect = mockAppsFormComponent.mock.calls[0][0].refreshOnSelect;
+            await act(async () => {
+                await refreshOnSelect({name: 'first_name'} as AppField, {first_name: 'Ada', nickname: 'Adie'});
+            });
+
+            const submit = mockAppsFormComponent.mock.calls[mockAppsFormComponent.mock.calls.length - 1][0].submit;
+            await act(async () => {
+                await submit({first_name: 'Ada', nickname: 'Adie'});
+            });
+
+            const finalCall = mockSubmitInteractiveDialog.mock.calls[mockSubmitInteractiveDialog.mock.calls.length - 1];
+            expect(finalCall[1].submission).toEqual({
+                first_name: 'Ada',
+                nickname: 'Adie',
+            });
+        });
     });
 
     describe('refresh requests', () => {
@@ -687,6 +765,23 @@ describe('DialogRouter', () => {
             const inner = latestProps().form.fields[1].collapsible_config.fields[0];
             expect(inner.type).toBe('collapsible');
             expect(inner.collapsible_config.fields[0].value).toBe('kept');
+        });
+
+        it('should keep the value the server sends for a field inside a collapsible section', async () => {
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue({
+                ...mockAppForm,
+                fields: [{
+                    name: 'contact_section',
+                    type: 'collapsible',
+                    collapsible_config: {fields: [{name: 'email', type: 'text', value: 'server@example.com'} as AppField]},
+                } as AppField],
+            });
+            mockSubmitInteractiveDialog.mockResolvedValue({data: {type: 'form', form: refreshedDialog}});
+            renderRouter({source_url: sourceUrl});
+
+            await act(() => latestProps().refreshOnSelect({name: 'test_field', refresh: true} as AppField, {email: 'typed@example.com'}));
+
+            expect(latestProps().form.fields[0].collapsible_config.fields[0].value).toBe('server@example.com');
         });
 
         // e.g. a submit_buttons "Add Note" that returns the dialog again: carrying the
