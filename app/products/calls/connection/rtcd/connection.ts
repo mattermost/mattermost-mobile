@@ -26,6 +26,9 @@ import type {IntlShape} from 'react-intl';
 
 const rtcMonitorInterval = 10000;
 
+// Server-sent calls_error payloads carry the connection's connID.
+const isServerError = (err: unknown) => typeof (err as {connID?: unknown} | null)?.connID === 'string';
+
 export async function newRtcdConnection(
     serverUrl: string,
     target: CallTarget,
@@ -55,6 +58,7 @@ export async function newRtcdConnection(
     // called from inside ws.on('join') once peer emits 'connect'.
     let onPeerConnected: ((sessionId: string) => void) | null = null;
     let onPeerConnectFailed: ((err: Error) => void) | null = null;
+    let joinAcked = false;
 
     const streams: MediaStream[] = [];
     let rtcMonitor: RTCMonitor | null = null;
@@ -307,7 +311,8 @@ export async function newRtcdConnection(
         }
 
         // The server rejects an answer whose call has ended with an error instead of a join ack: don't wait out the timeout.
-        if (expectedPostID && !peer && onPeerConnected) {
+        // Raw socket errors carry no connID and are left to the reconnect and the timeout.
+        if (expectedPostID && !joinAcked && onPeerConnected && isServerError(err)) {
             onPeerConnected = null;
             onPeerConnectFailed?.(new Error('answered call is no longer ongoing'));
         }
@@ -340,6 +345,7 @@ export async function newRtcdConnection(
 
     ws.on('join', async () => {
         logDebug('calls: join ack received, initializing connection');
+        joinAcked = true;
 
         const iceConfigs = getICEServersConfigs(config);
         if (config.NeedsTURNCredentials) {
@@ -360,6 +366,10 @@ export async function newRtcdConnection(
         }
 
         await audioRoute.start();
+
+        if (isClosed) {
+            return;
+        }
 
         peer = new RTCPeer({
             iceServers: iceConfigs || [],
