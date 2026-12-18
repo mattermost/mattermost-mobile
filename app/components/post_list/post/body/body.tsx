@@ -229,8 +229,11 @@ const Body = ({
     const showFiles = Boolean(filesInfo.length) && redactedFileCount === 0 && !isUnverified;
     const showRedactedPlaceholder = redactedFileCount > 0 && !isUnverified;
 
-    // the message and embeds still use the measured width when files become hidden.
-    const measureBody = showFiles || location === Screens.SAVED_MESSAGES || layoutWidth > 0;
+    // embeds and markdown images can appear without uploaded files.
+    const hasInlineMedia = Boolean(post.metadata?.embeds?.length || post.metadata?.images);
+
+    // keep the width current if files become hidden while the post is mounted.
+    const measureBody = showFiles || hasInlineMedia || location === Screens.SAVED_MESSAGES || layoutWidth > 0;
 
     if (!hasBeenDeleted) {
         body = (
