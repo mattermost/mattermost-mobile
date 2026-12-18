@@ -43,6 +43,10 @@ const VIEWABILITY_CONFIG = {
     minimumViewTime: 300,
 };
 
+// FlashList anchors the first visible row by default, so a row inserted above it, like a newly
+// unread channel sorted to the top, is scrolled out of view.
+const MAINTAIN_VISIBLE_CONTENT_POSITION = {disabled: true};
+
 const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     mainList: {
         flex: 1,
@@ -246,6 +250,7 @@ const Categories = ({flattenedItems, unreadChannelIds, onlyUnreads, isTablet, li
                     showsVerticalScrollIndicator={false}
                     contentContainerStyle={listContentStyle}
                     ListEmptyComponent={ListEmptyComponent}
+                    maintainVisibleContentPosition={MAINTAIN_VISIBLE_CONTENT_POSITION}
                     onViewableItemsChanged={onViewableItemsChanged}
                     viewabilityConfig={VIEWABILITY_CONFIG}
                 />
