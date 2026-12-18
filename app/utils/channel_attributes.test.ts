@@ -29,6 +29,7 @@ import {
     renderBannerTemplate,
     renderNativeBannerText,
     resolveChannelAttributes,
+    selectAddableChannelAttributes,
     selectAttributesForAction,
     selectChannelInfoAttributes,
     selectFieldsForAction,
@@ -332,6 +333,23 @@ describe('selectChannelInfoAttributes', () => {
         const noLocation = field({id: 'cf-1', name: 'a', attrs: {options: CLASSIFICATION_OPTIONS, actions: []}});
         const resolved = resolveChannelAttributes([noLocation], [classificationValue]);
         expect(selectChannelInfoAttributes(resolved, MEMBER_PERMS).map((a) => a.field.id)).toEqual(['cf-1']);
+    });
+});
+
+describe('selectAddableChannelAttributes', () => {
+    const ADMIN_PERMS: ChannelAttributePermissions = {canManageChannelProperties: true, canManageChannelRoles: true, canManageSystem: false};
+
+    const optional = field({id: '1', name: 'a', permissionValues: 'member', attrs: {options: CLASSIFICATION_OPTIONS}});
+    const optionalSet = field({id: '2', name: 'b', permissionValues: 'member', attrs: {options: CLASSIFICATION_OPTIONS}});
+    const required = field({id: '3', name: 'c', permissionValues: 'member', attrs: {options: CLASSIFICATION_OPTIONS, required: true}});
+    const sysadminTier = field({id: '4', name: 'd', permissionValues: 'sysadmin', attrs: {options: CLASSIFICATION_OPTIONS}});
+    const graph = field({id: '5', name: 'e', type: 'graph', permissionValues: 'member', attrs: {options: CLASSIFICATION_OPTIONS}});
+    const optionalSetValue = {fieldId: '2', value: 'level-secret'} as ChannelAttributeValue;
+
+    it('should offer only the optional unset attributes the viewer can set, leaving out required ones', () => {
+        const resolved = resolveChannelAttributes([optional, optionalSet, required, sysadminTier, graph], [optionalSetValue]);
+
+        expect(selectAddableChannelAttributes(resolved, ADMIN_PERMS).map((a) => a.field.id)).toEqual(['1']);
     });
 });
 

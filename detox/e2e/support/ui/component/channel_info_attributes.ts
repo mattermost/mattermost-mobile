@@ -5,7 +5,8 @@ import {timeouts} from '@support/utils';
 import {waitFor} from 'detox';
 
 // testIDs are defined in app/components/channel_info_attributes/attribute_row.tsx,
-// app/components/channel_info_attributes/channel_info_attributes.tsx and
+// app/components/channel_info_attributes/channel_info_attributes.tsx,
+// app/components/channel_info_attributes/add_attribute_sheet.tsx and
 // app/components/channel_attribute_editor/index.tsx
 
 class ChannelInfoAttributes {
@@ -38,6 +39,13 @@ class ChannelInfoAttributes {
 
     getEditorInput = (fieldName: string) => element(by.id(`channel_attribute_editor.${fieldName}.input`));
 
+    // Only present when an optional attribute is unset and the viewer can set it.
+    addButton = element(by.id('channel_info.attributes.add.button'));
+
+    addSheet = element(by.id('channel_info.attributes.add_sheet.screen'));
+
+    getAddSheetItem = (fieldName: string) => element(by.id(`channel_info.attributes.add_sheet.${fieldName}`));
+
     toBeVisible = async () => {
         await waitFor(this.container).toBeVisible().withTimeout(timeouts.HALF_MIN);
         return this.container;
@@ -58,6 +66,19 @@ class ChannelInfoAttributes {
         await waitFor(this.getEditorOption(fieldName, optionId)).toBeVisible().withTimeout(timeouts.TEN_SEC);
         await this.getEditorOption(fieldName, optionId).tap();
         await waitFor(this.getEditorSheet(fieldName)).not.toBeVisible().withTimeout(timeouts.TEN_SEC);
+    };
+
+    openAddSheet = async () => {
+        await waitFor(this.addButton).toBeVisible().withTimeout(timeouts.TEN_SEC);
+        await this.addButton.tap();
+        await waitFor(this.addSheet).toBeVisible().withTimeout(timeouts.TEN_SEC);
+    };
+
+    // Picking an attribute closes the picker and opens that attribute's editor.
+    addAttribute = async (fieldName: string) => {
+        await this.openAddSheet();
+        await this.getAddSheetItem(fieldName).tap();
+        await waitFor(this.getEditorSheet(fieldName)).toBeVisible().withTimeout(timeouts.TEN_SEC);
     };
 
     closeEditor = async (fieldName: string) => {

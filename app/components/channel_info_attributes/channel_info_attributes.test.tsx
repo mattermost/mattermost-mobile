@@ -6,11 +6,12 @@ import React, {type ComponentProps, type ReactElement} from 'react';
 
 import {setChannelAttributeValue} from '@actions/remote/channel_attributes';
 import DatabaseManager from '@database/manager';
-import {bottomSheet} from '@screens/navigation';
+import {bottomSheet, dismissBottomSheet} from '@screens/navigation';
 import {renderWithEverything} from '@test/intl-test-helper';
 
 import ChannelInfoAttributes from './channel_info_attributes';
 
+import type AddAttributeSheet from './add_attribute_sheet';
 import type ChannelAttributeEditor from '@components/channel_attribute_editor';
 import type {Database} from '@nozbe/watermelondb';
 import type {ChannelAttributeField, ChannelAttributePermissions, ResolvedChannelAttribute} from '@utils/channel_attributes';
@@ -62,10 +63,11 @@ const permissions = (overrides: Partial<ChannelAttributePermissions> = {}): Chan
     ...overrides,
 });
 
-const render = (attributes: ResolvedChannelAttribute[], perms = permissions()) => renderWithEverything(
+const render = (attributes: ResolvedChannelAttribute[], perms = permissions(), addableAttributes: ResolvedChannelAttribute[] = []) => renderWithEverything(
     <ChannelInfoAttributes
         channelId={channelId}
         attributes={attributes}
+        addableAttributes={addableAttributes}
         permissions={perms}
     />,
     {database, serverUrl},
@@ -360,6 +362,7 @@ describe('ChannelInfoAttributes', () => {
                 <ChannelInfoAttributes
                     channelId={channelId}
                     attributes={[currentAttribute]}
+                    addableAttributes={[]}
                     permissions={permissions({canManageChannelProperties: false})}
                 />,
             );
@@ -402,6 +405,7 @@ describe('ChannelInfoAttributes', () => {
                 <ChannelInfoAttributes
                     channelId='other-channel'
                     attributes={[currentAttribute]}
+                    addableAttributes={[]}
                     permissions={permissions()}
                 />,
             );
@@ -464,6 +468,7 @@ describe('ChannelInfoAttributes', () => {
                 <ChannelInfoAttributes
                     channelId={channelId}
                     attributes={[currentAttribute]}
+                    addableAttributes={[]}
                     permissions={permissions({canManageChannelProperties: false})}
                 />,
             );
@@ -482,6 +487,7 @@ describe('ChannelInfoAttributes', () => {
                 <ChannelInfoAttributes
                     channelId={channelId}
                     attributes={[attribute({field: updatedField})]}
+                    addableAttributes={[]}
                     permissions={permissions()}
                 />,
             );
@@ -496,6 +502,7 @@ describe('ChannelInfoAttributes', () => {
             <ChannelInfoAttributes
                 channelId={channelId}
                 attributes={[attribute()]}
+                addableAttributes={[]}
                 permissions={perms}
                 focusFieldId={focusFieldId}
             />,
@@ -541,6 +548,7 @@ describe('ChannelInfoAttributes', () => {
                 <ChannelInfoAttributes
                     channelId={channelId}
                     attributes={[attribute()]}
+                    addableAttributes={[]}
                     permissions={permissions({canManageChannelProperties: false})}
                     focusFieldId='cf-1'
                 />,
@@ -562,6 +570,7 @@ describe('ChannelInfoAttributes', () => {
                 <ChannelInfoAttributes
                     channelId={channelId}
                     attributes={[attribute({rawValue: 'level-public', option: OPTIONS[0], displayValue: 'Public'})]}
+                    addableAttributes={[]}
                     permissions={permissions()}
                     focusFieldId='cf-1'
                 />,
@@ -571,6 +580,98 @@ describe('ChannelInfoAttributes', () => {
             });
 
             expect(mockedBottomSheet).toHaveBeenCalledTimes(1);
+        });
+    });
+    describe('add attribute', () => {
+        const REGION_OPTIONS = [{id: 'region-emea', name: 'EMEA'}, {id: 'region-apac', name: 'APAC'}];
+
+        const unsetRequired = attribute({
+            field: field({attrs: {options: OPTIONS, required: true}}),
+            rawValue: undefined,
+            option: undefined,
+            displayValue: '',
+            displayValues: [],
+        });
+
+        const optionalRegion = attribute({
+            field: field({id: 'cf-2', name: 'region', type: 'select', attrs: {options: REGION_OPTIONS}}),
+            rawValue: undefined,
+            option: undefined,
+            displayValue: '',
+            displayValues: [],
+        });
+
+        const addSheetProps = () => (mockedBottomSheet.mock.calls[0][0]() as ReactElement<ComponentProps<typeof AddAttributeSheet>>).props;
+
+        const pickFromAddSheet = (fieldId: string) => act(async () => {
+            await addSheetProps().onSelect(fieldId);
+        });
+
+        it('should offer Add attribute beside an unset required row when an optional attribute is unset', () => {
+            const {getByTestId} = render([unsetRequired], permissions(), [optionalRegion]);
+
+            expect(getByTestId('channel_info.attributes.classification.not_set')).toBeTruthy();
+            expect(getByTestId('channel_info.attributes.add.button')).toBeTruthy();
+        });
+
+        it('should show the section with only Add attribute when no attribute is listed yet', () => {
+            const {getByTestId} = render([], permissions(), [optionalRegion]);
+
+            expect(getByTestId('channel_info.attributes')).toBeTruthy();
+            expect(getByTestId('channel_info.attributes.add.button')).toBeTruthy();
+        });
+
+        it('should not offer Add attribute when nothing can be added', () => {
+            const {queryByTestId} = render([attribute()]);
+
+            expect(queryByTestId('channel_info.attributes.add.button')).toBeNull();
+        });
+
+        it('should list the picked attribute and open its editor', async () => {
+            const {getByTestId, queryByTestId} = render([unsetRequired], permissions(), [optionalRegion]);
+
+            fireEvent.press(getByTestId('channel_info.attributes.add.button'));
+            expect(addSheetProps().attributes.map((a) => a.field.id)).toEqual(['cf-2']);
+
+            await pickFromAddSheet('cf-2');
+
+            expect(dismissBottomSheet).toHaveBeenCalled();
+            expect(getByTestId('channel_info.attributes.region.not_set')).toBeTruthy();
+            expect(mockedBottomSheet).toHaveBeenCalledTimes(2);
+            expect(sheetPropsAt(1).attribute.field.id).toBe('cf-2');
+
+            // Nothing else is left to add.
+            expect(queryByTestId('channel_info.attributes.add.button')).toBeNull();
+        });
+
+        it('should save a value for an attribute picked from Add attribute', async () => {
+            const {getByTestId} = render([], permissions(), [optionalRegion]);
+            fireEvent.press(getByTestId('channel_info.attributes.add.button'));
+            await pickFromAddSheet('cf-2');
+
+            await act(async () => {
+                await sheetPropsAt(1).onSubmit('cf-2', 'region-emea');
+            });
+
+            expect(mockedSetValue).toHaveBeenCalledWith(serverUrl, channelId, 'cf-2', 'region-emea');
+        });
+
+        it('should drop added rows when the channel changes', async () => {
+            const result = render([], permissions(), [optionalRegion]);
+            fireEvent.press(result.getByTestId('channel_info.attributes.add.button'));
+            await pickFromAddSheet('cf-2');
+
+            result.rerender(
+                <ChannelInfoAttributes
+                    channelId='other-channel'
+                    attributes={[]}
+                    addableAttributes={[optionalRegion]}
+                    permissions={permissions()}
+                />,
+            );
+
+            expect(result.queryByTestId('channel_info.attributes.region')).toBeNull();
+            expect(result.getByTestId('channel_info.attributes.add.button')).toBeTruthy();
         });
     });
 });
