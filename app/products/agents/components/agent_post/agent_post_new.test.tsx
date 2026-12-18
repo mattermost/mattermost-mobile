@@ -14,6 +14,7 @@ import DatabaseManager from '@database/manager';
 import {fireEvent, renderWithIntlAndTheme} from '@test/intl-test-helper';
 import TestHelper from '@test/test_helper';
 
+import AgentPost from './agent_post';
 import AgentPostNew from './agent_post_new';
 
 import type PostModel from '@typings/database/models/servers/post';
@@ -47,7 +48,7 @@ jest.mock('@managers/network_manager', () => ({
 }));
 jest.mock('@actions/remote/session');
 jest.mock('@queries/servers/post', () => ({
-    getPostById: jest.fn(async () => ({props: {conversation_id: 'conv1'}})),
+    getPostById: jest.fn(async () => ({props: {conversation_id: 'b1c2d3e4f5g6h7i8j9k0l1m2n3'}})),
 }));
 jest.mock('@utils/errors', () => ({
     getFullErrorMessage: jest.fn((err) => (err instanceof Error ? err.message : String(err))),
@@ -65,7 +66,7 @@ jest.mock('@agents/actions/remote/tool_result', () => ({
 }));
 
 const POST_ID = 'post1';
-const CONV_ID = 'conv1';
+const CONV_ID = 'b1c2d3e4f5g6h7i8j9k0l1m2n3';
 const USER_ID = 'userA';
 
 function makePost(overrides: Partial<PostModel> = {}): PostModel {
@@ -846,5 +847,98 @@ describe('AgentPostNew — stream settle handover', () => {
         });
         expect(getAllByText('Fresh answer')).toHaveLength(1);
         expect(streamingStore.getStreamingState('https://test.mattermost.com', POST_ID)).toBeUndefined();
+    });
+});
+
+describe('AgentPost — conversation_id handling', () => {
+    it('should fetch the conversation when conversation_id is a valid 26-char id', async () => {
+        mockFetchConversation.mockResolvedValue({data: makeConversation()});
+
+        renderWithIntlAndTheme(
+            <AgentPost
+                post={makePost({message: 'Hello', props: {conversation_id: CONV_ID}})}
+                currentUserId={USER_ID}
+                location={Screens.CHANNEL}
+                isDM={true}
+            />,
+        );
+        await act(async () => {
+            await flush();
+        });
+
+        expect(mockFetchConversation).toHaveBeenCalledWith('https://test.mattermost.com', CONV_ID);
+    });
+
+    it.each<unknown>([
+        '',
+        null,
+        undefined,
+        '../x',
+        '%2e%2e/x',
+        '%252e%252e%252fx',
+        'a?b',
+        'a#b',
+        'a/b',
+        'a\\b',
+        'conv-123',
+        'a'.repeat(25),
+        'a'.repeat(27),
+        'A'.repeat(26),
+        `${CONV_ID}/../x`,
+        `${CONV_ID}\n`,
+        `${'a'.repeat(25)}\u0430`,
+        123,
+        [CONV_ID],
+        {toString: () => CONV_ID},
+    ])('should fall back to the legacy renderer without fetching when conversation_id is %p', async (conversationId) => {
+        mockFetchConversation.mockResolvedValue({data: makeConversation()});
+
+        const {getByText} = renderWithIntlAndTheme(
+            <AgentPost
+                post={makePost({message: 'Fallback message', props: {conversation_id: conversationId}})}
+                currentUserId={USER_ID}
+                location={Screens.CHANNEL}
+                isDM={true}
+            />,
+        );
+        await act(async () => {
+            await flush();
+        });
+
+        expect(mockFetchConversation).not.toHaveBeenCalled();
+        expect(getByText('Fallback message')).toBeTruthy();
+    });
+
+    it('should fall back to the legacy renderer without fetching when conversation_id updates from valid to invalid', async () => {
+        mockFetchConversation.mockResolvedValue({data: makeConversation()});
+
+        const {getByText, rerender} = renderWithIntlAndTheme(
+            <AgentPost
+                post={makePost({message: 'Hello', props: {conversation_id: CONV_ID}})}
+                currentUserId={USER_ID}
+                location={Screens.CHANNEL}
+                isDM={true}
+            />,
+        );
+        await act(async () => {
+            await flush();
+        });
+        expect(mockFetchConversation).toHaveBeenCalledWith('https://test.mattermost.com', CONV_ID);
+        mockFetchConversation.mockClear();
+
+        rerender(
+            <AgentPost
+                post={makePost({message: 'Updated fallback', props: {conversation_id: '../x'}})}
+                currentUserId={USER_ID}
+                location={Screens.CHANNEL}
+                isDM={true}
+            />,
+        );
+        await act(async () => {
+            await flush();
+        });
+
+        expect(mockFetchConversation).not.toHaveBeenCalled();
+        expect(getByText('Updated fallback')).toBeTruthy();
     });
 });
