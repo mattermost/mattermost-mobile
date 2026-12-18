@@ -22,6 +22,7 @@ import SessionAttributesManager from '@managers/session_attributes_manager';
 import {handlePlaybookReconnect} from '@playbooks/actions/websocket/reconnect';
 import {getActiveServerUrl} from '@queries/app/servers';
 import {getLastPostInThread} from '@queries/servers/post';
+import {isPostAttributesEnabled} from '@queries/servers/properties';
 import {getConfig, getCurrentChannelId, getCurrentTeamId, isRedactionEnforced, setLastFullSync} from '@queries/servers/system';
 import {getIsCRTEnabled} from '@queries/servers/thread';
 import {getCurrentUser} from '@queries/servers/user';
@@ -50,6 +51,7 @@ jest.mock('@database/manager');
 jest.mock('@managers/apps_manager');
 jest.mock('@queries/app/servers');
 jest.mock('@queries/servers/post');
+jest.mock('@queries/servers/properties');
 jest.mock('@queries/servers/system');
 jest.mock('@queries/servers/thread');
 jest.mock('@queries/servers/user');
@@ -281,6 +283,20 @@ describe('WebSocket Index Actions', () => {
             jest.mocked(EphemeralStore.getCurrentThreadId).mockReturnValue(threadId);
             jest.mocked(getLastPostInThread).mockResolvedValue(TestHelper.fakePostModel({id: 'post-id', createAt: 123}));
             jest.mocked(hasUnverifiedAttachmentPostsInThread).mockResolvedValue(true);
+
+            await handleReconnect(serverUrl);
+
+            expect(fetchPostThread).toHaveBeenCalledTimes(1);
+            expect(fetchPostThread).toHaveBeenCalledWith(serverUrl, threadId, {}, false, 'WebSocket Reconnect');
+        });
+
+        it('should fetch the newest thread page when post attributes are on, so the replies shown get their current values', async () => {
+            const threadId = 'thread-id';
+            jest.mocked(NavigationStore.getScreensInStack).mockReturnValue(['thread']);
+            jest.mocked(getIsCRTEnabled).mockResolvedValue(true);
+            jest.mocked(EphemeralStore.getCurrentThreadId).mockReturnValue(threadId);
+            jest.mocked(getLastPostInThread).mockResolvedValue(TestHelper.fakePostModel({id: 'post-id', createAt: 123}));
+            jest.mocked(isPostAttributesEnabled).mockResolvedValueOnce(true);
 
             await handleReconnect(serverUrl);
 

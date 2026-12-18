@@ -14,7 +14,7 @@ import TestHelper from '@test/test_helper';
 
 import {fetchPostAttributeValues, postAttributeWriteLockKey, resyncPostAttributeOptions} from './post_attributes';
 
-import type {PropertyValueModel} from '@database/models/server';
+import type {PostModel, PropertyValueModel} from '@database/models/server';
 import type ServerDataOperator from '@database/operator/server_data_operator';
 
 jest.mock('@actions/remote/classification', () => ({
@@ -201,6 +201,41 @@ describe('fetchPostAttributeValues', () => {
         release();
         await Promise.all([held, fetched]);
         expect(mockClient.getPropertyValues).toHaveBeenCalledTimes(1);
+    });
+
+    describe('a post marked as having its values unavailable', () => {
+        const markUnavailable = async () => {
+            const post = await database.get<PostModel>(MM_TABLES.SERVER.POST).find(postId);
+            await database.write(() => post.update((p) => {
+                p.metadata = {...p.metadata, property_values_unavailable: true};
+            }));
+        };
+        const isUnavailable = async () => {
+            const post = await database.get<PostModel>(MM_TABLES.SERVER.POST).find(postId);
+            return post.metadata?.property_values_unavailable;
+        };
+
+        it('should clear the flag when the refetch succeeds', async () => {
+            await enablePostAttributes();
+            await markUnavailable();
+            expect(await isUnavailable()).toBe(true);
+            mockClient.getPropertyValues.mockResolvedValueOnce([makeValue('f1', 'y')]);
+
+            await fetchPostAttributeValues(serverUrl, postId);
+
+            expect(await isUnavailable()).toBe(false);
+            expect(await storedValues()).toEqual([['val-f1', 'y']]);
+        });
+
+        it('should keep the flag when the refetch fails', async () => {
+            await enablePostAttributes();
+            await markUnavailable();
+            mockClient.getPropertyValues.mockRejectedValueOnce(new Error('boom'));
+
+            await fetchPostAttributeValues(serverUrl, postId);
+
+            expect(await isUnavailable()).toBe(true);
+        });
     });
 
     it('should return the error, and store nothing, when the request fails', async () => {

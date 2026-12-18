@@ -30,6 +30,7 @@ import SessionAttributesManager from '@managers/session_attributes_manager';
 import {handlePlaybookReconnect} from '@playbooks/actions/websocket/reconnect';
 import {getActiveServerUrl} from '@queries/app/servers';
 import {getLastPostInThread} from '@queries/servers/post';
+import {isPostAttributesEnabled} from '@queries/servers/properties';
 import {
     getConfig,
     getCurrentChannelId,
@@ -190,7 +191,10 @@ async function fetchPostDataIfNeeded(serverUrl: string, epochRaised: boolean, gr
             const rootId = EphemeralStore.getCurrentThreadId();
             if (rootId) {
                 const lastPost = await getLastPostInThread(database, rootId);
-                const needsPage = forceReverification || await hasUnverifiedAttachmentPostsInThread(database, rootId);
+
+                // Values written while the socket was down don't move a reply's update_at either, so
+                // with post attributes on the replies already shown are fetched again with the page.
+                const needsPage = forceReverification || await isPostAttributesEnabled(database) || await hasUnverifiedAttachmentPostsInThread(database, rootId);
                 const options: FetchPaginatedThreadOptions = {};
                 if (lastPost && !needsPage) {
                     options.fromCreateAt = lastPost.createAt;

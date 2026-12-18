@@ -13,12 +13,18 @@ import EphemeralStore from '@store/ephemeral_store';
 import {getFullErrorMessage} from '@utils/errors';
 import {logDebug, logError} from '@utils/log';
 
+import type PostModel from '@typings/database/models/servers/post';
+
 export const postAttributeWriteLockKey = (serverUrl: string, postId: string) => `post-attributes:${serverUrl}:${postId}`;
 
 // The values of a field whose values were all cleared at or after the request started are older
 // than the clear, so they are not stored.
 function dropClearedFields(serverUrl: string, values: Array<PropertyValue<unknown>>, requestedAt: number) {
     return values.filter((value) => EphemeralStore.getPropertyFieldValuesClearedAt(serverUrl, value.field_id) < requestedAt);
+}
+
+function markValuesAvailable(post: PostModel) {
+    post.metadata = {...post.metadata, property_values_unavailable: false};
 }
 
 async function doFetch(serverUrl: string, postId: string): Promise<{error?: unknown}> {
@@ -49,7 +55,8 @@ async function doFetch(serverUrl: string, postId: string): Promise<{error?: unkn
                 // Deleting a post or clearing a field doesn't take this post's lock. Writes run
                 // one at a time, so checking here means either change landed already (and is
                 // seen) or runs after these values (and removes them).
-                if (!(await getPostById(database, postId))) {
+                const post = await getPostById(database, postId);
+                if (!post) {
                     logDebug('fetchPostAttributeValues', 'post was deleted during the fetch; not storing its values');
                     return;
                 }
@@ -63,6 +70,12 @@ async function doFetch(serverUrl: string, postId: string): Promise<{error?: unkn
                     ...(groupId ? {targetId: postId, groupId} : {}),
                     prepareRecordsOnly: true,
                 });
+
+                // The server answered with this post's values, so they are no longer unavailable;
+                // otherwise only a hydrated fetch of the post would clear the flag.
+                if (post.metadata?.property_values_unavailable) {
+                    models.push(post.prepareUpdate(markValuesAvailable));
+                }
                 if (models.length) {
                     await writer.batch(...models);
                 }
