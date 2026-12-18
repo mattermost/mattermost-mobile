@@ -611,6 +611,22 @@ describe('handlePropertyValuesUpdated', () => {
             expect(EphemeralStore.getPropertyFieldValuesClearedAt(serverUrl, 'never-stored')).toBeGreaterThanOrEqual(before);
         });
 
+        it('should remove a value of the cleared field that another write stored after the clear looked up', async () => {
+            const {operator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+            const lookup = propertyQueries.getPropertyValuesByFieldId;
+            jest.spyOn(propertyQueries, 'getPropertyValuesByFieldId').mockImplementationOnce(async (db, fieldId) => {
+                const found = await lookup(db, fieldId);
+
+                // A post fetch that holds no lock of this clear stores the value right after the lookup.
+                await operator.handlePropertyValues({values: [postValue('f1', 'late')], prepareRecordsOnly: false});
+                return found;
+            });
+
+            await handlePropertyValuesUpdated(serverUrl, valuesMessage([], {field_id: 'f1', target_id: ''}));
+
+            expect(await getStoredValues(database, postId)).toHaveLength(0);
+        });
+
         it('should refetch the post, and delete nothing locally, when every value of a post is cleared', async () => {
             const {operator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
             await operator.handlePropertyValues({values: [postValue('f1', 'a')], prepareRecordsOnly: false});

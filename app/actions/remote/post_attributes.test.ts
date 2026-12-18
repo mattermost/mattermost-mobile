@@ -115,6 +115,21 @@ describe('fetchPostAttributeValues', () => {
         expect(await storedValues()).toEqual([['val-kept', 'y']]);
     });
 
+    it('should drop a field cleared after the response arrived and before its values were written', async () => {
+        await enablePostAttributes();
+        mockClient.getPropertyValues.mockResolvedValueOnce([makeValue('cleared-before-write', 'old'), makeValue('kept', 'y')]);
+        const write = database.write.bind(database);
+        jest.spyOn(database, 'write').mockImplementationOnce((work, description) => {
+            EphemeralStore.markPropertyFieldValuesCleared(serverUrl, 'cleared-before-write');
+            return write(work, description);
+        });
+
+        const result = await fetchPostAttributeValues(serverUrl, postId);
+
+        expect(result).toEqual({});
+        expect(await storedValues()).toEqual([['val-kept', 'y']]);
+    });
+
     it('should make no request for a post that is not stored', async () => {
         await enablePostAttributes();
 

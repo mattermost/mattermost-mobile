@@ -15,6 +15,12 @@ import {logDebug, logError} from '@utils/log';
 
 export const postAttributeWriteLockKey = (serverUrl: string, postId: string) => `post-attributes:${serverUrl}:${postId}`;
 
+// The values of a field whose values were all cleared at or after the request started are older
+// than the clear, so they are not stored.
+function dropClearedFields(serverUrl: string, values: Array<PropertyValue<unknown>>, requestedAt: number) {
+    return values.filter((value) => EphemeralStore.getPropertyFieldValuesClearedAt(serverUrl, value.field_id) < requestedAt);
+}
+
 async function doFetch(serverUrl: string, postId: string): Promise<{error?: unknown}> {
     try {
         const {database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
@@ -38,17 +44,16 @@ async function doFetch(serverUrl: string, postId: string): Promise<{error?: unkn
             const requestedAt = Date.now();
             const response = await client.getPropertyValues<unknown>(ACCESS_CONTROL_GROUP_NAME, POST_ATTRIBUTE_OBJECT_TYPE, postId);
 
-            // Clearing a field names no posts, so it can't wait for this post's lock: drop the
-            // values of a field cleared while the request was in flight.
-            const fetched = response.filter((value) => EphemeralStore.getPropertyFieldValuesClearedAt(serverUrl, value.field_id) < requestedAt);
-
+            let fetched: Array<PropertyValue<unknown>> = [];
             await database.write(async (writer) => {
-                // Deleting a post doesn't take its lock. Writes run one at a time, so checking
-                // here means a delete either landed already or runs after these values.
+                // Deleting a post or clearing a field doesn't take this post's lock. Writes run
+                // one at a time, so checking here means either change landed already (and is
+                // seen) or runs after these values (and removes them).
                 if (!(await getPostById(database, postId))) {
                     logDebug('fetchPostAttributeValues', 'post was deleted during the fetch; not storing its values');
                     return;
                 }
+                fetched = dropClearedFields(serverUrl, response, requestedAt);
 
                 // Other groups store per-post values in this table, so the prune is scoped to
                 // our group id, and skipped (upsert only) until it is known.

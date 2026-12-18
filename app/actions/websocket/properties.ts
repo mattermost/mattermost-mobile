@@ -112,18 +112,34 @@ async function deleteStoredValues(operator: ServerDataOperator, stale: PropertyV
     await operator.batchRecords(models, description, true);
 }
 
-async function destroyValues(serverUrl: string, operator: ServerDataOperator, stale: PropertyValueModel[], description: string) {
-    if (!stale.length) {
-        return;
-    }
+// Removes what `lookup` finds. The first lookup only picks the locks of the targets that hold
+// a row, so a fetch in flight for one of them commits first. The delete looks up again inside
+// its own write: a writer that holds no lock (a post fetch storing a value this clear never
+// saw) either committed before that write, and is found, or runs after it.
+async function destroyValues(serverUrl: string, database: Database, operator: ServerDataOperator, lookup: () => Promise<PropertyValueModel[]>, description: string) {
+    const found = await lookup();
+    markPostValuesTouched(serverUrl, found);
 
-    markPostValuesTouched(serverUrl, stale);
+    const lockKeys = [...new Set(found.map((value) => valueLockKey(serverUrl, value.targetType, value.targetId)).filter(Boolean))].sort();
 
-    const lockKeys = [...new Set(stale.map((value) => valueLockKey(serverUrl, value.targetType, value.targetId)).filter(Boolean))].sort();
+    const removeAll = () => database.write(async (writer) => {
+        const stale = await lookup();
+        if (!stale.length) {
+            return;
+        }
+        markPostValuesTouched(serverUrl, stale);
+        const models = await operator.handlePropertyValues({
+            values: stale.map((v) => ({id: v.id, delete_at: Date.now()} as PropertyValue)),
+            prepareRecordsOnly: true,
+        });
+        if (models.length) {
+            await writer.batch(...models);
+        }
+    }, description);
 
     const withLock = (index: number): Promise<void> => {
         const key = lockKeys[index];
-        return key ? EphemeralStore.runExclusive(key, () => withLock(index + 1)) : deleteStoredValues(operator, stale, description);
+        return key ? EphemeralStore.runExclusive(key, () => withLock(index + 1)) : removeAll();
     };
     await withLock(0);
 }
@@ -268,7 +284,8 @@ export async function handlePropertyValuesUpdated(serverUrl: string, msg: WebSoc
 
             // Safe to key on the field alone: a value belongs to exactly one field,
             // so this cannot reach another group's rows.
-            await destroyValues(serverUrl, operator, await getPropertyValuesByFieldId(database, data.field_id), 'handlePropertyValuesUpdated');
+            const fieldId = data.field_id;
+            await destroyValues(serverUrl, database, operator, () => getPropertyValuesByFieldId(database, fieldId), 'handlePropertyValuesUpdated');
             return;
         }
 
