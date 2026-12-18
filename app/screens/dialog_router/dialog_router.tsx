@@ -8,7 +8,7 @@ import {DeviceEventEmitter} from 'react-native';
 
 import {submitInteractiveDialog, lookupInteractiveDialog} from '@actions/remote/integrations';
 import {Events} from '@constants';
-import {AppCallResponseTypes} from '@constants/apps';
+import {AppCallResponseTypes, AppFieldTypes} from '@constants/apps';
 import {useServerUrl} from '@context/server';
 import IntegrationsManager from '@managers/integrations_manager';
 import AppsFormComponent from '@screens/apps_form/apps_form_component';
@@ -25,6 +25,24 @@ export type DialogRouterProps = {
 
 function dialogOptionToLookupSelectOption(opt: DialogOption): AppSelectOption {
     return {label: opt.text || '', value: opt.value || ''};
+}
+
+function applyPrefillValues(fields: AppField[], values: AppFormValues): AppField[] {
+    return fields.map((field) => {
+        if (field.type === AppFieldTypes.COLLAPSIBLE && field.collapsible_config?.fields) {
+            return {
+                ...field,
+                collapsible_config: {
+                    ...field.collapsible_config,
+                    fields: applyPrefillValues(field.collapsible_config.fields, values),
+                },
+            };
+        }
+        if (field.name && values[field.name] !== undefined && !field.value) {
+            return {...field, value: values[field.name]};
+        }
+        return field;
+    });
 }
 
 /**
@@ -480,15 +498,7 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
 
         return {
             ...appForm,
-            fields: appForm.fields.map((field) => {
-                if (field.name && prefillValues[field.name] !== undefined && !field.value) {
-                    return {
-                        ...field,
-                        value: prefillValues[field.name],
-                    };
-                }
-                return field;
-            }),
+            fields: applyPrefillValues(appForm.fields, prefillValues),
         };
     }, [appForm, prefillValues]);
 

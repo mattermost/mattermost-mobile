@@ -638,6 +638,57 @@ describe('DialogRouter', () => {
             expect(latestProps().form.fields[0].value).toBe('typed');
         });
 
+        it('should keep the typed value for a field inside a collapsible section after a field refresh', async () => {
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue({
+                ...mockAppForm,
+                fields: [
+                    mockAppForm.fields![0],
+                    {
+                        name: 'contact_section',
+                        type: 'collapsible',
+                        collapsible_config: {fields: [{name: 'email', type: 'text'} as AppField]},
+                    } as AppField,
+                ],
+            });
+            mockSubmitInteractiveDialog.mockResolvedValue({data: {type: 'form', form: refreshedDialog}});
+            renderRouter({source_url: sourceUrl});
+
+            await act(() => latestProps().refreshOnSelect({name: 'test_field', refresh: true} as AppField, {test_field: 'typed', email: 'ada@example.com'}));
+
+            const section = latestProps().form.fields[1];
+            expect(section.type).toBe('collapsible');
+            expect(section.collapsible_config.fields).toHaveLength(1);
+            expect(section.collapsible_config.fields[0].value).toBe('ada@example.com');
+        });
+
+        it('should keep the typed value for a field inside a nested collapsible section after a field refresh', async () => {
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue({
+                ...mockAppForm,
+                fields: [
+                    mockAppForm.fields![0],
+                    {
+                        name: 'outer',
+                        type: 'collapsible',
+                        collapsible_config: {
+                            fields: [{
+                                name: 'inner',
+                                type: 'collapsible',
+                                collapsible_config: {fields: [{name: 'deep', type: 'text'} as AppField]},
+                            } as AppField],
+                        },
+                    } as AppField,
+                ],
+            });
+            mockSubmitInteractiveDialog.mockResolvedValue({data: {type: 'form', form: refreshedDialog}});
+            renderRouter({source_url: sourceUrl});
+
+            await act(() => latestProps().refreshOnSelect({name: 'test_field', refresh: true} as AppField, {test_field: 'typed', deep: 'kept'}));
+
+            const inner = latestProps().form.fields[1].collapsible_config.fields[0];
+            expect(inner.type).toBe('collapsible');
+            expect(inner.collapsible_config.fields[0].value).toBe('kept');
+        });
+
         // e.g. a submit_buttons "Add Note" that returns the dialog again: carrying the
         // note into the new form made a later "Save & Close" save it a second time.
         it('should not carry a submitted value into the form the submit returns', async () => {
