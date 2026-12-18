@@ -13,6 +13,10 @@ inputs:
     description: "'false' restores caches without saving them, for a run of untrusted code"
     required: false
     default: 'true'
+  ccache:
+    description: "'true' compiles C, C++ and Objective-C through ccache, kept between runs of the calling job"
+    required: false
+    default: 'false'
 
 runs:
   using: composite
@@ -183,6 +187,42 @@ runs:
         key: ${{ runner.os }}-${{ runner.arch }}-cocoapods-gems-${{ hashFiles('Gemfile.lock') }}
         restore-keys: |
           ${{ runner.os }}-${{ runner.arch }}-cocoapods-gems-
+
+    # USE_CCACHE must be set before pod install: react_native_post_install reads it
+    # to point CC/CXX at React Native's ccache wrappers.
+    - name: ci/setup-ccache
+      if: inputs.ccache == 'true'
+      shell: bash
+      run: |
+        command -v ccache >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install ccache
+        {
+          echo "USE_CCACHE=1"
+          echo "CCACHE_DIR=$HOME/.ccache-ios"
+          echo "CCACHE_MAXSIZE=3G"
+        } >> "$GITHUB_ENV"
+
+    - name: Cache ccache
+      if: inputs.ccache == 'true' && inputs.save-cache != 'false'
+      uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+      with:
+        path: ~/.ccache-ios
+        key: ${{ runner.os }}-${{ runner.arch }}-ccache-ios-${{ github.job }}-${{ github.sha }}
+        restore-keys: |
+          ${{ runner.os }}-${{ runner.arch }}-ccache-ios-${{ github.job }}-
+
+    - name: Restore ccache
+      if: inputs.ccache == 'true' && inputs.save-cache == 'false'
+      uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+      with:
+        path: ~/.ccache-ios
+        key: ${{ runner.os }}-${{ runner.arch }}-ccache-ios-${{ github.job }}-${{ github.sha }}
+        restore-keys: |
+          ${{ runner.os }}-${{ runner.arch }}-ccache-ios-${{ github.job }}-
+
+    - name: ci/reset-ccache-stats
+      if: inputs.ccache == 'true'
+      shell: bash
+      run: ccache --zero-stats
 
     - name: ci/install-pods-dependencies
       shell: bash
