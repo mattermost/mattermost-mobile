@@ -19,6 +19,7 @@ import {queryTeamDefaultChannel} from '@queries/servers/channel';
 import {getCommonSystemValues} from '@queries/servers/system';
 import {getTeamChannelHistory} from '@queries/servers/team';
 import {getFullErrorMessage} from '@utils/errors';
+import {applyDefaultOrientation} from '@utils/helpers';
 import {logDebug, logError} from '@utils/log';
 
 import type {Database} from '@nozbe/watermelondb';
@@ -103,6 +104,7 @@ class GlobalEventHandlerSingleton {
     onSplitViewChanged = async (result: SplitViewResult) => {
         if (result.isTablet != null && Device.IS_TABLET !== result.isTablet) {
             Device.IS_TABLET = result.isTablet;
+            applyDefaultOrientation();
             const serverUrl = await getActiveServerUrl();
             if (serverUrl && result.isTablet) {
                 try {

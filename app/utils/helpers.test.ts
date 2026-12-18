@@ -26,6 +26,7 @@ import {
     areBothStringArraysEqual,
     hasArrayChanged,
     isMinimumLicenseTier,
+    applyDefaultOrientation,
 } from './helpers';
 
 jest.mock('@mattermost/rnshare', () => ({
@@ -262,6 +263,34 @@ describe('Helpers', () => {
             NativeModules.RNUtils.isRunningInSplitView = jest.fn().mockReturnValue({isSplit: true, isTablet: true});
             expect(isTablet()).toBe(false);
             NativeModules.RNUtils.isRunningInSplitView = prevSplitViewModule; // Restore original value
+        });
+    });
+
+    describe('applyDefaultOrientation', () => {
+        const prevSplitViewModule = NativeModules.RNUtils.isRunningInSplitView;
+
+        afterEach(() => {
+            NativeModules.RNUtils.isRunningInSplitView = prevSplitViewModule;
+        });
+
+        test('should lock phones to portrait', () => {
+            NativeModules.RNUtils.isRunningInSplitView = jest.fn().mockReturnValue({isSplit: false, isTablet: false});
+            applyDefaultOrientation();
+            expect(NativeModules.RNUtils.lockPortrait).toHaveBeenCalledTimes(1);
+            expect(NativeModules.RNUtils.unlockOrientation).not.toHaveBeenCalled();
+        });
+
+        test('should allow every orientation on a tablet-class display in split screen', () => {
+            NativeModules.RNUtils.isRunningInSplitView = jest.fn().mockReturnValue({isSplit: true, isTablet: true});
+            applyDefaultOrientation();
+            expect(NativeModules.RNUtils.unlockOrientation).toHaveBeenCalledTimes(1);
+            expect(NativeModules.RNUtils.lockPortrait).not.toHaveBeenCalled();
+        });
+
+        test('should lock to portrait when the device info is unavailable', () => {
+            NativeModules.RNUtils.isRunningInSplitView = jest.fn().mockReturnValue(null);
+            applyDefaultOrientation();
+            expect(NativeModules.RNUtils.lockPortrait).toHaveBeenCalledTimes(1);
         });
     });
 
