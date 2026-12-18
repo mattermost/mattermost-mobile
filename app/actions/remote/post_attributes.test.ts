@@ -101,6 +101,20 @@ describe('fetchPostAttributeValues', () => {
         expect(await storedValues()).toEqual([['val-boards', 'boards'], ['val-fresh', 'y']]);
     });
 
+    it('should drop the values of a field cleared while the request was in flight, and keep the others', async () => {
+        await enablePostAttributes();
+        await operator.handlePropertyValues({values: [makeValue('cleared-in-flight', 'stored')], prepareRecordsOnly: false});
+        mockClient.getPropertyValues.mockImplementationOnce(async () => {
+            EphemeralStore.markPropertyFieldValuesCleared(serverUrl, 'cleared-in-flight');
+            return [makeValue('cleared-in-flight', 'old'), makeValue('kept', 'y')];
+        });
+
+        const result = await fetchPostAttributeValues(serverUrl, postId);
+
+        expect(result).toEqual({});
+        expect(await storedValues()).toEqual([['val-kept', 'y']]);
+    });
+
     it('should make no request for a post that is not stored', async () => {
         await enablePostAttributes();
 

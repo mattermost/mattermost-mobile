@@ -18,6 +18,7 @@ import type {ResolvedChannelAttribute} from '@utils/channel_attributes';
 type OwnProps = WithDatabaseArgs & {
     post: PostModel;
     location: string;
+    showAddReaction?: boolean;
 };
 
 const NO_ATTRIBUTES: ResolvedChannelAttribute[] = [];

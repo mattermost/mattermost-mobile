@@ -201,14 +201,21 @@ describe('PostOptions Attributes entry', () => {
         expect(screen.queryByTestId('post_options.attributes.option')).toBeNull();
     });
 
-    it('should close the options, then open the sheet of the post, when it is pressed', async () => {
+    it('should open the sheet of the post only once the options have closed', async () => {
         await addPost('post-with-values', {withValue: true});
+        let finishDismiss: () => void = () => undefined;
+        jest.mocked(dismissBottomSheet).mockReturnValueOnce(new Promise<void>((resolve) => {
+            finishDismiss = resolve;
+        }));
 
         renderOptions('post-with-values');
         fireEvent.press(await screen.findByTestId('post_options.attributes.option'));
 
+        await waitFor(() => expect(dismissBottomSheet).toHaveBeenCalledTimes(1));
+        expect(showPostAttributesSheet).not.toHaveBeenCalled();
+
+        finishDismiss();
         await waitFor(() => expect(showPostAttributesSheet).toHaveBeenCalledWith('post-with-values'));
-        expect(dismissBottomSheet).toHaveBeenCalledTimes(1);
-        expect(jest.mocked(dismissBottomSheet).mock.invocationCallOrder[0]).toBeLessThan(jest.mocked(showPostAttributesSheet).mock.invocationCallOrder[0]);
+        expect(showPostAttributesSheet).toHaveBeenCalledTimes(1);
     });
 });

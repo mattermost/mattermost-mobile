@@ -237,6 +237,7 @@ const Body = ({
                 <PostAttributes
                     post={post}
                     location={location}
+                    showAddReaction={showAddReaction}
                 />
                 {message}
                 {hasContent &&

@@ -22,7 +22,6 @@ import {getCurrentTeamId, isRedactionEnforced} from '@queries/servers/system';
 import FileModel from '@typings/database/models/servers/file';
 import ScheduledPostModel from '@typings/database/models/servers/scheduled_post';
 import {isUnrevealedBoRPost} from '@utils/bor';
-import {getFullErrorMessage} from '@utils/errors';
 import {safeParseJSON} from '@utils/helpers';
 import {logDebug, logWarning} from '@utils/log';
 
@@ -505,31 +504,33 @@ const PostHandler = <TBase extends Constructor<ServerDataOperatorBase & Properti
      *
      * Another group can hold values for the same post id, so the prune is scoped to ours, and
      * skipped (merge only) until the group id is known.
+     *
+     * A failure throws, like the rest of handlePosts, so the caller doesn't commit the posts (and
+     * the channel's last fetched time) without their values: a value write doesn't move the post's
+     * update_at, so a later since-fetch would not return the post again.
      */
-    writePostPropertyValues = async (values: PropertyValue[], authoritativeTargets: Set<string>, touchedSince?: (postId: string) => boolean) => {
-        try {
-            await this.database.write(async (writer) => {
-                const isFresh = (postId: string) => !touchedSince?.(postId);
-                const freshValues = values.filter((value) => isFresh(value.target_id));
-                const groupId = await getAccessControlGroupId(this.database);
-                const pruneTargets = groupId ? [...authoritativeTargets].filter(isFresh) : [];
-                if (!freshValues.length && !pruneTargets.length) {
-                    return;
-                }
+    writePostPropertyValues = async (values: PropertyValue[], authoritativeTargets: Set<string>, touchedSince?: (postId: string, fieldId?: string) => boolean) => {
+        await this.database.write(async (writer) => {
+            const isFresh = (postId: string) => !touchedSince?.(postId);
 
-                const models = await this.handlePropertyValues({
-                    values: freshValues,
-                    ...(pruneTargets.length ? {targetIds: pruneTargets, groupId} : {}),
-                    prepareRecordsOnly: true,
-                });
-                if (models.length) {
-                    await writer.batch(...models);
-                }
-            }, 'handlePosts property values');
-        } catch (error) {
-            // The posts are still stored; the values come back with the next fetch of the post.
-            logWarning('handlePosts: could not store post attribute values', getFullErrorMessage(error));
-        }
+            // A field cleared after the request started drops only that field's values; the
+            // prune below then removes what is stored of it.
+            const freshValues = values.filter((value) => !touchedSince?.(value.target_id, value.field_id));
+            const groupId = await getAccessControlGroupId(this.database);
+            const pruneTargets = groupId ? [...authoritativeTargets].filter(isFresh) : [];
+            if (!freshValues.length && !pruneTargets.length) {
+                return;
+            }
+
+            const models = await this.handlePropertyValues({
+                values: freshValues,
+                ...(pruneTargets.length ? {targetIds: pruneTargets, groupId} : {}),
+                prepareRecordsOnly: true,
+            });
+            if (models.length) {
+                await writer.batch(...models);
+            }
+        }, 'handlePosts property values');
     };
 
     /**

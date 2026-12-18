@@ -603,6 +603,14 @@ describe('handlePropertyValuesUpdated', () => {
             expect(EphemeralStore.getPostAttributeValuesTouchedAt(serverUrl, 'post-values-2')).toBeGreaterThan(0);
         });
 
+        it('should mark the field cleared even when no value of it is stored', async () => {
+            const before = Date.now();
+
+            await handlePropertyValuesUpdated(serverUrl, valuesMessage([], {field_id: 'never-stored', target_id: ''}));
+
+            expect(EphemeralStore.getPropertyFieldValuesClearedAt(serverUrl, 'never-stored')).toBeGreaterThanOrEqual(before);
+        });
+
         it('should refetch the post, and delete nothing locally, when every value of a post is cleared', async () => {
             const {operator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
             await operator.handlePropertyValues({values: [postValue('f1', 'a')], prepareRecordsOnly: false});

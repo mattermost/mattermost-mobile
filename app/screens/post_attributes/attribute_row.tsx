@@ -5,6 +5,7 @@ import React from 'react';
 import {defineMessages, useIntl} from 'react-intl';
 import {Text, View} from 'react-native';
 
+import FormattedText from '@components/formatted_text';
 import {useTheme} from '@context/theme';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 import {typography} from '@utils/typography';
@@ -73,13 +74,12 @@ const AttributeRow = ({row}: Props) => {
     let value;
     if (!row.values.length) {
         value = (
-            <Text
+            <FormattedText
+                {...messages.emptyValue}
                 style={styles.empty}
                 accessibilityLabel={intl.formatMessage(messages.noValue)}
                 testID={`${testID}.empty`}
-            >
-                {intl.formatMessage(messages.emptyValue)}
-            </Text>
+            />
         );
     } else if (row.asChips) {
         value = (

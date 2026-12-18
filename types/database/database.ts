@@ -101,8 +101,10 @@ export type HandlePostsArgs = {
 
   // Says whether a websocket event wrote a post's attribute values after the request that
   // fetched the post started. Such a post takes no values from the response: nothing is
-  // stored for it and nothing is pruned. Omit it when the posts did not come from a fetch.
-  postValuesTouchedSince?: (postId: string) => boolean;
+  // stored for it and nothing is pruned. Given a field id, it also says whether every value
+  // of that field was cleared since then, and only that field's values are dropped.
+  // Omit it when the posts did not come from a fetch.
+  postValuesTouchedSince?: (postId: string, fieldId?: string) => boolean;
 };
 
 // Threaded from handlePosts to the transformer on the raw itself, because transformers take no

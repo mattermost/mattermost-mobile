@@ -90,6 +90,10 @@ class EphemeralStoreSingleton {
     // entries matter, since a request does not outlive them; see markPostAttributeValuesTouched.
     private postAttributeValuesTouchedAt: {[serverUrl: string]: Map<string, number>} = {};
 
+    // When a websocket event cleared every value of a field, by client time. The event names
+    // no posts, so a post fetch that started before it drops its values of that field instead.
+    private propertyFieldValuesClearedAt: {[serverUrl: string]: Map<string, number>} = {};
+
     // Permalink previews whose linked post fetch already ran, keyed per server. Cleared on logout:
     // keys embed the redaction epoch, which restarts from the same values once the database is
     // recreated, so a previous session's entry could block a fetch for the next one.
@@ -625,12 +629,32 @@ class EphemeralStoreSingleton {
         return this.postAttributeValuesTouchedAt[serverUrl]?.get(postId) ?? 0;
     };
 
+    markPropertyFieldValuesCleared = (serverUrl: string, fieldId: string) => {
+        const now = Date.now();
+        if (!this.propertyFieldValuesClearedAt[serverUrl]) {
+            this.propertyFieldValuesClearedAt[serverUrl] = new Map();
+        }
+        const cleared = this.propertyFieldValuesClearedAt[serverUrl];
+        for (const [id, at] of cleared) {
+            if (now - at > POST_ATTRIBUTE_TOUCHED_TTL) {
+                cleared.delete(id);
+            }
+        }
+        cleared.set(fieldId, now);
+    };
+
+    getPropertyFieldValuesClearedAt = (serverUrl: string, fieldId: string) => {
+        return this.propertyFieldValuesClearedAt[serverUrl]?.get(fieldId) ?? 0;
+    };
+
     /**
      * A check for handlePosts: whether a post's values were written by a websocket event
-     * at or after `requestedAt`, the client time a post fetch started.
+     * at or after `requestedAt`, the client time a post fetch started. Given a field id, it
+     * also says whether that field's values were all cleared since then.
      */
     createPostAttributeValuesTouchedCheck = (serverUrl: string, requestedAt: number) => {
-        return (postId: string) => this.getPostAttributeValuesTouchedAt(serverUrl, postId) >= requestedAt;
+        return (postId: string, fieldId?: string) => this.getPostAttributeValuesTouchedAt(serverUrl, postId) >= requestedAt ||
+            (fieldId !== undefined && this.getPropertyFieldValuesClearedAt(serverUrl, fieldId) >= requestedAt);
     };
 
     hasLinkedPostFetchAttempt = (serverUrl: string, attemptKey: string) => {

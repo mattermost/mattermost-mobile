@@ -415,6 +415,21 @@ describe('EphemeralStore post attribute values touched', () => {
         expect(touchedSince('never')).toBe(false);
     });
 
+    it('should tell a value of a field cleared at or after the request started from one cleared before', () => {
+        EphemeralStore.markPropertyFieldValuesCleared(serverUrl, 'cleared-before');
+        jest.setSystemTime(10_500);
+        const requestedAt = Date.now();
+        jest.setSystemTime(10_600);
+        EphemeralStore.markPropertyFieldValuesCleared(serverUrl, 'cleared-after');
+
+        const touchedSince = EphemeralStore.createPostAttributeValuesTouchedCheck(serverUrl, requestedAt);
+
+        expect(touchedSince('untouched-post', 'cleared-before')).toBe(false);
+        expect(touchedSince('untouched-post', 'cleared-after')).toBe(true);
+        expect(touchedSince('untouched-post')).toBe(false);
+        expect(EphemeralStore.getPropertyFieldValuesClearedAt('other.server.com', 'cleared-after')).toBe(0);
+    });
+
     it('should drop old entries once the map is large, and keep the recent ones', () => {
         for (let i = 0; i < 200; i++) {
             EphemeralStore.markPostAttributeValuesTouched(serverUrl, `old${i}`);

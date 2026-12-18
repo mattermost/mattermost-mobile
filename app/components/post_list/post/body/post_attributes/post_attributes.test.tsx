@@ -87,12 +87,13 @@ describe('PostAttributes', () => {
         });
     };
 
-    const renderFor = async (location: string = Screens.CHANNEL) => {
+    const renderFor = async (location: string = Screens.CHANNEL, showAddReaction?: boolean) => {
         const post = (await getPostById(database, postId))!;
         return renderWithEverything(
             <PostAttributes
                 post={post}
                 location={location}
+                showAddReaction={showAddReaction}
             />,
             {database, serverUrl},
         );
@@ -358,6 +359,15 @@ describe('PostAttributes', () => {
 
             await waitFor(() => expect(navigateToScreen).toHaveBeenCalledWith(Screens.POST_OPTIONS, {sourceScreen: Screens.THREAD, postId, showAddReaction: true}));
             expect(showPostAttributesSheet).not.toHaveBeenCalled();
+        });
+
+        it('should open the post options without the reactions when the post hides them', async () => {
+            await seedFive();
+            const {findByTestId} = await renderFor(Screens.CHANNEL, false);
+
+            fireEvent(await findByTestId(`post_attributes.${postId}`), 'longPress');
+
+            await waitFor(() => expect(navigateToScreen).toHaveBeenCalledWith(Screens.POST_OPTIONS, {sourceScreen: Screens.CHANNEL, postId, showAddReaction: false}));
         });
 
         it('should list every chip in the accessibility label, the ones behind "+N" too', async () => {

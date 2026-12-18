@@ -60,6 +60,7 @@ const moreStyle = {flexShrink: 0} as const;
 type Props = {
     postId: string;
     location: string;
+    showAddReaction?: boolean;
     enabled: boolean;
 
     // The server could not load the post's values: they are not shown, since the ones we hold may be stale.
@@ -68,7 +69,7 @@ type Props = {
     userInfo: {users: UserModel[]; teammateNameDisplay: string};
 };
 
-const PostAttributes = ({postId, location, enabled, unavailable, attributes, userInfo}: Props) => {
+const PostAttributes = ({postId, location, showAddReaction = true, enabled, unavailable, attributes, userInfo}: Props) => {
     const intl = useIntl();
     const theme = useTheme();
     const serverUrl = useServerUrl();
@@ -124,8 +125,8 @@ const PostAttributes = ({postId, location, enabled, unavailable, attributes, use
     // row takes the touch from the post, so it opens them itself.
     const openPostOptions = useCallback(async () => {
         await blurAndDismissKeyboard();
-        navigateToScreen(Screens.POST_OPTIONS, {sourceScreen: location, postId, showAddReaction: true});
-    }, [blurAndDismissKeyboard, location, postId]);
+        navigateToScreen(Screens.POST_OPTIONS, {sourceScreen: location, postId, showAddReaction});
+    }, [blurAndDismissKeyboard, location, postId, showAddReaction]);
 
     // The label lists every chip, the ones behind "+N" included.
     const accessibilityLabel = useMemo(() => all.map((chip) => `${chip.label}: ${chip.text}`).join(', '), [all]);

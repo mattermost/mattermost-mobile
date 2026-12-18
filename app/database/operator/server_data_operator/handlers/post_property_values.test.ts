@@ -184,6 +184,25 @@ describe('handlePosts: post attribute values', () => {
         expect(stored.value).toBe('from websocket');
     });
 
+    it('should drop the values of a field cleared after the request started, and store the post\'s other values', async () => {
+        await seed([makeValue('p1', 'f1', 'stored before the clear')]);
+        const post = makePost('p1', {metadata: {property_values: [makeValue('p1', 'f1', 'old'), makeValue('p1', 'f2', 'b')], property_values_unavailable: false}});
+
+        await handle([post], {postValuesTouchedSince: (_postId, fieldId) => fieldId === 'f1'});
+
+        expect(await storedValues('p1')).toEqual(['val-p1-f2']);
+    });
+
+    it('should reject, and store none of the posts, when the values write fails', async () => {
+        const post = makePost('p1', {metadata: {property_values: [makeValue('p1', 'f1', 'a')], property_values_unavailable: false}});
+        jest.spyOn(operator, 'handlePropertyValues').mockRejectedValueOnce(new Error('write failed'));
+
+        await expect(handle([post])).rejects.toThrow('write failed');
+
+        await expect(storedPost('p1')).rejects.toThrow();
+        expect(await storedValues('p1')).toEqual([]);
+    });
+
     it('should not write the values of a post that a websocket event touched while handlePosts ran', async () => {
         await seed([makeValue('p1', 'f1', 'kept')]);
         const post = makePost('p1', {metadata: {property_values: [makeValue('p1', 'f2', 'fetched')], property_values_unavailable: false}});

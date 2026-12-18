@@ -262,6 +262,10 @@ export async function handlePropertyValuesUpdated(serverUrl: string, msg: WebSoc
         }
 
         if (data.field_id) {
+            // The event names no posts, so a post fetch in flight can't be told by post: it
+            // checks the field instead, even for posts that hold no value of it yet.
+            EphemeralStore.markPropertyFieldValuesCleared(serverUrl, data.field_id);
+
             // Safe to key on the field alone: a value belongs to exactly one field,
             // so this cannot reach another group's rows.
             await destroyValues(serverUrl, operator, await getPropertyValuesByFieldId(database, data.field_id), 'handlePropertyValuesUpdated');

@@ -35,7 +35,12 @@ async function doFetch(serverUrl: string, postId: string): Promise<{error?: unkn
         // The lock covers the request too, or an older response could commit after a newer
         // websocket update and prune it as stale.
         const values = await EphemeralStore.runExclusive(postAttributeWriteLockKey(serverUrl, postId), async () => {
-            const fetched = await client.getPropertyValues<unknown>(ACCESS_CONTROL_GROUP_NAME, POST_ATTRIBUTE_OBJECT_TYPE, postId);
+            const requestedAt = Date.now();
+            const response = await client.getPropertyValues<unknown>(ACCESS_CONTROL_GROUP_NAME, POST_ATTRIBUTE_OBJECT_TYPE, postId);
+
+            // Clearing a field names no posts, so it can't wait for this post's lock: drop the
+            // values of a field cleared while the request was in flight.
+            const fetched = response.filter((value) => EphemeralStore.getPropertyFieldValuesClearedAt(serverUrl, value.field_id) < requestedAt);
 
             // Other groups store per-post values in this table, so the prune is scoped to
             // our group id, and skipped (upsert only) until it is known.
