@@ -1,11 +1,13 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
+/* eslint-disable max-lines */
 
 import {Q, type Database} from '@nozbe/watermelondb';
 
 import {setAccessControlGroupId} from '@actions/local/channel_attributes';
 import {channelAttributeWriteLockKey} from '@actions/remote/channel_attributes';
 import {fetchAccessControlAttributeFields, fetchChannelAttributeValues} from '@actions/remote/classification';
+import {fetchPostAttributeValues, postAttributeWriteLockKey} from '@actions/remote/post_attributes';
 import {MM_TABLES} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import * as propertyQueries from '@queries/servers/properties';
@@ -19,7 +21,13 @@ jest.mock('@actions/remote/classification', () => ({
     fetchChannelAttributeValues: jest.fn(),
 }));
 
+jest.mock('@actions/remote/post_attributes', () => ({
+    postAttributeWriteLockKey: (serverUrl: string, postId: string) => `post-attributes:${serverUrl}:${postId}`,
+    fetchPostAttributeValues: jest.fn(),
+}));
+
 const mockedFetchChannelAttributeValues = jest.mocked(fetchChannelAttributeValues);
+const mockedFetchPostAttributeValues = jest.mocked(fetchPostAttributeValues);
 
 import type {PropertyFieldModel, PropertyValueModel} from '@database/models/server';
 
@@ -501,6 +509,158 @@ describe('handlePropertyValuesUpdated', () => {
             expect(stored).toHaveLength(1);
             expect(stored[0].fieldId).toBe('f1');
             expect(mockedFetchChannelAttributeValues).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe('post values', () => {
+        const postId = 'post-values';
+        const otherGroupId = 'other_group';
+
+        const valuesMessage = (values: Array<PropertyValue<unknown>>, data?: Record<string, string>) => ({
+            event: 'property_values_updated',
+            data: {values: JSON.stringify(values), object_type: 'post', target_id: postId, ...data},
+            broadcast: {},
+            seq: 1,
+        } as WebSocketMessage);
+
+        const postValue = (fieldId: string, value: unknown, overrides?: Partial<PropertyValue<string>>) => makeValue(fieldId, value as string, {
+            id: `val-${fieldId}`,
+            target_id: postId,
+            target_type: 'post',
+            ...overrides,
+        });
+
+        beforeEach(async () => {
+            await setAccessControlGroupId(serverUrl, groupId);
+        });
+
+        it('should store an upserted post value and mark the post as touched', async () => {
+            const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+            const before = Date.now();
+
+            await handlePropertyValuesUpdated(serverUrl, valuesMessage([postValue('f1', 'a')]));
+
+            const stored = await getStoredValues(database, postId);
+            expect(stored).toHaveLength(1);
+            expect(stored[0].value).toBe('a');
+            expect(EphemeralStore.getPostAttributeValuesTouchedAt(serverUrl, postId)).toBeGreaterThanOrEqual(before);
+            expect(EphemeralStore.getPostAttributeValuesTouchedAt(serverUrl, 'another-post')).toBe(0);
+        });
+
+        it('should not write while a fetch of the same post holds its lock', async () => {
+            const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+
+            let release: () => void = () => undefined;
+            const released = new Promise<void>((resolve) => {
+                release = resolve;
+            });
+            const fetchInFlight = EphemeralStore.runExclusive(postAttributeWriteLockKey(serverUrl, postId), () => released);
+
+            const handled = handlePropertyValuesUpdated(serverUrl, valuesMessage([postValue('f1', 'a')]));
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            expect(await getStoredValues(database, postId)).toHaveLength(0);
+
+            release();
+            await Promise.all([fetchInFlight, handled]);
+            expect(await getStoredValues(database, postId)).toHaveLength(1);
+        });
+
+        it('should remove the stored post value of a tombstone and mark the post as touched', async () => {
+            const {operator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+            await operator.handlePropertyValues({
+                values: [
+                    postValue('f1', 'a'),
+                    postValue('f2', 'b'),
+                    postValue('f1', 'other group', {id: 'val-f1-g2', group_id: otherGroupId}),
+                ],
+                prepareRecordsOnly: false,
+            });
+
+            await handlePropertyValuesUpdated(serverUrl, valuesMessage([postValue('f1', null, {id: ''})]));
+
+            const stored = await getStoredValues(database, postId);
+            expect(stored.map((v) => v.id).sort()).toEqual(['val-f1-g2', 'val-f2']);
+            expect(EphemeralStore.getPostAttributeValuesTouchedAt(serverUrl, postId)).toBeGreaterThan(0);
+        });
+
+        it('should mark every post whose value is removed when a field is cleared', async () => {
+            const {operator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+            await operator.handlePropertyValues({
+                values: [
+                    postValue('f1', 'a'),
+                    postValue('f1', 'b', {id: 'val-f1-p2', target_id: 'post-values-2'}),
+                    postValue('f2', 'c'),
+                ],
+                prepareRecordsOnly: false,
+            });
+
+            await handlePropertyValuesUpdated(serverUrl, valuesMessage([], {field_id: 'f1', target_id: ''}));
+
+            const stored = await getStoredValues(database, postId);
+            expect(stored.map((v) => v.id)).toEqual(['val-f2']);
+            expect(await getStoredValues(database, 'post-values-2')).toHaveLength(0);
+            expect(EphemeralStore.getPostAttributeValuesTouchedAt(serverUrl, postId)).toBeGreaterThan(0);
+            expect(EphemeralStore.getPostAttributeValuesTouchedAt(serverUrl, 'post-values-2')).toBeGreaterThan(0);
+        });
+
+        it('should mark the field cleared even when no value of it is stored', async () => {
+            const before = Date.now();
+
+            await handlePropertyValuesUpdated(serverUrl, valuesMessage([], {field_id: 'never-stored', target_id: ''}));
+
+            expect(EphemeralStore.getPropertyFieldValuesClearedAt(serverUrl, 'never-stored')).toBeGreaterThanOrEqual(before);
+        });
+
+        it('should remove a value of the cleared field that another write stored after the clear looked up', async () => {
+            const {operator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+            const lookup = propertyQueries.getPropertyValuesByFieldId;
+            jest.spyOn(propertyQueries, 'getPropertyValuesByFieldId').mockImplementationOnce(async (db, fieldId) => {
+                const found = await lookup(db, fieldId);
+
+                // A post fetch that holds no lock of this clear stores the value right after the lookup.
+                await operator.handlePropertyValues({values: [postValue('f1', 'late')], prepareRecordsOnly: false});
+                return found;
+            });
+
+            await handlePropertyValuesUpdated(serverUrl, valuesMessage([], {field_id: 'f1', target_id: ''}));
+
+            expect(await getStoredValues(database, postId)).toHaveLength(0);
+        });
+
+        it('should refetch the post, and delete nothing locally, when every value of a post is cleared', async () => {
+            const {operator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+            await operator.handlePropertyValues({values: [postValue('f1', 'a')], prepareRecordsOnly: false});
+
+            await handlePropertyValuesUpdated(serverUrl, valuesMessage([]));
+
+            expect(mockedFetchPostAttributeValues).toHaveBeenCalledTimes(1);
+            expect(mockedFetchPostAttributeValues).toHaveBeenCalledWith(serverUrl, postId);
+            expect(mockedFetchChannelAttributeValues).not.toHaveBeenCalled();
+            expect(await getStoredValues(database, postId)).toHaveLength(1);
+            expect(EphemeralStore.getPostAttributeValuesTouchedAt(serverUrl, postId)).toBeGreaterThan(0);
+        });
+
+        it('should not store a withheld post value in our group, and refetch the post once', async () => {
+            const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+
+            await handlePropertyValuesUpdated(serverUrl, valuesMessage([
+                postValue('f1', {withheld: true}),
+                postValue('f2', {withheld: true}),
+            ]));
+
+            expect(await getStoredValues(database, postId)).toHaveLength(0);
+            expect(mockedFetchPostAttributeValues).toHaveBeenCalledTimes(1);
+            expect(mockedFetchPostAttributeValues).toHaveBeenCalledWith(serverUrl, postId);
+            expect(mockedFetchChannelAttributeValues).not.toHaveBeenCalled();
+        });
+
+        it('should neither store nor refetch a withheld post value from another group', async () => {
+            const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+
+            await handlePropertyValuesUpdated(serverUrl, valuesMessage([postValue('f1', {withheld: true}, {group_id: otherGroupId})]));
+
+            expect(await getStoredValues(database, postId)).toHaveLength(0);
+            expect(mockedFetchPostAttributeValues).not.toHaveBeenCalled();
         });
     });
 

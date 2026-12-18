@@ -18,6 +18,7 @@ import {bottomSheetSnapPoint} from '@utils/helpers';
 import {isSystemMessage} from '@utils/post';
 
 import AppBindingsPostOptions from './options/app_bindings_post_option';
+import AttributesOption from './options/attributes_option';
 import DeletePostOption from './options/delete_post_option';
 import EditOption from './options/edit_option';
 import MarkAsUnreadOption from './options/mark_unread_option';
@@ -32,6 +33,7 @@ import type {AvailableScreens} from '@typings/screens/navigation';
 
 type PostOptionsProps = {
     canAddReaction: boolean;
+    canShowAttributes: boolean;
     canDelete: boolean;
     canEdit: boolean;
     canMarkAsUnread: boolean;
@@ -51,7 +53,7 @@ type PostOptionsProps = {
     currentUser?: UserModel;
 };
 const PostOptions = ({
-    canAddReaction, canDelete, canEdit,
+    canAddReaction, canShowAttributes, canDelete, canEdit,
     canMarkAsUnread, canPin, canReply, canViewTranslation,
     combinedPost, isSaved,
     sourceScreen, post, thread, bindings, serverUrl,
@@ -76,7 +78,7 @@ const PostOptions = ({
         const items: Array<string | number> = [1];
         const optionsCount = [
             canCopyPermalink, canCopyText, canDelete, canEdit,
-            canMarkAsUnread, canPin, canReply, canSavePost, shouldRenderFollow, canViewTranslation,
+            canMarkAsUnread, canPin, canReply, canSavePost, shouldRenderFollow, canViewTranslation, canShowAttributes,
         ].reduce((acc, v) => {
             return v ? acc + 1 : acc;
         }, 0) + (shouldShowBindings ? 0.5 : 0);
@@ -92,7 +94,7 @@ const PostOptions = ({
         }
 
         return items;
-    }, [canCopyPermalink, canCopyText, canDelete, canEdit, canMarkAsUnread, canPin, canReply, canSavePost, shouldRenderFollow, canViewTranslation, shouldShowBindings, canAddReaction, shouldShowBORReadReceipts, bottom]);
+    }, [canCopyPermalink, canCopyText, canDelete, canEdit, canMarkAsUnread, canPin, canReply, canSavePost, shouldRenderFollow, canViewTranslation, canShowAttributes, shouldShowBindings, canAddReaction, shouldShowBORReadReceipts, bottom]);
 
     const renderContent = () => {
         return (
@@ -133,6 +135,7 @@ const PostOptions = ({
                     postMessage={post.messageSource || post.message}
                     sourceScreen={sourceScreen}
                 />}
+                {canShowAttributes && <AttributesOption postId={post.id}/>}
                 {canPin &&
                 <PinChannelOption
                     isPostPinned={post.isPinned}

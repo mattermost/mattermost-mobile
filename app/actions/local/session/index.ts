@@ -165,6 +165,7 @@ export const terminateSession = async (serverUrl: string, removeServer: boolean)
     EphemeralStore.clearManagedCategoryPropertyIds(serverUrl);
     EphemeralStore.clearClassificationCache(serverUrl);
     EphemeralStore.clearChannelAttributeValuesSynced(serverUrl);
+    EphemeralStore.clearPostAttributeValuesSynced(serverUrl);
     EphemeralStore.clearLinkedPostFetchAttempts(serverUrl);
     EphemeralStore.clearPendingChannelAccessChecks(serverUrl);
 

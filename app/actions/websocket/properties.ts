@@ -3,8 +3,11 @@
 
 import {channelAttributeWriteLockKey} from '@actions/remote/channel_attributes';
 import {accessControlWriteLockKey, fetchAccessControlAttributeFields, fetchChannelAttributeValues} from '@actions/remote/classification';
-import {CHANNEL_ATTRIBUTE_OBJECT_TYPE, OWNED_OBJECT_TYPES, type OwnedObjectType} from '@constants/channel_attributes';
+import {fetchPostAttributeValues, postAttributeWriteLockKey} from '@actions/remote/post_attributes';
+import {OWNED_OBJECT_TYPES, type OwnedObjectType} from '@constants/attributes';
+import {CHANNEL_ATTRIBUTE_OBJECT_TYPE} from '@constants/channel_attributes';
 import {CLASSIFICATIONS_SYSTEM_OBJECT_TYPE} from '@constants/classification';
+import {POST_ATTRIBUTE_OBJECT_TYPE} from '@constants/post_attributes';
 import DatabaseManager from '@database/manager';
 import {getAccessControlGroupId, getPropertyValuesByFieldId, getPropertyValuesByTargetAndField} from '@queries/servers/properties';
 import EphemeralStore from '@store/ephemeral_store';
@@ -76,10 +79,23 @@ function valueLockKey(serverUrl: string, targetType: string, targetId: string) {
     if (targetType === 'channel') {
         return channelAttributeWriteLockKey(serverUrl, targetId);
     }
+    if (targetType === POST_ATTRIBUTE_OBJECT_TYPE) {
+        return postAttributeWriteLockKey(serverUrl, targetId);
+    }
     if (targetType === 'system') {
         return accessControlWriteLockKey(serverUrl);
     }
     return '';
+}
+
+// A post list fetched before this write must not apply its older values over it, so each
+// websocket write to a post's values notes the time, before it commits.
+function markPostValuesTouched(serverUrl: string, targets: Array<{targetType: string; targetId: string}>) {
+    for (const {targetType, targetId} of targets) {
+        if (targetType === POST_ATTRIBUTE_OBJECT_TYPE) {
+            EphemeralStore.markPostAttributeValuesTouched(serverUrl, targetId);
+        }
+    }
 }
 
 // Stamping delete_at is how the operator is told to remove a row; it has no
@@ -96,16 +112,34 @@ async function deleteStoredValues(operator: ServerDataOperator, stale: PropertyV
     await operator.batchRecords(models, description, true);
 }
 
-async function destroyValues(serverUrl: string, operator: ServerDataOperator, stale: PropertyValueModel[], description: string) {
-    if (!stale.length) {
-        return;
-    }
+// Removes what `lookup` finds. The first lookup only picks the locks of the targets that hold
+// a row, so a fetch in flight for one of them commits first. The delete looks up again inside
+// its own write: a writer that holds no lock (a post fetch storing a value this clear never
+// saw) either committed before that write, and is found, or runs after it.
+async function destroyValues(serverUrl: string, database: Database, operator: ServerDataOperator, lookup: () => Promise<PropertyValueModel[]>, description: string) {
+    const found = await lookup();
+    markPostValuesTouched(serverUrl, found);
 
-    const lockKeys = [...new Set(stale.map((value) => valueLockKey(serverUrl, value.targetType, value.targetId)).filter(Boolean))].sort();
+    const lockKeys = [...new Set(found.map((value) => valueLockKey(serverUrl, value.targetType, value.targetId)).filter(Boolean))].sort();
+
+    const removeAll = () => database.write(async (writer) => {
+        const stale = await lookup();
+        if (!stale.length) {
+            return;
+        }
+        markPostValuesTouched(serverUrl, stale);
+        const models = await operator.handlePropertyValues({
+            values: stale.map((v) => ({id: v.id, delete_at: Date.now()} as PropertyValue)),
+            prepareRecordsOnly: true,
+        });
+        if (models.length) {
+            await writer.batch(...models);
+        }
+    }, description);
 
     const withLock = (index: number): Promise<void> => {
         const key = lockKeys[index];
-        return key ? EphemeralStore.runExclusive(key, () => withLock(index + 1)) : deleteStoredValues(operator, stale, description);
+        return key ? EphemeralStore.runExclusive(key, () => withLock(index + 1)) : removeAll();
     };
     await withLock(0);
 }
@@ -115,6 +149,8 @@ async function destroyValues(serverUrl: string, operator: ServerDataOperator, st
 // flight holds it, and looking up before that fetch commits would miss the row it is about to
 // store.
 async function deleteValuesMatching(serverUrl: string, database: Database, operator: ServerDataOperator, rows: Array<PropertyValue<string>>) {
+    markPostValuesTouched(serverUrl, rows.map((row) => ({targetType: row.target_type, targetId: row.target_id})));
+
     for (const row of rows) {
         const removeMatches = async () => {
             const stale = await getPropertyValuesByTargetAndField(database, row.target_id, row.field_id, row.group_id);
@@ -132,6 +168,11 @@ async function deleteValuesMatching(serverUrl: string, database: Database, opera
 const REFETCH_VALUES: Record<OwnedObjectType, (serverUrl: string, targetId: string) => Promise<unknown>> = {
     [CHANNEL_ATTRIBUTE_OBJECT_TYPE]: (serverUrl, targetId) => fetchChannelAttributeValues(serverUrl, targetId, true),
     [CLASSIFICATIONS_SYSTEM_OBJECT_TYPE]: (serverUrl) => fetchAccessControlAttributeFields(serverUrl, true),
+    [POST_ATTRIBUTE_OBJECT_TYPE]: (serverUrl, targetId) => {
+        // The refetch writes the post's values, so a post list fetched before this event is stale.
+        EphemeralStore.markPostAttributeValuesTouched(serverUrl, targetId);
+        return fetchPostAttributeValues(serverUrl, targetId);
+    },
 };
 
 const isOwnedObjectType = (type: string | undefined): type is OwnedObjectType => OWNED_OBJECT_TYPES.has(type as PropertyFieldObjectType);
@@ -194,7 +235,8 @@ export async function handlePropertyValuesUpdated(serverUrl: string, msg: WebSoc
                     await operator.batchRecords(models, 'handlePropertyValuesUpdated', true);
                 };
                 const targetId = data.target_id ?? upserts[0].target_id;
-                const lockTargetType = ['channel', 'system'].find((type) => upserts.some((v) => v.target_type === type)) ?? '';
+                const lockTargetType = ['channel', POST_ATTRIBUTE_OBJECT_TYPE, 'system'].find((type) => upserts.some((v) => v.target_type === type)) ?? '';
+                markPostValuesTouched(serverUrl, upserts.map((v) => ({targetType: v.target_type, targetId: v.target_id})));
                 const lockKey = valueLockKey(serverUrl, lockTargetType, targetId);
                 if (lockKey) {
                     await EphemeralStore.runExclusive(lockKey, persistValues);
@@ -236,9 +278,14 @@ export async function handlePropertyValuesUpdated(serverUrl: string, msg: WebSoc
         }
 
         if (data.field_id) {
+            // The event names no posts, so a post fetch in flight can't be told by post: it
+            // checks the field instead, even for posts that hold no value of it yet.
+            EphemeralStore.markPropertyFieldValuesCleared(serverUrl, data.field_id);
+
             // Safe to key on the field alone: a value belongs to exactly one field,
             // so this cannot reach another group's rows.
-            await destroyValues(serverUrl, operator, await getPropertyValuesByFieldId(database, data.field_id), 'handlePropertyValuesUpdated');
+            const fieldId = data.field_id;
+            await destroyValues(serverUrl, database, operator, () => getPropertyValuesByFieldId(database, fieldId), 'handlePropertyValuesUpdated');
             return;
         }
 

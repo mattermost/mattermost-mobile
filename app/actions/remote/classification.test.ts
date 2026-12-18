@@ -5,9 +5,9 @@ import {Q, type Database} from '@nozbe/watermelondb';
 import {DeviceEventEmitter} from 'react-native';
 
 import {setAccessControlGroupId} from '@actions/local/channel_attributes';
-import {Events} from '@constants';
+import {Events, License} from '@constants';
 import {CLASSIFICATIONS_GROUP_NAME, CLASSIFICATIONS_SYSTEM_VALUE_TARGET_ID} from '@constants/classification';
-import {MM_TABLES} from '@constants/database';
+import {MM_TABLES, SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import NetworkManager from '@managers/network_manager';
 import {getAccessControlGroupId} from '@queries/servers/properties';
@@ -22,6 +22,7 @@ import type {PropertyFieldModel, PropertyValueModel} from '@database/models/serv
 const {PROPERTY_FIELD, PROPERTY_VALUE} = MM_TABLES.SERVER;
 
 jest.mock('@queries/servers/system', () => ({
+    ...jest.requireActual('@queries/servers/system'),
     getConfigValue: jest.fn(),
 }));
 
@@ -30,7 +31,7 @@ const mockedGetConfigValue = jest.mocked(getConfigValue);
 // Keyed rather than ordered. The action reads two feature flags and the server
 // version, and an ordered queue of one-shot values silently mis-answers the
 // moment the number or order of reads changes.
-type TestConfig = Partial<Record<'FeatureFlagClassificationMarkings' | 'FeatureFlagChannelAttributes' | 'Version', string>>;
+type TestConfig = Partial<Record<'FeatureFlagClassificationMarkings' | 'FeatureFlagChannelAttributes' | 'FeatureFlagPostAttributes' | 'BuildEnterpriseReady' | 'Version', string>>;
 
 const setConfig = (config: TestConfig) => {
     mockedGetConfigValue.mockImplementation((_database, key) => Promise.resolve(config[key as keyof TestConfig]));
@@ -608,6 +609,76 @@ describe('fetchAccessControlAttributeFields', () => {
             expect(mockClient.searchPropertyFields).not.toHaveBeenCalled();
             expect(await getStoredFields(database)).toHaveLength(0);
             expect(await getAccessControlGroupId(database)).toBe('');
+        });
+
+        describe('post attributes', () => {
+            const postField: PropertyField = {...channelField, id: 'post-field-id', name: 'status', object_type: 'post'};
+
+            const enablePostAttributes = async () => {
+                const {operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+                await operator.handleSystem({
+                    systems: [{id: SYSTEM_IDENTIFIERS.LICENSE, value: {IsLicensed: 'true', SkuShortName: License.SKU_SHORT_NAME.EnterpriseAdvanced}}],
+                    prepareRecordsOnly: false,
+                });
+            };
+
+            it('should search for the post fields as well when PostAttributes is on with ChannelAttributes', async () => {
+                await enablePostAttributes();
+                setConfig({FeatureFlagChannelAttributes: 'true', FeatureFlagPostAttributes: 'true', BuildEnterpriseReady: 'true', Version: '12.3.0'});
+                mockClient.searchPropertyFields.mockResolvedValueOnce([systemField, channelField, postField]);
+                mockClient.getSystemPropertyValues.mockResolvedValueOnce([]);
+
+                await fetchAccessControlAttributeFields(serverUrl);
+
+                expect(mockClient.searchPropertyFields).toHaveBeenCalledWith(CLASSIFICATIONS_GROUP_NAME, expect.objectContaining({
+                    object_types: ['system', 'channel', 'post'],
+                }));
+                const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+                expect(await getStoredFields(database)).toEqual(['channel-field-id', 'post-field-id', 'system-field-id']);
+            });
+
+            it('should store the group id, fetch no system values and remove the system and channel fields when only PostAttributes is on', async () => {
+                await enablePostAttributes();
+                const {operator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+                await operator.handlePropertyFields({fields: [systemField, channelField], prepareRecordsOnly: false});
+                await setAccessControlGroupId(serverUrl, '');
+
+                setConfig({FeatureFlagPostAttributes: 'true', BuildEnterpriseReady: 'true', Version: '12.3.0'});
+                mockClient.searchPropertyFields.mockResolvedValueOnce([postField]);
+                await fetchAccessControlAttributeFields(serverUrl);
+
+                expect(mockClient.searchPropertyFields).toHaveBeenCalledWith(CLASSIFICATIONS_GROUP_NAME, expect.objectContaining({object_types: ['post']}));
+                expect(mockClient.getSystemPropertyValues).not.toHaveBeenCalled();
+                expect(await getStoredFields(database)).toEqual(['post-field-id']);
+                expect(await getAccessControlGroupId(database)).toBe(CLASSIFICATIONS_GROUP_NAME);
+            });
+
+            it('should remove the stored post fields, and keep the group id, when PostAttributes is turned off while ChannelAttributes stays on', async () => {
+                const {operator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+                await operator.handlePropertyFields({fields: [systemField, channelField, postField], prepareRecordsOnly: false});
+                await setAccessControlGroupId(serverUrl, CLASSIFICATIONS_GROUP_NAME);
+
+                setConfig({FeatureFlagChannelAttributes: 'true', FeatureFlagPostAttributes: 'false', Version: '12.3.0'});
+                mockClient.searchPropertyFields.mockResolvedValueOnce([systemField, channelField]);
+                mockClient.getSystemPropertyValues.mockResolvedValueOnce([]);
+                await fetchAccessControlAttributeFields(serverUrl);
+
+                expect(mockClient.searchPropertyFields).toHaveBeenCalledWith(CLASSIFICATIONS_GROUP_NAME, expect.objectContaining({object_types: ['system', 'channel']}));
+                expect(await getStoredFields(database)).toEqual(['channel-field-id', 'system-field-id']);
+                expect(await getAccessControlGroupId(database)).toBe(CLASSIFICATIONS_GROUP_NAME);
+            });
+
+            it('should remove the post fields and clear the group id when every flag is off', async () => {
+                const {operator, database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+                await operator.handlePropertyFields({fields: [postField], prepareRecordsOnly: false});
+                await setAccessControlGroupId(serverUrl, CLASSIFICATIONS_GROUP_NAME);
+
+                setConfig({Version: '12.3.0'});
+                await fetchAccessControlAttributeFields(serverUrl);
+
+                expect(await getStoredFields(database)).toEqual([]);
+                expect(await getAccessControlGroupId(database)).toBe('');
+            });
         });
 
         it('should store the group id when the fields are fetched', async () => {

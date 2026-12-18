@@ -3,8 +3,10 @@
 
 /* eslint-disable max-lines */
 
-import {ActionType, General, Post, ServerErrors} from '@constants';
-import {SYSTEM_IDENTIFIERS} from '@constants/database';
+import {Q} from '@nozbe/watermelondb';
+
+import {ActionType, General, License, Post, ServerErrors} from '@constants';
+import {MM_TABLES, SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import PostModel from '@database/models/server/post';
 import NetworkManager from '@managers/network_manager';
@@ -195,6 +197,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+    EphemeralStore.clearPostAttributeValuesSynced(serverUrl);
     await DatabaseManager.destroyServerDatabase(serverUrl);
 });
 
@@ -975,6 +978,99 @@ describe('get posts', () => {
         expect(after[0].message).toBe('edited in flight');
         expect(after[0].redactionVerifiedEpoch).toBe(1);
         expect(requiredEpoch).toBe(2);
+    });
+
+    describe('fetchPostsForChannel - post attribute values', () => {
+        // A since fetch never returns a post whose values changed without moving its update_at.
+        const setupChannelWithPosts = async (postAttributesEnabled: boolean) => {
+            await operator.handleSystem({systems: [
+                {id: SYSTEM_IDENTIFIERS.CURRENT_USER_ID, value: user1.id},
+                {id: SYSTEM_IDENTIFIERS.LICENSE, value: {IsLicensed: 'true', SkuShortName: License.SKU_SHORT_NAME.EnterpriseAdvanced}},
+            ],
+            prepareRecordsOnly: false});
+            await operator.handleConfigs({
+                configs: [
+                    {id: 'FeatureFlagPostAttributes', value: String(postAttributesEnabled)},
+                    {id: 'BuildEnterpriseReady', value: 'true'},
+                ],
+                configsToDelete: [],
+                prepareRecordsOnly: false,
+            });
+            await operator.handleMyChannel({channels: [{
+                id: channelId,
+                team_id: teamId,
+                total_msg_count: 0,
+                creator_id: user1.id,
+            } as Channel],
+            myChannels: [{
+                id: 'id',
+                channel_id: channelId,
+                user_id: user1.id,
+                msg_count: 0,
+            } as ChannelMembership],
+            prepareRecordsOnly: false});
+            await operator.handlePosts({
+                actionType: ActionType.POSTS.RECEIVED_IN_CHANNEL,
+                order: [post1.id],
+                posts: [post1],
+                prepareRecordsOnly: false,
+            });
+
+            mockClient.getPosts.mockClear();
+            mockClient.getPostsSince.mockClear();
+        };
+
+        it('should fetch the newest page after the since fetch the first time the channel loads, and only the since fetch after that', async () => {
+            await setupChannelWithPosts(true);
+
+            const first = await fetchPostsForChannel(serverUrl, channelId);
+            expect(first.error).toBeUndefined();
+            expect(mockClient.getPostsSince).toHaveBeenCalledTimes(1);
+            expect(mockClient.getPosts).toHaveBeenCalledTimes(1);
+
+            const second = await fetchPostsForChannel(serverUrl, channelId);
+            expect(second.error).toBeUndefined();
+            expect(mockClient.getPostsSince).toHaveBeenCalledTimes(2);
+            expect(mockClient.getPosts).toHaveBeenCalledTimes(1);
+        });
+
+        it('should fetch the page again once the synced channels are cleared', async () => {
+            await setupChannelWithPosts(true);
+            EphemeralStore.setPostAttributeValuesSynced(serverUrl, channelId);
+            EphemeralStore.clearPostAttributeValuesSynced(serverUrl);
+
+            await fetchPostsForChannel(serverUrl, channelId);
+
+            expect(mockClient.getPosts).toHaveBeenCalledTimes(1);
+        });
+
+        it('should fetch the page again on the next load when it failed', async () => {
+            await setupChannelWithPosts(true);
+            mockClient.getPosts.mockImplementationOnce(jest.fn(throwFunc));
+
+            await fetchPostsForChannel(serverUrl, channelId);
+            await fetchPostsForChannel(serverUrl, channelId);
+
+            expect(mockClient.getPosts).toHaveBeenCalledTimes(2);
+        });
+
+        it('should not fetch the page when post attributes are disabled', async () => {
+            await setupChannelWithPosts(false);
+
+            await fetchPostsForChannel(serverUrl, channelId);
+
+            expect(mockClient.getPostsSince).toHaveBeenCalledTimes(1);
+            expect(mockClient.getPosts).not.toHaveBeenCalled();
+        });
+
+        it('should neither fetch the page nor mark the channel synced for a prefetch', async () => {
+            await setupChannelWithPosts(true);
+
+            await fetchPostsForChannel(serverUrl, channelId, true);
+
+            expect(mockClient.getPosts).not.toHaveBeenCalled();
+            expect(EphemeralStore.getPostAttributeValuesSynced(serverUrl, channelId)).toBe(false);
+        });
     });
 
     it('fetchPostsForChannel - should re-verify with a page after the since-fetch when cached posts are behind the required epoch', async () => {
@@ -1804,5 +1900,155 @@ describe('revealBoRPost', () => {
         expect(result).toBeDefined();
         expect(result.error).toBeUndefined();
         expect(result.post).toBeUndefined();
+    });
+});
+
+describe('post attribute hydration', () => {
+    const hydratedPost = (id: string, values: Array<PropertyValue<unknown>>) => TestHelper.fakePost({
+        id,
+        channel_id: channelId,
+        user_id: user1.id,
+        metadata: {property_values: values, property_values_unavailable: false},
+    });
+
+    const value = (postId: string, fieldId: string, overrides?: Partial<PropertyValue<unknown>>): PropertyValue<unknown> => ({
+        id: `val-${postId}-${fieldId}`,
+        field_id: fieldId,
+        target_id: postId,
+        target_type: 'post',
+        group_id: 'ac_group',
+        value: 'a',
+        create_at: 1,
+        update_at: 1,
+        delete_at: 0,
+        ...overrides,
+    });
+
+    const storedValueIds = async (targetId: string) => {
+        const records = await operator.database.get(MM_TABLES.SERVER.PROPERTY_VALUE).query(Q.where('target_id', targetId)).fetchIds();
+        return records.sort();
+    };
+
+    const setUp = async (postAttributes: boolean) => {
+        await operator.handleSystem({systems: [
+            {id: SYSTEM_IDENTIFIERS.CURRENT_USER_ID, value: user1.id},
+            {id: SYSTEM_IDENTIFIERS.ACCESS_CONTROL_GROUP_ID, value: 'ac_group'},
+            {id: SYSTEM_IDENTIFIERS.LICENSE, value: {IsLicensed: 'true', SkuShortName: License.SKU_SHORT_NAME.EnterpriseAdvanced}},
+        ],
+        prepareRecordsOnly: false});
+        await operator.handleConfigs({
+            configs: [
+                {id: 'BuildEnterpriseReady', value: 'true'},
+                {id: 'FeatureFlagPostAttributes', value: postAttributes ? 'true' : 'false'},
+            ],
+            configsToDelete: [],
+            prepareRecordsOnly: false,
+        });
+    };
+
+    describe('with post attributes on', () => {
+        beforeEach(async () => {
+            await setUp(true);
+            jest.clearAllMocks();
+        });
+
+        it('should ask for the access_control values on a page of posts', async () => {
+            await fetchPosts(serverUrl, channelId);
+
+            expect(mockClient.getPosts).toHaveBeenLastCalledWith(channelId, 0, General.POST_CHUNK_SIZE, true, true, undefined, 'access_control');
+        });
+
+        it('should ask for them on posts before, posts since and posts around', async () => {
+            await fetchPostsBefore(serverUrl, channelId, post1.id);
+            expect(mockClient.getPostsBefore).toHaveBeenLastCalledWith(channelId, post1.id, 0, General.POST_CHUNK_SIZE, true, true, 'access_control');
+
+            await fetchPostsSince(serverUrl, channelId, 1000);
+            expect(mockClient.getPostsSince).toHaveBeenLastCalledWith(channelId, 1000, true, true, undefined, 'access_control');
+
+            await fetchPostsAround(serverUrl, channelId, post1.id);
+            expect(mockClient.getPostsAfter).toHaveBeenLastCalledWith(channelId, post1.id, 0, General.POST_AROUND_CHUNK_SIZE, false, false, 'access_control');
+            expect(mockClient.getPostThread).toHaveBeenLastCalledWith(post1.id, expect.objectContaining({propertyGroup: 'access_control'}));
+        });
+
+        it('should ask for them on a thread and on a single post', async () => {
+            await fetchPostThread(serverUrl, post1.id);
+            expect(mockClient.getPostThread).toHaveBeenLastCalledWith(post1.id, expect.objectContaining({propertyGroup: 'access_control'}), undefined);
+
+            await fetchPostById(serverUrl, post1.id);
+            expect(mockClient.getPost).toHaveBeenLastCalledWith(post1.id, undefined, 'access_control');
+        });
+
+        it('should store the values the response carries, and prune the ones it does not', async () => {
+            await operator.handlePropertyValues({values: [value('postid1', 'stale')], prepareRecordsOnly: false});
+            mockClient.getPosts.mockImplementationOnce(() => ({
+                posts: {postid1: hydratedPost('postid1', [value('postid1', 'fresh')])},
+                order: ['postid1'],
+            }));
+
+            await fetchPosts(serverUrl, channelId);
+
+            expect(await storedValueIds('postid1')).toEqual(['val-postid1-fresh']);
+        });
+
+        it('should take no values from a response that left the server before a websocket event wrote to the post', async () => {
+            await operator.handlePropertyValues({values: [value('postid1', 'live')], prepareRecordsOnly: false});
+            mockClient.getPosts.mockImplementationOnce(() => {
+                // The event lands while the request is out; the response was built before it.
+                EphemeralStore.markPostAttributeValuesTouched(serverUrl, 'postid1');
+                return {
+                    posts: {postid1: hydratedPost('postid1', [value('postid1', 'old')])},
+                    order: ['postid1'],
+                };
+            });
+
+            await fetchPosts(serverUrl, channelId);
+
+            expect(await storedValueIds('postid1')).toEqual(['val-postid1-live']);
+        });
+
+        it('should take no values from a fetchOnly response that is stored after a websocket event wrote to the post', async () => {
+            await operator.handlePropertyValues({values: [value('postid1', 'live')], prepareRecordsOnly: false});
+            await operator.handleMyChannel({
+                channels: [{id: channelId, team_id: teamId, total_msg_count: 0, creator_id: user1.id} as Channel],
+                myChannels: [{id: 'id', channel_id: channelId, user_id: user1.id, msg_count: 0} as ChannelMembership],
+                prepareRecordsOnly: false,
+            });
+            mockClient.getPosts.mockImplementationOnce(() => {
+                EphemeralStore.markPostAttributeValuesTouched(serverUrl, 'postid1');
+                return {
+                    posts: {postid1: hydratedPost('postid1', [value('postid1', 'old')])},
+                    order: ['postid1'],
+                };
+            });
+
+            await fetchPostsForChannel(serverUrl, channelId);
+
+            expect(await storedValueIds('postid1')).toEqual(['val-postid1-live']);
+        });
+    });
+
+    describe('with post attributes off', () => {
+        it('should not ask for values when the flag is off', async () => {
+            await setUp(false);
+            jest.clearAllMocks();
+
+            await fetchPosts(serverUrl, channelId);
+            await fetchPostThread(serverUrl, post1.id);
+            await fetchPostById(serverUrl, post1.id);
+
+            expect(mockClient.getPosts).toHaveBeenLastCalledWith(channelId, 0, General.POST_CHUNK_SIZE, true, true, undefined, undefined);
+            expect(mockClient.getPostThread).toHaveBeenLastCalledWith(post1.id, expect.not.objectContaining({propertyGroup: expect.anything()}), undefined);
+            expect(mockClient.getPost).toHaveBeenLastCalledWith(post1.id, undefined, undefined);
+        });
+
+        it('should not ask for values when the licence is below Enterprise Advanced', async () => {
+            await setUp(true);
+            await operator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.LICENSE, value: {IsLicensed: 'true', SkuShortName: License.SKU_SHORT_NAME.Enterprise}}], prepareRecordsOnly: false});
+            jest.clearAllMocks();
+
+            await fetchPosts(serverUrl, channelId);
+
+            expect(mockClient.getPosts).toHaveBeenLastCalledWith(channelId, 0, General.POST_CHUNK_SIZE, true, true, undefined, undefined);
+        });
     });
 });
