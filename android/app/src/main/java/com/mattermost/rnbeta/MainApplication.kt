@@ -16,6 +16,7 @@ import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint
 import com.facebook.react.modules.network.OkHttpClientProvider
 import com.mattermost.helpers.IntuneHelper
 import com.mattermost.networkclient.RCTOkHttpClientFactory
+import com.mattermost.networkclient.helpers.TlsProvider
 import com.mattermost.networkclient.sessionattributes.SessionAttributes
 import com.mattermost.rnshare.ShareWorker
 import com.mattermost.rnshare.helpers.RealPathUtil
@@ -75,6 +76,7 @@ class MainApplication : Application(), ReactApplication, INotificationsApplicati
         // initialize the session attributes engine.
         SessionAttributes.init(this)
         ShareWorker.getSessionAttributesHeader = SessionAttributes::getOutboundHeader
+        ShareWorker.configureTls = TlsProvider::applyTo
 
         loadReactNative(this)
         ApplicationLifecycleDispatcher.onApplicationCreate(this)
