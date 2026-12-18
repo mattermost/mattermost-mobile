@@ -42,15 +42,26 @@ async function doFetch(serverUrl: string, postId: string): Promise<{error?: unkn
             // values of a field cleared while the request was in flight.
             const fetched = response.filter((value) => EphemeralStore.getPropertyFieldValuesClearedAt(serverUrl, value.field_id) < requestedAt);
 
-            // Other groups store per-post values in this table, so the prune is scoped to
-            // our group id, and skipped (upsert only) until it is known.
-            const groupId = await getAccessControlGroupId(database);
-            const models = await operator.handlePropertyValues({
-                values: fetched,
-                ...(groupId ? {targetId: postId, groupId} : {}),
-                prepareRecordsOnly: true,
-            });
-            await operator.batchRecords(models, 'fetchPostAttributeValues', true);
+            await database.write(async (writer) => {
+                // Deleting a post doesn't take its lock. Writes run one at a time, so checking
+                // here means a delete either landed already or runs after these values.
+                if (!(await getPostById(database, postId))) {
+                    logDebug('fetchPostAttributeValues', 'post was deleted during the fetch; not storing its values');
+                    return;
+                }
+
+                // Other groups store per-post values in this table, so the prune is scoped to
+                // our group id, and skipped (upsert only) until it is known.
+                const groupId = await getAccessControlGroupId(database);
+                const models = await operator.handlePropertyValues({
+                    values: fetched,
+                    ...(groupId ? {targetId: postId, groupId} : {}),
+                    prepareRecordsOnly: true,
+                });
+                if (models.length) {
+                    await writer.batch(...models);
+                }
+            }, 'fetchPostAttributeValues');
             return fetched;
         });
 

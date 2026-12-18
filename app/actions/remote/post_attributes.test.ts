@@ -198,6 +198,20 @@ describe('fetchPostAttributeValues', () => {
         expect(await storedValues()).toEqual([]);
     });
 
+    it('should store nothing for a post deleted while the request was in flight', async () => {
+        await enablePostAttributes();
+        mockClient.getPropertyValues.mockImplementationOnce(async () => {
+            const post = await database.get(MM_TABLES.SERVER.POST).find(postId);
+            await database.write(() => post.destroyPermanently());
+            return [makeValue('f1', 'late')];
+        });
+
+        const result = await fetchPostAttributeValues(serverUrl, postId);
+
+        expect(result).toEqual({});
+        expect(await storedValues()).toEqual([]);
+    });
+
     it('should only merge the values while the group id is unknown', async () => {
         await enablePostAttributes();
         await setAccessControlGroupId(serverUrl, '');
