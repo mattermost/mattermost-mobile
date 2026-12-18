@@ -228,11 +228,14 @@ const Body = ({
     const showFiles = Boolean(filesInfo.length) && redactedFileCount === 0 && !isUnverified;
     const showRedactedPlaceholder = redactedFileCount > 0 && !isUnverified;
 
+    // the message and embeds still use the measured width when files become hidden.
+    const measureBody = showFiles || location === Screens.SAVED_MESSAGES || layoutWidth > 0;
+
     if (!hasBeenDeleted) {
         body = (
             <View
                 style={style.messageBody}
-                onLayout={showFiles || location === Screens.SAVED_MESSAGES ? onLayout : undefined}
+                onLayout={measureBody ? onLayout : undefined}
             >
                 {message}
                 {hasContent &&

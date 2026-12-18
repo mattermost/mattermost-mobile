@@ -57,7 +57,7 @@ describe('Body attachment render state', () => {
         isChannelWriteDenied?: boolean;
     };
 
-    const renderBody = (metadata: PostMetadata, options: Options = {}) => {
+    const body = (metadata: PostMetadata, options: Options = {}) => {
         const {filesInfo = [], isRedactionVerified = true, isPendingOrFailed = false, isChannelWriteDenied = false} = options;
         const post = TestHelper.fakePostModel({
             id: 'post-id',
@@ -65,7 +65,7 @@ describe('Body attachment render state', () => {
             metadata,
         });
 
-        return renderWithIntlAndTheme(
+        return (
             <Body
                 appsEnabled={false}
                 mmBlocksEnabled={false}
@@ -85,10 +85,11 @@ describe('Body attachment render state', () => {
                 post={post}
                 theme={theme}
                 isChannelAutotranslated={false}
-            />,
+            />
         );
     };
 
+    const renderBody = (...args: Parameters<typeof body>) => renderWithIntlAndTheme(body(...args));
     const aFile = [{id: 'fileid', name: 'a.png', extension: 'png'} as FileInfo];
 
     it('sizes inline files to the post body when the conversation pane resizes', () => {
@@ -98,6 +99,21 @@ describe('Body attachment render state', () => {
             fireEvent(getByTestId('files'), 'layout', {nativeEvent: {layout: {width}}});
             expect(jest.mocked(Files).mock.lastCall?.[0].layoutWidth).toBe(width);
         }
+    });
+
+    it('keeps the message width current while files are hidden pending verification', () => {
+        const metadata = {} as PostMetadata;
+        const {getByTestId, queryByTestId, rerender} = renderBody(metadata, {filesInfo: aFile});
+        fireEvent(getByTestId('files'), 'layout', {nativeEvent: {layout: {width: 474}}});
+        expect(jest.mocked(Message).mock.lastCall?.[0].layoutWidth).toBe(474);
+
+        rerender(body(metadata, {filesInfo: aFile, isRedactionVerified: false}));
+        expect(queryByTestId('files')).toBeNull();
+        fireEvent(getByTestId('message'), 'layout', {nativeEvent: {layout: {width: 275}}});
+        expect(jest.mocked(Message).mock.lastCall?.[0].layoutWidth).toBe(275);
+
+        rerender(body(metadata, {filesInfo: aFile}));
+        expect(jest.mocked(Files).mock.lastCall?.[0].layoutWidth).toBe(275);
     });
 
     it('should render the placeholder when the post has redacted files', () => {
