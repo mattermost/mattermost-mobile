@@ -89,9 +89,9 @@ const PostAttributes = ({postId, enabled, unavailable, attributes, userInfo}: Pr
         if (!enabled) {
             return;
         }
-        const unresolved = attributes.
-            filter((attribute) => attribute.unresolvedOptionIds?.length).
-            map((attribute) => ({fieldId: attribute.field.id, optionIds: attribute.unresolvedOptionIds!}));
+        const unresolved = attributes.flatMap((attribute) => (
+            attribute.unresolvedOptionIds?.length ? [{fieldId: attribute.field.id, optionIds: attribute.unresolvedOptionIds}] : []
+        ));
         if (unresolved.length) {
             resyncPostAttributeOptions(serverUrl, unresolved);
         }

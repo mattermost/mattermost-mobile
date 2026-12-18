@@ -629,7 +629,13 @@ const PostHandler = <TBase extends Constructor<ServerDataOperatorBase & Properti
                 // Extracts attribute values from post's metadata. A pending or failed post keeps
                 // them there instead: retrying it sends its metadata back to the server.
                 if (post.id !== post.pending_post_id) {
-                    if (!isSuperseded && !postValuesTouchedSince?.(post.id)) {
+                    const touched = postValuesTouchedSince?.(post.id) ?? false;
+                    if (touched) {
+                        // The flag is as old as the values: keep the stored one, which the
+                        // transformer does when the key is missing.
+                        delete data.property_values_unavailable;
+                    }
+                    if (!isSuperseded && !touched) {
                         if (data.property_values?.length) {
                             propertyValues.push(...data.property_values);
                         }

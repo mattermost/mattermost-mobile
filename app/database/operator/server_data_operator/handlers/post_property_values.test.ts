@@ -292,6 +292,22 @@ describe('post comparator and transformer: property_values_unavailable', () => {
         expect(stored.metadata?.property_values_unavailable).toBe(true);
     });
 
+    it('should keep the stored flag of a post a websocket event touched after the request started', async () => {
+        await handle(makePost('p1', {metadata: {property_values_unavailable: true}}));
+
+        await operator.handlePosts({
+            actionType: ActionType.POSTS.RECEIVED_IN_CHANNEL,
+            order: ['p1'],
+            posts: [makePost('p1', {update_at: 2000, edit_at: 2000, message: 'edited', metadata: {property_values_unavailable: false}})],
+            prepareRecordsOnly: false,
+            postValuesTouchedSince: () => true,
+        });
+
+        const stored = await database.get<PostModel>(POST).find('p1');
+        expect(stored.message).toBe('edited');
+        expect(stored.metadata?.property_values_unavailable).toBe(true);
+    });
+
     it('should not save a flag change that comes with an older update_at', async () => {
         await handle(makePost('p1', {update_at: 2000, metadata: {property_values_unavailable: true}}));
 

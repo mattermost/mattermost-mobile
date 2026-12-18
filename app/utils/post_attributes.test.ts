@@ -58,6 +58,7 @@ describe('getPostAttributeChipColors', () => {
         ['an unknown name', 'chartreuse'],
         ['light_grey', 'light_grey'],
         ['light_gray', 'light_gray'],
+        ['a name every object inherits', 'constructor'],
         ['an empty string', ''],
         ['undefined', undefined],
     ])('should keep the neutral chip for %s', (_, color) => {

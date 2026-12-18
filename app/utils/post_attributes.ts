@@ -24,17 +24,18 @@ export type PostAttributeChipColors = {
 
 // Option colour names the boards palette and content flagging store. Ported from the
 // webapp's utils/property_option_colors.ts, so a chip looks the same on both.
-const PALETTE_COLORS: Record<string, string> = {
-    default: '#f0f0f1',
-    brown: '#f1d9bb',
-    orange: '#f8cfb9',
-    yellow: '#f4eead',
-    green: '#c5e6bb',
-    blue: '#aec9f5',
-    purple: '#dfcaff',
-    pink: '#f9d2e6',
-    red: '#f3a4a0',
-};
+// A Map, so a name like "constructor" doesn't match a member every object inherits.
+const PALETTE_COLORS = new Map<string, string>([
+    ['default', '#f0f0f1'],
+    ['brown', '#f1d9bb'],
+    ['orange', '#f8cfb9'],
+    ['yellow', '#f4eead'],
+    ['green', '#c5e6bb'],
+    ['blue', '#aec9f5'],
+    ['purple', '#dfcaff'],
+    ['pink', '#f9d2e6'],
+    ['red', '#f3a4a0'],
+]);
 
 // Six digits only: getContrastingSimpleColor reads exactly six.
 const HEX_COLOR_PATTERN = /^#?[0-9a-fA-F]{6}$/;
@@ -64,7 +65,7 @@ export function getPostAttributeChipColors(color: string | undefined, theme: The
             return {backgroundColor: theme.errorTextColor, color: '#FFF'};
     }
 
-    const backgroundColor = PALETTE_COLORS[color];
+    const backgroundColor = PALETTE_COLORS.get(color);
     return backgroundColor ? {backgroundColor, color: getContrastingSimpleColor(backgroundColor)} : undefined;
 }
 
