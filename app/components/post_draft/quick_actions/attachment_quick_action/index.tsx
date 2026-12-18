@@ -2,6 +2,7 @@
 // See LICENSE.txt for license information.
 
 import React, {useCallback} from 'react';
+import {useIntl} from 'react-intl';
 
 import CompassIcon from '@components/compass_icon';
 import TouchableWithFeedback from '@components/touchable_with_feedback';
@@ -26,6 +27,11 @@ const getStyleSheet = makeStyleSheetFromTheme((theme) => {
             height: 40,
             marginRight: 8,
         },
+        compact: {
+            height: 36,
+            width: 36,
+            marginHorizontal: 4,
+        },
         icon: {
             alignSelf: 'center',
         },
@@ -34,14 +40,16 @@ const getStyleSheet = makeStyleSheetFromTheme((theme) => {
 
 export default function AttachmentQuickAction({
     disabled,
+    compact,
     fileCount = 0,
     onUploadFiles,
     maxFilesReached,
     maxFileCount,
     showAttachLogs,
     testID = '',
-}: QuickActionAttachmentProps) {
+}: QuickActionAttachmentProps & {compact?: boolean}) {
     const theme = useTheme();
+    const intl = useIntl();
     const {blurAndDismissKeyboard} = useKeyboardState();
     const style = getStyleSheet(theme);
     const iconColor = disabled ? changeOpacity(theme.centerChannelColor, 0.16) : changeOpacity(theme.centerChannelColor, 0.64);
@@ -67,7 +75,10 @@ export default function AttachmentQuickAction({
             testID={actionTestID}
             disabled={disabled}
             onPress={openFileAttachmentOptions}
-            style={style.iconContainer}
+            accessibilityLabel={intl.formatMessage({id: 'mobile.file_attachment.title', defaultMessage: 'Files and media'})}
+            accessibilityRole='button'
+            hitSlop={compact ? 4 : undefined}
+            style={[style.iconContainer, compact && style.compact]}
             type={'opacity'}
         >
             <CompassIcon
