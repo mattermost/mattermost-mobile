@@ -57,6 +57,8 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
 
 export default function MessageAttachment({attachment, channelId, layoutWidth, location, metadata, postId, theme}: Props) {
     const style = getStyleSheet(theme);
+    const horizontalInset = (2 * style.container.padding) + style.border.borderLeftWidth + style.container.borderRightWidth;
+    const contentWidth = layoutWidth ? Math.max(0, layoutWidth - horizontalInset) : undefined;
     const STATUS_COLORS = getStatusColors(theme);
     let borderStyle;
     if (attachment.color) {
@@ -138,7 +140,7 @@ export default function MessageAttachment({attachment, channelId, layoutWidth, l
                     <AttachmentImage
                         imageUrl={attachment.image_url}
                         imageMetadata={metadata!.images![attachment.image_url]!}
-                        layoutWidth={layoutWidth}
+                        layoutWidth={contentWidth}
                         location={location}
                         postId={postId}
                         theme={theme}

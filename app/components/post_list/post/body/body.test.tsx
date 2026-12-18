@@ -67,6 +67,7 @@ describe('Body attachment render state', () => {
 
     type Options = {
         message?: string;
+        attachments?: MessageAttachment[];
         filesInfo?: FileInfo[];
         isRedactionVerified?: boolean;
         isPendingOrFailed?: boolean;
@@ -78,6 +79,7 @@ describe('Body attachment render state', () => {
         const post = TestHelper.fakePostModel({
             id: 'post-id',
             message: options.message ?? 'a message',
+            props: {attachments: options.attachments},
             metadata,
         });
 
@@ -129,6 +131,22 @@ describe('Body attachment render state', () => {
         for (const width of [275, 474, 275]) {
             fireEvent(getByTestId('message'), 'layout', {nativeEvent: {layout: {width}}});
             expect(StyleSheet.flatten(getByType(ProgressiveImage).props.style).width).toBe(width);
+        }
+    });
+
+    it('fits an attachment image inside the card padding and borders as the pane resizes', async () => {
+        const {database} = await TestHelper.setupServerDatabase();
+        const url = 'https://example.com/chart.png';
+        const metadata: PostMetadata = {
+            embeds: [{type: 'message_attachment', url, data: {}}],
+            images: {[url]: {width: 1000, height: 200}},
+        };
+        const attachments = [{id: 1, image_url: url}];
+        const {getByTestId, UNSAFE_getByType: getByType} = renderWithEverything(body(metadata, {attachments}), {database});
+
+        for (const [width, imageWidth] of [[275, 247], [474, 446], [24, 0], [275, 247]]) {
+            fireEvent(getByTestId('message'), 'layout', {nativeEvent: {layout: {width}}});
+            expect(StyleSheet.flatten(getByType(ProgressiveImage).props.style).width).toBe(imageWidth);
         }
     });
 
