@@ -4,7 +4,7 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {DeviceEventEmitter, FlatList, useWindowDimensions, type LayoutChangeEvent} from 'react-native';
 import Animated, {useAnimatedStyle, useSharedValue, withTiming} from 'react-native-reanimated';
-import {SafeAreaView, type Edge} from 'react-native-safe-area-context';
+import {SafeAreaView, useSafeAreaInsets, type Edge} from 'react-native-safe-area-context';
 
 import {handleTeamChange} from '@actions/remote/team';
 import AgentsButton from '@agents/components/agents_button';
@@ -61,7 +61,8 @@ const getTabletWidth = (moreThanOneTeam: boolean) => {
     return TABLET_SIDEBAR_WIDTH - (moreThanOneTeam ? TEAM_SIDEBAR_WIDTH : 0);
 };
 
-const edges: Edge[] = ['left', 'right'];
+const horizontalEdges: Edge[] = ['left', 'right'];
+const rightEdge: Edge[] = ['right'];
 
 const CategoriesList = ({
     hasChannels,
@@ -81,6 +82,8 @@ const CategoriesList = ({
     const isInitialSync = useIsInitialSync(serverUrl);
     const styles = getStyleSheet(theme);
     const {width} = useWindowDimensions();
+    const {left} = useSafeAreaInsets();
+    const teamInset = moreThanOneTeam ? {paddingLeft: Math.max(0, left - TEAM_SIDEBAR_WIDTH)} : undefined;
     const isTablet = useIsTablet();
     const isTeamLoading = useTeamsLoading(serverUrl);
     const tabletWidth = useSharedValue(isTablet ? getTabletWidth(moreThanOneTeam) : 0);
@@ -245,8 +248,8 @@ const CategoriesList = ({
     return (
         <Animated.View style={[styles.container, tabletStyle]}>
             <SafeAreaView
-                edges={edges}
-                style={styles.flex}
+                edges={moreThanOneTeam ? rightEdge : horizontalEdges}
+                style={[styles.flex, teamInset]}
             >
                 <ChannelListHeader iconPad={iconPad}/>
                 {content}
