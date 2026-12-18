@@ -5,10 +5,12 @@ import {updateDmGmDisplayName} from '@actions/local/channel';
 import {reconcilePersistenceFlag} from '@actions/local/ephemeral_mode/wipe';
 import {invalidateRedactionGlobally, RedactionInvalidationReason} from '@actions/local/redaction';
 import {storeConfig} from '@actions/local/systems';
+import {fetchAccessControlAttributeFields} from '@actions/remote/classification';
 import {invalidateRedactionForCurrentUser} from '@actions/websocket/access_control';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import SessionAttributesManager from '@managers/session_attributes_manager';
+import {getEnabledAccessControlObjectTypes} from '@queries/servers/properties';
 import {getConfig, getLicense} from '@queries/servers/system';
 import RenderPermissionsStore from '@store/render_permissions_store';
 
@@ -33,6 +35,12 @@ jest.mock('@managers/session_attributes_manager', () => ({
     },
 }));
 jest.mock('@queries/servers/system');
+jest.mock('@queries/servers/properties', () => ({
+    getEnabledAccessControlObjectTypes: jest.fn(),
+}));
+jest.mock('@actions/remote/classification', () => ({
+    fetchAccessControlAttributeFields: jest.fn(),
+}));
 
 describe('WebSocket System Actions', () => {
     const serverUrl = 'baseHandler.test.com';
@@ -42,6 +50,7 @@ describe('WebSocket System Actions', () => {
 
     beforeEach(async () => {
         jest.clearAllMocks();
+        jest.mocked(getEnabledAccessControlObjectTypes).mockResolvedValue([]);
 
         await DatabaseManager.init([serverUrl]);
         operator = DatabaseManager.serverDatabases[serverUrl]!.operator;
@@ -127,6 +136,17 @@ describe('WebSocket System Actions', () => {
             await handleLicenseChangedEvent(serverUrl, {data: {license: professional}} as WebSocketMessage);
             expect(invalidateRedactionForCurrentUser).toHaveBeenCalledTimes(1);
             expect(invalidateRedactionForCurrentUser).toHaveBeenCalledWith(serverUrl, RedactionInvalidationReason.LicenseChanged);
+        });
+        it('should force the access control field fetch when the licence turns post attributes on', async () => {
+            jest.mocked(getLicense).mockResolvedValue({} as ClientLicense);
+            jest.mocked(getEnabledAccessControlObjectTypes).
+                mockResolvedValueOnce(['system', 'channel']).
+                mockResolvedValueOnce(['system', 'channel', 'post']);
+
+            await handleLicenseChangedEvent(serverUrl, {data: {license: {SkuShortName: 'advanced'}}} as WebSocketMessage);
+
+            expect(fetchAccessControlAttributeFields).toHaveBeenCalledTimes(1);
+            expect(fetchAccessControlAttributeFields).toHaveBeenCalledWith(serverUrl, true);
         });
     });
 
@@ -270,6 +290,26 @@ describe('WebSocket System Actions', () => {
             await handleConfigChangedEvent(serverUrl, msg);
 
             expect(reconcilePersistenceFlag).toHaveBeenCalledWith(serverUrl, mockConfig);
+        });
+        it('should force the access control field fetch when a flag change turns an object type on or off', async () => {
+            jest.mocked(getConfig).mockResolvedValue({} as ClientConfig);
+            jest.mocked(getEnabledAccessControlObjectTypes).
+                mockResolvedValueOnce(['system', 'channel', 'post']).
+                mockResolvedValueOnce(['system', 'channel']);
+
+            await handleConfigChangedEvent(serverUrl, {data: {config: {FeatureFlagPostAttributes: 'false'}}} as WebSocketMessage);
+
+            expect(fetchAccessControlAttributeFields).toHaveBeenCalledTimes(1);
+            expect(fetchAccessControlAttributeFields).toHaveBeenCalledWith(serverUrl, true);
+        });
+
+        it('should not refetch the access control fields when the enabled object types are unchanged', async () => {
+            jest.mocked(getConfig).mockResolvedValue({} as ClientConfig);
+            jest.mocked(getEnabledAccessControlObjectTypes).mockResolvedValue(['system', 'channel']);
+
+            await handleConfigChangedEvent(serverUrl, {data: {config: {FeatureFlagClassificationMarkings: 'false'}}} as WebSocketMessage);
+
+            expect(fetchAccessControlAttributeFields).not.toHaveBeenCalled();
         });
     });
 });

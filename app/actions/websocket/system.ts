@@ -6,18 +6,28 @@ import {reconcilePersistenceFlag} from '@actions/local/ephemeral_mode/wipe';
 import {invalidateRedactionGlobally, RedactionInvalidationReason} from '@actions/local/redaction';
 import {storeConfig} from '@actions/local/systems';
 import {fetchCategories} from '@actions/remote/category';
+import {fetchAccessControlAttributeFields} from '@actions/remote/classification';
 import {applyPersistenceModeChange} from '@actions/remote/refresh';
 import {invalidateRedactionForCurrentUser} from '@actions/websocket/access_control';
 import {License} from '@constants';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import SessionAttributesManager from '@managers/session_attributes_manager';
+import {getEnabledAccessControlObjectTypes} from '@queries/servers/properties';
 import {getConfig, getCurrentTeamId, getLicense} from '@queries/servers/system';
 import EphemeralStore from '@store/ephemeral_store';
 import RenderPermissionsStore from '@store/render_permissions_store';
 import {getFullErrorMessage} from '@utils/errors';
 import {isMinimumLicenseTier} from '@utils/helpers';
 import {logError} from '@utils/log';
+
+import type {Database} from '@nozbe/watermelondb';
+
+// The access_control fields are cached for an hour, so a flag or licence change that turns one of
+// their object types on or off refetches them for that server, whether it is on screen or not.
+async function readEnabledAccessControlTypes(database: Database) {
+    return (await getEnabledAccessControlObjectTypes(database)).join(',');
+}
 
 export async function handleLicenseChangedEvent(serverUrl: string, msg: WebSocketMessage): Promise<void> {
     try {
@@ -27,7 +37,11 @@ export async function handleLicenseChangedEvent(serverUrl: string, msg: WebSocke
         const systems: IdValue[] = [{id: SYSTEM_IDENTIFIERS.LICENSE, value: JSON.stringify(license)}];
 
         const prevLicense = await getLicense(database);
+        const prevAccessControlTypes = await readEnabledAccessControlTypes(database);
         await operator.handleSystem({systems, prepareRecordsOnly: false});
+        if (await readEnabledAccessControlTypes(database) !== prevAccessControlTypes) {
+            fetchAccessControlAttributeFields(serverUrl, true);
+        }
 
         if (license?.LockTeammateNameDisplay && (prevLicense?.LockTeammateNameDisplay !== license.LockTeammateNameDisplay)) {
             updateDmGmDisplayName(serverUrl);
@@ -61,7 +75,9 @@ export async function handleConfigChangedEvent(serverUrl: string, msg: WebSocket
         const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
         const config = msg.data.config;
         const prevConfig = await getConfig(database);
+        const prevAccessControlTypes = await readEnabledAccessControlTypes(database);
         await storeConfig(serverUrl, config);
+        const accessControlTypesChanged = await readEnabledAccessControlTypes(database) !== prevAccessControlTypes;
         if (config?.LockTeammateNameDisplay && (prevConfig?.LockTeammateNameDisplay !== config.LockTeammateNameDisplay)) {
             updateDmGmDisplayName(serverUrl);
         }
@@ -104,6 +120,11 @@ export async function handleConfigChangedEvent(serverUrl: string, msg: WebSocket
             if (modeChangeError) {
                 logError('handleConfigChangedEvent', getFullErrorMessage(modeChangeError));
             }
+        }
+
+        // After the mode change, which can recreate the database the fetch writes to.
+        if (accessControlTypesChanged) {
+            fetchAccessControlAttributeFields(serverUrl, true);
         }
 
         const prevSessionAttributes = prevConfig?.FeatureFlagSessionAttributes === 'true';

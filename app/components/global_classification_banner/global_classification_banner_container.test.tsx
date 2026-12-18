@@ -21,25 +21,18 @@ const baseProps = {
     levelName: '',
     color: '',
     classificationEnabled: false,
-    channelAttributesEnabled: false,
-    postAttributesEnabled: false,
     hostName: 'global_banner',
 };
 
 describe('GlobalClassificationBannerContainer', () => {
-    const renderContainer = async (props: Partial<typeof baseProps>) => {
+    const renderContainer = () => {
         const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
-        const ui = (overrides: Partial<typeof baseProps>) => (
-            <GlobalClassificationBannerContainer
-                {...baseProps}
-                {...props}
-                {...overrides}
-            >
+        return renderWithEverything(
+            <GlobalClassificationBannerContainer {...baseProps}>
                 <Text>{'child'}</Text>
-            </GlobalClassificationBannerContainer>
+            </GlobalClassificationBannerContainer>,
+            {database, serverUrl},
         );
-        const result = renderWithEverything(ui({}), {database, serverUrl});
-        return {...result, rerenderWith: (overrides: Partial<typeof baseProps>) => result.rerender(ui(overrides))};
     };
 
     beforeEach(async () => {
@@ -52,28 +45,9 @@ describe('GlobalClassificationBannerContainer', () => {
     });
 
     it('should respect the cache when it mounts', async () => {
-        await renderContainer({postAttributesEnabled: true});
+        renderContainer();
 
         expect(fetchAccessControlAttributeFields).toHaveBeenCalledTimes(1);
-        expect(fetchAccessControlAttributeFields).toHaveBeenCalledWith(serverUrl, false);
-    });
-
-    it('should force the fetch when post attributes are turned on or off for the same server', async () => {
-        const {rerenderWith} = await renderContainer({});
-
-        rerenderWith({postAttributesEnabled: true});
-        expect(fetchAccessControlAttributeFields).toHaveBeenLastCalledWith(serverUrl, true);
-
-        rerenderWith({postAttributesEnabled: false});
-        expect(fetchAccessControlAttributeFields).toHaveBeenLastCalledWith(serverUrl, true);
-        expect(fetchAccessControlAttributeFields).toHaveBeenCalledTimes(3);
-    });
-
-    it('should force the fetch when channel attributes are turned on', async () => {
-        const {rerenderWith} = await renderContainer({});
-
-        rerenderWith({channelAttributesEnabled: true});
-
-        expect(fetchAccessControlAttributeFields).toHaveBeenLastCalledWith(serverUrl, true);
+        expect(fetchAccessControlAttributeFields).toHaveBeenCalledWith(serverUrl);
     });
 });

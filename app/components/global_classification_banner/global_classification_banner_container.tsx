@@ -2,7 +2,7 @@
 // See LICENSE.txt for license information.
 
 import {Portal} from '@gorhom/portal';
-import React, {useEffect, useMemo, useRef} from 'react';
+import React, {useEffect, useMemo} from 'react';
 import {StyleSheet, View} from 'react-native';
 import {SafeAreaInsetsContext, useSafeAreaInsets} from 'react-native-safe-area-context';
 
@@ -27,13 +27,11 @@ type Props = {
     levelName: string;
     color: string;
     classificationEnabled: boolean;
-    channelAttributesEnabled: boolean;
-    postAttributesEnabled: boolean;
     hostName: string;
     children: React.ReactNode;
 }
 
-export default function GlobalClassificationBannerContainer({visible, levelName, color, classificationEnabled, channelAttributesEnabled, postAttributesEnabled, hostName, children}: Props) {
+export default function GlobalClassificationBannerContainer({visible, levelName, color, classificationEnabled, hostName, children}: Props) {
     const serverUrl = useServerUrl();
     const realInsets = useSafeAreaInsets();
 
@@ -50,26 +48,13 @@ export default function GlobalClassificationBannerContainer({visible, levelName,
         [realInsets, bannerHeight],
     );
 
-    // Respect the cache on mount/server switch, but force a refresh when either
-    // feature flag actually flips for the same server (runtime toggle via
-    // config_changed websocket). A server switch is a cache-respecting mount, not
-    // a flag flip, so the previous values are scoped per server.
-    //
-    // Every flag matters: the fetch is what publishes the property group id, and
-    // without forcing it, turning channel attributes on mid-session left the chips
-    // and Channel Info rows empty until the one-hour cache expired. Post attributes
-    // are fetched by the same request, so they are in the same position.
-    const prev = useRef({serverUrl, classification: classificationEnabled, attributes: channelAttributesEnabled, posts: postAttributesEnabled});
+    // Respect the cache on mount and server switch. A flag or licence change that turns
+    // one of the fetched object types on or off forces the fetch in the config and
+    // licence websocket handlers instead, for every connected server, so a change on a
+    // server that isn't on screen isn't hidden behind the one-hour cache.
     useEffect(() => {
-        const sameServer = prev.current.serverUrl === serverUrl;
-        const flagChanged = sameServer && (
-            prev.current.classification !== classificationEnabled ||
-            prev.current.attributes !== channelAttributesEnabled ||
-            prev.current.posts !== postAttributesEnabled
-        );
-        prev.current = {serverUrl, classification: classificationEnabled, attributes: channelAttributesEnabled, posts: postAttributesEnabled};
-        fetchAccessControlAttributeFields(serverUrl, flagChanged);
-    }, [serverUrl, classificationEnabled, channelAttributesEnabled, postAttributesEnabled]);
+        fetchAccessControlAttributeFields(serverUrl);
+    }, [serverUrl]);
 
     return (
         <>
