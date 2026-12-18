@@ -25,8 +25,8 @@ import {
     ServerScreen,
     ThreadScreen,
 } from '@support/ui/screen';
-import {getRandomId, timeouts} from '@support/utils';
-import {expect, waitFor} from 'detox';
+import {getRandomId, timeouts, withSynchronizationDisabled} from '@support/utils';
+import {waitFor} from 'detox';
 
 describe('Threads - Reply to Thread', () => {
     const serverOneDisplayName = 'Server 1';
@@ -72,6 +72,12 @@ describe('Threads - Reply to Thread', () => {
         const replyMessage = `${parentMessage} reply`;
         await ThreadScreen.postMessage(replyMessage);
 
+        // the shared post helper appends a newline to the first reply
+        const {post: firstReply} = await Post.apiFindPostInChannelByMessage(siteOneUrl, testChannel.id, replyMessage);
+        if (firstReply?.message.trim() !== replyMessage) {
+            throw new Error('the first reply did not reach the server');
+        }
+
         await ThreadScreen.back();
         await ChannelScreen.back();
         await GlobalThreadsScreen.open();
@@ -81,23 +87,34 @@ describe('Threads - Reply to Thread', () => {
         // in the global threads list after the initial thread creation.
         await waitFor(GlobalThreadsScreen.getThreadItem(parentPost.id)).toBeVisible().withTimeout(timeouts.TEN_SEC);
 
-        // # Tap on the thread
-        await GlobalThreadsScreen.getThreadItem(parentPost.id).tap();
+        // global threads can keep javascript timers active while a thread is visible
+        await withSynchronizationDisabled(async () => {
+            await GlobalThreadsScreen.getThreadItem(parentPost.id).tap();
+            await ThreadScreen.toBeVisible();
+            await waitFor(ThreadScreen.postInput).toBeVisible().withTimeout(timeouts.TEN_SEC);
 
-        // * Verify on thread screen
-        await ThreadScreen.toBeVisible();
+            // # compose a second reply with the keyboard open
+            const newReplyMessage = `${parentMessage} new reply`;
+            await ThreadScreen.postInput.tap();
+            await ThreadScreen.postInput.replaceText(newReplyMessage);
+            await waitFor(ThreadScreen.postInput).toBeFocused().withTimeout(timeouts.FIVE_SEC);
 
-        // # Add new reply to thread
-        const newReplyMessage = `${parentMessage} new reply`;
-        await ThreadScreen.postMessage(newReplyMessage);
+            // * the most recent reply and send action should both be visible
+            const {postListPostItem: previousReply} = ThreadScreen.getPostListPostItem(firstReply.id);
+            await waitFor(previousReply).toBeVisible().withTimeout(timeouts.TEN_SEC);
+            await waitFor(ThreadScreen.sendButton).toBeVisible().withTimeout(timeouts.FIVE_SEC);
+            await ThreadScreen.sendButton.tap();
+            await waitFor(ThreadScreen.sendButtonDisabled).toBeVisible().withTimeout(timeouts.FIVE_SEC);
 
-        // * Verify new reply is posted
-        const {post: newReplyPost} = await Post.apiGetLastPostInChannel(siteOneUrl, testChannel.id);
-        const {postListPostItem: newReplyPostItem} = ThreadScreen.getPostListPostItem(newReplyPost.id, newReplyMessage);
-        await expect(newReplyPostItem).toBeVisible();
+            // * match the server reply to the post on screen
+            const {post: newReplyPost} = await Post.apiFindPostInChannelByMessage(siteOneUrl, testChannel.id, newReplyMessage, {exact: true});
+            const {postListPostItem: newReplyPostItem} = ThreadScreen.getPostListPostItem(newReplyPost.id, newReplyMessage);
+            await waitFor(newReplyPostItem).toBeVisible().withTimeout(timeouts.TEN_SEC);
 
-        // # Go back to channel list screen
-        await ThreadScreen.back();
-        await GlobalThreadsScreen.back();
+            // # return to the channel list
+            await ThreadScreen.back();
+            await GlobalThreadsScreen.toBeVisible();
+            await GlobalThreadsScreen.back();
+        });
     });
 });
