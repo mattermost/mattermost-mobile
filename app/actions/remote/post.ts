@@ -19,7 +19,7 @@ import {getMyChannel, prepareMissingChannelsForAllTeams, queryAllMyChannel} from
 import {queryAllCustomEmojis} from '@queries/servers/custom_emoji';
 import {getFilesByIds, queryFilesForPost} from '@queries/servers/file';
 import {getPostById, getRecentPostsInChannel, queryPostsInChannel} from '@queries/servers/post';
-import {getPostAttributesPropertyGroup} from '@queries/servers/properties';
+import {getPostAttributesPropertyGroup, isPostAttributesEnabled} from '@queries/servers/properties';
 import {getCurrentUserId} from '@queries/servers/system';
 import {getIsCRTEnabled, prepareThreadsFromReceivedPosts} from '@queries/servers/thread';
 import {queryAllUsers} from '@queries/servers/user';
@@ -342,7 +342,11 @@ export async function fetchPostsForChannel(serverUrl: string, channelId: string,
         const postsInChannel = await getRecentPostsInChannel(database, channelId);
 
         const since = myChannel?.lastFetchedAt || postsInChannel?.[0]?.createAt || 0;
-        const needsReverification = Boolean(since) && (forceReverification || await hasUnverifiedAttachmentPosts(database, channelId, postsInChannel.slice(0, General.POST_CHUNK_SIZE)));
+
+        // A post's attribute values change without moving its update_at, so a since fetch never
+        // returns them. The newest page carries them, once per channel per session.
+        const needsValuesPage = !fetchOnly && !EphemeralStore.getPostAttributeValuesSynced(serverUrl, channelId) && await isPostAttributesEnabled(database);
+        const needsReverification = Boolean(since) && (forceReverification || needsValuesPage || await hasUnverifiedAttachmentPosts(database, channelId, postsInChannel.slice(0, General.POST_CHUNK_SIZE)));
         if (since) {
             postAction = fetchPostsSince(serverUrl, channelId, since, true, groupLabel);
             actionType = ActionType.POSTS.RECEIVED_SINCE;
@@ -370,6 +374,9 @@ export async function fetchPostsForChannel(serverUrl: string, channelId: string,
                 );
             }
         }
+        if (!fetchOnly && actionType === ActionType.POSTS.RECEIVED_IN_CHANNEL) {
+            EphemeralStore.setPostAttributeValuesSynced(serverUrl, channelId);
+        }
 
         // A since-fetch is the only path that receives deletions, and handlePosts destroys
         // those posts locally. If the newest interval no longer covers any post it still
@@ -385,6 +392,9 @@ export async function fetchPostsForChannel(serverUrl: string, channelId: string,
                     await database.write(() => intervals[0].destroyPermanently());
 
                     const page = await fetchPosts(serverUrl, channelId, 0, General.POST_CHUNK_SIZE, false, groupLabel);
+                    if (!page.error) {
+                        EphemeralStore.setPostAttributeValuesSynced(serverUrl, channelId);
+                    }
                     return {...page, actionType: ActionType.POSTS.RECEIVED_IN_CHANNEL, channelId};
                 }
             }
@@ -397,6 +407,8 @@ export async function fetchPostsForChannel(serverUrl: string, channelId: string,
             const {error: reverifyError} = await fetchPosts(serverUrl, channelId, 0, General.POST_CHUNK_SIZE, false, groupLabel);
             if (reverifyError) {
                 logDebug('fetchPostsForChannel: could not re-verify the newest page', channelId, getFullErrorMessage(reverifyError));
+            } else {
+                EphemeralStore.setPostAttributeValuesSynced(serverUrl, channelId);
             }
         }
 

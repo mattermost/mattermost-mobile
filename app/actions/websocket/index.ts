@@ -104,6 +104,9 @@ async function doReconnect(serverUrl: string, groupLabel?: BaseRequestGroupLabel
         // entry() commits its config models so the predicate reads the server's current state.
         const epochRaised = await invalidateRedactionOnResync(serverUrl);
 
+        // Post attribute values written while the socket was down never move update_at, so each
+        // channel fetches its newest page again, starting with the current one below.
+        EphemeralStore.clearPostAttributeValuesSynced(serverUrl);
         await fetchPostDataIfNeeded(serverUrl, epochRaised, groupLabel);
 
         const {id: currentUserId, locale: currentUserLocale} = (await getCurrentUser(database))!;

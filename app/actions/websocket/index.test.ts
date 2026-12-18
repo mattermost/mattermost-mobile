@@ -217,6 +217,17 @@ describe('WebSocket Index Actions', () => {
             expect(markChannelAsViewed).toHaveBeenCalledWith(serverUrl, currentChannelId, true);
         });
 
+        it('should forget which channels synced their post attribute values before fetching the visible channel', async () => {
+            // Values written while the socket was down never move a post's update_at, so a since fetch misses them.
+            jest.mocked(NavigationStore.getScreensInStack).mockReturnValue(['channel']);
+
+            await handleReconnect(serverUrl);
+
+            expect(EphemeralStore.clearPostAttributeValuesSynced).toHaveBeenCalledWith(serverUrl);
+            expect(jest.mocked(EphemeralStore.clearPostAttributeValuesSynced).mock.invocationCallOrder[0]).
+                toBeLessThan(jest.mocked(fetchPostsForChannel).mock.invocationCallOrder[0]);
+        });
+
         it('should raise the redaction epoch on a reconnect before fetching the visible channel', async () => {
             // A reconnect only reaches doReconnect when the server could not replay the missed events,
             // so an ABAC change made while disconnected is known only through this invalidation.

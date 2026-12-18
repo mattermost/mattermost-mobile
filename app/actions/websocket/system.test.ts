@@ -6,12 +6,14 @@ import {reconcilePersistenceFlag} from '@actions/local/ephemeral_mode/wipe';
 import {invalidateRedactionGlobally, RedactionInvalidationReason} from '@actions/local/redaction';
 import {storeConfig} from '@actions/local/systems';
 import {fetchAccessControlAttributeFields} from '@actions/remote/classification';
+import {fetchPostsForChannel} from '@actions/remote/post';
 import {invalidateRedactionForCurrentUser} from '@actions/websocket/access_control';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import SessionAttributesManager from '@managers/session_attributes_manager';
 import {getEnabledAccessControlObjectTypes} from '@queries/servers/properties';
-import {getConfig, getLicense} from '@queries/servers/system';
+import {getConfig, getCurrentChannelId, getLicense} from '@queries/servers/system';
+import EphemeralStore from '@store/ephemeral_store';
 import RenderPermissionsStore from '@store/render_permissions_store';
 
 import {handleLicenseChangedEvent, handleConfigChangedEvent} from './system';
@@ -40,6 +42,9 @@ jest.mock('@queries/servers/properties', () => ({
 }));
 jest.mock('@actions/remote/classification', () => ({
     fetchAccessControlAttributeFields: jest.fn(),
+}));
+jest.mock('@actions/remote/post', () => ({
+    fetchPostsForChannel: jest.fn(),
 }));
 
 describe('WebSocket System Actions', () => {
@@ -143,10 +148,18 @@ describe('WebSocket System Actions', () => {
                 mockResolvedValueOnce(['system', 'channel']).
                 mockResolvedValueOnce(['system', 'channel', 'post']);
 
+            jest.mocked(getCurrentChannelId).mockResolvedValue('channel1');
+            EphemeralStore.setPostAttributeValuesSynced(serverUrl, 'channel2');
+
             await handleLicenseChangedEvent(serverUrl, {data: {license: {SkuShortName: 'advanced'}}} as WebSocketMessage);
 
             expect(fetchAccessControlAttributeFields).toHaveBeenCalledTimes(1);
             expect(fetchAccessControlAttributeFields).toHaveBeenCalledWith(serverUrl, true);
+
+            // The posts already stored carry no values, so every channel fetches its newest page again.
+            expect(EphemeralStore.getPostAttributeValuesSynced(serverUrl, 'channel2')).toBe(false);
+            expect(fetchPostsForChannel).toHaveBeenCalledTimes(1);
+            expect(fetchPostsForChannel).toHaveBeenCalledWith(serverUrl, 'channel1');
         });
     });
 
@@ -301,6 +314,22 @@ describe('WebSocket System Actions', () => {
 
             expect(fetchAccessControlAttributeFields).toHaveBeenCalledTimes(1);
             expect(fetchAccessControlAttributeFields).toHaveBeenCalledWith(serverUrl, true);
+            expect(fetchPostsForChannel).not.toHaveBeenCalled();
+        });
+
+        it('should refetch the current channel\'s posts when a flag change turns post attributes on', async () => {
+            jest.mocked(getConfig).mockResolvedValue({} as ClientConfig);
+            jest.mocked(getCurrentChannelId).mockResolvedValue('channel1');
+            jest.mocked(getEnabledAccessControlObjectTypes).
+                mockResolvedValueOnce(['system', 'channel']).
+                mockResolvedValueOnce(['system', 'channel', 'post']);
+            EphemeralStore.setPostAttributeValuesSynced(serverUrl, 'channel2');
+
+            await handleConfigChangedEvent(serverUrl, {data: {config: {FeatureFlagPostAttributes: 'true'}}} as WebSocketMessage);
+
+            expect(EphemeralStore.getPostAttributeValuesSynced(serverUrl, 'channel2')).toBe(false);
+            expect(fetchPostsForChannel).toHaveBeenCalledTimes(1);
+            expect(fetchPostsForChannel).toHaveBeenCalledWith(serverUrl, 'channel1');
         });
 
         it('should not refetch the access control fields when the enabled object types are unchanged', async () => {

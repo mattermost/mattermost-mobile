@@ -85,6 +85,11 @@ class EphemeralStoreSingleton {
     // websocket events; the set is cleared when the connection drops.
     private channelAttributeValuesSynced: {[serverUrl: string]: BehaviorSubject<Set<string>>} = {};
 
+    // Channels whose newest page of posts was fetched this session, carrying their attribute values.
+    // A since fetch skips posts whose values changed without moving update_at, so a channel not in
+    // the set fetches that page once; the set is cleared on reconnect and when post attributes turn on.
+    private postAttributeValuesSynced: {[serverUrl: string]: Set<string>} = {};
+
     // When a websocket event last wrote a post's attribute values, by client time. A post
     // fetch that started before that time must not apply its (older) values. Only recent
     // entries matter, since a request does not outlive them; see markPostAttributeValuesTouched.
@@ -604,6 +609,21 @@ class EphemeralStoreSingleton {
     // Emits an empty set rather than dropping the subject, so open observers see the reset.
     clearChannelAttributeValuesSynced = (serverUrl: string) => {
         this.channelAttributeValuesSynced[serverUrl]?.next(new Set());
+    };
+
+    getPostAttributeValuesSynced = (serverUrl: string, channelId: string) => {
+        return this.postAttributeValuesSynced[serverUrl]?.has(channelId) ?? false;
+    };
+
+    setPostAttributeValuesSynced = (serverUrl: string, channelId: string) => {
+        if (!this.postAttributeValuesSynced[serverUrl]) {
+            this.postAttributeValuesSynced[serverUrl] = new Set();
+        }
+        this.postAttributeValuesSynced[serverUrl].add(channelId);
+    };
+
+    clearPostAttributeValuesSynced = (serverUrl: string) => {
+        delete this.postAttributeValuesSynced[serverUrl];
     };
 
     markPostAttributeValuesTouched = (serverUrl: string, postId: string) => {

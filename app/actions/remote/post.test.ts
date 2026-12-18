@@ -197,6 +197,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+    EphemeralStore.clearPostAttributeValuesSynced(serverUrl);
     await DatabaseManager.destroyServerDatabase(serverUrl);
 });
 
@@ -977,6 +978,99 @@ describe('get posts', () => {
         expect(after[0].message).toBe('edited in flight');
         expect(after[0].redactionVerifiedEpoch).toBe(1);
         expect(requiredEpoch).toBe(2);
+    });
+
+    describe('fetchPostsForChannel - post attribute values', () => {
+        // A since fetch never returns a post whose values changed without moving its update_at.
+        const setupChannelWithPosts = async (postAttributesEnabled: boolean) => {
+            await operator.handleSystem({systems: [
+                {id: SYSTEM_IDENTIFIERS.CURRENT_USER_ID, value: user1.id},
+                {id: SYSTEM_IDENTIFIERS.LICENSE, value: {IsLicensed: 'true', SkuShortName: License.SKU_SHORT_NAME.EnterpriseAdvanced}},
+            ],
+            prepareRecordsOnly: false});
+            await operator.handleConfigs({
+                configs: [
+                    {id: 'FeatureFlagPostAttributes', value: String(postAttributesEnabled)},
+                    {id: 'BuildEnterpriseReady', value: 'true'},
+                ],
+                configsToDelete: [],
+                prepareRecordsOnly: false,
+            });
+            await operator.handleMyChannel({channels: [{
+                id: channelId,
+                team_id: teamId,
+                total_msg_count: 0,
+                creator_id: user1.id,
+            } as Channel],
+            myChannels: [{
+                id: 'id',
+                channel_id: channelId,
+                user_id: user1.id,
+                msg_count: 0,
+            } as ChannelMembership],
+            prepareRecordsOnly: false});
+            await operator.handlePosts({
+                actionType: ActionType.POSTS.RECEIVED_IN_CHANNEL,
+                order: [post1.id],
+                posts: [post1],
+                prepareRecordsOnly: false,
+            });
+
+            mockClient.getPosts.mockClear();
+            mockClient.getPostsSince.mockClear();
+        };
+
+        it('should fetch the newest page after the since fetch the first time the channel loads, and only the since fetch after that', async () => {
+            await setupChannelWithPosts(true);
+
+            const first = await fetchPostsForChannel(serverUrl, channelId);
+            expect(first.error).toBeUndefined();
+            expect(mockClient.getPostsSince).toHaveBeenCalledTimes(1);
+            expect(mockClient.getPosts).toHaveBeenCalledTimes(1);
+
+            const second = await fetchPostsForChannel(serverUrl, channelId);
+            expect(second.error).toBeUndefined();
+            expect(mockClient.getPostsSince).toHaveBeenCalledTimes(2);
+            expect(mockClient.getPosts).toHaveBeenCalledTimes(1);
+        });
+
+        it('should fetch the page again once the synced channels are cleared', async () => {
+            await setupChannelWithPosts(true);
+            EphemeralStore.setPostAttributeValuesSynced(serverUrl, channelId);
+            EphemeralStore.clearPostAttributeValuesSynced(serverUrl);
+
+            await fetchPostsForChannel(serverUrl, channelId);
+
+            expect(mockClient.getPosts).toHaveBeenCalledTimes(1);
+        });
+
+        it('should fetch the page again on the next load when it failed', async () => {
+            await setupChannelWithPosts(true);
+            mockClient.getPosts.mockImplementationOnce(jest.fn(throwFunc));
+
+            await fetchPostsForChannel(serverUrl, channelId);
+            await fetchPostsForChannel(serverUrl, channelId);
+
+            expect(mockClient.getPosts).toHaveBeenCalledTimes(2);
+        });
+
+        it('should not fetch the page when post attributes are disabled', async () => {
+            await setupChannelWithPosts(false);
+
+            await fetchPostsForChannel(serverUrl, channelId);
+
+            expect(mockClient.getPostsSince).toHaveBeenCalledTimes(1);
+            expect(mockClient.getPosts).not.toHaveBeenCalled();
+        });
+
+        it('should neither fetch the page nor mark the channel synced for a prefetch', async () => {
+            await setupChannelWithPosts(true);
+
+            await fetchPostsForChannel(serverUrl, channelId, true);
+
+            expect(mockClient.getPosts).not.toHaveBeenCalled();
+            expect(EphemeralStore.getPostAttributeValuesSynced(serverUrl, channelId)).toBe(false);
+        });
     });
 
     it('fetchPostsForChannel - should re-verify with a page after the since-fetch when cached posts are behind the required epoch', async () => {
