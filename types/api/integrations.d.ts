@@ -66,6 +66,9 @@ type ExecuteDialogActionResponse = {
 type DialogOption = {
     text: string;
     value: string;
+
+    // Same values as a message attachment button's style.
+    style?: string;
 };
 
 type SelectedDialogOption = DialogOption | DialogOption[] | undefined;
@@ -76,7 +79,7 @@ type DialogElement = {
     display_name: string;
     name: string;
     type: InteractiveDialogElementType;
-    subtype?: InteractiveDialogTextSubtype;
+    subtype?: InteractiveDialogTextSubtype | InteractiveDialogCollapsibleSubtype;
     default: string | boolean | string[];
     placeholder: string;
     help_text: string;
@@ -106,6 +109,12 @@ type DialogElement = {
     action_button?: {
         url: string;
         context?: Record<string, string>;
+
+        // Same values as a message attachment button's style.
+        style?: string;
+
+        // A Compass icon glyph name, e.g. "truck-outline".
+        icon?: string;
     };
 
     // Collapsible section fields
@@ -113,6 +122,9 @@ type DialogElement = {
         elements?: DialogElement[];
         collapsed?: boolean;
         borderless?: boolean;
+
+        // On a grid container, the heading over each row's actions.
+        actions_label?: string;
     };
 };
 
@@ -178,3 +190,7 @@ type PostActionResponse = {
 
 type InteractiveDialogElementType = 'text' | 'textarea' | 'select' | 'radio' | 'bool' | 'file' | 'date' | 'datetime' | 'action_button' | 'collapsible' | 'checkbox_group' | 'checkbox_matrix'
 type InteractiveDialogTextSubtype = 'email' | 'number' | 'tel' | 'url' | 'password'
+
+// subtype on a collapsible is a layout mode rather than an input type: 'grid'
+// asks for its child sections to be laid out as rows of a table.
+type InteractiveDialogCollapsibleSubtype = 'grid'

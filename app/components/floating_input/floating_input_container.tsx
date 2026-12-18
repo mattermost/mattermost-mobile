@@ -143,10 +143,9 @@ const FloatingInputContainer = ({
         if (!editable) {
             res.push(styles.readOnly);
         }
-        res.push({
-            borderWidth: focusedLabel ? BORDER_FOCUSED_WIDTH : BORDER_DEFAULT_WIDTH,
-        });
-        const height = defaultHeight + ((focusedLabel ? BORDER_FOCUSED_WIDTH : BORDER_DEFAULT_WIDTH) * 2);
+        const borderWidth = focused ? BORDER_FOCUSED_WIDTH : BORDER_DEFAULT_WIDTH;
+        res.push({borderWidth});
+        const height = defaultHeight + (borderWidth * 2);
         if (canGrow) {
             res.push({
                 minHeight: height,
@@ -168,7 +167,7 @@ const FloatingInputContainer = ({
         }
 
         return res;
-    }, [styles.textInput, styles.readOnly, editable, focusedLabel, defaultHeight, canGrow, focused, shouldShowError, wrapChildren, theme.buttonBg, theme.errorTextColor]);
+    }, [styles.textInput, styles.readOnly, editable, defaultHeight, canGrow, focused, shouldShowError, wrapChildren, theme.buttonBg, theme.errorTextColor]);
 
     const textAnimatedTextStyle = useAnimatedStyle(() => {
         const inputText = hasValue;

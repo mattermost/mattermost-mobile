@@ -147,6 +147,6 @@ export function openAttachmentOptions(
 
 export function openAppsForm(form: AppForm, context: AppContext) {
     DeviceEventEmitter.emit(Events.BLUR_AND_DISMISS_KEYBOARD);
-    const props = {form, context};
+    const props = {form, context, title: form.title};
     navigateToScreen(Screens.APPS_FORM, props);
 }
