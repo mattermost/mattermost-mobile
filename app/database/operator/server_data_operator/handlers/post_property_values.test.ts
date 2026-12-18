@@ -244,6 +244,21 @@ describe('handlePosts: post attribute values', () => {
         expect(await storedValues()).toEqual(['val-p2-f1']);
     });
 
+    it('should delete a value stored for a post after the deletion looked it up', async () => {
+        await handle([makePost('p1')]);
+        const write = database.write.bind(database);
+        jest.spyOn(database, 'write').mockImplementationOnce(async (work, description) => {
+            // A value refetch for the post commits just before the deletion's write runs.
+            await seed([makeValue('p1', 'f1', 'late')]);
+            return write(work, description);
+        });
+
+        await handle([makePost('p1', {delete_at: 2000, update_at: 2000})]);
+
+        await expect(storedPost('p1')).rejects.toThrow();
+        expect(await storedValues('p1')).toEqual([]);
+    });
+
     it('should not touch a post\'s values when the response says nothing about them', async () => {
         await seed([makeValue('p1', 'f1', 'a')]);
 

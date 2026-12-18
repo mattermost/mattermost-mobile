@@ -689,16 +689,18 @@ const PostHandler = <TBase extends Constructor<ServerDataOperatorBase & Properti
         const database: Database = this.database;
         if (deletedPostIds.size) {
             const deletedIds = Array.from(deletedPostIds);
-            const [postsToDelete, valuesToDelete] = await Promise.all([
-                database.get<PostModel>(POST).query(Q.where('id', Q.oneOf(deletedIds))).fetch(),
-                database.get<PropertyValueModel>(PROPERTY_VALUE).query(Q.where('target_type', 'post'), Q.where('target_id', Q.oneOf(deletedIds))).fetch(),
-            ]);
-            if (postsToDelete.length || valuesToDelete.length) {
-                await database.write(async () => {
-                    const promises = [...postsToDelete, ...valuesToDelete].map((m) => m.destroyPermanently());
-                    await Promise.all(promises);
-                });
-            }
+
+            // Looked up inside the write: a value refetch re-checks the post inside its own
+            // write, and writes run one at a time, so its values are either found here or not
+            // stored at all.
+            await database.write(async () => {
+                const [postsToDelete, valuesToDelete] = await Promise.all([
+                    database.get<PostModel>(POST).query(Q.where('id', Q.oneOf(deletedIds))).fetch(),
+                    database.get<PropertyValueModel>(PROPERTY_VALUE).query(Q.where('target_type', 'post'), Q.where('target_id', Q.oneOf(deletedIds))).fetch(),
+                ]);
+                const promises = [...postsToDelete, ...valuesToDelete].map((m) => m.destroyPermanently());
+                await Promise.all(promises);
+            });
         }
 
         // Process the posts to get which ones need to be created and which updated
