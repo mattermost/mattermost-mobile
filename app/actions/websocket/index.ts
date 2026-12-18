@@ -128,7 +128,13 @@ async function doReconnect(serverUrl: string, groupLabel?: BaseRequestGroupLabel
         // judging the stored values meanwhile, so they don't blink out on reconnect.
         EphemeralStore.markChannelAttributeValuesStale(serverUrl);
         if (currentChannelId) {
-            fetchChannelAttributeValues(serverUrl, currentChannelId);
+            fetchChannelAttributeValues(serverUrl, currentChannelId).then(({error}) => {
+                // The stored values may be out of date; hide the indicators rather than
+                // judge them. The next visit to the channel fetches again.
+                if (error) {
+                    EphemeralStore.unsetChannelAttributeValuesSynced(serverUrl, currentChannelId);
+                }
+            });
         }
 
         await deferredAppEntryActions(serverUrl, lastFullSync, currentUserId, currentUserLocale, prefData.preferences, config, license, teamData, chData, meData, initialTeamId, undefined, groupLabel);
