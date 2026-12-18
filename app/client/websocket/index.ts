@@ -24,6 +24,9 @@ const DEFAULT_OPTIONS = {
     forceConnection: true,
 };
 const TLS_HANDSHARE_ERROR = 1015;
+const GOING_AWAY_CLOSE_CODE = 1001;
+const GOING_AWAY_RETRY_TIME = 100;
+const GOING_AWAY_JITTER_RANGE = 400;
 
 export default class WebSocketClient {
     private conn?: WebSocketClientInterface;
@@ -266,25 +269,39 @@ export default class WebSocketClient {
                 return;
             }
 
+            const isGoingAway = Boolean(
+                ev?.message &&
+                typeof ev.message === 'object' &&
+                'code' in ev.message &&
+                ev.message.code === GOING_AWAY_CLOSE_CODE,
+            );
+
             if (this.connectFailCount === 0) {
                 logInfo('websocket closed', this.url);
             }
 
-            this.connectFailCount++;
+            if (!isGoingAway) {
+                this.connectFailCount++;
 
-            if (this.closeCallback) {
-                this.closeCallback(this.connectFailCount);
+                if (this.closeCallback) {
+                    this.closeCallback(this.connectFailCount);
+                }
             }
 
             if (this.stop) {
                 return;
             }
 
-            let retryTime = MIN_WEBSOCKET_RETRY_TIME;
+            let retryTime: number;
+            if (isGoingAway) {
+                retryTime = GOING_AWAY_RETRY_TIME + (Math.random() * GOING_AWAY_JITTER_RANGE);
+            } else {
+                retryTime = MIN_WEBSOCKET_RETRY_TIME;
 
-            // If we've failed a bunch of connections then start backing off
-            if (this.connectFailCount > MAX_WEBSOCKET_FAILS) {
-                retryTime = Math.min(MIN_WEBSOCKET_RETRY_TIME * this.connectFailCount, MAX_WEBSOCKET_RETRY_TIME);
+                // If we've failed a bunch of connections then start backing off
+                if (this.connectFailCount > MAX_WEBSOCKET_FAILS) {
+                    retryTime = Math.min(MIN_WEBSOCKET_RETRY_TIME * this.connectFailCount, MAX_WEBSOCKET_RETRY_TIME);
+                }
             }
 
             this.connectionTimeout = setTimeout(
