@@ -54,6 +54,7 @@ export async function newRtcdConnection(
     // Resolver for waitForPeerConnection. Set before peer exists;
     // called from inside ws.on('join') once peer emits 'connect'.
     let onPeerConnected: ((sessionId: string) => void) | null = null;
+    let onPeerConnectFailed: ((err: Error) => void) | null = null;
 
     const streams: MediaStream[] = [];
     let rtcMonitor: RTCMonitor | null = null;
@@ -302,6 +303,13 @@ export async function newRtcdConnection(
         logDebug('calls: ws error', err);
         if (err === wsReconnectionTimeoutErr) {
             disconnect();
+            return;
+        }
+
+        // The server rejects an answer whose call has ended with an error instead of a join ack: don't wait out the timeout.
+        if (expectedPostID && !peer && onPeerConnected) {
+            onPeerConnected = null;
+            onPeerConnectFailed?.(new Error('answered call is no longer ongoing'));
         }
     });
 
@@ -436,6 +444,7 @@ export async function newRtcdConnection(
     const waitForPeerConnection = () => {
         return new Promise<string>((resolve, reject) => {
             onPeerConnected = resolve;
+            onPeerConnectFailed = reject;
 
             setTimeout(() => {
                 if (onPeerConnected) {

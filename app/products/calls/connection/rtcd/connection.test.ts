@@ -420,6 +420,33 @@ describe('newRtcdConnection', () => {
         expect(mockCloseCb).toHaveBeenCalled();
     });
 
+    it('should fail the peer connection right away when the server rejects an answered call', async () => {
+        let errorHandler: (err: unknown) => void;
+
+        // @ts-ignore
+        WebSocketClient.mockImplementation(() => ({
+            initialize: jest.fn(),
+            on: (event: string, handler: any) => {
+                if (event === 'error') {
+                    errorHandler = handler;
+                }
+            },
+            send: jest.fn(),
+            close: jest.fn(),
+        }));
+
+        const connection = await newRtcdConnection('http://localhost:8065', {type: 'channel', channelID: 'channelID', expectedPostID: 'postID'}, () => {}, onChannelResolved,
+            () => {},
+            false,
+            mockIntl,
+        );
+
+        const res = connection.waitForPeerConnection();
+        errorHandler!({connID: 'connID', error: 'call is no longer ongoing'});
+
+        await expect(res).rejects.toEqual(new Error('answered call is no longer ongoing'));
+    });
+
     it('ws close', async () => {
         let closeHandler: (event: WebSocketCloseEvent) => void;
         const mockCloseCb = jest.fn();
