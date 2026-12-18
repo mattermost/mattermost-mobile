@@ -9,6 +9,7 @@ import {observeCallsConfig} from '@calls/state';
 import {Preferences} from '@constants';
 import {withServerUrl} from '@context/server';
 import {observeCurrentChannel} from '@queries/servers/channel';
+import {observeFixableMissingChannelAttributes} from '@queries/servers/channel_attributes';
 import {queryBookmarks} from '@queries/servers/channel_bookmark';
 import {observeChannelBookmarksEnabled, observeHasGMasDMFeature} from '@queries/servers/features';
 import {queryPreferencesByCategoryAndName} from '@queries/servers/preference';
@@ -63,6 +64,11 @@ const enhanced = withObservables([], ({database, serverUrl}: EnhanceProps) => {
         switchMap(([cid, isCRT]) => observeScheduledPostCountForChannel(database, cid, isCRT)),
     );
 
+    // Observed here so the notice is only mounted when a value is missing.
+    const missingAttributeFields = channelId.pipe(
+        switchMap((cid) => observeFixableMissingChannelAttributes(database, cid)),
+    );
+
     return {
         channelId,
         ...observeCallStateInChannel(serverUrl, database, channelId),
@@ -75,6 +81,7 @@ const enhanced = withObservables([], ({database, serverUrl}: EnhanceProps) => {
         includeBookmarkBar,
         includeChannelBanner,
         scheduledPostCount,
+        missingAttributeFields,
     };
 });
 

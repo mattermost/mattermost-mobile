@@ -10,11 +10,13 @@ import {setChannelAttributeValue, type ChannelAttributeValueInput} from '@action
 import ChannelAttributeEditor from '@components/channel_attribute_editor';
 import {getChannelAttributeEditorSnapPoints} from '@components/channel_attribute_editor/utils';
 import FormattedText from '@components/formatted_text';
+import {Screens} from '@constants';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
 import {useIsTablet} from '@hooks/device';
 import useDidMount from '@hooks/did_mount';
 import {bottomSheet} from '@screens/navigation';
+import {NavigationStore} from '@store/navigation_store';
 import {
     canEditAttributeField,
     getAttributeEditability,
@@ -81,6 +83,10 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
 // pushed mid-transition can be dropped. The native transition isn't tracked by
 // InteractionManager, so wait it out like the navigation helpers do.
 const FOCUS_EDITOR_DELAY = 500;
+
+// How long Channel Info waits for the focused field to become editable. Past it the
+// user has moved on, and a sheet opening on its own would land on whatever they do next.
+const FOCUS_WAIT_LIMIT = 5000;
 
 type Props = {
     channelId: string;
@@ -159,6 +165,7 @@ const ChannelInfoAttributes = ({channelId, attributes, permissions, missingField
 
     const focusHandled = useRef(false);
     const focusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    const focusDeadline = useRef(Date.now() + FOCUS_WAIT_LIMIT);
 
     useDidMount(() => {
         isMounted.current = true;
@@ -175,6 +182,24 @@ const ChannelInfoAttributes = ({channelId, attributes, permissions, missingField
         pendingWrites.current = new Map();
         setFailedFieldIds(new Set());
     }, [channelId]);
+
+    // A reused Channel Info route gets new params. A request carried over to another
+    // channel was made for the old one, so it is dropped; a new field starts a fresh one.
+    const focusRequest = useRef({channelId, focusFieldId});
+    useLayoutEffect(() => {
+        const previous = focusRequest.current;
+        if (previous.channelId === channelId && previous.focusFieldId === focusFieldId) {
+            return;
+        }
+        focusRequest.current = {channelId, focusFieldId};
+        clearTimeout(focusTimer.current);
+        if (previous.focusFieldId === focusFieldId) {
+            focusHandled.current = true;
+            return;
+        }
+        focusHandled.current = false;
+        focusDeadline.current = Date.now() + FOCUS_WAIT_LIMIT;
+    }, [channelId, focusFieldId]);
 
     const byFieldId = useMemo(() => {
         const map = new Map<string, ResolvedChannelAttribute>();
@@ -283,23 +308,39 @@ const ChannelInfoAttributes = ({channelId, attributes, permissions, missingField
         handleRowPressRef.current = handleRowPress;
     }, [handleRowPress]);
 
-    // Decided once: websocket updates and re-renders must not reopen the editor.
+    // Opened once: websocket updates and re-renders must not reopen the editor. Until the
+    // row shows up as editable it keeps checking, as the field or the permissions that make
+    // it editable may arrive after Channel Info opens, but only for FOCUS_WAIT_LIMIT.
     useEffect(() => {
         if (!focusFieldId || focusHandled.current) {
             return;
         }
-        focusHandled.current = true;
 
-        const row = rows.find(({attribute}) => attribute.field.id === focusFieldId);
-        if (!row?.editability.editable) {
-            logDebug('ChannelInfoAttributes', 'focused attribute is not listed or not editable', focusFieldId);
+        if (Date.now() > focusDeadline.current) {
+            focusHandled.current = true;
+            logDebug('ChannelInfoAttributes', 'stopped waiting for the focused attribute to become editable', focusFieldId);
             return;
         }
 
+        const row = rows.find(({attribute}) => attribute.field.id === focusFieldId);
+        if (!row?.editability.editable) {
+            logDebug('ChannelInfoAttributes', 'focused attribute is not listed or not editable yet', focusFieldId);
+            return;
+        }
+
+        focusHandled.current = true;
         focusTimer.current = setTimeout(() => {
+            // The user may have pushed a screen or opened a sheet during the delay.
+            if (NavigationStore.getVisibleScreen() !== Screens.CHANNEL_INFO) {
+                logDebug('ChannelInfoAttributes', 'Channel Info is no longer in front; not opening the focused editor', focusFieldId);
+                return;
+            }
+
             // Re-read at fire time: a websocket may have locked the field during the delay.
+            // A later update may unlock it again, so let the effect retry within the wait limit.
             const current = byFieldIdRef.current.get(focusFieldId);
             if (!current || !isAttributeEditable(current, permissionsRef.current)) {
+                focusHandled.current = false;
                 logDebug('ChannelInfoAttributes', 'focused attribute is no longer editable', focusFieldId);
                 return;
             }

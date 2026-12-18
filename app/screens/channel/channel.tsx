@@ -27,6 +27,7 @@ import ChannelHeader from './header';
 import useGMasDMNotice from './use_gm_as_dm_notice';
 
 import type PreferenceModel from '@typings/database/models/servers/preference';
+import type {ChannelAttributeField} from '@utils/channel_attributes';
 
 type ChannelProps = {
     channelId: string;
@@ -43,6 +44,7 @@ type ChannelProps = {
     includeBookmarkBar?: boolean;
     includeChannelBanner: boolean;
     scheduledPostCount: number;
+    missingAttributeFields: ChannelAttributeField[];
 };
 
 const styles = StyleSheet.create({
@@ -68,6 +70,7 @@ const Channel = ({
     includeBookmarkBar,
     includeChannelBanner,
     scheduledPostCount,
+    missingAttributeFields,
 }: ChannelProps) => {
     useGMasDMNotice(currentUserId, channelType, dismissedGMasDMNotice, hasGMasDMFeature);
     const isTablet = useIsTablet();
@@ -159,6 +162,12 @@ const Channel = ({
     // down for the call bar. This keeps it below the notice, which already sits below the call bar.
     const moreMessagesMinTop = noticeHeight ? (noticeTop + noticeHeight) - defaultHeight : 0;
 
+    // The post list starts at its margin, below the channel banner when there is one (the banner
+    // takes space in the layout; the bookmarks bar floats over the list). Pushing the list's oldest
+    // content below the notice keeps it readable once scrolled to the top.
+    const postListTop = marginTop + (includeChannelBanner ? CHANNEL_BANNER_HEIGHT : 0);
+    const postListTopInset = noticeHeight ? (noticeTop + noticeHeight + FLOATING_TOP_MARGIN) - postListTop : 0;
+
     return (
         <SafeAreaView
             style={styles.flex}
@@ -182,11 +191,13 @@ const Channel = ({
                     containerHeight={containerHeight}
                     enabled={isVisible}
                     moreMessagesMinTop={moreMessagesMinTop}
+                    postListTopInset={postListTopInset}
                 />
             )}
-            {shouldRender && !waitingForCallHeight &&
+            {shouldRender && !waitingForCallHeight && missingAttributeFields.length > 0 &&
             <ChannelAttributesMissingNotice
                 channelId={channelId}
+                fields={missingAttributeFields}
                 groupCallsAllowed={groupCallsAllowed}
                 top={noticeTop}
                 onHeightChange={setNoticeHeight}

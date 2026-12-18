@@ -124,10 +124,17 @@ async function doReconnect(serverUrl: string, groupLabel?: BaseRequestGroupLabel
         // would have reported it are gone. Dropping the per-channel dedupe makes
         // the next visit to each channel refetch them — but the channel already on
         // screen is never re-entered, so it is refetched explicitly or it would
-        // keep showing what it had when the connection dropped.
-        EphemeralStore.clearChannelAttributeValuesSynced(serverUrl);
+        // keep showing what it had when the connection dropped. The indicators keep
+        // judging the stored values meanwhile, so they don't blink out on reconnect.
+        EphemeralStore.markChannelAttributeValuesStale(serverUrl);
         if (currentChannelId) {
-            fetchChannelAttributeValues(serverUrl, currentChannelId);
+            fetchChannelAttributeValues(serverUrl, currentChannelId).then(({error}) => {
+                // The stored values may be out of date; hide the indicators rather than
+                // judge them. The next visit to the channel fetches again.
+                if (error) {
+                    EphemeralStore.unsetChannelAttributeValuesSynced(serverUrl, currentChannelId);
+                }
+            });
         }
 
         await deferredAppEntryActions(serverUrl, lastFullSync, currentUserId, currentUserLocale, prefData.preferences, config, license, teamData, chData, meData, initialTeamId, undefined, groupLabel);

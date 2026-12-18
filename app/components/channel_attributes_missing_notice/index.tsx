@@ -1,43 +1,128 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {withDatabase, withObservables} from '@nozbe/watermelondb/react';
-import React from 'react';
+import React, {useCallback, useEffect, useMemo} from 'react';
+import {defineMessages, useIntl} from 'react-intl';
+import {type LayoutChangeEvent, View} from 'react-native';
 
-import {observeFixableMissingChannelAttributes} from '@queries/servers/channel_attributes';
+import Button from '@components/button';
+import CompassIcon from '@components/compass_icon';
+import FormattedText from '@components/formatted_text';
+import {useTheme} from '@context/theme';
+import {usePreventDoubleTap} from '@hooks/utils';
+import {openChannelInfoForAttribute} from '@screens/navigation';
+import {makeStyleSheetFromTheme} from '@utils/theme';
+import {typography} from '@utils/typography';
 
-import ChannelAttributesMissingNotice from './channel_attributes_missing_notice';
-
-import type {WithDatabaseArgs} from '@typings/database/database';
 import type {ChannelAttributeField} from '@utils/channel_attributes';
 
-type OwnProps = {
+const messages = defineMessages({
+    text: {
+        id: 'channel_attributes.missing_notice.text',
+        defaultMessage: 'Channel attribute values are missing',
+    },
+    addValues: {
+        id: 'channel_attributes.missing_notice.add_values',
+        defaultMessage: 'Add values',
+    },
+    channelInfoTitle: {
+        id: 'screens.channel_info',
+        defaultMessage: 'Channel info',
+    },
+});
+
+const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
+    container: {
+        position: 'absolute',
+        left: 8,
+        right: 8,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        paddingVertical: 8,
+        paddingLeft: 12,
+        paddingRight: 8,
+        borderRadius: 8,
+
+        // Same severity as the webapp: the channel must have these values.
+        backgroundColor: theme.errorTextColor,
+        shadowColor: theme.centerChannelColor,
+        shadowOffset: {width: 0, height: 2},
+        shadowOpacity: 0.16,
+        shadowRadius: 4,
+        elevation: 4,
+    },
+    text: {
+        flex: 1,
+        color: theme.buttonColor,
+        ...typography('Body', 100, 'SemiBold'),
+    },
+}));
+
+type Props = {
     channelId: string;
     groupCallsAllowed: boolean;
+
+    // The fixable missing fields, in display order; never empty.
+    fields: ChannelAttributeField[];
+
+    // Distance from the top of the channel screen, below the header and its bars.
     top: number;
+
+    // Reports the notice's height, and 0 once it goes, so the new messages pill can sit below it.
     onHeightChange: (height: number) => void;
 };
 
-type Props = OwnProps & {
-    fields: ChannelAttributeField[];
-};
+/**
+ * Tells a channel admin the channel lacks required attribute values they can set,
+ * like the webapp's notice. Not dismissible: it goes once the values are set.
+ */
+const ChannelAttributesMissingNotice = ({channelId, groupCallsAllowed, fields, top, onHeightChange}: Props) => {
+    const theme = useTheme();
+    const styles = getStyleSheet(theme);
+    const intl = useIntl();
 
-// Only the observer knows whether anything is missing, so the mount check lives here.
-export const MissingNoticeGate = ({fields, ...props}: Props) => {
-    if (fields.length === 0) {
-        return null;
-    }
+    const firstFieldId = fields[0].id;
+    const onAddValues = usePreventDoubleTap(useCallback(() => {
+        openChannelInfoForAttribute(channelId, intl.formatMessage(messages.channelInfoTitle), groupCallsAllowed, firstFieldId);
+    }, [channelId, firstFieldId, groupCallsAllowed, intl]));
+
+    const containerStyle = useMemo(() => [styles.container, {top}], [styles.container, top]);
+
+    const onLayout = useCallback((e: LayoutChangeEvent) => {
+        onHeightChange(e.nativeEvent.layout.height);
+    }, [onHeightChange]);
+
+    useEffect(() => {
+        return () => onHeightChange(0);
+    }, [onHeightChange]);
 
     return (
-        <ChannelAttributesMissingNotice
-            {...props}
-            fields={fields}
-        />
+        <View
+            style={containerStyle}
+            testID='channel.missing_attributes_notice'
+            onLayout={onLayout}
+        >
+            <CompassIcon
+                name='alert-circle-outline'
+                size={18}
+                color={theme.buttonColor}
+            />
+            <FormattedText
+                {...messages.text}
+                style={styles.text}
+            />
+            <Button
+                text={intl.formatMessage(messages.addValues)}
+                onPress={onAddValues}
+                theme={theme}
+                size='s'
+                emphasis='tertiary'
+                isInverted={true}
+                testID='channel.missing_attributes_notice.add_values.button'
+            />
+        </View>
     );
 };
 
-const enhanced = withObservables(['channelId'], ({channelId, database}: OwnProps & WithDatabaseArgs) => ({
-    fields: observeFixableMissingChannelAttributes(database, channelId),
-}));
-
-export default withDatabase(enhanced(React.memo(MissingNoticeGate)));
+export default ChannelAttributesMissingNotice;

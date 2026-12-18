@@ -373,4 +373,37 @@ describe('EphemeralStore', () => {
             expect(queue.has(key)).toBe(false);
         });
     });
+
+    describe('channel attribute values synced', () => {
+        const serverUrl = 'https://attributes.example.com';
+        const channelId = 'channel-1';
+
+        afterEach(() => {
+            EphemeralStore.clearChannelAttributeValuesSynced(serverUrl);
+        });
+
+        it('should refetch after the values are marked stale without telling observers they are gone', () => {
+            const emissions: boolean[] = [];
+            const subscription = EphemeralStore.observeChannelAttributeValuesSynced(serverUrl, channelId).subscribe((synced) => emissions.push(synced));
+            EphemeralStore.setChannelAttributeValuesSynced(serverUrl, channelId);
+
+            EphemeralStore.markChannelAttributeValuesStale(serverUrl);
+            subscription.unsubscribe();
+
+            expect(EphemeralStore.getChannelAttributeValuesSynced(serverUrl, channelId)).toBe(false);
+            expect(emissions).toEqual([false, true]);
+        });
+
+        it('should tell observers the values are gone when cleared', () => {
+            const emissions: boolean[] = [];
+            const subscription = EphemeralStore.observeChannelAttributeValuesSynced(serverUrl, channelId).subscribe((synced) => emissions.push(synced));
+            EphemeralStore.setChannelAttributeValuesSynced(serverUrl, channelId);
+
+            EphemeralStore.clearChannelAttributeValuesSynced(serverUrl);
+            subscription.unsubscribe();
+
+            expect(EphemeralStore.getChannelAttributeValuesSynced(serverUrl, channelId)).toBe(false);
+            expect(emissions).toEqual([false, true, false]);
+        });
+    });
 });

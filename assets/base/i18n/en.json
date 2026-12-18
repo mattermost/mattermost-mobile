@@ -210,6 +210,8 @@
   "channel_attributes.info.select_a_value": "Select a value",
   "channel_attributes.labels.overflow": "+{count}",
   "channel_attributes.labels.overflow_aria": "{count, plural, one {# more attribute value} other {# more attribute values}}",
+  "channel_attributes.labels.overflow_missing_aria": "{count, plural, one {# missing attribute value} other {# missing attribute values}}",
+  "channel_attributes.labels.overflow_values_and_missing_aria": "{count, plural, one {# more attribute value} other {# more attribute values}} and {missingCount, plural, one {# missing attribute value} other {# missing attribute values}}",
   "channel_attributes.labels.set_value": "Set {label}",
   "channel_attributes.labels.sheet_title": "Channel Attributes",
   "channel_attributes.missing_notice.add_values": "Add values",

@@ -58,6 +58,14 @@ const messages = defineMessages({
         id: 'channel_attributes.labels.overflow_aria',
         defaultMessage: '{count, plural, one {# more attribute value} other {# more attribute values}}',
     },
+    overflowMissingAccessibility: {
+        id: 'channel_attributes.labels.overflow_missing_aria',
+        defaultMessage: '{count, plural, one {# missing attribute value} other {# missing attribute values}}',
+    },
+    overflowValuesAndMissingAccessibility: {
+        id: 'channel_attributes.labels.overflow_values_and_missing_aria',
+        defaultMessage: '{count, plural, one {# more attribute value} other {# more attribute values}} and {missingCount, plural, one {# missing attribute value} other {# missing attribute values}}',
+    },
     sheetTitle: {
         id: 'channel_attributes.labels.sheet_title',
         defaultMessage: 'Channel Attributes',
@@ -255,7 +263,19 @@ const ChannelAttributeLabels = ({attributes, missingFields = NO_MISSING_FIELDS, 
     const visible = useMemo(() => chipItems.slice(0, visibleCount), [chipItems, visibleCount]);
     const visibleMissingCount = Math.min(missingFields.length, MAX_VISIBLE_CHIP_VALUES - visibleCount);
     const visibleMissing = useMemo(() => missingFields.slice(0, visibleMissingCount), [missingFields, visibleMissingCount]);
-    const overflowCount = (chipItems.length - visibleCount) + (missingFields.length - visibleMissingCount);
+    const overflowValueCount = chipItems.length - visibleCount;
+    const overflowMissingCount = missingFields.length - visibleMissingCount;
+    const overflowCount = overflowValueCount + overflowMissingCount;
+
+    // Screen readers must not announce a hidden missing value as a value.
+    let overflowAccessibilityLabel;
+    if (overflowMissingCount === 0) {
+        overflowAccessibilityLabel = intl.formatMessage(messages.overflowAccessibility, {count: overflowValueCount});
+    } else if (overflowValueCount === 0) {
+        overflowAccessibilityLabel = intl.formatMessage(messages.overflowMissingAccessibility, {count: overflowMissingCount});
+    } else {
+        overflowAccessibilityLabel = intl.formatMessage(messages.overflowValuesAndMissingAccessibility, {count: overflowValueCount, missingCount: overflowMissingCount});
+    }
     const sheetGroups = useMemo(
         () => groupChannelAttributeChipsByField(flattenChannelAttributesToChips(attributes, SHEET_CHIP_TEST_ID_PREFIX)),
         [attributes],
@@ -344,7 +364,7 @@ const ChannelAttributeLabels = ({attributes, missingFields = NO_MISSING_FIELDS, 
                     onPress={showOverflow}
                     style={({pressed}) => [styles.overflow, pressed && styles.pressed]}
                     accessibilityRole='button'
-                    accessibilityLabel={intl.formatMessage(messages.overflowAccessibility, {count: overflowCount})}
+                    accessibilityLabel={overflowAccessibilityLabel}
                     testID='channel_attribute_labels.overflow'
                 >
                     <FormattedText

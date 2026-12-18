@@ -9,6 +9,7 @@ import {autoCacheCleanup} from '@actions/local/ephemeral_mode/cleanup';
 import {hasUnverifiedAttachmentPostsInThread} from '@actions/local/post';
 import {dataRetentionCleanup, expiredBoRPostCleanup, performVacuum} from '@actions/local/systems';
 import {markChannelAsRead} from '@actions/remote/channel';
+import {fetchChannelAttributeValues} from '@actions/remote/classification';
 import {entry, handleEntryAfterLoadNavigation} from '@actions/remote/entry/common';
 import {deferredAppEntryActions} from '@actions/remote/entry/deferred';
 import {flushAuditQueue} from '@actions/remote/ephemeral_mode';
@@ -36,6 +37,10 @@ jest.mock('@actions/local/ephemeral_mode/cleanup');
 jest.mock('@actions/local/post');
 jest.mock('@actions/local/systems');
 jest.mock('@actions/remote/channel');
+jest.mock('@actions/remote/classification', () => ({
+    fetchAccessControlAttributeFields: jest.fn().mockResolvedValue({}),
+    fetchChannelAttributeValues: jest.fn().mockResolvedValue({}),
+}));
 jest.mock('@actions/remote/ephemeral_mode');
 jest.mock('@actions/remote/entry/common');
 jest.mock('@actions/remote/entry/deferred');
@@ -186,8 +191,33 @@ describe('WebSocket Index Actions', () => {
             expect(AppsManager.refreshAppBindings).toHaveBeenCalled();
             expect(handlePlaybookReconnect).toHaveBeenCalledWith(serverUrl);
             expect(SessionAttributesManager.refreshManifest).toHaveBeenCalledWith(serverUrl);
+
+            // Clearing would hide the missing-value indicators until the refetch lands.
+            expect(EphemeralStore.markChannelAttributeValuesStale).toHaveBeenCalledWith(serverUrl);
+            expect(EphemeralStore.clearChannelAttributeValuesSynced).not.toHaveBeenCalled();
+            expect(EphemeralStore.unsetChannelAttributeValuesSynced).not.toHaveBeenCalled();
             expect(RNUtils.beginDatabaseActivity).toHaveBeenCalledWith(serverUrl, 'doReconnect');
             expect(RNUtils.endDatabaseActivity).toHaveBeenCalledWith('token-1');
+        });
+
+        it('should hide the current channel attribute indicators when its reconnect refetch fails', async () => {
+            jest.mocked(entry).mockResolvedValue({
+                models: [],
+                initialTeamId: currentTeamId,
+                initialChannelId: currentChannelId,
+                prefData: {preferences: []},
+                teamData: {memberships: [], teams: []},
+                chData: {memberships: [], channels: []},
+                gmConverted: false,
+            });
+            jest.mocked(getCurrentUser).mockResolvedValue(TestHelper.fakeUserModel({id: currentUserId, locale: 'en'}));
+            jest.mocked(fetchChannelAttributeValues).mockResolvedValueOnce({error: new Error('refetch failed')});
+
+            await handleReconnect(serverUrl);
+            await TestHelper.tick();
+
+            expect(fetchChannelAttributeValues).toHaveBeenCalledWith(serverUrl, currentChannelId);
+            expect(EphemeralStore.unsetChannelAttributeValuesSynced).toHaveBeenCalledWith(serverUrl, currentChannelId);
         });
 
         it('should still end the database activity when reconnect fails', async () => {
