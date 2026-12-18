@@ -1,7 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {OWNED_OBJECT_TYPES} from '@constants/channel_attributes';
+import {OWNED_OBJECT_TYPES} from '@constants/attributes';
 import {CLASSIFICATIONS_FIELD_NAME} from '@constants/classification';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';

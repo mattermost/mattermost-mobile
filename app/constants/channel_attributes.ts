@@ -1,8 +1,6 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {CLASSIFICATIONS_SYSTEM_OBJECT_TYPE} from '@constants/classification';
-
 // ---------------------------------------------------------------------------
 // Channel attributes
 //
@@ -73,14 +71,3 @@ export const FEATURE_FLAG_CHANNEL_ATTRIBUTES_REQUIRED = 'FeatureFlagChannelAttri
 // and the +N overflow pill in ChannelAttributeLabels so both stay in sync.
 export const NEUTRAL_CHIP_HEADER_BG = '#DADCE0';
 export const NEUTRAL_CHIP_HEADER_TEXT = '#1D2433';
-
-// The PropertyField object_types this feature owns inside the shared
-// access_control group. Used to scope deletions and field-event fanout to only
-// the rows that belong here — the group is shared with user/session fields that
-// belong to other features.
-//
-// 'post' is the value of POST_ATTRIBUTE_OBJECT_TYPE, spelled out because that file
-// imports this one for the group name.
-const OWNED_OBJECT_TYPE_LIST = [CLASSIFICATIONS_SYSTEM_OBJECT_TYPE, CHANNEL_ATTRIBUTE_OBJECT_TYPE, 'post'] as const;
-export type OwnedObjectType = typeof OWNED_OBJECT_TYPE_LIST[number];
-export const OWNED_OBJECT_TYPES = new Set<PropertyFieldObjectType>(OWNED_OBJECT_TYPE_LIST);

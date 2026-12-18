@@ -4,7 +4,8 @@
 import {channelAttributeWriteLockKey} from '@actions/remote/channel_attributes';
 import {accessControlWriteLockKey, fetchAccessControlAttributeFields, fetchChannelAttributeValues} from '@actions/remote/classification';
 import {fetchPostAttributeValues, postAttributeWriteLockKey} from '@actions/remote/post_attributes';
-import {CHANNEL_ATTRIBUTE_OBJECT_TYPE, OWNED_OBJECT_TYPES, type OwnedObjectType} from '@constants/channel_attributes';
+import {OWNED_OBJECT_TYPES, type OwnedObjectType} from '@constants/attributes';
+import {CHANNEL_ATTRIBUTE_OBJECT_TYPE} from '@constants/channel_attributes';
 import {CLASSIFICATIONS_SYSTEM_OBJECT_TYPE} from '@constants/classification';
 import {POST_ATTRIBUTE_OBJECT_TYPE} from '@constants/post_attributes';
 import DatabaseManager from '@database/manager';
