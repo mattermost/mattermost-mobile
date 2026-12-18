@@ -18,7 +18,7 @@ import {hasChannelAttributes, serverOneUrl, siteOneUrl} from '@support/test_conf
 import {ChannelInfoAttributes} from '@support/ui/component';
 import {ChannelInfoScreen, ChannelListScreen, ChannelScreen, HomeScreen, LoginScreen, ServerScreen} from '@support/ui/screen';
 import {getRandomId, reloadApp, timeouts, wait} from '@support/utils';
-import {waitFor} from 'detox';
+import {expect, waitFor} from 'detox';
 
 jest.setTimeout(timeouts.ONE_MIN * 30);
 
@@ -204,8 +204,9 @@ async function openChannel(channelName: string) {
         await waitFor(ChannelInfoAttributes.getEditorClear(FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
         await ChannelInfoAttributes.getEditorClear(FIELD_NAME).tap();
 
-        // * Optional unset attributes are hidden, so the whole section goes away.
-        await ChannelInfoAttributes.toNotBeVisible();
+        // * The cleared optional attribute is no longer listed; it is offered again through Add attribute.
+        await waitFor(ChannelInfoAttributes.getRow(FIELD_NAME)).not.toExist().withTimeout(timeouts.TEN_SEC);
+        await expect(ChannelInfoAttributes.addButton).toBeVisible();
 
         // * The server holds nothing for the field.
         assertStoredValueUnset(await Properties.apiGetChannelAttributeValue(siteOneUrl, channel.id, channelFieldId));

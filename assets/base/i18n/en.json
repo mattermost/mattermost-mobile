@@ -198,6 +198,7 @@
   "channel_attributes.editor.save": "Save",
   "channel_attributes.editor.selected_aria": "Selected",
   "channel_attributes.editor.title": "Set {attribute}",
+  "channel_attributes.info.add": "Add attribute",
   "channel_attributes.info.heading": "Channel Attributes",
   "channel_attributes.info.locked": "This attribute cannot be changed after it is set",
   "channel_attributes.info.locked_lower_only": "This attribute can only be lowered, never raised",

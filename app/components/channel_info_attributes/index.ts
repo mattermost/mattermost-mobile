@@ -3,12 +3,17 @@
 
 import {withDatabase, withObservables} from '@nozbe/watermelondb/react';
 import {combineLatest, of as of$} from 'rxjs';
-import {distinctUntilChanged, map, switchMap} from 'rxjs/operators';
+import {distinctUntilChanged, map, shareReplay, switchMap} from 'rxjs/operators';
 
 import ChannelInfoAttributes from '@components/channel_info_attributes/channel_info_attributes';
 import {observeChannelAttributePermissions} from '@queries/servers/channel_attributes';
 import {observeChannelAttributesEnabled, observeResolvedChannelAttributes} from '@queries/servers/properties';
-import {channelInfoAttributesSignature, selectChannelInfoAttributes, type ResolvedChannelAttribute} from '@utils/channel_attributes';
+import {
+    channelInfoAttributesSignature,
+    selectAddableChannelAttributes,
+    selectChannelInfoAttributes,
+    type ResolvedChannelAttribute,
+} from '@utils/channel_attributes';
 
 import type {WithDatabaseArgs} from '@typings/database/database';
 
@@ -23,8 +28,9 @@ const enhanced = withObservables(['channelId'], ({channelId, database}: Props) =
     const permissions = observeChannelAttributePermissions(database, channelId);
 
     // Listed by role, not display config: an attribute hidden from the info panel still needs
-    // a row here so a channel admin can edit its value.
-    const attributes = combineLatest([
+    // a row here so a channel admin can edit its value. Shared so the rows and Add attribute
+    // read one subscription to the attributes query.
+    const sections = combineLatest([
         observeChannelAttributesEnabled(database).pipe(
             switchMap((enabled) => (enabled ? observeResolvedChannelAttributes(database, channelId) : of$(EMPTY))),
         ),
@@ -34,13 +40,27 @@ const enhanced = withObservables(['channelId'], ({channelId, database}: Props) =
         // Snapshot; see resolvedAttributesSignature.
         map(([resolved, perms]) => {
             const listed = selectChannelInfoAttributes(resolved, perms);
-            return {listed, signature: channelInfoAttributesSignature(listed)};
+            const addable = selectAddableChannelAttributes(resolved, perms);
+            return {
+                listed,
+                addable,
+                listedSignature: channelInfoAttributesSignature(listed),
+                addableSignature: channelInfoAttributesSignature(addable),
+            };
         }),
-        distinctUntilChanged((a, b) => a.signature === b.signature),
-        map(({listed}) => listed),
+        shareReplay({bufferSize: 1, refCount: true}),
     );
 
-    return {attributes, permissions};
+    const attributes = sections.pipe(
+        distinctUntilChanged((a, b) => a.listedSignature === b.listedSignature),
+        map(({listed}) => listed),
+    );
+    const addableAttributes = sections.pipe(
+        distinctUntilChanged((a, b) => a.addableSignature === b.addableSignature),
+        map(({addable}) => addable),
+    );
+
+    return {attributes, addableAttributes, permissions};
 });
 
 export default withDatabase(enhanced(ChannelInfoAttributes));
