@@ -161,10 +161,8 @@ const Body = ({
     }, [highlightReplyBar, isCRTEnabled, isFirstReply, isLastReply, isReplyPost, location, style]);
 
     const onLayout = useCallback((e: LayoutChangeEvent) => {
-        if (location === Screens.SAVED_MESSAGES) {
-            setLayoutWidth(e.nativeEvent.layout.width);
-        }
-    }, [location]);
+        setLayoutWidth(e.nativeEvent.layout.width);
+    }, []);
 
     if (hasBeenDeleted) {
         body = (
@@ -232,7 +230,10 @@ const Body = ({
 
     if (!hasBeenDeleted) {
         body = (
-            <View style={style.messageBody}>
+            <View
+                style={style.messageBody}
+                onLayout={showFiles || location === Screens.SAVED_MESSAGES ? onLayout : undefined}
+            >
                 {message}
                 {hasContent &&
                 <Content
@@ -292,10 +293,7 @@ const Body = ({
             error={intl.formatMessage({id: 'post.error', defaultMessage: 'There has been an error rendering this post.'})}
             theme={theme}
         >
-            <View
-                style={style.messageContainerWithReplyBar}
-                onLayout={onLayout}
-            >
+            <View style={style.messageContainerWithReplyBar}>
                 <View style={replyBarStyle}/>
                 {body}
                 {isFailed &&

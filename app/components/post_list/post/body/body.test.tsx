@@ -1,6 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import {fireEvent} from '@testing-library/react-native';
 import React from 'react';
 import {View} from 'react-native';
 
@@ -89,6 +90,15 @@ describe('Body attachment render state', () => {
     };
 
     const aFile = [{id: 'fileid', name: 'a.png', extension: 'png'} as FileInfo];
+
+    it('sizes inline files to the post body when the conversation pane resizes', () => {
+        const {getByTestId} = renderBody({} as PostMetadata, {filesInfo: aFile});
+
+        for (const width of [474, 275, 474]) {
+            fireEvent(getByTestId('files'), 'layout', {nativeEvent: {layout: {width}}});
+            expect(jest.mocked(Files).mock.lastCall?.[0].layoutWidth).toBe(width);
+        }
+    });
 
     it('should render the placeholder when the post has redacted files', () => {
         const {getByTestId} = renderBody({redacted_file_count: 2} as PostMetadata);

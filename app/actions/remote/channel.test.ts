@@ -608,9 +608,15 @@ describe('app/actions/remote/channel', () => {
         it('switchToChannelById - base case', async () => {
             await operator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.CURRENT_USER_ID, value: user.id}, {id: SYSTEM_IDENTIFIERS.CURRENT_TEAM_ID, value: teamId}], prepareRecordsOnly: false});
 
-            const result = await switchToChannelById(serverUrl, channelId);
-            expect(result).toBeDefined();
-            expect(result).not.toHaveProperty('error');
+            const onSwitch = jest.fn();
+            const listener = DeviceEventEmitter.addListener(Events.CHANNEL_SWITCH, onSwitch);
+            try {
+                const result = await switchToChannelById(serverUrl, channelId);
+                expect(result).not.toHaveProperty('error');
+                expect(onSwitch.mock.calls).toEqual([[true], [false]]);
+            } finally {
+                listener.remove();
+            }
         });
 
         it('switchToPenultimateChannel - handle not found database', async () => {
