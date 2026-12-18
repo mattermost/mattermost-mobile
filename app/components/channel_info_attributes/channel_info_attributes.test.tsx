@@ -668,6 +668,25 @@ describe('ChannelInfoAttributes', () => {
             expect(mockedBottomSheet).not.toHaveBeenCalled();
         });
 
+        it('should drop a pending focus request when the channel changes before the field is editable', () => {
+            const result = renderFocused('cf-1', permissions({canManageChannelProperties: false}));
+
+            result.rerender(
+                <ChannelInfoAttributes
+                    channelId='other-channel'
+                    attributes={[attribute()]}
+                    permissions={permissions()}
+                    missingFieldIds={NO_MISSING}
+                    focusFieldId='cf-1'
+                />,
+            );
+            act(() => {
+                jest.runOnlyPendingTimers();
+            });
+
+            expect(mockedBottomSheet).not.toHaveBeenCalled();
+        });
+
         it('should not open the editor for another channel when the channel changes during the delay', () => {
             const result = renderFocused('cf-1');
 

@@ -181,8 +181,25 @@ const ChannelInfoAttributes = ({channelId, attributes, permissions, missingField
         saveSequence.current = new Map();
         pendingWrites.current = new Map();
         setFailedFieldIds(new Set());
-        clearTimeout(focusTimer.current);
     }, [channelId]);
+
+    // A reused Channel Info route gets new params. A request carried over to another
+    // channel was made for the old one, so it is dropped; a new field starts a fresh one.
+    const focusRequest = useRef({channelId, focusFieldId});
+    useLayoutEffect(() => {
+        const previous = focusRequest.current;
+        if (previous.channelId === channelId && previous.focusFieldId === focusFieldId) {
+            return;
+        }
+        focusRequest.current = {channelId, focusFieldId};
+        clearTimeout(focusTimer.current);
+        if (previous.focusFieldId === focusFieldId) {
+            focusHandled.current = true;
+            return;
+        }
+        focusHandled.current = false;
+        focusDeadline.current = Date.now() + FOCUS_WAIT_LIMIT;
+    }, [channelId, focusFieldId]);
 
     const byFieldId = useMemo(() => {
         const map = new Map<string, ResolvedChannelAttribute>();
