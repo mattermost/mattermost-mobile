@@ -38,6 +38,7 @@ export default class WebSocketClient {
     private url = '';
     private serverUrl: string;
     private connectFailCount = 0;
+    private goingAwayRetryPending = false;
 
     private pingInterval: NodeJS.Timeout | undefined;
     private waitingForPong: boolean = false;
@@ -192,6 +193,7 @@ export default class WebSocketClient {
         this.conn!.onOpen(() => {
             clearTimeout(this.connectionTimeout);
             clearInterval(this.pingInterval);
+            this.goingAwayRetryPending = false;
 
             // No need to reset sequence number here.
             if (!reliableWebSockets) {
@@ -269,12 +271,17 @@ export default class WebSocketClient {
                 return;
             }
 
-            const isGoingAway = Boolean(
-                ev?.message &&
+            // Only one fast retry per episode: native transport errors can also surface as 1001,
+            // so a 1001 right after a fast retry backs off like any other failure.
+            const isGoingAway = !this.goingAwayRetryPending && Boolean(
+                ev.message &&
                 typeof ev.message === 'object' &&
                 'code' in ev.message &&
                 ev.message.code === GOING_AWAY_CLOSE_CODE,
             );
+            if (isGoingAway) {
+                this.goingAwayRetryPending = true;
+            }
 
             if (this.connectFailCount === 0) {
                 logInfo('websocket closed', this.url);
@@ -425,6 +432,7 @@ export default class WebSocketClient {
     public close(stop = false) {
         this.stop = stop;
         this.connectFailCount = 0;
+        this.goingAwayRetryPending = false;
         this.responseSequence = 1;
         clearTimeout(this.connectionTimeout);
         clearInterval(this.pingInterval);

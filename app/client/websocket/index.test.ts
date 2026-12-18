@@ -606,12 +606,15 @@ describe('WebSocketClient', () => {
         mockConn.onClose.mock.calls[0][0]({message: {code: 1001, reason: 'going away'}});
         expect(closeCallback).not.toHaveBeenCalled();
 
+        // The fast retry never opens, so the socket stays closed
+        const openSpy = jest.spyOn(mockConn, 'open').mockImplementation(() => {});
+
         await advanceTimers(100);
         expect(connectingCallback).toHaveBeenCalledTimes(2);
 
-        // Fast retry itself fails with 1006 -> should call closeCallback(1) and wait 3000ms
+        // Fast retry itself fails: the native client reports a transport error as 1001 -> counted, normal backoff
         mockConn.readyState = WebSocketReadyState.CLOSED;
-        mockConn.onClose.mock.calls[mockConn.onClose.mock.calls.length - 1][0]({message: {code: 1006, reason: 'abnormal closure'}});
+        mockConn.onClose.mock.calls[mockConn.onClose.mock.calls.length - 1][0]({message: {code: 1001, reason: 'Failed to connect'}});
         expect(closeCallback).toHaveBeenCalledTimes(1);
         expect(closeCallback).toHaveBeenCalledWith(1);
 
@@ -619,6 +622,37 @@ describe('WebSocketClient', () => {
         expect(connectingCallback).toHaveBeenCalledTimes(2);
 
         await advanceTimers(1);
+        expect(connectingCallback).toHaveBeenCalledTimes(3);
+
+        openSpy.mockRestore();
+        randomSpy.mockRestore();
+    });
+
+    it('should keep fast-retrying 1001 after a successful reconnect', async () => {
+        const randomSpy = jest.spyOn(Math, 'random').mockReturnValue(0);
+        DatabaseManager.serverDatabases[serverUrl] = {database: {} as any, operator: {} as any};
+        mockedGetConfigValue.mockResolvedValue('wss://example.com');
+
+        const closeCallback = jest.fn();
+        client.setCloseCallback(closeCallback);
+
+        const connectingCallback = jest.fn();
+        client.setConnectingCallback(connectingCallback);
+
+        await client.initialize();
+
+        mockConn.readyState = WebSocketReadyState.CLOSED;
+        mockConn.onClose.mock.calls[0][0]({message: {code: 1001, reason: ''}});
+        await advanceTimers(100);
+        expect(connectingCallback).toHaveBeenCalledTimes(2);
+
+        mockConn.open();
+
+        mockConn.readyState = WebSocketReadyState.CLOSED;
+        mockConn.onClose.mock.calls[mockConn.onClose.mock.calls.length - 1][0]({message: {code: 1001, reason: ''}});
+        await advanceTimers(100);
+
+        expect(closeCallback).not.toHaveBeenCalled();
         expect(connectingCallback).toHaveBeenCalledTimes(3);
 
         randomSpy.mockRestore();
