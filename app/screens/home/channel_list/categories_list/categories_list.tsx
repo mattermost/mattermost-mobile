@@ -61,7 +61,7 @@ const getTabletWidth = (moreThanOneTeam: boolean) => {
     return TABLET_SIDEBAR_WIDTH - (moreThanOneTeam ? TEAM_SIDEBAR_WIDTH : 0);
 };
 
-const edges: Edge[] = ['right'];
+const edges: Edge[] = ['left', 'right'];
 
 const CategoriesList = ({
     hasChannels,
@@ -228,10 +228,7 @@ const CategoriesList = ({
         ];
 
         return (
-            <SafeAreaView
-                edges={edges}
-                style={styles.flex}
-            >
+            <>
                 <SubHeader/>
                 <FlatList
                     data={components}
@@ -241,14 +238,19 @@ const CategoriesList = ({
                     onLayout={onListLayout}
                     testID='channel_list.scroll_view'
                 />
-            </SafeAreaView>
+            </>
         );
     }, [agentsButtonComponent, draftsButtonComponent, hasChannels, isInitialSync, isTablet, isTeamLoading, listHeight, onListLayout, playbooksButtonComponent, styles.flex, threadButtonComponent]);
 
     return (
         <Animated.View style={[styles.container, tabletStyle]}>
-            <ChannelListHeader iconPad={iconPad}/>
-            {content}
+            <SafeAreaView
+                edges={edges}
+                style={styles.flex}
+            >
+                <ChannelListHeader iconPad={iconPad}/>
+                {content}
+            </SafeAreaView>
         </Animated.View>
     );
 };

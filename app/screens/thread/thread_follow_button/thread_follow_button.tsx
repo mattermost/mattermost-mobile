@@ -3,12 +3,13 @@
 
 import React, {useCallback} from 'react';
 import {defineMessages} from 'react-intl';
-import {Platform, type StyleProp, StyleSheet, TouchableOpacity, View, type ViewStyle} from 'react-native';
+import {Platform, type StyleProp, StyleSheet, TouchableOpacity, useWindowDimensions, View, type ViewStyle} from 'react-native';
 
 import {updateThreadFollowing} from '@actions/remote/thread';
 import FormattedText from '@components/formatted_text';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
+import {useVerticalBar} from '@hooks/device';
 import {usePreventDoubleTap} from '@hooks/utils';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 import {typography} from '@utils/typography';
@@ -42,6 +43,21 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
             borderColor: 'transparent',
             opacity: 1,
         },
+        nativeButton: {
+            borderColor: changeOpacity(theme.linkColor, 0.5),
+            borderRadius: 15,
+            paddingVertical: 7,
+            paddingHorizontal: 12,
+            right: 0,
+            opacity: 1,
+        },
+        nativeActive: {
+            backgroundColor: changeOpacity(theme.linkColor, 0.12),
+            borderColor: 'transparent',
+        },
+        nativeLabel: {
+            color: theme.linkColor,
+        },
         text: {
             color: theme.sidebarHeaderTextColor,
             ...typography('Heading', 75),
@@ -65,6 +81,8 @@ function ThreadFollow({isFollowing, teamId, threadId}: Props) {
     const styles = getStyleSheet(theme);
 
     const serverUrl = useServerUrl();
+    const verticalBar = useVerticalBar();
+    const {fontScale} = useWindowDimensions();
 
     const onPress = usePreventDoubleTap(useCallback(() => {
         updateThreadFollowing(serverUrl, teamId, threadId, !isFollowing, false);
@@ -81,6 +99,10 @@ function ThreadFollow({isFollowing, teamId, threadId}: Props) {
         followTextProps = messages.following;
     }
 
+    if (verticalBar) {
+        containerStyle.push(styles.nativeButton, isFollowing && styles.nativeActive);
+    }
+
     const followThreadButtonTestId = isFollowing ? 'thread.following_thread.button' : 'thread.follow_thread.button';
 
     return (
@@ -90,8 +112,9 @@ function ThreadFollow({isFollowing, teamId, threadId}: Props) {
         >
             <View style={containerStyle}>
                 <FormattedText
+                    key={fontScale}
                     {...followTextProps}
-                    style={styles.text}
+                    style={[styles.text, verticalBar && styles.nativeLabel]}
                 />
             </View>
         </TouchableOpacity>
