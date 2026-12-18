@@ -19,9 +19,10 @@ import {enableChannelAttributes, setChannelAttributesRequired} from '@support/ch
 import {Channel, Properties, Team, User} from '@support/server_api';
 import {canMutateServer, requireMutationServer} from '@support/server_role';
 import {hasChannelAttributes, serverOneUrl, siteOneUrl} from '@support/test_config';
+import {ChannelInfoAttributes} from '@support/ui/component';
 import {ChannelInfoScreen, ChannelListScreen, ChannelScreen, HomeScreen, LoginScreen, ServerScreen} from '@support/ui/screen';
 import {reloadApp, timeouts} from '@support/utils';
-import {waitFor} from 'detox';
+import {expect, waitFor} from 'detox';
 
 jest.setTimeout(timeouts.ONE_MIN * 30);
 
@@ -100,7 +101,7 @@ const {TEST_FIELD_NAME, ALL_TEST_FIELD_NAMES} = makeChannelAttributeFieldNames()
             }
         });
 
-        it('MM-T6306_1 - should show "Not set" for a required attribute with no value in Channel Info', async () => {
+        it('MM-T6306_1 - should ask a channel admin for a value for a required attribute with no value in Channel Info', async () => {
             // # Create the channel BEFORE the required attribute field exists, then archive it
             // # around field setup so the required-attribute backfill skips it (MM-70717), leaving
             // # this active channel without a value after restore.
@@ -126,10 +127,11 @@ const {TEST_FIELD_NAME, ALL_TEST_FIELD_NAMES} = makeChannelAttributeFieldNames()
             // # Open Channel Info.
             await ChannelInfoScreen.open();
 
-            // * Required row is listed with the "not set" indicator.
+            // * Required row is listed asking the channel admin for a value, not as "Not set".
             await waitFor(ChannelInfoScreen.attributes).toBeVisible().withTimeout(timeouts.TEN_SEC);
             await waitFor(ChannelInfoScreen.getAttributeRow(TEST_FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
-            await waitFor(ChannelInfoScreen.getAttributeNotSet(TEST_FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
+            await waitFor(ChannelInfoAttributes.getMissingValue(TEST_FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
+            await expect(ChannelInfoAttributes.getNotSet(TEST_FIELD_NAME)).not.toExist();
 
             await ChannelInfoScreen.close();
             await ChannelScreen.back();

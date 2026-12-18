@@ -11,7 +11,7 @@ import FormattedText from '@components/formatted_text';
 import {useTheme} from '@context/theme';
 import {usePreventDoubleTap} from '@hooks/utils';
 import {openChannelInfoForAttribute} from '@screens/navigation';
-import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
+import {makeStyleSheetFromTheme} from '@utils/theme';
 import {typography} from '@utils/typography';
 
 import type {ChannelAttributeField} from '@utils/channel_attributes';
@@ -36,24 +36,25 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
         position: 'absolute',
         left: 8,
         right: 8,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: changeOpacity(theme.awayIndicator, 0.32),
-        backgroundColor: theme.centerChannelBg,
-        overflow: 'hidden',
-    },
-    content: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 8,
         paddingVertical: 8,
         paddingLeft: 12,
         paddingRight: 8,
-        backgroundColor: changeOpacity(theme.awayIndicator, 0.08),
+        borderRadius: 8,
+
+        // Same severity as the webapp: the channel must have these values.
+        backgroundColor: theme.errorTextColor,
+        shadowColor: theme.centerChannelColor,
+        shadowOffset: {width: 0, height: 2},
+        shadowOpacity: 0.16,
+        shadowRadius: 4,
+        elevation: 4,
     },
     text: {
         flex: 1,
-        color: theme.centerChannelColor,
+        color: theme.buttonColor,
         ...typography('Body', 100, 'SemiBold'),
     },
 }));
@@ -102,25 +103,24 @@ const ChannelAttributesMissingNotice = ({channelId, groupCallsAllowed, fields, t
             testID='channel.missing_attributes_notice'
             onLayout={onLayout}
         >
-            <View style={styles.content}>
-                <CompassIcon
-                    name='alert-outline'
-                    size={18}
-                    color={theme.awayIndicator}
-                />
-                <FormattedText
-                    {...messages.text}
-                    style={styles.text}
-                />
-                <Button
-                    text={intl.formatMessage(messages.addValues)}
-                    onPress={onAddValues}
-                    theme={theme}
-                    size='s'
-                    emphasis='tertiary'
-                    testID='channel.missing_attributes_notice.add_values.button'
-                />
-            </View>
+            <CompassIcon
+                name='alert-circle-outline'
+                size={18}
+                color={theme.buttonColor}
+            />
+            <FormattedText
+                {...messages.text}
+                style={styles.text}
+            />
+            <Button
+                text={intl.formatMessage(messages.addValues)}
+                onPress={onAddValues}
+                theme={theme}
+                size='s'
+                emphasis='tertiary'
+                isInverted={true}
+                testID='channel.missing_attributes_notice.add_values.button'
+            />
         </View>
     );
 };
