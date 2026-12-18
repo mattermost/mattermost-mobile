@@ -10,7 +10,16 @@ import CallsNative, {
 import {Platform} from 'react-native';
 
 import {storeVoIPDeviceToken} from '@actions/app/global';
-import {applyNativeCallMute, dismissIncomingCall, hasMicrophonePermission, joinCall, leaveCall, unmuteMyself} from '@calls/actions';
+import {
+    applyNativeCallMute,
+    checkIsCallsPluginEnabled,
+    dismissIncomingCall,
+    hasMicrophonePermission,
+    joinCall,
+    leaveCall,
+    loadCallForChannel,
+    unmuteMyself,
+} from '@calls/actions';
 import {hasBluetoothPermission} from '@calls/actions/permissions';
 import {
     clearNativeCallMapping,
@@ -30,10 +39,12 @@ jest.mock('@actions/remote/channel', () => ({
     switchToChannelById: jest.fn(),
 }));
 jest.mock('@calls/actions', () => ({
+    checkIsCallsPluginEnabled: jest.fn(),
     dismissIncomingCall: jest.fn(),
     hasMicrophonePermission: jest.fn(),
     joinCall: jest.fn(),
     leaveCall: jest.fn(),
+    loadCallForChannel: jest.fn(),
     applyNativeCallMute: jest.fn(),
     unmuteMyself: jest.fn(),
 }));
@@ -286,17 +297,37 @@ describe('onIncomingCall', () => {
 
 describe('onCallAnswered', () => {
     const mapping = {serverUrl: SERVER_URL, channelId: 'ch1', postId: 'p1', threadId: 't1'};
+    const realMappings = jest.requireActual('@calls/native_call_mappings');
+
+    // Ends the native call the way handleCallEnded does when call_end arrives.
+    const endNativeCallFromCallEnd = () => realMappings.clearNativeCallMapping('u1');
 
     beforeEach(async () => {
         await DatabaseManager.init([SERVER_URL]);
+        (getNativeCallMapping as jest.Mock).mockImplementation(realMappings.getNativeCallMapping);
+        (clearNativeCallMapping as jest.Mock).mockImplementation(realMappings.clearNativeCallMapping);
+        realMappings.setNativeCallMapping('u1', mapping);
+        (getCurrentUser as jest.Mock).mockResolvedValue({id: 'user1', locale: 'en'});
+        (hasMicrophonePermission as jest.Mock).mockResolvedValue(true);
+        (checkIsCallsPluginEnabled as jest.Mock).mockResolvedValue({data: true});
+        (loadCallForChannel as jest.Mock).mockResolvedValue({data: {call: {id: 'call1'}, enabled: true, postId: 'p1'}});
+        (joinCall as jest.Mock).mockResolvedValue({});
     });
 
     afterEach(async () => {
+        realMappings.clearNativeCallMapping('u1');
+        jest.mocked(getNativeCallMapping).mockReset();
+        jest.mocked(clearNativeCallMapping).mockReset();
+        jest.mocked(getCurrentUser).mockReset();
+        jest.mocked(hasMicrophonePermission).mockReset();
+        jest.mocked(checkIsCallsPluginEnabled).mockReset();
+        jest.mocked(loadCallForChannel).mockReset();
+        jest.mocked(joinCall).mockReset();
         await DatabaseManager.destroyServerDatabase(SERVER_URL);
     });
 
     it('reports ended when no mapping exists for the uuid', async () => {
-        (getNativeCallMapping as jest.Mock).mockReturnValueOnce(undefined);
+        realMappings.clearNativeCallMapping('u1');
         const {onCallAnswered} = loadAndInit();
         await onCallAnswered({uuid: 'u1'});
         expect(CallsNative.reportEnded).toHaveBeenCalledWith('u1', 'failed');
@@ -304,21 +335,16 @@ describe('onCallAnswered', () => {
     });
 
     it('reports ended and clears mapping when there is no current user', async () => {
-        (getNativeCallMapping as jest.Mock).mockReturnValueOnce(mapping);
         (getCurrentUser as jest.Mock).mockResolvedValueOnce(null);
         const {onCallAnswered} = loadAndInit();
         await onCallAnswered({uuid: 'u1'});
         expect(CallsNative.reportEnded).toHaveBeenCalledWith('u1', 'failed');
-        expect(clearNativeCallMapping).toHaveBeenCalledWith('u1');
+        expect(realMappings.getNativeCallMapping('u1')).toBeUndefined();
         expect(joinCall).not.toHaveBeenCalled();
     });
 
     it('leaves an active call on a different channel before joining', async () => {
-        (getNativeCallMapping as jest.Mock).mockReturnValueOnce(mapping);
-        (getCurrentUser as jest.Mock).mockResolvedValueOnce({id: 'user1', locale: 'en'});
         (getCurrentCall as jest.Mock).mockReturnValueOnce({serverUrl: SERVER_URL, channelId: 'other-channel'});
-        (hasMicrophonePermission as jest.Mock).mockResolvedValueOnce(true);
-        (joinCall as jest.Mock).mockResolvedValueOnce({});
 
         const {onCallAnswered} = loadAndInit();
         await onCallAnswered({uuid: 'u1'});
@@ -328,11 +354,7 @@ describe('onCallAnswered', () => {
     });
 
     it('does not leave when the current call matches the answered call', async () => {
-        (getNativeCallMapping as jest.Mock).mockReturnValueOnce(mapping);
-        (getCurrentUser as jest.Mock).mockResolvedValueOnce({id: 'user1', locale: 'en'});
         (getCurrentCall as jest.Mock).mockReturnValueOnce({serverUrl: SERVER_URL, channelId: 'ch1'});
-        (hasMicrophonePermission as jest.Mock).mockResolvedValueOnce(true);
-        (joinCall as jest.Mock).mockResolvedValueOnce({});
 
         const {onCallAnswered} = loadAndInit();
         await onCallAnswered({uuid: 'u1'});
@@ -341,60 +363,106 @@ describe('onCallAnswered', () => {
     });
 
     it('reports ended and clears mapping when joinCall returns an error', async () => {
-        (getNativeCallMapping as jest.Mock).mockReturnValueOnce(mapping);
-        (getCurrentUser as jest.Mock).mockResolvedValueOnce({id: 'user1', locale: 'en'});
-        (getCurrentCall as jest.Mock).mockReturnValueOnce(null);
-        (hasMicrophonePermission as jest.Mock).mockResolvedValueOnce(true);
         (joinCall as jest.Mock).mockResolvedValueOnce({error: 'boom'});
 
         const {onCallAnswered} = loadAndInit();
         await onCallAnswered({uuid: 'u1'});
 
         expect(CallsNative.reportEnded).toHaveBeenCalledWith('u1', 'failed');
-        expect(clearNativeCallMapping).toHaveBeenCalledWith('u1');
+        expect(realMappings.getNativeCallMapping('u1')).toBeUndefined();
         expect(CallsNative.reportConnected).not.toHaveBeenCalled();
     });
 
-    it('reports connected and unmutes on successful join', async () => {
-        (getNativeCallMapping as jest.Mock).mockReturnValueOnce(mapping);
-        (getCurrentUser as jest.Mock).mockResolvedValueOnce({id: 'user1', locale: 'en'});
-        (getCurrentCall as jest.Mock).mockReturnValueOnce(null);
-        (hasMicrophonePermission as jest.Mock).mockResolvedValueOnce(true);
-        (joinCall as jest.Mock).mockResolvedValueOnce({});
-        jest.spyOn(DatabaseManager, 'getActiveServerUrl').mockResolvedValueOnce(SERVER_URL);
-
+    it('joins only the rung call, then reports connected and unmutes', async () => {
         const {onCallAnswered} = loadAndInit();
         await onCallAnswered({uuid: 'u1'});
 
         expect(setMicPermissionsGranted).toHaveBeenCalledWith(true);
-        expect(joinCall).toHaveBeenCalledWith(SERVER_URL, {type: 'channel', channelID: 'ch1'}, 'user1', true, expect.anything(), undefined, 't1');
+        expect(loadCallForChannel).toHaveBeenCalledWith(SERVER_URL, 'ch1');
+        expect(joinCall).toHaveBeenCalledWith(SERVER_URL, {type: 'channel', channelID: 'ch1', expectedPostID: 'p1'}, 'user1', true, expect.anything(), undefined, 't1');
         expect(CallsNative.reportConnected).toHaveBeenCalledWith('u1');
         expect(unmuteMyself).toHaveBeenCalled();
         expect(CallsNative.setMuted).not.toHaveBeenCalled();
+        expect(CallsNative.reportEnded).not.toHaveBeenCalled();
+    });
+
+    it('joins on a cold start, before call_started has backfilled the callId', async () => {
+        realMappings.setNativeCallMapping('u1', {...mapping, callId: ''});
+
+        const {onCallAnswered} = loadAndInit();
+        await onCallAnswered({uuid: 'u1'});
+
+        expect(joinCall).toHaveBeenCalled();
+        expect(CallsNative.reportConnected).toHaveBeenCalledWith('u1');
+    });
+
+    it('ends the native call without joining when call_end arrives during the permission checks', async () => {
+        (hasMicrophonePermission as jest.Mock).mockImplementationOnce(async () => {
+            endNativeCallFromCallEnd();
+            return true;
+        });
+
+        const {onCallAnswered} = loadAndInit();
+        await onCallAnswered({uuid: 'u1'});
+
+        expect(joinCall).not.toHaveBeenCalled();
+        expect(CallsNative.reportEnded).toHaveBeenCalledWith('u1', 'remoteEnded');
+        expect(CallsNative.reportConnected).not.toHaveBeenCalled();
+        expect(unmuteMyself).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['the channel has no call', {call: undefined, enabled: true, postId: undefined}],
+        ['the channel has a different call', {call: {id: 'call2'}, enabled: true, postId: 'p2'}],
+    ])('ends the native call without joining when %s', async (_, data) => {
+        (loadCallForChannel as jest.Mock).mockResolvedValueOnce({data});
+
+        const {onCallAnswered} = loadAndInit();
+        await onCallAnswered({uuid: 'u1'});
+
+        expect(joinCall).not.toHaveBeenCalled();
+        expect(CallsNative.reportEnded).toHaveBeenCalledWith('u1', 'remoteEnded');
+        expect(realMappings.getNativeCallMapping('u1')).toBeUndefined();
+        expect(CallsNative.reportConnected).not.toHaveBeenCalled();
+    });
+
+    it('reports failed without joining when the call cannot be fetched', async () => {
+        (loadCallForChannel as jest.Mock).mockResolvedValueOnce({error: new Error('network')});
+
+        const {onCallAnswered} = loadAndInit();
+        await onCallAnswered({uuid: 'u1'});
+
+        expect(joinCall).not.toHaveBeenCalled();
+        expect(CallsNative.reportEnded).toHaveBeenCalledWith('u1', 'failed');
+        expect(realMappings.getNativeCallMapping('u1')).toBeUndefined();
+    });
+
+    it('does not report connected when call_end ends the native call during joinCall', async () => {
+        (joinCall as jest.Mock).mockImplementationOnce(async () => {
+            endNativeCallFromCallEnd();
+            return {};
+        });
+
+        const {onCallAnswered} = loadAndInit();
+        await onCallAnswered({uuid: 'u1'});
+
+        expect(CallsNative.reportConnected).not.toHaveBeenCalled();
+        expect(unmuteMyself).not.toHaveBeenCalled();
     });
 
     it('switches the active server when answering for a different server than the active one', async () => {
-        (getNativeCallMapping as jest.Mock).mockReturnValueOnce(mapping);
-        (getCurrentUser as jest.Mock).mockResolvedValueOnce({id: 'user1', locale: 'en'});
-        (getCurrentCall as jest.Mock).mockReturnValueOnce(null);
-        (hasMicrophonePermission as jest.Mock).mockResolvedValueOnce(true);
-        (joinCall as jest.Mock).mockResolvedValueOnce({});
-
         const {onCallAnswered} = loadAndInit();
         await onCallAnswered({uuid: 'u1'});
     });
 
     it('catches thrown errors, reports ended, and clears mapping', async () => {
-        (getNativeCallMapping as jest.Mock).mockReturnValueOnce(mapping);
-        (getCurrentUser as jest.Mock).mockResolvedValueOnce({id: 'user1', locale: 'en'});
-        (getCurrentCall as jest.Mock).mockReturnValueOnce(null);
         (hasBluetoothPermission as jest.Mock).mockRejectedValueOnce(new Error('permission crash'));
 
         const {onCallAnswered} = loadAndInit();
         await onCallAnswered({uuid: 'u1'});
 
         expect(CallsNative.reportEnded).toHaveBeenCalledWith('u1', 'failed');
-        expect(clearNativeCallMapping).toHaveBeenCalledWith('u1');
+        expect(realMappings.getNativeCallMapping('u1')).toBeUndefined();
     });
 });
 

@@ -21,6 +21,7 @@ import {
 import {createCallAndAddToIds} from '@calls/convert_call';
 import {
     endNativeCall,
+    getNativeCallUUIDForCall,
     mirrorMuteToNativeCall,
     registerOutgoingNativeCall,
     reportNativeCallConnected,
@@ -165,7 +166,7 @@ export const loadCallForChannel = async (serverUrl: string, channelId: string) =
 
     setCallForChannel(serverUrl, channelId, call && withRoomOwnedSessions(serverUrl, channelId, call), resp.enabled);
 
-    return {data: {call, enabled: resp.enabled}};
+    return {data: {call, enabled: resp.enabled, postId: resp.call?.post_id}};
 };
 
 export const loadConfigAndCalls = async (serverUrl: string, userId: string, groupLabel?: RequestGroupLabel) => {
@@ -252,9 +253,16 @@ export const joinCall = async (
 
     // A phone target only learns its channel (the Calls bot DM) from the server.
     let channelId = target.type === 'channel' ? target.channelID : '';
+    const expectedPostID = target.type === 'channel' ? target.expectedPostID : undefined;
     let ownedNativeUUID: string | undefined;
 
     const onChannelResolved = async (resolvedChannelId: string) => {
+        // The answered native call was ended (call_end) while we were joining: going on would
+        // register an outgoing native call and start a new call instead of joining the rung one.
+        if (expectedPostID && !getNativeCallUUIDForCall(serverUrl, resolvedChannelId)) {
+            throw new Error('answered call is no longer ongoing');
+        }
+
         channelId = resolvedChannelId;
 
         // The call screen reads the channel from the database, and the server may have just created the DM.
