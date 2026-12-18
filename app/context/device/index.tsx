@@ -3,7 +3,7 @@
 
 import RNUtils, {type SplitViewResult} from '@mattermost/rnutils';
 import React, {createContext, useEffect, useState} from 'react';
-import {NativeEventEmitter} from 'react-native';
+import {NativeEventEmitter, Platform} from 'react-native';
 
 type Props = {
     children: React.ReactNode;
@@ -19,10 +19,16 @@ const {Provider} = DeviceContext;
 const DeviceInfoProvider = ({children}: Props) => {
     const [deviceInfo, setDeviceInfo] = useState(info);
     useEffect(() => {
-        const listener = emitter.addListener('SplitViewChanged', (result: SplitViewResult) => {
+        const updateLayout = (result: SplitViewResult) => {
             setDeviceInfo(result);
             info = result;
-        });
+        };
+        const listener = emitter.addListener('SplitViewChanged', updateLayout);
+
+        // a background launch can attach the window between module initialization and subscription.
+        if (Platform.OS === 'ios') {
+            updateLayout(RNUtils.isRunningInSplitView());
+        }
 
         return () => listener.remove();
     }, []);
