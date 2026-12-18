@@ -61,6 +61,8 @@ class ChannelListScreen {
         subheaderSearchFieldButton: 'channel_list_subheader.search_field.button',
         findChannelsInput: 'channel_list.search_field.find_channels.input',
         threadsButton: 'channel_list.threads.button',
+        unreadFilterButton: 'channel_list_subheader.unread_filter.button',
+        unreadsEmptyTitle: 'unreads.empty.title',
     };
 
     channelListScreen = element(by.id(this.testID.channelListScreen));
@@ -75,6 +77,8 @@ class ChannelListScreen {
     subheaderSearchFieldButton = element(by.id(this.testID.subheaderSearchFieldButton));
     findChannelsInput = element(by.id(this.testID.findChannelsInput));
     threadsButton = element(by.id(this.testID.threadsButton));
+    unreadFilterButton = element(by.id(this.testID.unreadFilterButton));
+    unreadsEmptyTitle = element(by.id(this.testID.unreadsEmptyTitle));
 
     // convenience props
     teamFlatList = TeamSidebar.teamFlatList;
