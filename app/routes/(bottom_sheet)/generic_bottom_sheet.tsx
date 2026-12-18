@@ -11,6 +11,8 @@ export default function GenericBottomSheetRoute() {
     const {bottom} = useSafeAreaInsets();
     const snapPoints = BottomSheetStore.getSnapPoints();
 
+    // with only the closed snap point, the scroll view measures the open height including its padding.
+    const enableDynamicSizing = snapPoints?.length === 1;
     const renderContent = BottomSheetStore.getRenderContentCallback();
 
     if (typeof snapPoints?.[1] === 'number') {
@@ -25,6 +27,8 @@ export default function GenericBottomSheetRoute() {
             renderContent={renderContent!}
             footerComponent={BottomSheetStore.getFooterComponent()}
             snapPoints={snapPoints}
+            enableDynamicSizing={enableDynamicSizing}
+            contentStyle={enableDynamicSizing && {paddingTop: 0, paddingHorizontal: 0}}
             keyboardBehavior={keyboardBehavior}
         />
     );
