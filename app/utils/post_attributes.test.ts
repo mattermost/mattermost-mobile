@@ -7,8 +7,14 @@ import TestHelper from '@test/test_helper';
 import {
     buildPostAttributeChip,
     buildPostAttributeChips,
+    buildPostAttributeRows,
     getPostAttributeChipColors,
     getPostAttributeUserIds,
+    getPostAttributeVisibility,
+    hasPostAttributeContent,
+    isPostAttributeChipVisible,
+    isPostAttributeRowVisible,
+    postAttributesSignature,
     resolvePostAttributes,
 } from './post_attributes';
 
@@ -189,6 +195,118 @@ describe('buildPostAttributeChips', () => {
         expect(visible).toHaveLength(1);
         expect(hiddenCount).toBe(0);
     });
+
+    it('should draw no chip for a hidden field, nor count it behind "+N"', () => {
+        const fields = ['a1', 'a2', 'a3', 'a4', 'a5'].map((id) => makeField({id, type: 'text', attrs: {visibility: id === 'a2' ? 'hidden' : 'when_set'}}));
+        const attributes = resolvePostAttributes(fields, fields.map((f) => ({fieldId: f.id, value: `v ${f.id}`})));
+
+        const {all, visible, hiddenCount} = buildPostAttributeChips(attributes, {...chipOptions, users: []});
+
+        expect(all.map((chip) => chip.fieldId)).toEqual(['a1', 'a3', 'a4', 'a5']);
+        expect(visible.map((chip) => chip.fieldId)).toEqual(['a1', 'a3', 'a4']);
+        expect(hiddenCount).toBe(1);
+    });
+
+    it('should return every chip in all, the ones behind "+N" included', () => {
+        const fields = ['a1', 'a2', 'a3', 'a4', 'a5'].map((id) => makeField({id, type: 'text'}));
+        const attributes = resolvePostAttributes(fields, fields.map((f) => ({fieldId: f.id, value: `v ${f.id}`})));
+
+        const {all, visible} = buildPostAttributeChips(attributes, {...chipOptions, users: []});
+
+        expect(all.map((chip) => chip.fieldId)).toEqual(['a1', 'a2', 'a3', 'a4', 'a5']);
+        expect(visible).toHaveLength(3);
+    });
+});
+
+describe('resolvePostAttributes with includeUnset', () => {
+    it('should keep the fields without a value, in the same order as the ones with one', () => {
+        const fields = [
+            makeField({id: 'b', type: 'text', attrs: {sort_order: 2}}),
+            makeField({id: 'a', type: 'text', attrs: {sort_order: 1}}),
+            makeField({id: 'c', type: 'multiselect', attrs: {sort_order: 3, options}}),
+        ];
+        const values = [{fieldId: 'b', value: 'x'}, {fieldId: 'c', value: []}];
+
+        expect(resolvePostAttributes(fields, values).map((attribute) => attribute.field.id)).toEqual(['b']);
+        expect(resolvePostAttributes(fields, values, true).map((attribute) => attribute.field.id)).toEqual(['a', 'b', 'c']);
+    });
+});
+
+describe('buildPostAttributeRows', () => {
+    const rowOptions = {theme, users: [] as UserModel[], locale: 'en', teammateNameDisplay: 'username'};
+
+    it('should give a multiselect every name, where its chip reads "{first} + {n} more"', () => {
+        const attributes = resolvePostAttributes([makeField({id: 'tags', type: 'multiselect', attrs: {options}})], [{fieldId: 'tags', value: ['a', 'b', 'c', 'd']}]);
+
+        const [row] = buildPostAttributeRows(attributes, rowOptions);
+        const chip = buildPostAttributeChip(attributes[0], chipOptions);
+
+        expect(row.values).toEqual(['A', 'B', 'C', 'D']);
+        expect(row.asChips).toBe(true);
+        expect(chip?.text).toBe('A + 3 more');
+    });
+
+    it('should colour a row that shows one coloured option, and leave several options neutral', () => {
+        const fields = [makeField({id: 'one', type: 'select', attrs: {options}}), makeField({id: 'two', type: 'multiselect', attrs: {options}})];
+        const attributes = resolvePostAttributes(fields, [{fieldId: 'one', value: 'a'}, {fieldId: 'two', value: ['a', 'b']}]);
+
+        const [one, two] = buildPostAttributeRows(attributes, rowOptions);
+
+        expect(one.colors).toEqual({backgroundColor: '#C8102E', color: '#FFFFFF'});
+        expect(two.colors).toBeUndefined();
+    });
+
+    it('should give a text value as text, whole, and a long one is not cut', () => {
+        const text = 'x'.repeat(64);
+        const attributes = resolvePostAttributes([makeField({id: 'note', type: 'text'})], [{fieldId: 'note', value: text}]);
+
+        const [row] = buildPostAttributeRows(attributes, rowOptions);
+
+        expect(row.values).toEqual([text]);
+        expect(row.asChips).toBe(false);
+    });
+
+    it('should give no values to an always-visible field without a value, and to one whose options are all gone', () => {
+        const fields = [
+            makeField({id: 'note', type: 'text', attrs: {visibility: 'always'}}),
+            makeField({id: 'level', type: 'select', attrs: {options, visibility: 'always'}}),
+        ];
+        const attributes = resolvePostAttributes(fields, [{fieldId: 'level', value: 'gone'}], true);
+
+        const rows = buildPostAttributeRows(attributes, rowOptions);
+
+        expect(rows.map((row) => [row.fieldId, row.values])).toEqual([['level', []], ['note', []]]);
+    });
+
+    it('should leave out the fields that are hidden, or that are when_set (or say nothing) and have no value', () => {
+        const fields = [
+            makeField({id: 'always_set', type: 'text', attrs: {visibility: 'always', sort_order: 1}}),
+            makeField({id: 'always_empty', type: 'text', attrs: {visibility: 'always', sort_order: 2}}),
+            makeField({id: 'when_set_set', type: 'text', attrs: {visibility: 'when_set', sort_order: 3}}),
+            makeField({id: 'when_set_empty', type: 'text', attrs: {visibility: 'when_set', sort_order: 4}}),
+            makeField({id: 'missing_set', type: 'text', attrs: {sort_order: 5}}),
+            makeField({id: 'missing_empty', type: 'text', attrs: {sort_order: 6}}),
+            makeField({id: 'hidden_set', type: 'text', attrs: {visibility: 'hidden', sort_order: 7}}),
+            makeField({id: 'hidden_empty', type: 'text', attrs: {visibility: 'hidden', sort_order: 8}}),
+        ];
+        const values = ['always_set', 'when_set_set', 'missing_set', 'hidden_set'].map((fieldId) => ({fieldId, value: 'x'}));
+        const attributes = resolvePostAttributes(fields, values, true);
+
+        const rows = buildPostAttributeRows(attributes, rowOptions);
+
+        expect(rows.map((row) => row.fieldId)).toEqual(['always_set', 'always_empty', 'when_set_set', 'missing_set']);
+        expect(rows.find((row) => row.fieldId === 'always_empty')?.values).toEqual([]);
+    });
+
+    it('should name users, and "Someone" for a profile that is not stored yet', () => {
+        const user = {id: 'u1', username: 'maria', firstName: '', lastName: '', nickname: ''} as unknown as UserModel;
+        const attributes = resolvePostAttributes([makeField({id: 'reviewers', type: 'multiuser'})], [{fieldId: 'reviewers', value: ['u1', 'u2']}]);
+
+        const [row] = buildPostAttributeRows(attributes, {...rowOptions, users: [user]});
+
+        expect(row.values).toEqual(['maria', 'Someone']);
+        expect(row.asChips).toBe(true);
+    });
 });
 
 describe('getPostAttributeUserIds', () => {
@@ -205,5 +323,66 @@ describe('getPostAttributeUserIds', () => {
         ]);
 
         expect(getPostAttributeUserIds(attributes)).toEqual(['u1', 'u2']);
+    });
+});
+
+describe('post attribute visibility', () => {
+    const optionsField = (visibility?: string) => makeField({id: 'level', type: 'select', attrs: {options, ...(visibility ? {visibility} : {})} as ChannelAttributeField['attrs']});
+    const textField = (visibility?: string) => makeField({id: 'note', type: 'text', attrs: visibility ? {visibility} as ChannelAttributeField['attrs'] : {}});
+
+    it.each([
+        ['always', 'always'],
+        ['when_set', 'when_set'],
+        ['hidden', 'hidden'],
+        [undefined, 'when_set'],
+        ['unheard of', 'when_set'],
+    ])('should read visibility %s as %s', (visibility, expected) => {
+        expect(getPostAttributeVisibility(textField(visibility))).toBe(expected);
+    });
+
+    describe.each([
+        ['with a value', {fieldId: 'note', value: 'x'}, true],
+        ['without a value', undefined, false],
+    ])('on a text field %s', (_label, value, hasContent) => {
+        const attribute = (visibility?: string) => resolvePostAttributes([textField(visibility)], value ? [value] : [], true)[0];
+
+        it.each([
+            ['always', hasContent, true],
+            ['when_set', hasContent, hasContent],
+            [undefined, hasContent, hasContent],
+            ['hidden', false, false],
+        ])('should treat visibility %s as chip %s and row %s', (visibility, chip, row) => {
+            expect(isPostAttributeChipVisible(attribute(visibility))).toBe(chip);
+            expect(isPostAttributeRowVisible(attribute(visibility))).toBe(row);
+        });
+    });
+
+    it('should count an option-backed value as content only when an option it names is still on the field', () => {
+        const attribute = (value: unknown) => resolvePostAttributes([optionsField()], [{fieldId: 'level', value}], true)[0];
+
+        expect(hasPostAttributeContent(attribute('a'))).toBe(true);
+        expect(hasPostAttributeContent(attribute('gone'))).toBe(false);
+        expect(hasPostAttributeContent(attribute(''))).toBe(false);
+    });
+
+    it('should count a list value as content only when it is not empty, and a multiselect only when an option remains', () => {
+        const users = resolvePostAttributes([makeField({id: 'reviewers', type: 'multiuser'})], [{fieldId: 'reviewers', value: []}], true)[0];
+        const someone = resolvePostAttributes([makeField({id: 'reviewers', type: 'multiuser'})], [{fieldId: 'reviewers', value: ['u1']}], true)[0];
+        const tags = resolvePostAttributes([makeField({id: 'tags', type: 'multiselect', attrs: {options}})], [{fieldId: 'tags', value: ['gone', 'b']}], true)[0];
+        const goneTags = resolvePostAttributes([makeField({id: 'tags', type: 'multiselect', attrs: {options}})], [{fieldId: 'tags', value: ['gone']}], true)[0];
+
+        expect(hasPostAttributeContent(users)).toBe(false);
+        expect(hasPostAttributeContent(someone)).toBe(true);
+        expect(hasPostAttributeContent(tags)).toBe(true);
+        expect(hasPostAttributeContent(goneTags)).toBe(false);
+    });
+
+    it('should tell two sets of attributes apart when only a field\'s visibility changes', () => {
+        const values = [{fieldId: 'note', value: 'x'}];
+        const before = resolvePostAttributes([textField('when_set')], values);
+        const after = resolvePostAttributes([textField('hidden')], values);
+
+        expect(postAttributesSignature(before)).not.toBe(postAttributesSignature(after));
+        expect(postAttributesSignature(before)).toBe(postAttributesSignature(resolvePostAttributes([textField()], values)));
     });
 });

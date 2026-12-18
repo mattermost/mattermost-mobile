@@ -11,7 +11,9 @@ import {ActionType, License, Screens} from '@constants';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import {getPostById} from '@queries/servers/post';
-import {renderWithEverything, waitFor} from '@test/intl-test-helper';
+import {navigateToScreen} from '@screens/navigation';
+import {showPostAttributesSheet} from '@screens/post_attributes/show';
+import {fireEvent, renderWithEverything, waitFor} from '@test/intl-test-helper';
 import TestHelper from '@test/test_helper';
 
 import PostAttributes from './index';
@@ -24,6 +26,12 @@ jest.mock('@actions/remote/user', () => ({
 }));
 jest.mock('@actions/remote/post_attributes', () => ({
     resyncPostAttributeOptions: jest.fn(),
+}));
+jest.mock('@screens/post_attributes/show', () => ({
+    showPostAttributesSheet: jest.fn(),
+}));
+jest.mock('@screens/navigation', () => ({
+    navigateToScreen: jest.fn(),
 }));
 
 const serverUrl = 'post-attributes-component.test.com';
@@ -159,6 +167,42 @@ describe('PostAttributes', () => {
         expect(queryByTestId(`post_attributes.${postId}`)).toBeNull();
     });
 
+    it('should draw no chip for a hidden field, and nothing when every value is on a hidden field', async () => {
+        await seed(
+            [makeField('note', 'text', {sort_order: 1, visibility: 'hidden'}), makeField('status', 'text', {sort_order: 2})],
+            [makeValue('note', 'hidden value'), makeValue('status', 'shown value')],
+        );
+
+        const {findByText, queryByText} = await renderFor(Screens.CHANNEL);
+
+        expect(await findByText('shown value')).toBeTruthy();
+        expect(queryByText('hidden value')).toBeNull();
+    });
+
+    it('should show nothing for a post whose only values are on hidden fields', async () => {
+        await seed([makeField('note', 'text', {visibility: 'hidden'})], [makeValue('note', 'hidden value')]);
+
+        const {queryByTestId} = await renderFor(Screens.CHANNEL);
+
+        expect(queryByTestId(`post_attributes.${postId}`)).toBeNull();
+    });
+
+    it('should count only the chips that are drawn behind "+N", and say only those in the accessibility label', async () => {
+        const ids = ['a1', 'a2', 'a3', 'a4', 'a5'];
+        await seed(
+            ids.map((id) => makeField(id, 'text', {sort_order: ids.indexOf(id), visibility: id === 'a2' ? 'hidden' : 'when_set'})),
+            ids.map((id) => makeValue(id, `value ${id}`)),
+        );
+
+        const {findByText, queryByText, findByTestId} = await renderFor(Screens.CHANNEL);
+
+        expect(await findByText('value a4')).toBeTruthy();
+        expect(queryByText('value a2')).toBeNull();
+        expect(queryByText('value a5')).toBeNull();
+        expect(await findByText('+1')).toBeTruthy();
+        expect((await findByTestId(`post_attributes.${postId}`)).props.accessibilityLabel).toBe('a1: value a1, a3: value a3, a4: value a4, a5: value a5');
+    });
+
     it('should show "Attributes unavailable", and not the stored values, when the server could not load them', async () => {
         await seed([makeField('note', 'text')], [makeValue('note', 'stale')], {property_values_unavailable: true});
 
@@ -250,6 +294,19 @@ describe('PostAttributes', () => {
         await waitFor(() => expect(resyncPostAttributeOptions).toHaveBeenCalledWith(serverUrl, [{fieldId: 'status', optionIds: ['unknown-option']}]));
     });
 
+    it('should not look up the users or options of a hidden field', async () => {
+        await seed(
+            [makeField('note', 'text'), makeField('owner', 'user', {visibility: 'hidden'}), makeField('status', 'select', {options, visibility: 'hidden'})],
+            [makeValue('note', 'shown'), makeValue('owner', 'user2'), makeValue('status', 'unknown-option')],
+        );
+
+        const {findByText} = await renderFor(Screens.CHANNEL);
+        await findByText('shown');
+
+        expect(fetchMissingProfilesByIds).not.toHaveBeenCalled();
+        expect(resyncPostAttributeOptions).not.toHaveBeenCalled();
+    });
+
     it('should not ask for a field refetch when every option resolves', async () => {
         await seed([makeField('status', 'select', {options})], [makeValue('status', 'red')]);
 
@@ -257,5 +314,73 @@ describe('PostAttributes', () => {
         await findByText('Red');
 
         expect(resyncPostAttributeOptions).not.toHaveBeenCalled();
+    });
+
+    describe('opening the attributes', () => {
+        const seedFive = async () => {
+            const ids = ['a1', 'a2', 'a3', 'a4', 'a5'];
+            await seed(ids.map((id) => makeField(id, 'text')), ids.map((id) => makeValue(id, `value ${id}`)));
+        };
+
+        it('should open the attributes of the post when the row is pressed', async () => {
+            await seedFive();
+            const {findByTestId} = await renderFor(Screens.CHANNEL);
+
+            fireEvent.press(await findByTestId(`post_attributes.${postId}`));
+
+            expect(showPostAttributesSheet).toHaveBeenCalledTimes(1);
+            expect(showPostAttributesSheet).toHaveBeenCalledWith(postId);
+        });
+
+        it('should open the attributes of the post when the "+N" chip is pressed', async () => {
+            await seedFive();
+            const {findByText} = await renderFor(Screens.CHANNEL);
+
+            fireEvent.press(await findByText('+2'));
+
+            expect(showPostAttributesSheet).toHaveBeenCalledWith(postId);
+        });
+
+        it('should not open the attributes when the row says the attributes are unavailable', async () => {
+            await seed([makeField('note', 'text')], [], {property_values_unavailable: true});
+            const {findByText} = await renderFor(Screens.CHANNEL);
+
+            fireEvent.press(await findByText('Attributes unavailable'));
+
+            expect(showPostAttributesSheet).not.toHaveBeenCalled();
+        });
+
+        it('should open the post options, with the screen, when the row is long pressed', async () => {
+            await seedFive();
+            const {findByTestId} = await renderFor(Screens.THREAD);
+
+            fireEvent(await findByTestId(`post_attributes.${postId}`), 'longPress');
+
+            await waitFor(() => expect(navigateToScreen).toHaveBeenCalledWith(Screens.POST_OPTIONS, {sourceScreen: Screens.THREAD, postId, showAddReaction: true}));
+            expect(showPostAttributesSheet).not.toHaveBeenCalled();
+        });
+
+        it('should list every chip in the accessibility label, the ones behind "+N" too', async () => {
+            await seedFive();
+            const {findByTestId} = await renderFor(Screens.CHANNEL);
+
+            const row = await findByTestId(`post_attributes.${postId}`);
+
+            expect(row.props.accessibilityRole).toBe('button');
+            expect(row.props.accessibilityLabel).toBe('a1: value a1, a2: value a2, a3: value a3, a4: value a4, a5: value a5');
+            expect(row.props.accessibilityHint).toBe('Opens the attributes of this post');
+        });
+
+        it('should show the unavailable text as plain text, with no button role, hint or long press', async () => {
+            await seed([makeField('note', 'text')], [], {property_values_unavailable: true});
+            const {findByTestId, findByText} = await renderFor(Screens.CHANNEL);
+
+            const row = await findByTestId(`post_attributes.${postId}`);
+
+            expect(await findByText('Attributes unavailable')).toBeTruthy();
+            expect(row.props.accessibilityRole).toBeUndefined();
+            expect(row.props.accessibilityHint).toBeUndefined();
+            expect(row.props.onLongPress).toBeUndefined();
+        });
     });
 });

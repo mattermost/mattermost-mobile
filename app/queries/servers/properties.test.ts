@@ -1,18 +1,19 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
-/* eslint-disable max-lines */
 
 import {waitFor} from '@testing-library/react-native';
 import {firstValueFrom} from 'rxjs';
 
 import {setAccessControlGroupId} from '@actions/local/channel_attributes';
-import {License} from '@constants';
+import {ActionType, License} from '@constants';
 import {FEATURE_FLAG_CHANNEL_ATTRIBUTES, FEATURE_FLAG_CHANNEL_ATTRIBUTES_REQUIRED} from '@constants/channel_attributes';
 import {CLASSIFICATIONS_SYSTEM_VALUE_TARGET_ID, FEATURE_FLAG_CLASSIFICATION_MARKINGS} from '@constants/classification';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import {FEATURE_FLAG_POST_ATTRIBUTES} from '@constants/post_attributes';
 import DatabaseManager from '@database/manager';
+import TestHelper from '@test/test_helper';
 
+import {getPostById} from './post';
 import {
     getEnabledAccessControlObjectTypes,
     getPostAttributesPropertyGroup,
@@ -24,6 +25,7 @@ import {
     observeClassificationBannerState,
     observeClassificationMarkingsEnabled,
     observePostAttributesEnabled,
+    observePostHasAttributesToShow,
     observeResolvedChannelAttributes,
     observeResolvedPostAttributes,
 } from './properties';
@@ -605,6 +607,20 @@ describe('post attributes', () => {
             expect(await firstValueFrom(observeResolvedPostAttributes(database, postId))).toHaveLength(0);
         });
 
+        it('should list the fields this post has no value for when asked, in the same order', async () => {
+            await seedFields([
+                postField(),
+                postField({id: 'pf-unset', name: 'unset', attrs: {sort_order: 0}}),
+                postField({id: 'pf-channel', object_type: 'channel'}),
+            ]);
+            await seedValues([postValue()]);
+
+            const resolved = await firstValueFrom(observeResolvedPostAttributes(database, postId, true));
+
+            expect(resolved.map((r) => r.field.id)).toEqual(['pf-unset', 'pf-1']);
+            expect(resolved.map((r) => r.displayValue)).toEqual(['', 'Open']);
+        });
+
         it('should re-emit when the value changes and when it is removed', async () => {
             await seedFields([postField()]);
             await seedValues([postValue()]);
@@ -617,6 +633,61 @@ describe('post attributes', () => {
             await operator.handlePropertyValues({values: [], targetId: postId, groupId, prepareRecordsOnly: false});
             await waitFor(() => expect(emissions).toEqual([['Open'], ['Opened'], []]));
             subscription.unsubscribe();
+        });
+    });
+
+    describe('observePostHasAttributesToShow', () => {
+        const postField = () => makeField({id: 'pf-1', name: 'status', object_type: 'post', target_type: 'system', attrs: {}, type: 'text'});
+        const postValue = () => makeValue({id: 'pv-1', target_id: postId, target_type: 'post', field_id: 'pf-1', value: 'x'});
+        const savePost = async (metadata: PostMetadata = {}) => {
+            await operator.handlePosts({
+                actionType: ActionType.POSTS.RECEIVED_IN_CHANNEL,
+                order: [postId],
+                posts: [TestHelper.fakePost({id: postId, channel_id: 'channel1', metadata})],
+                prepareRecordsOnly: false,
+            });
+            return (await getPostById(database, postId))!;
+        };
+
+        it('should be true for a post with a value, and false for one without', async () => {
+            await enablePostAttributes();
+            await seedFields([postField()]);
+            const post = await savePost();
+
+            expect(await firstValueFrom(observePostHasAttributesToShow(database, post))).toBe(false);
+
+            await seedValues([postValue()]);
+            expect(await firstValueFrom(observePostHasAttributesToShow(database, post))).toBe(true);
+        });
+
+        it('should be false for a post whose only values are on hidden fields, and true once a visible one has a value', async () => {
+            await enablePostAttributes();
+            await seedFields([{...postField(), attrs: {visibility: 'hidden'}}, {...postField(), id: 'pf-2', name: 'other'}]);
+            await seedValues([postValue()]);
+            const post = await savePost();
+
+            expect(await firstValueFrom(observePostHasAttributesToShow(database, post))).toBe(false);
+
+            await seedValues([{...postValue(), id: 'pv-2', field_id: 'pf-2'}]);
+            expect(await firstValueFrom(observePostHasAttributesToShow(database, post))).toBe(true);
+        });
+
+        it('should be true for a post the server could not load the values of, whatever is stored', async () => {
+            await enablePostAttributes();
+            await seedFields([postField()]);
+            const post = await savePost({property_values_unavailable: true});
+
+            expect(await firstValueFrom(observePostHasAttributesToShow(database, post))).toBe(true);
+        });
+
+        it('should be false while post attributes are off', async () => {
+            await enablePostAttributes();
+            await seedFields([postField()]);
+            await seedValues([postValue()]);
+            const post = await savePost();
+            await seedConfig([{id: FEATURE_FLAG_POST_ATTRIBUTES, value: 'false'}]);
+
+            expect(await firstValueFrom(observePostHasAttributesToShow(database, post))).toBe(false);
         });
     });
 });

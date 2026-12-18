@@ -25,11 +25,14 @@ import {
 } from '@utils/channel_attributes';
 import {deriveClassificationBannerState} from '@utils/classification';
 import {isMinimumLicenseTier} from '@utils/helpers';
-import {resolvePostAttributes} from '@utils/post_attributes';
+import {isPostAttributeChipVisible, postAttributesSignature, resolvePostAttributes} from '@utils/post_attributes';
 
 import {getConfigValue, getLicense, observeConfigBooleanValue, observeIsMinimumLicenseTier} from './system';
+import {observeTeammateNameDisplay, queryUsersById} from './user';
 
 import type {PropertyFieldModel, PropertyValueModel, SystemModel} from '@database/models/server';
+import type PostModel from '@typings/database/models/servers/post';
+import type UserModel from '@typings/database/models/servers/user';
 
 const {SERVER: {PROPERTY_FIELD, PROPERTY_VALUE, SYSTEM}} = MM_TABLES;
 
@@ -297,25 +300,71 @@ export const observePostAttributeFields = (database: Database) => {
 };
 
 /**
- * The post attributes this post has a value for, in display order.
+ * The post attributes this post has a value for, in display order. With `includeUnset`, every
+ * post attribute the user can see, the ones without a value included.
  */
 export const observeResolvedPostAttributes = (
     database: Database,
     postId: string,
+    includeUnset = false,
 ): Observable<ResolvedChannelAttribute[]> => {
     return combineLatest([
         observePostAttributeFields(database),
         observePropertyValuesByTargetId(database, postId),
     ]).pipe(
         map(([fields, values]) => {
-            const attributes = resolvePostAttributes(fields, values);
+            const attributes = resolvePostAttributes(fields, values, includeUnset);
 
-            // Snapshot; see resolvedAttributesSignature.
-            return {attributes, signature: resolvedAttributesSignature(attributes)};
+            // Snapshot; see postAttributesSignature.
+            return {attributes, signature: postAttributesSignature(attributes)};
         }),
         distinctUntilChanged((a, b) => a.signature === b.signature),
         map(({attributes}) => attributes),
     );
+};
+
+/**
+ * Whether the server could not load the post's values: the ones we hold may be stale.
+ */
+export const observePostAttributesUnavailable = (post: PostModel) => {
+    return post.observe().pipe(map((p) => p.metadata?.property_values_unavailable === true));
+};
+
+/**
+ * Whether the post has something to show in its Attributes sheet: a value that earns a chip, or
+ * the server's word that it could not load them. False while post attributes are off.
+ */
+export const observePostHasAttributesToShow = (database: Database, post: PostModel) => {
+    return observePostAttributesEnabled(database).pipe(
+        switchMap((enabled) => {
+            if (!enabled) {
+                return of$(false);
+            }
+
+            return combineLatest([
+                observeResolvedPostAttributes(database, post.id).pipe(map((attributes) => attributes.some(isPostAttributeChipVisible))),
+                observePostAttributesUnavailable(post),
+            ]).pipe(map(([hasValues, unavailable]) => hasValues || unavailable));
+        }),
+        distinctUntilChanged(),
+    );
+};
+
+const NO_USERS = {users: [] as UserModel[], teammateNameDisplay: ''};
+
+/**
+ * The users that user and multiuser attributes name, and the display setting that says how to
+ * write their names.
+ */
+export const observePostAttributeUserInfo = (database: Database, userIds: string[]) => {
+    if (!userIds.length) {
+        return of$(NO_USERS);
+    }
+
+    return combineLatest([
+        queryUsersById(database, userIds).observeWithColumns(['username', 'first_name', 'last_name', 'nickname']),
+        observeTeammateNameDisplay(database),
+    ]).pipe(map(([users, teammateNameDisplay]) => ({users, teammateNameDisplay})));
 };
 
 export const observeChannelAttributeBanner = (

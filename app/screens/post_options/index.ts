@@ -9,11 +9,13 @@ import {Permissions, Post, Screens} from '@constants';
 import {RenderPermissionAction} from '@constants/access_control';
 import {AppBindingLocations} from '@constants/apps';
 import {MAX_ALLOWED_REACTIONS} from '@constants/emoji';
+import {POST_ATTRIBUTE_SURFACES} from '@constants/post_attributes';
 import {withServerUrl} from '@context/server';
 import {DEFAULT_LOCALE} from '@i18n';
 import AppsManager from '@managers/apps_manager';
 import {observeChannel, observeIsReadOnlyChannel, observeIsChannelAutotranslated, observeChannelInfo} from '@queries/servers/channel';
 import {observePost, observePostSaved} from '@queries/servers/post';
+import {observePostHasAttributesToShow} from '@queries/servers/properties';
 import {observeReactionsForPost} from '@queries/servers/reaction';
 import {observeChannelActionDenied} from '@queries/servers/render_permissions';
 import {observePermissionForChannel, observePermissionForPost} from '@queries/servers/role';
@@ -178,6 +180,9 @@ const enhanced = withObservables([], ({combinedPost, post, showAddReaction, sour
         switchMap((enabled) => (enabled ? observeThreadById(database, post.id) : of$(undefined))),
     );
 
+    // The server hydrates values only on the screens that show chips.
+    const canShowAttributes = POST_ATTRIBUTE_SURFACES.has(sourceScreen) ? observePostHasAttributesToShow(database, post) : of$(false);
+
     const canViewTranslation = observeIsChannelAutotranslated(database, post.channelId).pipe(
         combineLatestWith(currentUser),
         switchMap(([isAutotranslated, user]) => {
@@ -208,6 +213,7 @@ const enhanced = withObservables([], ({combinedPost, post, showAddReaction, sour
     return {
         canMarkAsUnread,
         canAddReaction,
+        canShowAttributes,
         canDelete,
         canReply,
         canPin,

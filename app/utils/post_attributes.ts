@@ -7,6 +7,7 @@ import {
     getPropertyFieldLabel,
     isPropertyValueSet,
     resolveChannelAttributes,
+    resolvedAttributesSignature,
     type ChannelAttributeField,
     type ChannelAttributeValue,
     type ResolvedChannelAttribute,
@@ -70,12 +71,14 @@ export function getPostAttributeChipColors(color: string | undefined, theme: The
 }
 
 /**
- * Every post attribute the post has a value for, in display order. Resolves like a channel
- * attribute: options by id, sorted by sort_order then name. A user value keeps its raw user
- * ids in displayValues, for the chip to turn into names.
+ * Every post attribute the post has a value for, in display order, or every post attribute
+ * with `includeUnset`. Resolves like a channel attribute: options by id, sorted by sort_order
+ * then name. A user value keeps its raw user ids in displayValues, for the chip to turn into
+ * names.
  */
-export function resolvePostAttributes(fields: ChannelAttributeField[], values: ChannelAttributeValue[]): ResolvedChannelAttribute[] {
-    return resolveChannelAttributes(fields, values).filter((attribute) => isPropertyValueSet(attribute.rawValue));
+export function resolvePostAttributes(fields: ChannelAttributeField[], values: ChannelAttributeValue[], includeUnset = false): ResolvedChannelAttribute[] {
+    const resolved = resolveChannelAttributes(fields, values);
+    return includeUnset ? resolved : resolved.filter((attribute) => isPropertyValueSet(attribute.rawValue));
 }
 
 export type PostAttributeChipData = {
@@ -112,6 +115,8 @@ export function getPostAttributeUserIds(attributes: ResolvedChannelAttribute[]):
     return [...ids];
 }
 
+const mapUsersById = (users: UserModel[]) => new Map(users.map((user) => [user.id, user]));
+
 function joinValues(values: string[], formatMore: ChipTextOptions['formatMore']) {
     if (values.length >= POST_ATTRIBUTE_CHIP_COUNT_THRESHOLD) {
         return formatMore(values[0], values.length - 1);
@@ -119,51 +124,164 @@ function joinValues(values: string[], formatMore: ChipTextOptions['formatMore'])
     return values.join(', ');
 }
 
+type AttributeValues = {
+
+    // The names to show, in order. Empty when nothing is left to show.
+    values: string[];
+
+    // The colour of the one option the attribute shows, when it shows exactly one.
+    singleOptionColor?: string;
+};
+
+// The field's options that the value names, in value order. An option id the field no longer has is left out.
+function getChosenOptions(attribute: ResolvedChannelAttribute) {
+    const options = attribute.field.attrs?.options ?? [];
+    return toList(attribute.rawValue).flatMap((id) => options.filter((option) => option.id === id));
+}
+
 /**
- * One chip per attribute: a select's option name, a multiselect's names joined, a user's
- * display name, a text value as it is. Three values or more read "{first} + {n} more". The
- * chip takes its option's colour only when it shows exactly one option.
- *
- * An option id the field no longer has is left out, like a deleted option on the webapp.
- * Returns undefined when nothing is left to show.
+ * What an attribute shows, one string per value: a select's option name, a multiselect's names,
+ * a user's display name, a text value as it is. An option id the field no longer has is left out,
+ * like a deleted option on the webapp.
  */
-export function buildPostAttributeChip(attribute: ResolvedChannelAttribute, {theme, usersById, locale, teammateNameDisplay, formatMore}: ChipTextOptions): PostAttributeChipData | undefined {
+function getAttributeValues(attribute: ResolvedChannelAttribute, {usersById, locale, teammateNameDisplay}: Pick<ChipTextOptions, 'usersById' | 'locale' | 'teammateNameDisplay'>): AttributeValues {
     const {field} = attribute;
-    let values: string[];
-    let singleOptionColor: string | undefined;
 
     if (USER_FIELD_TYPES.has(field.type)) {
-        values = toList(attribute.rawValue).map((id) => displayUsername(usersById.get(id), locale, teammateNameDisplay));
-    } else if (OPTION_BACKED_FIELD_TYPES.has(field.type)) {
-        const options = field.attrs?.options ?? [];
-        const chosen = toList(attribute.rawValue).flatMap((id) => options.filter((option) => option.id === id));
-        values = chosen.map((option) => option.name);
-        singleOptionColor = chosen.length === 1 ? chosen[0].color : undefined;
-    } else {
-        values = attribute.displayValues.map((entry) => entry.value).filter(Boolean);
-        singleOptionColor = attribute.displayValues.length === 1 ? attribute.displayValues[0].color : undefined;
+        return {values: toList(attribute.rawValue).map((id) => displayUsername(usersById.get(id), locale, teammateNameDisplay))};
     }
 
-    if (!values.length) {
-        return undefined;
+    if (OPTION_BACKED_FIELD_TYPES.has(field.type)) {
+        const chosen = getChosenOptions(attribute);
+        return {
+            values: chosen.map((option) => option.name),
+            singleOptionColor: chosen.length === 1 ? chosen[0].color : undefined,
+        };
     }
 
     return {
-        fieldId: field.id,
-        label: getPropertyFieldLabel(field),
-        text: joinValues(values, formatMore),
-        colors: getPostAttributeChipColors(singleOptionColor, theme),
+        values: attribute.displayValues.map((entry) => entry.value).filter(Boolean),
+        singleOptionColor: attribute.displayValues.length === 1 ? attribute.displayValues[0].color : undefined,
     };
+}
+
+type PostAttributeVisibility = NonNullable<PropertyFieldAttrs['visibility']>;
+
+/** Where a post attribute shows when it has no value. A missing or unknown value means 'when_set'. */
+export function getPostAttributeVisibility(field: ChannelAttributeField): PostAttributeVisibility {
+    const {visibility} = field.attrs ?? {};
+    return visibility === 'always' || visibility === 'hidden' ? visibility : 'when_set';
+}
+
+/**
+ * Whether the attribute has anything to show: a stored value that names at least one option the
+ * field still has, or at least one user, or a non-empty text. A value that resolves to nothing,
+ * such as an option-backed value whose options are all gone, counts as no value.
+ */
+export function hasPostAttributeContent(attribute: ResolvedChannelAttribute): boolean {
+    if (!isPropertyValueSet(attribute.rawValue)) {
+        return false;
+    }
+
+    const {field} = attribute;
+    if (USER_FIELD_TYPES.has(field.type)) {
+        return toList(attribute.rawValue).length > 0;
+    }
+
+    if (OPTION_BACKED_FIELD_TYPES.has(field.type)) {
+        return getChosenOptions(attribute).length > 0;
+    }
+
+    return attribute.displayValues.some((entry) => Boolean(entry.value));
+}
+
+/**
+ * What a render of the resolved post attributes depends on. resolvedAttributesSignature knows
+ * nothing of a field's visibility, which decides what the chips, the sheet and the post options
+ * show, so it is added here.
+ */
+export function postAttributesSignature(attributes: ResolvedChannelAttribute[]): string {
+    return [
+        resolvedAttributesSignature(attributes),
+        attributes.map((attribute) => getPostAttributeVisibility(attribute.field)).join(','),
+    ].join('#');
+}
+
+/** Whether the attribute earns a chip under the post: it has content, and it isn't hidden. */
+export function isPostAttributeChipVisible(attribute: ResolvedChannelAttribute): boolean {
+    return getPostAttributeVisibility(attribute.field) !== 'hidden' && hasPostAttributeContent(attribute);
+}
+
+/**
+ * Whether the attribute gets a row in the Attributes sheet: never when hidden, always when
+ * 'always' (an empty row is something the user can fill in), and once it has content otherwise.
+ */
+export function isPostAttributeRowVisible(attribute: ResolvedChannelAttribute): boolean {
+    const visibility = getPostAttributeVisibility(attribute.field);
+    return visibility === 'always' || (visibility === 'when_set' && hasPostAttributeContent(attribute));
+}
+
+/**
+ * One chip per attribute: the values joined, and three values or more read "{first} + {n} more".
+ * The chip takes its option's colour only when it shows exactly one option.
+ *
+ * Returns undefined when nothing is left to show, or the field is hidden.
+ */
+export function buildPostAttributeChip(attribute: ResolvedChannelAttribute, options: ChipTextOptions): PostAttributeChipData | undefined {
+    if (!isPostAttributeChipVisible(attribute)) {
+        return undefined;
+    }
+
+    const {values, singleOptionColor} = getAttributeValues(attribute, options);
+    return {
+        fieldId: attribute.field.id,
+        label: getPropertyFieldLabel(attribute.field),
+        text: joinValues(values, options.formatMore),
+        colors: getPostAttributeChipColors(singleOptionColor, options.theme),
+    };
+}
+
+export type PostAttributeRowData = {
+    fieldId: string;
+    label: string;
+
+    // Every value in full. Empty when the post has no value for the field.
+    values: string[];
+
+    // Options and users read as chips, one per value. Anything else is text.
+    asChips: boolean;
+
+    // Set when the row shows exactly one option with a colour.
+    colors?: PostAttributeChipColors;
+};
+
+/**
+ * One row per attribute that isPostAttributeRowVisible accepts, with every value in full: no
+ * "{first} + {n} more", and no limit on length. The colour follows the chip rule.
+ */
+export function buildPostAttributeRows(attributes: ResolvedChannelAttribute[], {theme, users, locale, teammateNameDisplay}: Pick<ChipTextOptions, 'theme' | 'locale' | 'teammateNameDisplay'> & {users: UserModel[]}): PostAttributeRowData[] {
+    const rowOptions = {locale, teammateNameDisplay, usersById: mapUsersById(users)};
+    return attributes.filter(isPostAttributeRowVisible).map((attribute) => {
+        const {values, singleOptionColor} = getAttributeValues(attribute, rowOptions);
+        return {
+            fieldId: attribute.field.id,
+            label: getPropertyFieldLabel(attribute.field),
+            values,
+            asChips: USER_FIELD_TYPES.has(attribute.field.type) || OPTION_BACKED_FIELD_TYPES.has(attribute.field.type),
+            colors: getPostAttributeChipColors(singleOptionColor, theme),
+        };
+    });
 }
 
 /**
  * The chips to show under a post: the first MAX_VISIBLE_POST_ATTRIBUTE_CHIPS, and how many
- * more there are.
+ * more there are. `all` holds every chip, for the row's accessibility label.
  */
 export function buildPostAttributeChips(attributes: ResolvedChannelAttribute[], {users, ...options}: Omit<ChipTextOptions, 'usersById'> & {users: UserModel[]}) {
-    const chipOptions = {...options, usersById: new Map(users.map((user) => [user.id, user]))};
+    const chipOptions = {...options, usersById: mapUsersById(users)};
     const chips = attributes.flatMap((attribute) => buildPostAttributeChip(attribute, chipOptions) ?? []);
     return {
+        all: chips,
         visible: chips.slice(0, MAX_VISIBLE_POST_ATTRIBUTE_CHIPS),
         hiddenCount: Math.max(0, chips.length - MAX_VISIBLE_POST_ATTRIBUTE_CHIPS),
     };
