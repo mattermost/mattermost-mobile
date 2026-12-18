@@ -244,6 +244,16 @@ describe('handlePosts: post attribute values', () => {
         expect(await storedValues()).toEqual(['val-p2-f1']);
     });
 
+    it('should store no values from the metadata of a post received as deleted', async () => {
+        await handle([makePost('p1')]);
+        await seed([makeValue('p1', 'f1', 'a')]);
+        const deleted = makePost('p1', {delete_at: 2000, update_at: 2000, metadata: {property_values: [makeValue('p1', 'f2', 'b')], property_values_unavailable: false}});
+
+        await handle([deleted]);
+
+        expect(await storedValues('p1')).toEqual([]);
+    });
+
     it('should delete a value stored for a post after the deletion looked it up', async () => {
         await handle([makePost('p1')]);
         const write = database.write.bind(database);

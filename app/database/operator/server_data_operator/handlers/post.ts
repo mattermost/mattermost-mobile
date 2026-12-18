@@ -636,7 +636,10 @@ const PostHandler = <TBase extends Constructor<ServerDataOperatorBase & Properti
                         // transformer does when the key is missing.
                         delete data.property_values_unavailable;
                     }
-                    if (!isSuperseded && !touched) {
+
+                    // A post received as deleted is removed with its values below; taking its
+                    // values here would store them again after that.
+                    if (!isSuperseded && !touched && post.delete_at === 0) {
                         if (data.property_values?.length) {
                             propertyValues.push(...data.property_values);
                         }
