@@ -41,7 +41,7 @@ export async function newRtcdConnection(
         throw new Error('calls: rtcd does not support phone targets');
     }
 
-    const {channelID} = target;
+    const {channelID, expectedPostID} = target;
     await onChannelResolved(channelID);
 
     let peer: RTCPeer | null = null;
@@ -325,6 +325,7 @@ export async function newRtcdConnection(
                 threadID: rootId,
                 av1Support,
                 dcSignaling: config.EnableDCSignaling,
+                expectedPostID,
             });
         }
     });

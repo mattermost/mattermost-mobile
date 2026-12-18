@@ -185,6 +185,29 @@ describe('newRtcdConnection', () => {
         expect(wsSend).toHaveBeenCalledWith('reconnect', {channelID: 'channelID', originalConnID: 'originalConnID', prevConnID: 'prevConnID'});
     });
 
+    it('should send the expected post in the join so the server only joins the rung call', async () => {
+        const wsSend = jest.fn();
+
+        // @ts-ignore
+        WebSocketClient.mockImplementation(() => ({
+            initialize: jest.fn(),
+            on: (event: string, handler: any) => {
+                if (event === 'open') {
+                    handler();
+                }
+            },
+            send: wsSend,
+        }));
+
+        await newRtcdConnection('http://localhost:8065', {type: 'channel', channelID: 'channelID', expectedPostID: 'postID'}, () => {}, onChannelResolved,
+            () => {},
+            true,
+            mockIntl,
+        );
+
+        expect(wsSend).toHaveBeenCalledWith('join', expect.objectContaining({channelID: 'channelID', expectedPostID: 'postID'}));
+    });
+
     it('should start the audio session and route manager on join, and stop both on disconnect', async () => {
         const wsSend = jest.fn();
 
