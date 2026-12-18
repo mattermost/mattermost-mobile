@@ -62,7 +62,9 @@ jobs:
 
       - name: ci/ccache-stats
         if: always()
-        run: ccache --show-stats
+        run: |
+          ccache --show-stats
+          echo "ccache-clang invocations in the gym log: $(cat ~/Library/Logs/gym/*.log 2>/dev/null | grep -c ccache-clang || true)"
 
       - name: ci/upload-ios-pr-s3-bucket
         env:

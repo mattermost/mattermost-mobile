@@ -190,22 +190,22 @@ runs:
 
     # USE_CCACHE must be set before pod install: react_native_post_install reads it
     # to point CC/CXX at React Native's ccache wrappers.
+    # The cache lives in ccache's default directory: compiler invocations under
+    # xcodebuild need not see CCACHE_* variables set for the job.
     - name: ci/setup-ccache
+      id: ccache
       if: inputs.ccache == 'true'
       shell: bash
       run: |
         command -v ccache >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install ccache
-        {
-          echo "USE_CCACHE=1"
-          echo "CCACHE_DIR=$HOME/.ccache-ios"
-          echo "CCACHE_MAXSIZE=3G"
-        } >> "$GITHUB_ENV"
+        echo "USE_CCACHE=1" >> "$GITHUB_ENV"
+        echo "dir=$(ccache --get-config cache_dir)" >> "$GITHUB_OUTPUT"
 
     - name: Cache ccache
       if: inputs.ccache == 'true' && inputs.save-cache != 'false'
       uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
       with:
-        path: ~/.ccache-ios
+        path: ${{ steps.ccache.outputs.dir }}
         key: ${{ runner.os }}-${{ runner.arch }}-ccache-ios-${{ github.job }}-${{ github.sha }}
         restore-keys: |
           ${{ runner.os }}-${{ runner.arch }}-ccache-ios-${{ github.job }}-
@@ -214,7 +214,7 @@ runs:
       if: inputs.ccache == 'true' && inputs.save-cache == 'false'
       uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
       with:
-        path: ~/.ccache-ios
+        path: ${{ steps.ccache.outputs.dir }}
         key: ${{ runner.os }}-${{ runner.arch }}-ccache-ios-${{ github.job }}-${{ github.sha }}
         restore-keys: |
           ${{ runner.os }}-${{ runner.arch }}-ccache-ios-${{ github.job }}-
