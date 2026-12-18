@@ -24,6 +24,9 @@ const DEFAULT_OPTIONS = {
     forceConnection: true,
 };
 const TLS_HANDSHARE_ERROR = 1015;
+const GOING_AWAY_CLOSE_CODE = 1001;
+const GOING_AWAY_RETRY_TIME = 100;
+const GOING_AWAY_JITTER_RANGE = 400;
 
 export default class WebSocketClient {
     private conn?: WebSocketClientInterface;
@@ -35,6 +38,7 @@ export default class WebSocketClient {
     private url = '';
     private serverUrl: string;
     private connectFailCount = 0;
+    private goingAwayRetryPending = false;
 
     private pingInterval: NodeJS.Timeout | undefined;
     private waitingForPong: boolean = false;
@@ -189,6 +193,7 @@ export default class WebSocketClient {
         this.conn!.onOpen(() => {
             clearTimeout(this.connectionTimeout);
             clearInterval(this.pingInterval);
+            this.goingAwayRetryPending = false;
 
             // No need to reset sequence number here.
             if (!reliableWebSockets) {
@@ -266,25 +271,44 @@ export default class WebSocketClient {
                 return;
             }
 
+            // Only one fast retry per episode: native transport errors can also surface as 1001,
+            // so a 1001 right after a fast retry backs off like any other failure.
+            const isGoingAway = !this.goingAwayRetryPending && Boolean(
+                ev.message &&
+                typeof ev.message === 'object' &&
+                'code' in ev.message &&
+                ev.message.code === GOING_AWAY_CLOSE_CODE,
+            );
+            if (isGoingAway) {
+                this.goingAwayRetryPending = true;
+            }
+
             if (this.connectFailCount === 0) {
                 logInfo('websocket closed', this.url);
             }
 
-            this.connectFailCount++;
+            if (!isGoingAway) {
+                this.connectFailCount++;
 
-            if (this.closeCallback) {
-                this.closeCallback(this.connectFailCount);
+                if (this.closeCallback) {
+                    this.closeCallback(this.connectFailCount);
+                }
             }
 
             if (this.stop) {
                 return;
             }
 
-            let retryTime = MIN_WEBSOCKET_RETRY_TIME;
+            let retryTime: number;
+            if (isGoingAway) {
+                retryTime = GOING_AWAY_RETRY_TIME + (Math.random() * GOING_AWAY_JITTER_RANGE);
+            } else {
+                retryTime = MIN_WEBSOCKET_RETRY_TIME;
 
-            // If we've failed a bunch of connections then start backing off
-            if (this.connectFailCount > MAX_WEBSOCKET_FAILS) {
-                retryTime = Math.min(MIN_WEBSOCKET_RETRY_TIME * this.connectFailCount, MAX_WEBSOCKET_RETRY_TIME);
+                // If we've failed a bunch of connections then start backing off
+                if (this.connectFailCount > MAX_WEBSOCKET_FAILS) {
+                    retryTime = Math.min(MIN_WEBSOCKET_RETRY_TIME * this.connectFailCount, MAX_WEBSOCKET_RETRY_TIME);
+                }
             }
 
             this.connectionTimeout = setTimeout(
@@ -408,6 +432,7 @@ export default class WebSocketClient {
     public close(stop = false) {
         this.stop = stop;
         this.connectFailCount = 0;
+        this.goingAwayRetryPending = false;
         this.responseSequence = 1;
         clearTimeout(this.connectionTimeout);
         clearInterval(this.pingInterval);
