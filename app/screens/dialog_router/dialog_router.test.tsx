@@ -494,6 +494,51 @@ describe('DialogRouter', () => {
             });
         });
 
+        it('should keep completed-step answers when the current step is refreshed before submit', async () => {
+            // Step 1 submit advances to step 2.
+            mockInteractiveDialogAdapter.convertResponseToAppCall.mockReturnValueOnce({
+                data: {type: 'form', form: {callback_id: 'test-callback', title: 'Step 2', elements: stepTwoElements}},
+            } as any);
+            // Step 2 submit completes the dialog.
+            mockInteractiveDialogAdapter.convertResponseToAppCall.mockReturnValueOnce({
+                data: {type: 'ok'},
+            } as any);
+            // A refresh of step 2 returns step 2 unchanged.
+            mockSubmitInteractiveDialog.mockResolvedValue({
+                data: {type: 'form', form: {callback_id: 'test-callback', title: 'Step 2', elements: stepTwoElements}},
+            });
+
+            renderWithIntl(
+                <DialogRouter
+                    config={stepOneConfig}
+                    channelId='channel-id-1'
+                />,
+            );
+
+            const stepOneSubmit = mockAppsFormComponent.mock.calls[0][0].submit;
+            await act(async () => {
+                await stepOneSubmit({first_name: 'Ada'});
+            });
+
+            // Refresh step 2 (refresh_on_return) before submitting it: this must not drop
+            // first_name from step 1's accumulated answers.
+            const refreshForm = mockAppsFormComponent.mock.calls[mockAppsFormComponent.mock.calls.length - 1][0].refreshForm;
+            await act(async () => {
+                await refreshForm({confirmed: false});
+            });
+
+            const stepTwoSubmit = mockAppsFormComponent.mock.calls[mockAppsFormComponent.mock.calls.length - 1][0].submit;
+            await act(async () => {
+                await stepTwoSubmit({confirmed: true});
+            });
+
+            const finalCall = mockSubmitInteractiveDialog.mock.calls[mockSubmitInteractiveDialog.mock.calls.length - 1];
+            expect(finalCall[1].submission).toEqual({
+                first_name: 'Ada',
+                confirmed: true,
+            });
+        });
+
         it('should use the latest declaration when a field is redeclared in a later step', async () => {
             // Step 2 redeclares first_name as a bool, so the accumulated string value
             // must convert using the NEWER element definition.

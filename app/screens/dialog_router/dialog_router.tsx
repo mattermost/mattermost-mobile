@@ -34,9 +34,9 @@ function isEmptyFieldValue(value: AppFormValue | undefined): boolean {
     return !value || (Array.isArray(value) && value.length === 0);
 }
 
-// Keep only the prefills whose field name still exists in the refreshed form.
-function pickKnownPrefills(values: AppFormValues, names: Set<string | undefined>): AppFormValues {
-    return Object.fromEntries(Object.entries(values).filter(([name]) => names.has(name)));
+// Drop entries whose field name the current-step refresh removed.
+function dropNames(values: AppFormValues, names: Set<string | undefined>): AppFormValues {
+    return Object.fromEntries(Object.entries(values).filter(([name]) => !names.has(name)));
 }
 
 function applyPrefillValues(fields: AppField[], values: AppFormValues): AppField[] {
@@ -489,12 +489,18 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
                 // Drop prefills for fields the refreshed form no longer has. Otherwise a
                 // field that is removed and later returns would restore its stale saved
                 // value instead of starting empty like AppsFormComponent expects.
+                // Invalidate only the fields this step's refresh removed — names present in the
+                // form before the refresh but gone after. Completed-step answers live in
+                // accumulatedValues but were never in this step's form, so they are preserved.
                 const refreshedNames = new Set(flattenAppFields(newAppForm.fields || []).map((f) => f.name));
-                setPrefillValues((previous) => pickKnownPrefills(previous, refreshedNames));
+                const removedNames = new Set(
+                    flattenAppFields(appForm?.fields || []).map((f) => f.name).filter((name) => !refreshedNames.has(name)),
+                );
+                setPrefillValues((previous) => dropNames(previous, removedNames));
 
-                // Also drop the removed field from the submission history, so a later field
+                // Drop the removed field from the submission history too, so a later field
                 // refresh can't rebuild its prefill from accumulatedValues and resurrect it.
-                setAccumulatedValues((previous) => pickKnownPrefills(previous, refreshedNames));
+                setAccumulatedValues((previous) => dropNames(previous, removedNames));
 
                 return {
                     data: {
@@ -521,7 +527,7 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
         } catch (error) {
             return makeRefreshError(error);
         }
-    }, [currentConfig, requestRefresh, makeRefreshError, intl]);
+    }, [appForm, currentConfig, requestRefresh, makeRefreshError, intl]);
 
     // Pre-populate form fields with the values kept across a field refresh.
     // Memoized because AppsFormComponent resets its values whenever the form changes.
