@@ -39,7 +39,10 @@ const UnreadFilter = ({onlyUnreads}: Props) => {
     };
 
     return (
-        <TouchableOpacity onPress={onPress}>
+        <TouchableOpacity
+            onPress={onPress}
+            testID='channel_list_subheader.unread_filter.button'
+        >
             <View style={[styles.container, onlyUnreads && styles.filtered]}>
                 <CompassIcon
                     color={changeOpacity(onlyUnreads ? theme.sidebarBg : theme.sidebarText, 0.56)}
