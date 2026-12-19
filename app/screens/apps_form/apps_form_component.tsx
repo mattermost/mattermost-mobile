@@ -172,8 +172,17 @@ function valuesReducer(state: AppFormValues, action: ValuesAction) {
     }
 
     if (!('name' in action)) {
-        // Merge server values over user input so a refresh keeps what they typed.
-        return {...state, ...initValues(action.elements)};
+        // Merge server values over user input so a refresh keeps what they typed, but drop
+        // values for fields the refresh removed. Otherwise a later onChange would send the
+        // stale value back and a refresh that re-adds the field would restore it.
+        const names = new Set(flattenAppFields(action.elements || []).map((f) => f.name));
+        const retained: AppFormValues = {};
+        for (const key of Object.keys(state)) {
+            if (names.has(key)) {
+                retained[key] = state[key];
+            }
+        }
+        return {...retained, ...initValues(action.elements)};
     }
 
     if (state[action.name] === action.value) {
