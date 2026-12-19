@@ -499,10 +499,12 @@ describe('DialogRouter', () => {
             mockInteractiveDialogAdapter.convertResponseToAppCall.mockReturnValueOnce({
                 data: {type: 'form', form: {callback_id: 'test-callback', title: 'Step 2', elements: stepTwoElements}},
             } as any);
+
             // Step 2 submit completes the dialog.
             mockInteractiveDialogAdapter.convertResponseToAppCall.mockReturnValueOnce({
                 data: {type: 'ok'},
             } as any);
+
             // A refresh of step 2 returns step 2 unchanged.
             mockSubmitInteractiveDialog.mockResolvedValue({
                 data: {type: 'form', form: {callback_id: 'test-callback', title: 'Step 2', elements: stepTwoElements}},
@@ -1050,6 +1052,73 @@ describe('DialogRouter', () => {
             const notes = latestProps().form.fields[1];
             expect(notes.name).toBe('notes');
             expect(notes.value).toBeUndefined();
+        });
+
+        it('should not resurrect a field a field refresh removed and a later field refresh re-adds', async () => {
+            const formWithNotes = {
+                ...mockAppForm,
+                fields: [mockAppForm.fields![0], {name: 'notes', type: 'text'} as AppField],
+            };
+            const formWithoutNotes = {...mockAppForm, fields: [mockAppForm.fields![0]]};
+
+            mockSubmitInteractiveDialog.mockResolvedValue({data: {type: 'form', form: refreshedDialog}});
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue(formWithNotes);
+            renderRouter({source_url: sourceUrl});
+
+            // A field refresh saves the note.
+            await act(() => latestProps().refreshOnSelect({name: 'notes', refresh: true} as AppField, {notes: 'saved'}));
+            expect(latestProps().form.fields[1].value).toBe('saved');
+
+            // A field refresh removes the note, invalidating it.
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue(formWithoutNotes);
+            await act(() => latestProps().refreshOnSelect({name: 'test_field', refresh: true} as AppField, {}));
+
+            // A later field refresh re-adds the note without a value; it must stay empty.
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue(formWithNotes);
+            await act(() => latestProps().refreshOnSelect({name: 'test_field', refresh: true} as AppField, {}));
+
+            const notes = latestProps().form.fields[1];
+            expect(notes.name).toBe('notes');
+            expect(notes.value).toBeUndefined();
+        });
+
+        it('should drop a removed file field id from the final submission', async () => {
+            const el = (name: string, type: string): DialogElement => ({
+                name,
+                type,
+                display_name: name,
+                optional: true,
+                default: '',
+                placeholder: '',
+                help_text: '',
+                min_length: 0,
+                max_length: 0,
+                data_source: '',
+                options: [],
+            } as DialogElement);
+            const fileField = {name: 'attachment', type: 'file'} as AppField;
+            const noteField = {name: 'note', type: 'text'} as AppField;
+            const formWithFile = {...mockAppForm, fields: [fileField, noteField]};
+            const formWithoutFile = {...mockAppForm, fields: [noteField]};
+            const noteOnlyForm = {...mockConfig.dialog, elements: [el('note', 'text')]};
+
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue(formWithFile);
+            mockSubmitInteractiveDialog.mockResolvedValue({data: {type: 'form', form: noteOnlyForm}});
+            renderRouter({source_url: sourceUrl, elements: [el('attachment', 'file'), el('note', 'text')]});
+
+            // A field refresh saves an uploaded file id plus a note.
+            await act(() => latestProps().refreshOnSelect({name: 'attachment'} as AppField, {attachment: 'file-a', note: 'hi'}));
+
+            // A whole-form refresh removes the file field.
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue(formWithoutFile);
+            await act(() => latestProps().refreshForm({note: 'hi'}));
+
+            // Submitting the remaining form must not carry the removed file's id.
+            mockInteractiveDialogAdapter.convertResponseToAppCall.mockReturnValueOnce({data: {type: 'ok'}} as any);
+            await act(() => latestProps().submit({note: 'hi'}));
+
+            const finalCall = mockSubmitInteractiveDialog.mock.calls[mockSubmitInteractiveDialog.mock.calls.length - 1];
+            expect(finalCall[1].file_ids).toBeUndefined();
         });
     });
 });

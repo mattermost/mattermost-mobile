@@ -35,8 +35,15 @@ function isEmptyFieldValue(value: AppFormValue | undefined): boolean {
 }
 
 // Drop entries whose field name the current-step refresh removed.
-function dropNames(values: AppFormValues, names: Set<string | undefined>): AppFormValues {
-    return Object.fromEntries(Object.entries(values).filter(([name]) => !names.has(name)));
+function dropNames<T extends Record<string, unknown>>(values: T, names: Set<string | undefined>): T {
+    return Object.fromEntries(Object.entries(values).filter(([name]) => !names.has(name))) as T;
+}
+
+// Names present in the form before a refresh but gone after it. Completed-step answers are
+// never in the current form, so they fall outside this set and are preserved.
+function computeRemovedNames(previous: AppForm | null | undefined, next: AppForm): Set<string | undefined> {
+    const nextNames = new Set(flattenAppFields(next.fields || []).map((f) => f.name));
+    return new Set(flattenAppFields(previous?.fields || []).map((f) => f.name).filter((name) => !nextNames.has(name)));
 }
 
 function applyPrefillValues(fields: AppField[], values: AppFormValues): AppField[] {
@@ -421,25 +428,29 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
 
             // Check if we got a new dialog configuration back
             if (form) {
-                // Accumulate values from field refresh for preservation
-                const newAccumulatedValues = {...accumulatedValues, ...values};
-                setAccumulatedValues(newAccumulatedValues);
-                setAccumulatedElements(mergeElements(accumulatedElements, currentElements));
-                setPrefillValues(newAccumulatedValues);
-
-                const {submission: refreshedSubmission} = convertAppFormValuesToDialogSubmission(values, currentElements);
-                setAccumulatedFileFields(mergeFileFieldValues(accumulatedFileFields, refreshedSubmission as {[x: string]: string}, currentElements));
-
-                // Update the dialog config state with new form data
                 const newConfig = {
                     ...currentConfig,
                     dialog: form,
                 };
 
-                setCurrentConfig(newConfig);
-
-                // Convert the new dialog to AppForm
+                // Convert the new dialog to AppForm so we can tell which current-step fields
+                // this refresh removed.
                 const newAppForm = InteractiveDialogAdapter.convertToAppForm(newConfig);
+                const removedNames = computeRemovedNames(appForm, newAppForm);
+
+                // Accumulate values from field refresh for preservation, but drop any the
+                // refresh removed so a later refresh that re-adds them can't resurrect their
+                // stale value. Completed-step answers are kept (not in removedNames).
+                const newAccumulatedValues = dropNames({...accumulatedValues, ...values}, removedNames);
+                setAccumulatedValues(newAccumulatedValues);
+                setAccumulatedElements(mergeElements(accumulatedElements, currentElements));
+                setPrefillValues(newAccumulatedValues);
+
+                const {submission: refreshedSubmission} = convertAppFormValuesToDialogSubmission(values, currentElements);
+                const mergedFileFields = mergeFileFieldValues(accumulatedFileFields, refreshedSubmission as {[x: string]: string}, currentElements);
+                setAccumulatedFileFields(dropNames(mergedFileFields, removedNames));
+
+                setCurrentConfig(newConfig);
 
                 return {
                     data: {
@@ -463,7 +474,7 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
         } catch (error) {
             return makeRefreshError(error);
         }
-    }, [currentConfig, currentElements, accumulatedValues, accumulatedElements, mergeElements, accumulatedFileFields, requestRefresh, makeRefreshError]);
+    }, [appForm, currentConfig, currentElements, accumulatedValues, accumulatedElements, mergeElements, accumulatedFileFields, requestRefresh, makeRefreshError]);
 
     // Re-fetches the whole form without a selected field when a dialog stacked on top
     // of this one closes (refresh_on_return).
@@ -486,21 +497,15 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
 
                 const newAppForm = InteractiveDialogAdapter.convertToAppForm(newConfig);
 
-                // Drop prefills for fields the refreshed form no longer has. Otherwise a
-                // field that is removed and later returns would restore its stale saved
-                // value instead of starting empty like AppsFormComponent expects.
-                // Invalidate only the fields this step's refresh removed — names present in the
-                // form before the refresh but gone after. Completed-step answers live in
-                // accumulatedValues but were never in this step's form, so they are preserved.
-                const refreshedNames = new Set(flattenAppFields(newAppForm.fields || []).map((f) => f.name));
-                const removedNames = new Set(
-                    flattenAppFields(appForm?.fields || []).map((f) => f.name).filter((name) => !refreshedNames.has(name)),
-                );
+                // Invalidate only the fields this refresh removed from the current step, in
+                // every store that feeds a later prefill: the next value, submission history,
+                // and accumulated file IDs. Otherwise a removed field that returns later would
+                // restore its stale value (or file_ids) instead of starting empty. Completed-step
+                // answers were never in this form, so they are preserved.
+                const removedNames = computeRemovedNames(appForm, newAppForm);
                 setPrefillValues((previous) => dropNames(previous, removedNames));
-
-                // Drop the removed field from the submission history too, so a later field
-                // refresh can't rebuild its prefill from accumulatedValues and resurrect it.
                 setAccumulatedValues((previous) => dropNames(previous, removedNames));
+                setAccumulatedFileFields((previous) => dropNames(previous, removedNames));
 
                 return {
                     data: {
