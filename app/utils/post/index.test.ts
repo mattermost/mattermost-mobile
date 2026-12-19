@@ -14,6 +14,7 @@ import {toMilliseconds} from '@utils/datetime';
 
 import {
     areConsecutivePosts,
+    getPostTranslation,
     hasAiGeneratedMetadata,
     isFromWebhook,
     isEdited,
@@ -130,6 +131,48 @@ describe('post utils', () => {
 
             const result = areConsecutivePosts(post, previousPost, 'en');
             expect(result).toBe(false);
+        });
+    });
+
+    describe('getPostTranslation', () => {
+        const translation: PostTranslation = {
+            object: {message: 'Olá'},
+            state: 'ready',
+            source_lang: 'en',
+        };
+
+        const translatedPost = (translations: Record<string, PostTranslation>) => TestHelper.fakePostModel({metadata: {translations}});
+
+        it('should return the translation when the locale has a region subtag', () => {
+            const post = translatedPost({'pt-BR': translation});
+
+            expect(getPostTranslation(post, 'pt-BR')).toBe(translation);
+        });
+
+        it('should prefer the exact locale over the base language', () => {
+            const baseLanguageTranslation: PostTranslation = {
+                object: {message: 'Olá, mundo'},
+                state: 'ready',
+                source_lang: 'en',
+            };
+            const post = translatedPost({
+                'pt-BR': translation,
+                pt: baseLanguageTranslation,
+            });
+
+            expect(getPostTranslation(post, 'pt-BR')).toBe(translation);
+        });
+
+        it('should fall back to the base language when the exact locale is missing', () => {
+            const post = translatedPost({es: translation});
+
+            expect(getPostTranslation(post, 'es-MX')).toBe(translation);
+        });
+
+        it('should return undefined when the post has no translations', () => {
+            const post = TestHelper.fakePostModel({metadata: {}});
+
+            expect(getPostTranslation(post, 'pt-BR')).toBeUndefined();
         });
     });
 
