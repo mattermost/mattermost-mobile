@@ -967,10 +967,10 @@ test("lanes names each lane's status with the required check and each build's af
         "maestro-android": "e2e-test/maestro-android",
     });
     assert.deepEqual(JSON.parse(out.outputs.labels), {
-        "detox-ios": "detox-ios, iPhone 17 Pro",
-        "detox-ipad": "detox-ipad, iPad Pro 13-inch (M5)",
+        "detox-ios": "detox-ios",
+        "detox-ipad": "detox-ipad",
         "detox-android": "detox-android, Pixel 8 (API 35)",
-        "maestro-ios": "maestro-ios, iPhone 17 Pro",
+        "maestro-ios": "maestro-ios",
         "maestro-android": "maestro-android, Pixel 8 (API 35)",
     });
     for (const lane of ["detox-ios", "detox-ipad", "detox-android", "maestro-ios", "maestro-android"] as const) {
@@ -978,10 +978,9 @@ test("lanes names each lane's status with the required check and each build's af
         assert.ok(longest.length <= 140, longest);
     }
     const devices = JSON.parse(out.outputs.devices) as Record<string, Record<string, string>>;
-    assert.deepEqual(devices["detox-ipad"], {
-        ios_device_name: "iPad Pro 13-inch (M5)",
-        ios_device_os_name: "iOS 26.5",
-    });
+    // An iOS lane's template reads its simulator from the commit's detox/.detoxrc.json: nothing here to bump.
+    assert.deepEqual(devices["detox-ipad"], {});
+    assert.deepEqual(devices["detox-ios"], {});
     assert.deepEqual(devices["maestro-android"], {
         android_avd_name: "detox_pixel_8",
         android_api_level: "35",
@@ -1043,7 +1042,7 @@ test("build-refused keeps a lane waiver and still reports the build", async () =
     assert.equal(gh.posts[0].body.state, "error");
     assert.equal(gh.posts[1].body.state, "success");
     assert.match(String(gh.posts[1].body.description), /e2e overridden$/);
-    assert.match(String(gh.posts[1].body.description), /iPad Pro 13-inch \(M5\)/);
+    assert.match(String(gh.posts[1].body.description), /\(detox-ipad\)/);
 });
 
 test("build-refused attempts each lane's status even when the build's own status write fails", async () => {

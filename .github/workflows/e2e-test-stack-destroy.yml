@@ -46,6 +46,10 @@ on:
         description: "With on_cancel: JSON object of lane to batch name from setup"
         type: string
         default: ""
+      extra_batches:
+        description: "With on_cancel: JSON array of at most three batch names to destroy as well, for callers whose batches are not one of the fixed lanes above (the iOS compatibility run)"
+        type: string
+        default: "[]"
     secrets:
       E2E_TEST_STACK_CREDENTIALS_KEY:
         description: "The repository's credentials key, which opens the batch's sealed token"
@@ -345,6 +349,69 @@ jobs:
         with:
           caller-key: ${{ env.CALLER_KEY }}
           batch: ${{ fromJSON(inputs.batches)['maestro-android'] || 'unused' }}
+          role-arn: ${{ env.ROLE_ARN }}
+          channel: ${{ inputs.channel }}
+          credentials-key: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+
+      - name: ci/logs-extra-0
+        if: cancelled() && fromJSON(inputs.extra_batches)[0] != null
+        continue-on-error: true
+        uses: mattermost/mattermost-test-automation-toolkit/actions/e2e-test-stack/logs@d6488ead2b451fe6f6ecf687c4d46467b896b514 # main
+        with:
+          caller-key: ${{ env.CALLER_KEY }}
+          batch: ${{ fromJSON(inputs.extra_batches)[0] || 'unused' }}
+          role-arn: ${{ env.ROLE_ARN }}
+          channel: ${{ inputs.channel }}
+          credentials-key: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+
+      - name: ci/destroy-extra-0
+        if: always() && cancelled() && fromJSON(inputs.extra_batches)[0] != null
+        uses: mattermost/mattermost-test-automation-toolkit/actions/e2e-test-stack/destroy@d6488ead2b451fe6f6ecf687c4d46467b896b514 # main
+        with:
+          caller-key: ${{ env.CALLER_KEY }}
+          batch: ${{ fromJSON(inputs.extra_batches)[0] || 'unused' }}
+          role-arn: ${{ env.ROLE_ARN }}
+          channel: ${{ inputs.channel }}
+          credentials-key: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+
+      - name: ci/logs-extra-1
+        if: cancelled() && fromJSON(inputs.extra_batches)[1] != null
+        continue-on-error: true
+        uses: mattermost/mattermost-test-automation-toolkit/actions/e2e-test-stack/logs@d6488ead2b451fe6f6ecf687c4d46467b896b514 # main
+        with:
+          caller-key: ${{ env.CALLER_KEY }}
+          batch: ${{ fromJSON(inputs.extra_batches)[1] || 'unused' }}
+          role-arn: ${{ env.ROLE_ARN }}
+          channel: ${{ inputs.channel }}
+          credentials-key: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+
+      - name: ci/destroy-extra-1
+        if: always() && cancelled() && fromJSON(inputs.extra_batches)[1] != null
+        uses: mattermost/mattermost-test-automation-toolkit/actions/e2e-test-stack/destroy@d6488ead2b451fe6f6ecf687c4d46467b896b514 # main
+        with:
+          caller-key: ${{ env.CALLER_KEY }}
+          batch: ${{ fromJSON(inputs.extra_batches)[1] || 'unused' }}
+          role-arn: ${{ env.ROLE_ARN }}
+          channel: ${{ inputs.channel }}
+          credentials-key: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+
+      - name: ci/logs-extra-2
+        if: cancelled() && fromJSON(inputs.extra_batches)[2] != null
+        continue-on-error: true
+        uses: mattermost/mattermost-test-automation-toolkit/actions/e2e-test-stack/logs@d6488ead2b451fe6f6ecf687c4d46467b896b514 # main
+        with:
+          caller-key: ${{ env.CALLER_KEY }}
+          batch: ${{ fromJSON(inputs.extra_batches)[2] || 'unused' }}
+          role-arn: ${{ env.ROLE_ARN }}
+          channel: ${{ inputs.channel }}
+          credentials-key: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}
+
+      - name: ci/destroy-extra-2
+        if: always() && cancelled() && fromJSON(inputs.extra_batches)[2] != null
+        uses: mattermost/mattermost-test-automation-toolkit/actions/e2e-test-stack/destroy@d6488ead2b451fe6f6ecf687c4d46467b896b514 # main
+        with:
+          caller-key: ${{ env.CALLER_KEY }}
+          batch: ${{ fromJSON(inputs.extra_batches)[2] || 'unused' }}
           role-arn: ${{ env.ROLE_ARN }}
           channel: ${{ inputs.channel }}
           credentials-key: ${{ secrets.E2E_TEST_STACK_CREDENTIALS_KEY }}

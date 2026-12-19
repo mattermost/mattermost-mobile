@@ -64,14 +64,18 @@ on:
         description: "Workers, each with its own server"
         type: string
         default: "3"
+      ios_runner:
+        description: "Runner label of the iOS jobs: xcode-27, macos-26 or macos-15, whichever ships the simulator runtime under test"
+        type: string
+        default: "xcode-27"
       ios_device_name:
-        description: "iOS simulator name"
+        description: "Simulator name; empty uses ios.simulator in detox/.detoxrc.json"
         type: string
-        default: "iPhone 17 Pro"
+        default: ""
       ios_device_os_name:
-        description: "iOS simulator OS version"
+        description: "Simulator OS version; empty uses ios.simulator in detox/.detoxrc.json"
         type: string
-        default: "iOS 26.2"
+        default: ""
       android_avd_name:
         description: "Android emulator name; the AVD is <name>_api_<level>"
         type: string
@@ -84,6 +88,9 @@ on:
       report-url:
         description: "Test System IO report for this lane"
         value: ${{ jobs.summary.outputs.report-url || jobs.begin.outputs.report-url }}
+      device:
+        description: "The iOS simulator and version the lane ran on, read from the commit's detox/.detoxrc.json unless an input named them, formatted as device, then iOS version; empty for Android"
+        value: ${{ jobs.prepare.outputs.ios-device }}
       triage-published:
         description: "Whether triage wrote its verdict to the lane's status"
         value: ${{ jobs.triage.outputs.published }}
@@ -102,10 +109,6 @@ defaults:
 
 env:
   ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id || github.run_id }}
-  # e2e-test-ci.yml passes the lane's device, which also names its commit status. Keep the defaults identical to
-  # detox/.detoxrc.json and e2e-*-template.yml.
-  E2E_IOS_DEVICE_NAME: ${{ inputs.ios_device_name }}
-  E2E_IOS_DEVICE_OS_VERSION: ${{ inputs.ios_device_os_name }}
   E2E_ANDROID_AVD_NAME: ${{ inputs.android_avd_name }}
   E2E_ANDROID_API_LEVEL: ${{ inputs.android_api_level }}
   RUNNING_E2E: "true"
@@ -122,7 +125,21 @@ jobs:
       branch: ${{ steps.plan.outputs.branch }}
       identity: ${{ steps.plan.outputs.identity }}
       workers: ${{ steps.plan.outputs.workers }}
+      ios-device-name: ${{ steps.ios-target.outputs.name }}
+      ios-device-os: ${{ steps.ios-target.outputs.os }}
+      ios-device: ${{ steps.ios-target.outputs.label }}
     steps:
+      # runs-on takes ios_runner only from a fixed map (see dispatch-run); name a bad value here, before anything is queued.
+      - name: ci/check-runner
+        if: inputs.platform == 'ios'
+        env:
+          IOS_RUNNER: ${{ inputs.ios_runner }}
+        run: |
+          case "$IOS_RUNNER" in
+            xcode-27 | macos-26 | macos-15) ;;
+            *) echo "::error::ios_runner must be xcode-27, macos-26 or macos-15, got '${IOS_RUNNER}'"; exit 1 ;;
+          esac
+
       - name: ci/check-inputs
         env:
           LANE: ${{ inputs.lane }}
@@ -162,8 +179,52 @@ jobs:
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           ref: ${{ inputs.commit_sha }}
-          sparse-checkout: detox/maestro
+          sparse-checkout: |
+            /detox/maestro/
+            /detox/.detoxrc.json
+            /detox/scripts/select_xcode.sh
+          sparse-checkout-cone-mode: false
           persist-credentials: false
+
+      # The iOS worker runs the commit's detox/scripts/select_xcode.sh, so a commit that predates it fails here, with the
+      # reason, instead of in the target step or on every worker.
+      - name: ci/check-xcode-helper
+        if: inputs.platform == 'ios'
+        run: |
+          if [ ! -f detox/scripts/select_xcode.sh ]; then
+            echo "::error::the code under test predates the Xcode selection helper (detox/scripts/select_xcode.sh); merge main into it"
+            exit 1
+          fi
+
+      # The simulator is the commit's detox/.detoxrc.json (ios.simulator) unless an input names one, so an iOS bump is an
+      # edit of that file and nothing in the dispatcher. The values reach labels, an Xcode lookup and a simulator lookup,
+      # and a fork's commit can write them, so they must look like a device and an OS.
+      - name: ci/ios-target
+        id: ios-target
+        if: inputs.platform == 'ios'
+        env:
+          INPUT_NAME: ${{ inputs.ios_device_name }}
+          INPUT_OS: ${{ inputs.ios_device_os_name }}
+        run: |
+          set -euo pipefail
+          name="$INPUT_NAME"
+          os="$INPUT_OS"
+          if [ -z "$name" ]; then
+            name=$(jq -er '.devices["ios.simulator"].device.type' detox/.detoxrc.json)
+          fi
+          if [ -z "$os" ]; then
+            os=$(jq -er '.devices["ios.simulator"].device.os' detox/.detoxrc.json)
+          fi
+          if ! [[ "$name" =~ ^[A-Za-z0-9\ ()-]{1,64}$ ]] || ! [[ "$os" =~ ^iOS\ [0-9]+(\.[0-9]+)*$ ]]; then
+            echo "::error::the iOS target '${name}', '${os}' is not a device name and an iOS version"
+            exit 1
+          fi
+          {
+            echo "name=${name}"
+            echo "os=${os}"
+            echo "label=${name}, ${os}"
+          } >> "$GITHUB_OUTPUT"
+          echo "iOS target: ${name}, ${os}"
 
       # Before any server is created: code under test without it would run its flows on a server nothing set up, or
       # could not run one leased flow at a time.
@@ -298,12 +359,18 @@ jobs:
       !cancelled() && inputs.platform == 'ios' &&
       needs.e2e-test-stack-create.result == 'success' &&
       needs.begin.result == 'success'
-    runs-on: macos-26
+    # The runner is one of the last three macOS images GitHub offers (macos-15, macos-26 and xcode-27, which has Xcode 27),
+    # picked from this fixed map and never passed through: any other ios_runner leaves runs-on empty and the job fails
+    # to start, instead of queuing on a label that matches some other runner. prepare checks the same three names.
+    runs-on: ${{ fromJSON('{"xcode-27":"xcode-27","macos-26":"macos-26","macos-15":"macos-15"}')[inputs.ios_runner] }}
     timeout-minutes: 150
     permissions:
       contents: read
       actions: read
       id-token: write
+    env:
+      E2E_IOS_DEVICE_NAME: ${{ needs.prepare.outputs.ios-device-name }}
+      E2E_IOS_DEVICE_OS_VERSION: ${{ needs.prepare.outputs.ios-device-os }}
     strategy:
       fail-fast: false
       matrix:
@@ -314,6 +381,10 @@ jobs:
         with:
           ref: ${{ inputs.commit_sha }}
           persist-credentials: false
+
+      # The Xcode that ships the simulator runtime under test: the image's default is not always it.
+      - name: Select Xcode
+        run: bash detox/scripts/select_xcode.sh "$E2E_IOS_DEVICE_OS_VERSION"
 
       # This run's commit, not the commit under test, as in the Detox v2 templates.
       - name: ci/e2e-test-stack-actions
@@ -423,17 +494,7 @@ jobs:
         env:
           DEVICE_NAME: ${{ env.E2E_IOS_DEVICE_NAME }}
           DEVICE_OS_VERSION: ${{ env.E2E_IOS_DEVICE_OS_VERSION }}
-          IOS_SIM_PREWARM: "0"
         run: bash detox/scripts/ios_sim_prep.sh
-
-      # Old inline Maestro boot waited for SpringBoard via listapps before tests.
-      - name: Wait for Simulator UI readiness
-        run: |
-          for _ in $(seq 1 30); do
-            xcrun simctl listapps "$SIMULATOR_ID" &>/dev/null && exit 0
-            sleep 2
-          done
-          echo "Warning: listapps did not succeed within 60s"
 
       - name: Place test fixture file in app Documents (channel_bookmark_file flow)
         run: |

@@ -99,6 +99,23 @@ on:
         required: false
         type: string
         default: ""
+      # The last three macOS images GitHub offers; the iOS templates take only these.
+      ios_runner:
+        description: "The iOS lanes' runner: xcode-27 (iOS 27), macos-26 (iOS 26) or macos-15 (iOS 18 and 26.0-26.2), whichever ships the simulator runtime under test"
+        required: false
+        type: choice
+        options: ["xcode-27", "macos-26", "macos-15"]
+        default: "xcode-27"
+      ios_device_name:
+        description: "The iPhone lanes' simulator; empty uses ios.simulator in the commit's detox/.detoxrc.json"
+        required: false
+        type: string
+        default: ""
+      ios_device_os_name:
+        description: "The iOS lanes' version, e.g. iOS 26.5; empty uses the commit's detox/.detoxrc.json"
+        required: false
+        type: string
+        default: ""
 
 permissions: {}
 
@@ -530,8 +547,9 @@ jobs:
     with:
       lane: detox-ios
       status_context: ${{ fromJSON(needs.setup.outputs.contexts)['detox-ios'] }}
-      ios_device_name: ${{ fromJSON(needs.setup.outputs.devices)['detox-ios'].ios_device_name }}
-      ios_device_os_name: ${{ fromJSON(needs.setup.outputs.devices)['detox-ios'].ios_device_os_name }}
+      ios_runner: ${{ inputs.ios_runner }}
+      ios_device_name: ${{ inputs.ios_device_name }}
+      ios_device_os_name: ${{ inputs.ios_device_os_name }}
       commit_sha: ${{ needs.setup.outputs.commit-sha }}
       pr_number: ${{ inputs.pr_number }}
       artifact_run_id: ${{ needs.setup.outputs.artifact-run-id }}
@@ -571,8 +589,8 @@ jobs:
       commit_sha: ${{ needs.setup.outputs.commit-sha }}
       pr_number: ${{ inputs.pr_number }}
       artifact_run_id: ${{ needs.setup.outputs.artifact-run-id }}
-      ios_device_name: ${{ fromJSON(needs.setup.outputs.devices)['detox-ipad'].ios_device_name }}
-      ios_device_os_name: ${{ fromJSON(needs.setup.outputs.devices)['detox-ipad'].ios_device_os_name }}
+      ios_runner: ${{ inputs.ios_runner }}
+      ios_device_os_name: ${{ inputs.ios_device_os_name }}
       parallelism: "4"
       detox_config: "ios.ipad.debug"
       fork: ${{ needs.setup.outputs.fork == 'true' }}
@@ -640,8 +658,9 @@ jobs:
       lane: maestro-ios
       status_context: ${{ fromJSON(needs.setup.outputs.contexts)['maestro-ios'] }}
       platform: ios
-      ios_device_name: ${{ fromJSON(needs.setup.outputs.devices)['maestro-ios'].ios_device_name }}
-      ios_device_os_name: ${{ fromJSON(needs.setup.outputs.devices)['maestro-ios'].ios_device_os_name }}
+      ios_runner: ${{ inputs.ios_runner }}
+      ios_device_name: ${{ inputs.ios_device_name }}
+      ios_device_os_name: ${{ inputs.ios_device_os_name }}
       commit_sha: ${{ needs.setup.outputs.commit-sha }}
       pr_number: ${{ inputs.pr_number }}
       artifact_run_id: ${{ needs.setup.outputs.artifact-run-id }}
@@ -844,6 +863,9 @@ jobs:
             "detox-android": "${{ needs.detox-android.outputs.triage-published }}",
             "maestro-ios": "${{ needs.maestro-ios.outputs.triage-published }}",
             "maestro-android": "${{ needs.maestro-android.outputs.triage-published }}"}
+          DEVICES: >-
+            {"detox-ios": "${{ needs.detox-ios.outputs.device }}", "detox-ipad": "${{ needs.detox-ipad.outputs.device }}",
+            "maestro-ios": "${{ needs.maestro-ios.outputs.device }}"}
           SOURCE: ${{ needs.setup.outputs.build-source }}
           RESTORE: ${{ needs.restore-build.result }}
           REBUILDING: ${{ needs.restore-status.outputs.rebuilding }}
@@ -879,6 +901,11 @@ jobs:
             report=$(jq -r --arg l "$lane" '.[$l] // ""' <<< "$REPORTS")
             lane_context=$(jq -er --arg l "$lane" '.[$l]' <<< "$CONTEXTS")
             label=$(jq -er --arg l "$lane" '.[$l]' <<< "$LABELS")
+            # An iOS lane's simulator is read from the commit's detox/.detoxrc.json by its template, which reports it.
+            device=$(jq -r --arg l "$lane" '.[$l] // ""' <<< "$DEVICES")
+            if [ -n "$device" ]; then
+              label="${lane}, ${device}"
+            fi
             case "$lane" in
               detox-android) build=android-detox ;;
               maestro-android) build=android-maestro ;;
