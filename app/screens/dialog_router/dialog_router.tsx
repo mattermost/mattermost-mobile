@@ -13,7 +13,7 @@ import {useServerUrl} from '@context/server';
 import IntegrationsManager from '@managers/integrations_manager';
 import AppsFormComponent from '@screens/apps_form/apps_form_component';
 import {convertAppFormValuesToDialogSubmission, flattenFileFieldValues, mergeFileFieldValues} from '@utils/dialog_conversion';
-import {flattenDialogElements} from '@utils/dialog_utils';
+import {flattenAppFields, flattenDialogElements} from '@utils/dialog_utils';
 import {getFullErrorMessage} from '@utils/errors';
 import {InteractiveDialogAdapter} from '@utils/interactive_dialog_adapter';
 import {logDebug} from '@utils/log';
@@ -27,6 +27,18 @@ function dialogOptionToLookupSelectOption(opt: DialogOption): AppSelectOption {
     return {label: opt.text || '', value: opt.value || ''};
 }
 
+// An empty array (e.g. a checkbox_group/checkbox_matrix whose refreshed default is
+// omitted) is truthy, so a plain `!value` check would treat it as a real value and
+// skip the prefill. Treat empty arrays as empty while keeping non-empty server defaults.
+function isEmptyFieldValue(value: AppFormValue | undefined): boolean {
+    return !value || (Array.isArray(value) && value.length === 0);
+}
+
+// Keep only the prefills whose field name still exists in the refreshed form.
+function pickKnownPrefills(values: AppFormValues, names: Set<string | undefined>): AppFormValues {
+    return Object.fromEntries(Object.entries(values).filter(([name]) => names.has(name)));
+}
+
 function applyPrefillValues(fields: AppField[], values: AppFormValues): AppField[] {
     return fields.map((field) => {
         if (field.type === AppFieldTypes.COLLAPSIBLE && field.collapsible_config?.fields) {
@@ -38,7 +50,7 @@ function applyPrefillValues(fields: AppField[], values: AppFormValues): AppField
                 },
             };
         }
-        if (field.name && values[field.name] !== undefined && !field.value) {
+        if (field.name && values[field.name] !== undefined && isEmptyFieldValue(field.value)) {
             return {...field, value: values[field.name]};
         }
         return field;
@@ -466,10 +478,18 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
                 };
                 setCurrentConfig(newConfig);
 
+                const newAppForm = InteractiveDialogAdapter.convertToAppForm(newConfig);
+
+                // Drop prefills for fields the refreshed form no longer has. Otherwise a
+                // field that is removed and later returns would restore its stale saved
+                // value instead of starting empty like AppsFormComponent expects.
+                const refreshedNames = new Set(flattenAppFields(newAppForm.fields || []).map((f) => f.name));
+                setPrefillValues((previous) => pickKnownPrefills(previous, refreshedNames));
+
                 return {
                     data: {
                         type: 'form' as AppCallResponseType,
-                        form: InteractiveDialogAdapter.convertToAppForm(newConfig),
+                        form: newAppForm,
                     },
                 };
             }
