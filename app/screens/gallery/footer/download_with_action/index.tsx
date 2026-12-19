@@ -24,7 +24,7 @@ import {useTheme} from '@context/theme';
 import useDidMount from '@hooks/did_mount';
 import {alertFailedToOpenDocument, alertOnlyPDFSupported} from '@utils/document';
 import {getFullErrorMessage} from '@utils/errors';
-import {deleteFile, fileExists, getLocalFilePathFromFile, hasWriteStoragePermission, isPdf, pathWithPrefix} from '@utils/file';
+import {deleteFile, fileExistsWithSize, getLocalFilePathFromFile, hasWriteStoragePermission, isPdf, pathWithPrefix} from '@utils/file';
 import {galleryItemToFileInfo} from '@utils/gallery';
 import {logDebug} from '@utils/log';
 import {previewPdf} from '@utils/navigation';
@@ -269,9 +269,10 @@ const DownloadWithAction = ({action, enableSecureFilePreview, item, onShareCallb
 
     const startDownload = async () => {
         try {
-            const path = getLocalFilePathFromFile(serverUrl, galleryItemToFileInfo(item));
+            const fileInfo = galleryItemToFileInfo(item);
+            const path = getLocalFilePathFromFile(serverUrl, fileInfo);
             if (path) {
-                const exists = fileExists(path);
+                const exists = fileExistsWithSize(path, fileInfo.size);
                 let actionToExecute: (response: ClientResponse) => Promise<void>;
                 switch (action) {
                     case 'sharing':

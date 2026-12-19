@@ -12,7 +12,7 @@ import {useIsTablet} from '@hooks/device';
 import {useImageAttachments} from '@hooks/files';
 import {useIsInViewPort} from '@hooks/in_viewport';
 import {usePreventDoubleTap} from '@hooks/utils';
-import {fileExists, isImage, isVideo} from '@utils/file';
+import {fileExistsWithSize, isImage, isVideo} from '@utils/file';
 import {fileToGalleryItem, openGalleryAtIndex} from '@utils/gallery';
 import {getViewPortWidth} from '@utils/images';
 
@@ -190,7 +190,7 @@ const Files = ({
 
             // Validate each file's localPath
             const validated = filesInfo.map((file) => {
-                if (file.localPath && !fileExists(file.localPath)) {
+                if (file.localPath && !fileExistsWithSize(file.localPath, file.size)) {
                     return {...file, localPath: ''};
                 }
                 return file;
