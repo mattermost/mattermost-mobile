@@ -881,13 +881,20 @@ describe('DialogRouter', () => {
             expect(mockInteractiveDialogAdapter.convertToAppForm).not.toHaveBeenCalledWith(expect.objectContaining({dialog: expect.objectContaining({title: 'Stale'})}));
         });
 
+        const checkboxGroup = (options: string[], value: AppFormValue = []): AppField => ({
+            name: 'opts',
+            type: 'checkbox_group',
+            value,
+            options: options.map((v) => ({label: v.toUpperCase(), value: v})),
+        } as AppField);
+
         it('should restore a checkbox selection when the refreshed default is an empty array', async () => {
             mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue({
                 ...mockAppForm,
                 fields: [{
                     name: 'contact_section',
                     type: 'collapsible',
-                    collapsible_config: {fields: [{name: 'opts', type: 'checkbox_group', value: []} as AppField]},
+                    collapsible_config: {fields: [checkboxGroup(['a', 'b'])]},
                 } as AppField],
             });
             mockSubmitInteractiveDialog.mockResolvedValue({data: {type: 'form', form: refreshedDialog}});
@@ -898,10 +905,43 @@ describe('DialogRouter', () => {
             expect(latestProps().form.fields[0].collapsible_config.fields[0].value).toEqual(['a', 'b']);
         });
 
+        it('should drop a saved checkbox_group option the refresh removed', async () => {
+            // The refreshed field only offers 'b', so the saved 'a' must not be restored.
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue({
+                ...mockAppForm,
+                fields: [checkboxGroup(['b'])],
+            });
+            mockSubmitInteractiveDialog.mockResolvedValue({data: {type: 'form', form: refreshedDialog}});
+            renderRouter({source_url: sourceUrl});
+
+            await act(() => latestProps().refreshOnSelect({name: 'test_field', refresh: true} as AppField, {opts: ['a', 'b']}));
+
+            expect(latestProps().form.fields[0].value).toEqual(['b']);
+        });
+
+        it('should drop a saved checkbox_matrix entry whose row the refresh removed', async () => {
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue({
+                ...mockAppForm,
+                fields: [{
+                    name: 'opts',
+                    type: 'checkbox_matrix',
+                    value: [],
+                    matrix_config: {rows: [{label: 'R2', value: 'r2'}], columns: [{label: 'C1', value: 'c1'}]},
+                } as AppField],
+            });
+            mockSubmitInteractiveDialog.mockResolvedValue({data: {type: 'form', form: refreshedDialog}});
+            renderRouter({source_url: sourceUrl});
+
+            // r1 was removed from the refreshed rows; only r2:c1 survives.
+            await act(() => latestProps().refreshOnSelect({name: 'test_field', refresh: true} as AppField, {opts: ['r1:c1', 'r2:c1']}));
+
+            expect(latestProps().form.fields[0].value).toEqual(['r2:c1']);
+        });
+
         it('should keep a non-empty server default over a saved checkbox selection', async () => {
             mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue({
                 ...mockAppForm,
-                fields: [{name: 'opts', type: 'checkbox_matrix', value: ['server']} as AppField],
+                fields: [checkboxGroup(['a', 'b', 'server'], ['server'])],
             });
             mockSubmitInteractiveDialog.mockResolvedValue({data: {type: 'form', form: refreshedDialog}});
             renderRouter({source_url: sourceUrl});
@@ -933,6 +973,34 @@ describe('DialogRouter', () => {
             // The note returns later without a value, so it must start empty, not 'saved'.
             mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue(formWithNotes);
             await act(() => latestProps().refreshForm({}));
+
+            const notes = latestProps().form.fields[1];
+            expect(notes.name).toBe('notes');
+            expect(notes.value).toBeUndefined();
+        });
+
+        it('should not resurrect a removed field when it returns through a later field refresh', async () => {
+            const formWithNotes = {
+                ...mockAppForm,
+                fields: [mockAppForm.fields![0], {name: 'notes', type: 'text'} as AppField],
+            };
+            const formWithoutNotes = {...mockAppForm, fields: [mockAppForm.fields![0]]};
+
+            mockSubmitInteractiveDialog.mockResolvedValue({data: {type: 'form', form: refreshedDialog}});
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue(formWithNotes);
+            renderRouter({source_url: sourceUrl, refresh_on_return: true});
+
+            // A field refresh saves the note.
+            await act(() => latestProps().refreshOnSelect({name: 'notes', refresh: true} as AppField, {notes: 'saved'}));
+            expect(latestProps().form.fields[1].value).toBe('saved');
+
+            // A refresh on return brings back a form without the note, invalidating it.
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue(formWithoutNotes);
+            await act(() => latestProps().refreshForm({}));
+
+            // A later field refresh re-adds the note without a value; it must stay empty.
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue(formWithNotes);
+            await act(() => latestProps().refreshOnSelect({name: 'test_field', refresh: true} as AppField, {}));
 
             const notes = latestProps().form.fields[1];
             expect(notes.name).toBe('notes');

@@ -13,7 +13,7 @@ import {useServerUrl} from '@context/server';
 import IntegrationsManager from '@managers/integrations_manager';
 import AppsFormComponent from '@screens/apps_form/apps_form_component';
 import {convertAppFormValuesToDialogSubmission, flattenFileFieldValues, mergeFileFieldValues} from '@utils/dialog_conversion';
-import {flattenAppFields, flattenDialogElements} from '@utils/dialog_utils';
+import {flattenAppFields, flattenDialogElements, keepUserValue} from '@utils/dialog_utils';
 import {getFullErrorMessage} from '@utils/errors';
 import {InteractiveDialogAdapter} from '@utils/interactive_dialog_adapter';
 import {logDebug} from '@utils/log';
@@ -51,7 +51,13 @@ function applyPrefillValues(fields: AppField[], values: AppFormValues): AppField
             };
         }
         if (field.name && values[field.name] !== undefined && isEmptyFieldValue(field.value)) {
-            return {...field, value: values[field.name]};
+            // Filter the saved value against the refreshed field so a selection whose option,
+            // row, or column the refresh removed is not restored as an invisible, unsubmittable
+            // entry. previousField is undefined here; the field-level option check is enough.
+            const kept = keepUserValue(field, undefined, values[field.name]);
+            if (kept !== undefined) {
+                return {...field, value: kept};
+            }
         }
         return field;
     });
@@ -485,6 +491,10 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
                 // value instead of starting empty like AppsFormComponent expects.
                 const refreshedNames = new Set(flattenAppFields(newAppForm.fields || []).map((f) => f.name));
                 setPrefillValues((previous) => pickKnownPrefills(previous, refreshedNames));
+
+                // Also drop the removed field from the submission history, so a later field
+                // refresh can't rebuild its prefill from accumulatedValues and resurrect it.
+                setAccumulatedValues((previous) => pickKnownPrefills(previous, refreshedNames));
 
                 return {
                     data: {
