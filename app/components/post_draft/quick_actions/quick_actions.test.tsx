@@ -5,7 +5,7 @@ import {Screens} from '@constants';
 import {PostPriorityType} from '@constants/post';
 import {renderWithIntlAndTheme} from '@test/intl-test-helper';
 
-import QuickActions from './quick_actions';
+import QuickActions, {QUICK_ACTIONS_HEIGHT} from './quick_actions';
 
 jest.mock('@components/post_draft/quick_actions/bor_quick_action', () => ({
     __esModule: true,
@@ -103,6 +103,15 @@ describe('Quick Actions', () => {
             delete (props as {canShowPostPriority?: boolean}).canShowPostPriority;
             const {queryByTestId} = renderWithIntlAndTheme(<QuickActions {...props}/>);
             expect(queryByTestId('test-quick-actions.post_priority_action')).toBeNull();
+        });
+    });
+
+    describe('layout', () => {
+        it('should render a horizontal scroller that can shrink without losing its height', () => {
+            const {getByTestId} = renderWithIntlAndTheme(<QuickActions {...baseProps}/>);
+            const container = getByTestId('test-quick-actions');
+            expect(container.props.horizontal).toBe(true);
+            expect(container).toHaveStyle({flexShrink: 1, flexGrow: 0, height: QUICK_ACTIONS_HEIGHT, minHeight: QUICK_ACTIONS_HEIGHT});
         });
     });
 
