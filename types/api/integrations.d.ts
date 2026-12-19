@@ -76,7 +76,7 @@ type DialogElement = {
     display_name: string;
     name: string;
     type: InteractiveDialogElementType;
-    subtype?: InteractiveDialogTextSubtype;
+    subtype?: InteractiveDialogTextSubtype | InteractiveDialogPreviewSubtype;
     default: string | boolean | string[];
     placeholder: string;
     help_text: string;
@@ -106,6 +106,12 @@ type DialogElement = {
     action_button?: {
         url: string;
         context?: Record<string, string>;
+    };
+
+    // Preview fields: the file to show, and a height in pixels that crops it (0 or unset shows it whole).
+    preview_config?: {
+        file_id?: string;
+        max_height?: number;
     };
 
     // Collapsible section fields
@@ -176,5 +182,8 @@ type PostActionResponse = {
     goto_location?: string;
 };
 
-type InteractiveDialogElementType = 'text' | 'textarea' | 'select' | 'radio' | 'bool' | 'file' | 'date' | 'datetime' | 'action_button' | 'collapsible' | 'checkbox_group' | 'checkbox_matrix'
+type InteractiveDialogElementType = 'text' | 'textarea' | 'select' | 'radio' | 'bool' | 'file' | 'date' | 'datetime' | 'action_button' | 'preview' | 'collapsible' | 'checkbox_group' | 'checkbox_matrix'
 type InteractiveDialogTextSubtype = 'email' | 'number' | 'tel' | 'url' | 'password'
+
+// "first_page" shows only a PDF's first page; "file" shows a file card instead of a preview.
+type InteractiveDialogPreviewSubtype = 'first_page' | 'file'

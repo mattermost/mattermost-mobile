@@ -111,9 +111,30 @@ export const waitForSlashCommandTrigger = async (
     return poll();
 };
 
+/**
+ * Check whether a slash command offers a subcommand, from the server's autocomplete suggestions.
+ * @param {string} baseUrl - the base server URL
+ * @param {string} teamId - the team ID
+ * @param {string} channelId - a channel ID, which the endpoint requires
+ * @param {string} trigger - command trigger without the leading slash
+ * @param {string} subcommand - the subcommand to look for
+ * @return {boolean} true when the subcommand is suggested
+ */
+export const apiHasSubcommand = async (baseUrl: string, teamId: string, channelId: string, trigger: string, subcommand: string): Promise<boolean> => {
+    try {
+        const response = await client.get(`${baseUrl}/api/v4/teams/${encodeURIComponent(teamId)}/commands/autocomplete_suggestions`, {
+            params: {user_input: `/${trigger} ${subcommand}`, channel_id: channelId},
+        });
+        return Array.isArray(response.data) && response.data.some((item: SlashCommand) => item.Suggestion === subcommand);
+    } catch {
+        return false;
+    }
+};
+
 export const Command = {
     apiCreateCommand,
     apiGetTeamCommands,
+    apiHasSubcommand,
     waitForSlashCommandTrigger,
 };
 

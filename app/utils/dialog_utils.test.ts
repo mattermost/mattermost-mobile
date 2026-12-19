@@ -73,6 +73,10 @@ describe('dialog_utils', () => {
             expect(mapDialogTypeToAppFieldType(DialogElementTypes.ACTION_BUTTON)).toBe('action_button');
         });
 
+        it('should map preview type correctly', () => {
+            expect(mapDialogTypeToAppFieldType(DialogElementTypes.PREVIEW)).toBe(AppFieldTypes.PREVIEW);
+        });
+
         it('should default to text for unknown types', () => {
             expect(mapDialogTypeToAppFieldType('unknown_type' as any)).toBe('text');
         });
@@ -102,6 +106,10 @@ describe('dialog_utils', () => {
 
         it('should map action_button type correctly', () => {
             expect(mapAppFieldTypeToDialogType('action_button')).toBe(DialogElementTypes.ACTION_BUTTON);
+        });
+
+        it('should map preview type correctly', () => {
+            expect(mapAppFieldTypeToDialogType(AppFieldTypes.PREVIEW)).toBe(DialogElementTypes.PREVIEW);
         });
 
         it('should default to text for unknown types', () => {
