@@ -6,8 +6,9 @@ import {act, renderHook, waitFor} from '@testing-library/react-native';
 import {getLocalFileInfo} from '@actions/local/file';
 import {buildFilePreviewUrl, buildFileUrl, downloadFile} from '@actions/remote/file';
 import {useServerUrl} from '@context/server';
+import EphemeralStore from '@store/ephemeral_store';
 import TestHelper from '@test/test_helper';
-import {fileExists, getLocalFilePathFromFile, isGif, isImage, isPdf, isVideo} from '@utils/file';
+import {fileExists, getLocalFilePathFromFile, isAudio, isGif, isImage, isPdf, isVideo} from '@utils/file';
 import {getImageSize} from '@utils/gallery';
 
 import {useChannelBookmarkFiles, useDownloadFileAndPreview, useImageAttachments} from './files';
@@ -79,6 +80,48 @@ describe('useImageAttachments', () => {
         expect(result.current.nonImages).toEqual([
             TestHelper.fakeFileInfo({id: '3', localPath: 'path/to/file1', uri: `${serverUrl}/files/file1`}),
         ]);
+    });
+
+    it('should treat audio files as non-images with a playable uri', () => {
+        const filesInfo = [
+            TestHelper.fakeFileInfo({id: 'audio1', localPath: 'path/to/audio1'}),
+            TestHelper.fakeFileInfo({id: 'audio2', localPath: ''}),
+            TestHelper.fakeFileInfo({id: 'audio3', localPath: '', uri: `${serverUrl}/files/audio3`}),
+        ];
+
+        jest.mocked(isImage).mockReturnValue(false);
+        jest.mocked(isVideo).mockReturnValue(false);
+        jest.mocked(isAudio).mockImplementation((file) => Boolean(file?.id?.startsWith('audio')));
+        jest.mocked(buildFileUrl).mockImplementation((url, id) => `${url}/file/${id}`);
+
+        const {result} = renderHook(() => useImageAttachments(filesInfo));
+
+        expect(result.current.images).toEqual([]);
+        expect(result.current.nonImages).toEqual([
+            TestHelper.fakeFileInfo({id: 'audio1', localPath: 'path/to/audio1', uri: 'path/to/audio1'}),
+            TestHelper.fakeFileInfo({id: 'audio2', localPath: '', uri: 'https://example.com/file/audio2'}),
+            TestHelper.fakeFileInfo({id: 'audio3', localPath: '', uri: 'https://example.com/file/audio3'}),
+        ]);
+    });
+
+    it('should keep rejected audio files as non-images without a uri', () => {
+        const filesInfo = [
+            TestHelper.fakeFileInfo({id: 'audio1', localPath: ''}),
+        ];
+
+        jest.mocked(isImage).mockReturnValue(false);
+        jest.mocked(isVideo).mockReturnValue(false);
+        jest.mocked(isAudio).mockReturnValue(true);
+        EphemeralStore.addRejectedFile('audio1');
+
+        const {result} = renderHook(() => useImageAttachments(filesInfo));
+
+        expect(result.current.images).toEqual([]);
+        expect(result.current.nonImages).toEqual([
+            TestHelper.fakeFileInfo({id: 'audio1', localPath: ''}),
+        ]);
+
+        EphemeralStore.clearRejectedFiles();
     });
 
     it('should use preview URL for images without localPath', () => {
