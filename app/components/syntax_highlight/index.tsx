@@ -35,15 +35,15 @@ function getMaximumLineLength(code: string) {
 
 const MAXIMUM_CODE_LINE_LENGTH = 300;
 
-const Highlighter = ({code, language, textStyle, selectable = false}: SyntaxHiglightProps) => {
+const Highlighter = ({code, language, textStyle, fullScreen = false, selectable = false}: SyntaxHiglightProps) => {
     const theme = useTheme();
     const style = codeTheme[theme.codeTheme] || github;
     const preTagStyle = useMemo(() => [
         styles.preTag,
-        selectable && styles.flex,
+        fullScreen && styles.flex,
         {backgroundColor: style.hljs.background || theme.centerChannelBg},
     ],
-    [theme, selectable, style]);
+    [theme, fullScreen, style]);
     const maximumLineLength = useMemo(() => getMaximumLineLength(code), [code]);
     const languageToUse = maximumLineLength > MAXIMUM_CODE_LINE_LENGTH ? 'text' : language;
     const showLineNumbers = useMemo(() => code.split('\n').length > 1, [code]);
@@ -81,6 +81,7 @@ const Highlighter = ({code, language, textStyle, selectable = false}: SyntaxHigl
             renderer={nativeRenderer}
             PreTag={preTag}
             CodeTag={View}
+            codeTagProps={fullScreen ? {style: styles.flex} : undefined}
             wrapLines={true}
         >
             {code}
