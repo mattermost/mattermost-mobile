@@ -58,7 +58,7 @@ describe('components/categories_list', () => {
         const safeArea = getByType(SafeAreaView);
         expect(safeArea.props.edges).toEqual(expect.arrayContaining(['left', 'right']));
         expect(await within(safeArea).findByTestId('channel_list_header.plus.button')).toBeOnTheScreen();
-        expect(within(safeArea).getByTestId('channel_list.scroll_view')).toBeOnTheScreen();
+        expect(await within(safeArea).findByTestId('channel_list.flat_list')).toBeOnTheScreen();
     });
 
     it.each([[59, 0], [84, 12]])('only pads the inset beyond the team sidebar when the left inset is %i pt', (left, paddingLeft) => {

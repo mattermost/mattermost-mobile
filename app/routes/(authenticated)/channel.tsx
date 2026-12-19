@@ -53,7 +53,6 @@ function ChannelSidebar() {
             <SubHeader/>
             <Categories
                 isTablet={true}
-                listHeight={0}
                 isSidebar={true}
             />
         </SafeAreaView>
