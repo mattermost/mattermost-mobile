@@ -120,7 +120,7 @@ const UserProfile = ({
 
     if (timezone) {
         moment.locale(getLocaleFromLanguage(locale).toLowerCase());
-        let format = 'H:mm';
+        let format = 'HH:mm';
         if (!isMilitaryTime) {
             const localeFormat = moment.localeData().longDateFormat('LT');
             format = localeFormat?.includes('A') ? localeFormat : 'h:mm A';
