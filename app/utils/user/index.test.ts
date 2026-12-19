@@ -32,6 +32,7 @@ import {
     getUserTimezoneProps,
     isBot,
     isChannelAdmin,
+    isChannelRestricted,
     isCustomStatusExpired,
     isDeactivated,
     isGuest,
@@ -255,6 +256,25 @@ describe('isChannelAdmin', () => {
         const roles = 'system_user';
         const result = isChannelAdmin(roles);
         expect(result).toBe(false);
+    });
+});
+
+describe('isChannelRestricted', () => {
+    it.each([
+        ['channel_read_only'],
+        ['channel_commenter'],
+        ['channel_commenter channel_admin'],
+    ])('should return true for "%s"', (roles) => {
+        expect(isChannelRestricted(roles)).toBe(true);
+    });
+
+    it.each([
+        [''],
+        ['channel_user'],
+        ['channel_guest channel_admin'],
+        ['channel_commenter_extra'],
+    ])('should return false for "%s"', (roles) => {
+        expect(isChannelRestricted(roles)).toBe(false);
     });
 });
 

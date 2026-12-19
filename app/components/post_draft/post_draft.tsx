@@ -17,9 +17,14 @@ import ReadOnly from './read_only';
 import type {AvailableScreens} from '@typings/screens/navigation';
 
 const AUTOCOMPLETE_ADJUST = -5;
+const AUTOCOMPLETE_PROVIDERS = {user: true, channel: true, emoji: true, slash: true};
+const AUTOCOMPLETE_PROVIDERS_NO_SLASH = {...AUTOCOMPLETE_PROVIDERS, slash: false};
+
 type Props = {
     testID?: string;
+    canOnlyReply: boolean;
     canPost: boolean;
+    canRunSlashCommands: boolean;
     channelId: string;
     channelIsArchived?: boolean;
     channelIsReadOnly: boolean;
@@ -39,7 +44,9 @@ type Props = {
 
 function PostDraft({
     testID,
+    canOnlyReply,
     canPost,
+    canRunSlashCommands,
     channelId,
     channelIsArchived,
     channelIsReadOnly,
@@ -101,6 +108,7 @@ function PostDraft({
             <ReadOnly
                 testID={readOnlyTestID}
                 writeDenied={writeDenied}
+                canOnlyReply={canOnlyReply && !channelIsReadOnly}
             />
         );
     }
@@ -137,6 +145,7 @@ function PostDraft({
             serverUrl={serverUrl}
             usePortal={true}
             portalName={portalName}
+            autocompleteProviders={canRunSlashCommands ? AUTOCOMPLETE_PROVIDERS : AUTOCOMPLETE_PROVIDERS_NO_SLASH}
         />
     ) : null;
 

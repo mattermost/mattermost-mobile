@@ -6,6 +6,7 @@ import {screen, waitFor} from '@testing-library/react-native';
 import {ActionType, License, Screens} from '@constants';
 import {RenderPermissionAction} from '@constants/access_control';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
+import Permissions from '@constants/permissions';
 import {PostTypes} from '@constants/post';
 import DatabaseManager from '@database/manager';
 import RenderPermissionsStore, {RENDER_PERMISSIONS_TTL_MS} from '@store/render_permissions_store';
@@ -345,5 +346,153 @@ describe('PostOptions', () => {
         });
 
         RenderPermissionsStore.removeServer(serverUrl);
+    });
+});
+
+describe('PostOptions for restricted channel members', () => {
+    const restrictedServerUrl = 'https://restricted.community.mattermost.com';
+    let database: Database;
+    let operator: ServerDataOperator;
+
+    const setMemberRoles = async (roles: string) => {
+        await operator.handleMyChannel({
+            channels: [TestHelper.basicChannel!],
+            myChannels: [{...TestHelper.basicMyChannel!, id: TestHelper.basicChannel!.id, roles}],
+            prepareRecordsOnly: false,
+        });
+    };
+
+    const renderOptionsForOwnPost = async (replyToRoot = false) => {
+        const post = TestHelper.fakePost({
+            channel_id: TestHelper.basicChannel!.id,
+            user_id: TestHelper.basicUser!.id,
+            root_id: replyToRoot ? TestHelper.generateId() : '',
+            message: 'This is my post',
+        });
+        const {models} = await operator.handlePosts({posts: [post], order: [post.id], actionType: ActionType.POSTS.RECEIVED_NEW, prepareRecordsOnly: false});
+
+        renderWithEverything(
+            <PostOptions
+                postId={models[0].id}
+                serverUrl={restrictedServerUrl}
+                showAddReaction={true}
+                sourceScreen={Screens.CHANNEL}
+            />,
+            {database, serverUrl: restrictedServerUrl},
+        );
+
+        await waitFor(() => {
+            expect(screen.queryByText('Copy Link')).toBeVisible();
+        });
+    };
+
+    beforeAll(async () => {
+        const server = await TestHelper.setupServerDatabase(restrictedServerUrl);
+        database = server.database;
+        operator = server.operator;
+
+        await operator.handleUsers({users: [{...TestHelper.basicUser!, roles: 'system_user', update_at: Date.now() + 1000}], prepareRecordsOnly: false});
+        await operator.handleMyTeam({myTeams: [{id: TestHelper.basicTeam!.id, roles: 'team_user'}], prepareRecordsOnly: false});
+        await operator.handleRole({
+            roles: [
+                TestHelper.fakeRole({id: TestHelper.basicRoles!.system_user.id, name: 'system_user', permissions: [Permissions.READ_CHANNEL]}),
+                TestHelper.fakeRole({id: TestHelper.basicRoles!.team_user.id, name: 'team_user', permissions: []}),
+                TestHelper.fakeRole({
+                    id: TestHelper.basicRoles!.channel_user.id,
+                    name: 'channel_user',
+                    permissions: [
+                        Permissions.CREATE_POST,
+                        Permissions.CREATE_POST_REPLY,
+                        Permissions.EDIT_POST,
+                        Permissions.DELETE_POST,
+                        Permissions.ADD_REACTION,
+                    ],
+                }),
+                TestHelper.fakeRole({
+                    id: 'channel_commenter',
+                    name: 'channel_commenter',
+                    permissions: [
+                        Permissions.CREATE_POST_REPLY,
+                        Permissions.EDIT_POST,
+                        Permissions.DELETE_POST,
+                        Permissions.ADD_REACTION,
+                    ],
+                }),
+                TestHelper.fakeRole({id: 'channel_read_only', name: 'channel_read_only', permissions: [Permissions.READ_CHANNEL]}),
+            ],
+            prepareRecordsOnly: false,
+        });
+    });
+
+    afterAll(() => {
+        DatabaseManager.destroyServerDatabase(restrictedServerUrl);
+    });
+
+    it('should show every option to a regular member', async () => {
+        await setMemberRoles('channel_user');
+        await renderOptionsForOwnPost();
+
+        await waitFor(() => {
+            expect(screen.queryByText('Reply')).toBeVisible();
+            expect(screen.queryByText('Pin to Channel')).toBeVisible();
+            expect(screen.queryByText('Edit')).toBeVisible();
+            expect(screen.queryByText('Delete')).toBeVisible();
+            expect(screen.queryByTestId('post_options.reaction_bar.pick_reaction.button')).toBeVisible();
+        });
+    });
+
+    it('should let a commenter reply, edit, delete and react to their own post but not pin', async () => {
+        await setMemberRoles('channel_commenter');
+        await renderOptionsForOwnPost();
+
+        await waitFor(() => {
+            expect(screen.queryByText('Reply')).toBeVisible();
+            expect(screen.queryByText('Edit')).toBeVisible();
+            expect(screen.queryByText('Delete')).toBeVisible();
+            expect(screen.queryByTestId('post_options.reaction_bar.pick_reaction.button')).toBeVisible();
+        });
+        expect(screen.queryByText('Pin to Channel')).not.toBeVisible();
+    });
+
+    it('should let a commenter edit and delete their own reply', async () => {
+        await setMemberRoles('channel_commenter');
+        await renderOptionsForOwnPost(true);
+
+        await waitFor(() => {
+            expect(screen.queryByText('Edit')).toBeVisible();
+            expect(screen.queryByText('Delete')).toBeVisible();
+        });
+    });
+
+    it('should not let a read-only member reply, edit, delete, react or pin', async () => {
+        await setMemberRoles('channel_read_only');
+        await renderOptionsForOwnPost();
+
+        await waitFor(() => {
+            expect(screen.queryByText('Reply')).not.toBeVisible();
+        });
+        expect(screen.queryByText('Edit')).not.toBeVisible();
+        expect(screen.queryByText('Delete')).not.toBeVisible();
+        expect(screen.queryByText('Pin to Channel')).not.toBeVisible();
+        expect(screen.queryByTestId('post_options.reaction_bar.pick_reaction.button')).not.toBeVisible();
+    });
+
+    it('should let a restricted member pin when they also hold create_post', async () => {
+        await setMemberRoles('channel_commenter channel_user');
+        await renderOptionsForOwnPost();
+
+        await waitFor(() => {
+            expect(screen.queryByText('Pin to Channel')).toBeVisible();
+        });
+    });
+
+    it('should keep offering pin to an unrestricted member without create_post', async () => {
+        await setMemberRoles('channel_guest');
+        await renderOptionsForOwnPost();
+
+        await waitFor(() => {
+            expect(screen.queryByText('Pin to Channel')).toBeVisible();
+        });
+        expect(screen.queryByText('Reply')).not.toBeVisible();
     });
 });
