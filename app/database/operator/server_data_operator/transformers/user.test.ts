@@ -3,14 +3,24 @@
 
 import {Ringtone} from '@constants/calls';
 import {OperationType} from '@constants/database';
+import DatabaseManager from '@database/manager';
 import {transformPreferenceRecord, transformUserRecord} from '@database/operator/server_data_operator/transformers/user';
-import {createTestConnection} from '@database/operator/utils/create_test_connection';
 
 describe('*** USER Prepare Records Test ***', () => {
+    const serverUrl = 'https://user-transformer.example.com';
+
+    beforeEach(async () => {
+        await DatabaseManager.init([serverUrl]);
+    });
+
+    afterEach(async () => {
+        await DatabaseManager.destroyServerDatabase(serverUrl);
+    });
+
     it('=> transformPreferenceRecord: should return an array of type Preference', async () => {
         expect.assertions(3);
 
-        const database = await createTestConnection({databaseName: 'user_prepare_records', setActive: true});
+        const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
         expect(database).toBeTruthy();
 
         const preparedRecords = await transformPreferenceRecord({
@@ -29,7 +39,7 @@ describe('*** USER Prepare Records Test ***', () => {
     it('=> transformUserRecord: should return an array of type User', async () => {
         expect.assertions(3);
 
-        const database = await createTestConnection({databaseName: 'user_prepare_records', setActive: true});
+        const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
         expect(database).toBeTruthy();
 
         const preparedRecords = await transformUserRecord({
