@@ -447,4 +447,43 @@ describe('AppsFormComponent refresh on return', () => {
 
         expect(mockFieldProps.notes.value).toBe('');
     });
+
+    it('should not echo a removed field value into a later field refresh', async () => {
+        // The reducer keeps a dropped field's value so it still submits, but it must not be
+        // sent along in a later refresh request or the router could restore it.
+        const refreshField = {name: 'pick', type: 'static_select', refresh: true, options: [{label: 'a', value: 'a'}]} as AppField;
+        const withNotes = {title: 'Cargo', fields: [{name: 'notes', type: 'text', value: ''} as AppField, refreshField]} as AppForm;
+        const withoutNotes = {title: 'Cargo', fields: [refreshField]} as AppForm;
+
+        const refreshOnSelect = jest.fn().mockResolvedValue({data: {type: 'ok'}});
+        const props = {...getProps(), refreshOnSelect};
+        const {rerender} = renderWithEverything(
+            <AppsFormComponent
+                {...props}
+                form={withNotes}
+            />,
+            {database, serverUrl},
+        );
+
+        act(() => {
+            mockFieldProps.notes.onChange('notes', 'saved');
+        });
+
+        // A field refresh replaces the form without notes.
+        rerender(
+            <AppsFormComponent
+                {...props}
+                form={withoutNotes}
+            />,
+        );
+
+        // Changing the refresh field must not carry the dropped notes value to the router.
+        await act(async () => {
+            mockFieldProps.pick.onChange('pick', {label: 'a', value: 'a'});
+        });
+
+        expect(refreshOnSelect).toHaveBeenCalled();
+        const sentValues = refreshOnSelect.mock.calls[refreshOnSelect.mock.calls.length - 1][1];
+        expect(sentValues).not.toHaveProperty('notes');
+    });
 });
