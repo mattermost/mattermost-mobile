@@ -23,9 +23,10 @@
 #   SDKMANAGER           sdkmanager to install with, default $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
 #   NVMRC_FILE           Node version file, default .nvmrc
 #   RUBY_VERSION_FILE    Ruby version file, default .ruby-version
-#   REWRITE_VERSION_FILES  when set, .nvmrc is rewritten to its Node major and .ruby-version to its Ruby minor where the
-#                        tool-cache has it, so setup-node and setup-ruby use the image's cached version instead of
-#                        downloading the exact patch; where it does not, the pin stays and that exact version is downloaded
+#   REWRITE_VERSION_FILES  when set, .nvmrc is rewritten to its Node major and .ruby-version to the cached Ruby version of
+#                        its minor, where the tool-cache has it, so setup-node and setup-ruby use the image's cached
+#                        version instead of downloading the exact patch; where it does not, the pin stays and that exact
+#                        version is downloaded
 #   RUNNER_TOOL_CACHE    the runner's tool-cache, default /opt/hostedtoolcache
 #   GRADLE_PROJECT_DIR   directory with gradlew, default android
 #   GRADLE_USER_HOME     where the wrapper keeps distributions, default ~/.gradle
@@ -266,7 +267,9 @@ resolve_node() {
 }
 
 # Ruby: setup-ruby takes its version from .ruby-version. Matched by minor, because the commit pins a patch (3.4.9) and the
-# image's tool-cache has another of the same minor (3.4.13).
+# image's tool-cache has another of the same minor (3.4.13). The file then names that cached version in full: setup-ruby
+# resolves a minor (3.4) to the newest release in its own manifest, which the cache may not have, but reuses an exact
+# cached version.
 resolve_ruby() {
     local wanted cache found minor
 
@@ -282,9 +285,10 @@ resolve_ruby() {
     cache="${RUNNER_TOOL_CACHE:-/opt/hostedtoolcache}/Ruby"
     found="$(find_installed "${cache}" "${minor}")"
     if [[ -n "${found}" ]]; then
-        # Only a cached minor changes the file: on a miss the exact pin stays and setup-ruby downloads exactly it.
+        # Only a cached minor changes the file, to the cached version: on a miss the exact pin stays and setup-ruby
+        # downloads exactly it.
         if [[ -n "${REWRITE_VERSION_FILES}" ]]; then
-            echo "${minor}" > "${RUBY_VERSION_FILE}"
+            echo "${found}" > "${RUBY_VERSION_FILE}"
         fi
         ruby_source="image"
         add_row "Ruby" "${minor}.x" "${found}" "image"

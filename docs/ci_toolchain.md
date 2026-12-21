@@ -17,9 +17,9 @@ image lacks. This is done by `.github/actions/prepare-android-build/resolve_tool
 
 - The NDK and build-tools versions the resolver found are passed to Gradle as the `ndkVersion` and `buildToolsVersion`
   properties (`android/build.gradle` falls back to the values above when they are not set, for example in Android Studio).
-- Node and Ruby: the resolver rewrites `.nvmrc` to its major and `.ruby-version` to its minor in the CI checkout when the
-  image's tool-cache has them, so `setup-node` and `setup-ruby` use the cached version instead of downloading the exact
-  patch. When it does not, the exact pin stays and is downloaded.
+- Node and Ruby: the resolver rewrites `.nvmrc` to its major and `.ruby-version` to the cached version of its minor in the
+  CI checkout when the image's tool-cache has them, so `setup-node` and `setup-ruby` use the cached version instead of
+  downloading the exact patch. When it does not, the exact pin stays and is downloaded.
 - Something the image does not ship is downloaded (the SDK parts with retries) and listed in the job summary and in a
   warning, so it can be reviewed and the expected version bumped.
 - Gradle, CMake (the native modules ask for 3.22.1, which the image does not ship) and Maven dependencies download in the

@@ -103,6 +103,14 @@ check "says CI is the gate" "1" "$(grep -c '^CI is the gate' <<< "${out}")"
 run --strict
 check "--strict exits 1" 1 "${status}"
 
+echo "== JAVA_HOME wins over the java on PATH, as for the Gradle wrapper"
+new_case
+mkdir -p "${case_dir}/jdk11/bin"
+printf '#!/bin/sh\necho '"'"'openjdk version "11.0.33" 2026-10-20'"'"' >&2\n' > "${case_dir}/jdk11/bin/java"
+chmod +x "${case_dir}/jdk11/bin/java"
+out="$(env -i PATH="${case_dir}/bin" HOME="${case_dir}/home" ANDROID_HOME="${sdk}" JAVA_HOME="${case_dir}/jdk11" /bin/bash "${repo}/scripts/check_toolchain.sh" 2>&1)"
+check "reports the JAVA_HOME JDK (11), though PATH has 17" "1" "$(grep -c '! Java: 11.0 is older than CI' <<< "${out}")"
+
 echo "== missing tools"
 new_case
 rm "${case_dir}/bin/ruby"

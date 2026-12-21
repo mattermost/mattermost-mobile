@@ -215,7 +215,7 @@ echo "RUNNING_E2E=true" > .env
 cd android && ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 && cd ..
 cd detox
 BOOTSTRAP_ONLY=true MAESTRO_ANDROID=true CI=true \
-  ./create_android_emulator.sh 35 detox_pixel_8
+  ./create_android_emulator.sh 36 detox_pixel_8
 cd ..
 
 # 3. Run flows
@@ -284,7 +284,7 @@ echo "RUNNING_E2E=true" > .env
 cd android && ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 && cd ..
 cd detox
 BOOTSTRAP_ONLY=true MAESTRO_ANDROID=true CI=true \
-  ./create_android_emulator.sh 35 detox_pixel_8
+  ./create_android_emulator.sh 36 detox_pixel_8
 ```
 
 **Do not use** `npm run e2e:android-build` / `app-debug.apk` for Maestro unless Metro is
@@ -322,7 +322,7 @@ When multiple simulators are booted, pass `--device <UDID>` (same as CI). After
    ```bash
    cd detox
    BOOTSTRAP_ONLY=true MAESTRO_ANDROID=true CI=true \
-     ./create_android_emulator.sh 35 detox_pixel_8
+     ./create_android_emulator.sh 36 detox_pixel_8
    ```
    Or ensure any emulator appears in `adb devices` and install the release APK manually.
 2. **Seed and env** — `./detox/maestro/scripts/setup_local.sh` then `source detox/maestro/.maestro-test-env.sh`.

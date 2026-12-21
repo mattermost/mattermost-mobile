@@ -69,9 +69,12 @@ if command -v node > /dev/null 2>&1; then
     node_found="$(node --version 2> /dev/null | sed -nE 's/^v([0-9]+\.[0-9]+).*/\1/p')"
 fi
 
+# The JDK the Gradle wrapper runs: JAVA_HOME's when set, else the one on PATH.
 java_found=""
-if command -v java > /dev/null 2>&1; then
-    java_found="$(java -version 2>&1 | sed -nE 's/.*version "([0-9]+)(\.[0-9]+)?.*/\1\2/p' | head -n 1)"
+java_cmd="java"
+[[ -n "${JAVA_HOME:-}" ]] && java_cmd="${JAVA_HOME}/bin/java"
+if command -v "${java_cmd}" > /dev/null 2>&1; then
+    java_found="$("${java_cmd}" -version 2>&1 | sed -nE 's/.*version "([0-9]+)(\.[0-9]+)?.*/\1\2/p' | head -n 1)"
     [[ "${java_found}" == 1.* ]] && java_found="${java_found#1.}"
 fi
 

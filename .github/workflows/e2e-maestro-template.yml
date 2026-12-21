@@ -1150,10 +1150,18 @@ jobs:
           Xvfb :99 -screen 0 1920x1080x24 &
           echo "DISPLAY=:99" >> $GITHUB_ENV
 
+      # The emulator install action at this workflow's own commit, as the code under test may predate it.
+      - name: ci/android-emulator-install-action
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          path: .android-emulator-install-action
+          sparse-checkout: .github/actions/android-emulator-install
+          persist-credentials: false
+
       # platform-tools and the platform come from the runner image; the emulator and the system image, which it does not
       # ship, are installed with retries.
       - name: ci/android-emulator-install
-        uses: ./.github/actions/android-emulator-install
+        uses: ./.android-emulator-install-action/.github/actions/android-emulator-install
         with:
           api-level: ${{ env.E2E_ANDROID_API_LEVEL }}
 

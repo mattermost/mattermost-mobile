@@ -400,7 +400,7 @@ jobs:
       # platform-tools and the platform come from the runner image; the emulator and the system image, which it does not
       # ship, are installed with retries.
       - name: ci/android-emulator-install
-        uses: ./.github/actions/android-emulator-install
+        uses: ./.e2e-test-stack-actions/.github/actions/android-emulator-install
         with:
           api-level: ${{ inputs.android_api_level }}
 

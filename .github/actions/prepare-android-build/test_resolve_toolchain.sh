@@ -291,7 +291,7 @@ new_case
 export REWRITE_VERSION_FILES=1
 echo 26.15.0 > "${NVMRC_FILE}"
 run_resolver
-check ".ruby-version becomes its minor" "3.4" "$(cat "${RUBY_VERSION_FILE}")"
+check ".ruby-version names the cached version of its minor" "3.4.13" "$(cat "${RUBY_VERSION_FILE}")"
 check ".nvmrc becomes its major" "26" "$(cat "${NVMRC_FILE}")"
 check "both come from the image" "image image" "$(output_value node_source) $(output_value ruby_source)"
 new_case
