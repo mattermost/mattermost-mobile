@@ -104,6 +104,12 @@ for opts in "--enable-native-access=java.base" "--enable-native-access=java.base
 done
 out="$(env -i PATH="${case_dir}/bin" HOME="${case_dir}/home" ANDROID_HOME="${sdk}" JAVA_TOOL_OPTIONS="--enable-native-access=java.base,ALL-UNNAMED" /bin/bash "${repo}/scripts/check_toolchain.sh" 2>&1)"
 check "ALL-UNNAMED inside a module list is the workaround" "1 0" "$(grep -c '✓ Java: 25.0' <<< "${out}") $(grep -c '^  ! Java' <<< "${out}")"
+for opts in '--enable-native-access="ALL-UNNAMED"' "--enable-native-access='ALL-UNNAMED'" '"--enable-native-access=java.base,ALL-UNNAMED"'; do
+    out="$(env -i PATH="${case_dir}/bin" HOME="${case_dir}/home" ANDROID_HOME="${sdk}" JAVA_TOOL_OPTIONS="${opts}" /bin/bash "${repo}/scripts/check_toolchain.sh" 2>&1)"
+    check "${opts} is the workaround, the JVM removes the quotes" "1 0" "$(grep -c '✓ Java: 25.0' <<< "${out}") $(grep -c '^  ! Java' <<< "${out}")"
+done
+out="$(env -i PATH="${case_dir}/bin" HOME="${case_dir}/home" ANDROID_HOME="${sdk}" JAVA_TOOL_OPTIONS='--enable-native-access="java.base"' /bin/bash "${repo}/scripts/check_toolchain.sh" 2>&1)"
+check "a quoted java.base alone is still not the workaround" "1 0" "$(grep -c '^  ! Java: 25.0 fails the Android build' <<< "${out}") $(grep -c '✓ Java' <<< "${out}")"
 new_case
 stub_java 'openjdk version "22.0.2" 2026-07-16'
 run

@@ -114,11 +114,15 @@ header="CI uses: Java ${java_expected:-?} · Node ${node_expected:-?} · Ruby ${
 # an error), which JAVA_TOOL_OPTIONS=--enable-native-access=ALL-UNNAMED avoids.
 # An --enable-native-access option counts only when its module list (comma separated) includes ALL-UNNAMED; for example
 # --enable-native-access=java.base does not cover the class-path code Gradle runs.
+# The JVM removes the quotes it finds around the options in JAVA_TOOL_OPTIONS (--enable-native-access="ALL-UNNAMED" works),
+# so they are removed before matching.
 native_access_all_unnamed='(^|[[:space:]])--enable-native-access=([^[:space:]]*,)?ALL-UNNAMED(,[^[:space:]]*)?([[:space:]]|$)'
+java_tool_options="${JAVA_TOOL_OPTIONS:-}"
+java_tool_options="${java_tool_options//[\"\']/}"
 if [[ -n "${java_expected}" ]]; then
     java_major="${java_found%%.*}"
     if [[ -n "${java_found}" && -n "${java_newest_tested}" ]] && ((java_major > java_newest_tested)); then
-        if ((java_major >= 24)) && [[ "${JAVA_TOOL_OPTIONS:-}" =~ ${native_access_all_unnamed} ]]; then
+        if ((java_major >= 24)) && [[ "${java_tool_options}" =~ ${native_access_all_unnamed} ]]; then
             lines+=("  ✓ Java: ${java_found}, newer than CI's ${java_expected}; JAVA_TOOL_OPTIONS has --enable-native-access=ALL-UNNAMED, the workaround for the Android Gradle Plugin's native configure step")
         elif ((java_major >= 24)); then
             lines+=("  ! Java: ${java_found} fails the Android build's native configure step (configureCMakeDebug: \"A restricted method in java.lang.System has been called\"). Use JDK ${java_expected} (CI's), or for Java ${java_major} set: export JAVA_TOOL_OPTIONS=--enable-native-access=ALL-UNNAMED")
