@@ -723,5 +723,36 @@ describe('ChannelInfoAttributes', () => {
             expect(result.queryByTestId('channel_info.attributes.region')).toBeNull();
             expect(result.getByTestId('channel_info.attributes.add.button')).toBeTruthy();
         });
+
+        it('should drop a pick that resolves after the channel changes', async () => {
+            let closePicker: () => void = () => undefined;
+            jest.mocked(dismissBottomSheet).mockImplementationOnce(() => new Promise<void>((resolve) => {
+                closePicker = resolve;
+            }));
+
+            const result = render([], permissions(), [optionalRegion]);
+            fireEvent.press(result.getByTestId('channel_info.attributes.add.button'));
+            const pick = addSheetProps().onSelect('cf-2');
+
+            result.rerender(
+                <ChannelInfoAttributes
+                    channelId='other-channel'
+                    attributes={[]}
+                    addableAttributes={[optionalRegion]}
+                    permissions={permissions()}
+                    missingFieldIds={NO_MISSING}
+                />,
+            );
+
+            await act(async () => {
+                closePicker();
+                await pick;
+            });
+
+            expect(result.queryByTestId('channel_info.attributes.region')).toBeNull();
+
+            // Only the picker opened; no editor for the new channel.
+            expect(mockedBottomSheet).toHaveBeenCalledTimes(1);
+        });
     });
 });

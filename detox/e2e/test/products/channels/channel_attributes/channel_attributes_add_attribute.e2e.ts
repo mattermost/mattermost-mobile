@@ -37,7 +37,12 @@ const FIELD_OPTIONS = [
 const FIELD_SUFFIX = getRandomId(6);
 const REQUIRED_FIELD_NAME = `addreq_${FIELD_SUFFIX}`;
 const OPTIONAL_FIELD_NAME = `addopt_${FIELD_SUFFIX}`;
-const ALL_FIELD_NAMES = [REQUIRED_FIELD_NAME, OPTIONAL_FIELD_NAME];
+
+// A second optional field keeps Add attribute visible after the first is set, so the spec
+// checks what the picker offers instead of whether the button is gone, which depends on
+// any other optional field present on the server.
+const EXTRA_FIELD_NAME = `addext_${FIELD_SUFFIX}`;
+const ALL_FIELD_NAMES = [REQUIRED_FIELD_NAME, OPTIONAL_FIELD_NAME, EXTRA_FIELD_NAME];
 
 const DISPLAY_ACTIONS = ['display_label_info', 'display_label_header'];
 
@@ -124,7 +129,7 @@ async function openChannel(channelName: string) {
         }
     });
 
-    // A required and an optional attribute, both unset, on a channel testUser administers.
+    // A required and two optional attributes, all unset, on a channel testUser administers.
     async function setupChannelWithRequiredAndOptional() {
         const {channel} = await Channel.apiCreateChannel(siteOneUrl, {teamId: testTeam.id, prefix: 'channel'});
         if (!channel) {
@@ -145,6 +150,13 @@ async function openChannel(channelName: string) {
             });
             const {channelFieldId} = await Properties.apiSetupChannelAttributeField(siteOneUrl, {
                 fieldName: OPTIONAL_FIELD_NAME,
+                options: FIELD_OPTIONS,
+                actions: DISPLAY_ACTIONS,
+                permissionValues: 'member',
+                required: false,
+            });
+            await Properties.apiSetupChannelAttributeField(siteOneUrl, {
+                fieldName: EXTRA_FIELD_NAME,
                 options: FIELD_OPTIONS,
                 actions: DISPLAY_ACTIONS,
                 permissionValues: 'member',
@@ -181,9 +193,14 @@ async function openChannel(channelName: string) {
         await waitFor(ChannelInfoAttributes.getEditorSheet(OPTIONAL_FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
         await ChannelInfoAttributes.selectOption(OPTIONAL_FIELD_NAME, OPTION_IDS.high);
 
-        // * The optional attribute now has a row with its value, and nothing is left to add.
+        // * The optional attribute now has a row with its value.
         await waitFor(ChannelInfoAttributes.getChipValue(OPTIONAL_FIELD_NAME)).toHaveText('HIGH').withTimeout(timeouts.TEN_SEC);
-        await waitFor(ChannelInfoAttributes.addButton).not.toExist().withTimeout(timeouts.TEN_SEC);
+
+        // * Add attribute no longer offers it, and still offers the other unset optional attribute.
+        await ChannelInfoAttributes.openAddSheet();
+        await expect(ChannelInfoAttributes.getAddSheetItem(OPTIONAL_FIELD_NAME)).not.toExist();
+        await expect(ChannelInfoAttributes.getAddSheetItem(EXTRA_FIELD_NAME)).toBeVisible();
+        await ChannelInfoAttributes.closeAddSheet();
 
         // * The server holds the value. The write starts as the editor closes, so poll for it.
         let stored: unknown;

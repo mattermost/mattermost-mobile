@@ -334,8 +334,10 @@ const ChannelInfoAttributes = ({channelId, attributes, addableAttributes, permis
 
     const handleAddSelect = useCallback(async (fieldId: string) => {
         // The picker is a sheet too; only one shows at a time.
+        const token = visitToken.current;
         await dismissBottomSheet();
-        if (!isMounted.current) {
+        if (!isMounted.current || token !== visitToken.current) {
+            logDebug('handleAddSelect', 'skipped; unmounted or channel changed', fieldId);
             return;
         }
         setRevealedFieldIds((current) => (current.includes(fieldId) ? current : [...current, fieldId]));

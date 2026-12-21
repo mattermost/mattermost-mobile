@@ -84,6 +84,11 @@ class ChannelInfoAttributes {
         await waitFor(this.getEditorSheet(fieldName)).toBeVisible().withTimeout(timeouts.TEN_SEC);
     };
 
+    closeAddSheet = async () => {
+        await this.addSheet.swipe('down', 'fast');
+        await waitFor(this.addSheet).not.toBeVisible().withTimeout(timeouts.TEN_SEC);
+    };
+
     closeEditor = async (fieldName: string) => {
         await this.getEditorSheet(fieldName).swipe('down', 'fast');
         await waitFor(this.getEditorSheet(fieldName)).not.toBeVisible().withTimeout(timeouts.TEN_SEC);
