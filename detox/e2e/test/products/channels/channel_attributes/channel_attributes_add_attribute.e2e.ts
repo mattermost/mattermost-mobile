@@ -165,8 +165,8 @@ async function openChannel(channelName: string) {
     it('should offer an optional attribute through Add attribute while a required one is missing', async () => {
         const {channel, optionalFieldId} = await setupChannelWithRequiredAndOptional();
 
-        // * The required attribute is listed as Not set; the optional one is not listed yet.
-        await waitFor(ChannelInfoAttributes.getNotSet(REQUIRED_FIELD_NAME)).toBeVisible().withTimeout(timeouts.TEN_SEC);
+        // * The required attribute is listed asking for a value; the optional one is not listed yet.
+        await waitFor(ChannelInfoAttributes.getMissingValue(REQUIRED_FIELD_NAME)).toHaveText('Select a value').withTimeout(timeouts.TEN_SEC);
         await expect(ChannelInfoAttributes.getRow(OPTIONAL_FIELD_NAME)).not.toExist();
 
         // # Open Add attribute.
@@ -199,8 +199,8 @@ async function openChannel(channelName: string) {
             throw new Error(`Expected the server to hold "${OPTION_IDS.high}" for ${OPTIONAL_FIELD_NAME}, got ${JSON.stringify(stored)}`);
         }
 
-        // * The required attribute is still listed as Not set.
-        await expect(ChannelInfoAttributes.getNotSet(REQUIRED_FIELD_NAME)).toBeVisible();
+        // * The required attribute still asks for a value.
+        await expect(ChannelInfoAttributes.getMissingValue(REQUIRED_FIELD_NAME)).toBeVisible();
 
         await ChannelInfoScreen.close();
         await ChannelScreen.back();

@@ -27,6 +27,9 @@ class ChannelInfoAttributes {
 
     getNotSet = (fieldName: string) => element(by.id(`channel_info.attributes.${fieldName}.not_set`));
 
+    // A required value the viewer can set but hasn't: "Select a value" or "Enter a value" in red.
+    getMissingValue = (fieldName: string) => element(by.id(`channel_info.attributes.${fieldName}.missing`));
+
     getLockReason = (fieldName: string) => element(by.id(`channel_info.attributes.${fieldName}.lock`));
 
     getError = (fieldName: string) => element(by.id(`channel_info.attributes.${fieldName}.error`));

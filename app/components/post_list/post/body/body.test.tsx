@@ -13,15 +13,29 @@ import TestHelper from '@test/test_helper';
 import Acknowledgements from './acknowledgements';
 import Body from './body';
 import Message from './message';
+import PostAttributes from './post_attributes';
 import UnverifiedFilesPlaceholder from './unverified_files_placeholder';
 
 jest.mock('./message', () => ({
     __esModule: true,
     default: jest.fn(),
 }));
-jest.mocked(Message).mockImplementation(() =>
-    React.createElement(View, {testID: 'message'}, null),
-);
+
+// Render order of the mocked children, which render one after the other.
+const renderOrder: string[] = [];
+jest.mocked(Message).mockImplementation(() => {
+    renderOrder.push('message');
+    return React.createElement(View, {testID: 'message'}, null);
+});
+
+jest.mock('./post_attributes', () => ({
+    __esModule: true,
+    default: jest.fn(),
+}));
+jest.mocked(PostAttributes).mockImplementation(() => {
+    renderOrder.push('post_attributes');
+    return React.createElement(View, {testID: 'post-attributes'}, null);
+});
 
 jest.mock('./acknowledgements', () => ({
     __esModule: true,
@@ -89,6 +103,15 @@ describe('Body attachment render state', () => {
     };
 
     const aFile = [{id: 'fileid', name: 'a.png', extension: 'png'} as FileInfo];
+
+    it('should render the post attributes above the message, with the post and where it is shown', () => {
+        renderOrder.length = 0;
+        const {getByTestId} = renderBody({});
+
+        expect(getByTestId('post-attributes')).toBeTruthy();
+        expect(renderOrder).toEqual(['post_attributes', 'message']);
+        expect(PostAttributes).toHaveBeenCalledWith(expect.objectContaining({location: Screens.CHANNEL, post: expect.objectContaining({id: 'post-id'})}), undefined);
+    });
 
     it('should render the placeholder when the post has redacted files', () => {
         const {getByTestId} = renderBody({redacted_file_count: 2} as PostMetadata);

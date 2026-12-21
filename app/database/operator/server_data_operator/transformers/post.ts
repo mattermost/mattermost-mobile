@@ -48,7 +48,13 @@ export const transformPostRecord = ({action, database, value}: TransformerArgs<P
 
         // When we extract the posts from the threads, we don't get the metadata
         // So, it might not be present in the raw post, so we use the one from the record
-        const metadata = raw.metadata ?? post.metadata;
+        // A payload that carries metadata but not property_values_unavailable (a post_edited event,
+        // which the server doesn't hydrate) must not clear a flag a fetch set.
+        let metadata = raw.metadata ?? post.metadata;
+        const storedUnavailable = record?.metadata?.property_values_unavailable;
+        if (raw.metadata && storedUnavailable !== undefined && !('property_values_unavailable' in raw.metadata)) {
+            metadata = {...raw.metadata, property_values_unavailable: storedUnavailable};
+        }
         post.metadata = metadata && Object.keys(metadata).length ? metadata : null;
 
         // Only a sanitized server response carries an epoch, so a local edit cannot promote a post to

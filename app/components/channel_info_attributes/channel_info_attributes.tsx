@@ -111,6 +111,9 @@ type Props = {
     addableAttributes: ResolvedChannelAttribute[];
     permissions: ChannelAttributePermissions;
 
+    // Required fields the viewer can set that still have no value; the same set the channel notice uses.
+    missingFieldIds: Set<string>;
+
     // Opens this field's editor once, as soon as Channel Info has settled.
     focusFieldId?: string;
 };
@@ -151,14 +154,16 @@ function validateSubmission(attribute: ResolvedChannelAttribute, value: ChannelA
 /**
  * The CHANNEL ATTRIBUTES block in Channel Info.
  *
- * A required attribute with no value is listed as "Not set" rather than omitted:
- * that empty row is the only thing telling an administrator the channel is
- * incomplete. Optional unset attributes are reached through Add attribute, as on
- * the webapp: picking one lists its row for this visit and opens its editor.
+ * A required attribute with no value is listed rather than omitted: that empty
+ * row tells an administrator the channel is incomplete. When the viewer can set
+ * it, the row is red with "Select a value" or "Enter a value", like the webapp;
+ * otherwise it reads "Not set". Optional unset attributes are reached through
+ * Add attribute, as on the webapp: picking one lists its row for this visit and
+ * opens its editor.
  *
  * Failed saves are reported here, beside the row; the editor sheet has no error surface.
  */
-const ChannelInfoAttributes = ({channelId, attributes, addableAttributes, permissions, focusFieldId}: Props) => {
+const ChannelInfoAttributes = ({channelId, attributes, addableAttributes, permissions, missingFieldIds, focusFieldId}: Props) => {
     const theme = useTheme();
     const styles = getStyleSheet(theme);
     const serverUrl = useServerUrl();
@@ -394,6 +399,7 @@ const ChannelInfoAttributes = ({channelId, attributes, addableAttributes, permis
                     attribute={attribute}
                     editability={editability}
                     showLockReason={shouldShowLockReason(editability, anyRowEditable)}
+                    missing={editability.editable && !attribute.displayValue && missingFieldIds.has(attribute.field.id)}
                     failed={failedFieldIds.has(attribute.field.id)}
                     onPress={handleRowPress}
                 />
