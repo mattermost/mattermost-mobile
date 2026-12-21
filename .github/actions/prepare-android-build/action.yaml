@@ -20,6 +20,17 @@ inputs:
 runs:
   using: composite
   steps:
+    # First, so the runner image's tool-cache is looked at before setup-node and setup-ruby change it. The Android SDK, NDK,
+    # JDK, Node and Ruby the image ships are used when they have the expected version (toolchain-expectations.conf, .nvmrc,
+    # .ruby-version); only what it lacks is downloaded, and the job summary says so. REWRITE_VERSION_FILES makes .nvmrc and
+    # .ruby-version their major and minor where the image has them, so setup-node and setup-ruby use the cached version.
+    - name: ci/resolve-android-toolchain
+      id: toolchain
+      shell: bash
+      env:
+        REWRITE_VERSION_FILES: "1"
+      run: ${GITHUB_ACTION_PATH}/resolve_toolchain.sh
+
     - name: ci/prepare-mobile-build
       uses: ./.github/actions/prepare-mobile-build
       with:
@@ -32,10 +43,11 @@ runs:
         ssh-private-key: ${{ inputs.intune-ssh-private-key }}
 
     - name: ci/setup-java
+      if: steps.toolchain.outputs.java_source != 'image'
       uses: actions/setup-java@ad2b38190b15e4d6bdf0c97fb4fca8412226d287 # v5.3.0
       with:
         distribution: temurin
-        java-version: "17"
+        java-version: ${{ steps.toolchain.outputs.java_major }}
 
     - name: ci/jetify-android-libraries
       shell: bash
