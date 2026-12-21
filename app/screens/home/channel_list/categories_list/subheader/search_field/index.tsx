@@ -7,6 +7,7 @@ import {TouchableHighlight, View} from 'react-native';
 import CompassIcon from '@components/compass_icon';
 import FormattedText from '@components/formatted_text';
 import {Screens} from '@constants';
+import {CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER} from '@constants/view';
 import {useTheme} from '@context/theme';
 import {usePreventDoubleTap} from '@hooks/utils';
 import {navigateToScreen} from '@screens/navigation';
@@ -21,7 +22,7 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
         borderRadius: 8,
         padding: 8,
         marginVertical: 20,
-        height: 40,
+        minHeight: 40,
     },
     row: {flexDirection: 'row'},
     icon: {
@@ -33,6 +34,7 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
         color: changeOpacity(theme.sidebarText, 0.72),
         marginLeft: 5,
         marginTop: 1,
+        flexShrink: 1,
         ...typography('Body', 200),
     },
 }));
@@ -60,6 +62,8 @@ const SearchField = () => {
                 <FormattedText
                     defaultMessage='Find channels...'
                     id='channel_list.find_channels'
+                    maxFontSizeMultiplier={CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER}
+                    numberOfLines={1}
                     style={styles.input}
                 />
             </View>

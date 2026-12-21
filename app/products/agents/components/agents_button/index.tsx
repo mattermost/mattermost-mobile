@@ -13,7 +13,7 @@ import {
 import CompassIcon from '@components/compass_icon';
 import FormattedText from '@components/formatted_text';
 import {Events, Screens} from '@constants';
-import {HOME_PADDING} from '@constants/view';
+import {CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER, HOME_PADDING} from '@constants/view';
 import {useTheme} from '@context/theme';
 import {useIsTablet} from '@hooks/device';
 import {usePreventDoubleTap} from '@hooks/utils';
@@ -92,6 +92,7 @@ const AgentsButton = ({shouldHighlightActive = false}: Props) => {
                 <FormattedText
                     id='agents.home_button.title'
                     defaultMessage='Agents'
+                    maxFontSizeMultiplier={CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER}
                     style={textStyle}
                 />
             </View>

@@ -11,7 +11,7 @@ import ChannelItem from '@components/channel_item';
 import FormattedText from '@components/formatted_text';
 import Loading from '@components/loading';
 import {Events, Screens} from '@constants';
-import {BOTTOM_TAB_HEIGHT, HOME_PADDING} from '@constants/view';
+import {BOTTOM_TAB_HEIGHT, CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER, HOME_PADDING} from '@constants/view';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
 import {useIsInitialSync} from '@hooks/is_initial_sync';
@@ -128,6 +128,7 @@ const Categories = ({flattenedItems, unreadChannelIds, onlyUnreads, isTablet, li
                 <FormattedText
                     id='mobile.channel_list.unreads'
                     defaultMessage='Unreads'
+                    maxFontSizeMultiplier={CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER}
                     style={styles.unreadsHeading}
                 />
             );

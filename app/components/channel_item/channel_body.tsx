@@ -3,6 +3,7 @@
 import React from 'react';
 import {type StyleProp, Text, type TextStyle, View} from 'react-native';
 
+import {CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER} from '@constants/view';
 import {useTheme} from '@context/theme';
 import {useIsTablet} from '@hooks/device';
 import {nonBreakingString} from '@utils/strings';
@@ -60,6 +61,7 @@ export const ChannelBody = ({
         <Text
             ellipsizeMode='tail'
             numberOfLines={1}
+            maxFontSizeMultiplier={CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER}
             style={[textStyles, styles.flex]}
             testID={`${testId}.display_name`}
         >
@@ -77,6 +79,7 @@ export const ChannelBody = ({
             <Text
                 ellipsizeMode={isTablet ? undefined : 'tail'} // Handled by the parent text on tablets
                 numberOfLines={isTablet ? undefined : 1} // Handled by the parent text on tablets
+                maxFontSizeMultiplier={CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER}
                 style={[styles.teamName, isMuted && styles.teamNameMuted, styles.flex]}
                 testID={`${testId}.team_display_name`}
             >
@@ -89,6 +92,7 @@ export const ChannelBody = ({
                 <Text
                     ellipsizeMode='tail'
                     numberOfLines={1}
+                    maxFontSizeMultiplier={CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER}
                     style={[textStyles, styles.flex]}
                     testID={`${testId}.display_name`}
                 >

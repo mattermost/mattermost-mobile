@@ -43,6 +43,10 @@ export const HOME_PADDING = {
     paddingRight: 20,
 };
 
+// The channel list keeps fixed-width chrome and non-scaling icons, so its text stops
+// growing at 200% (WCAG 1.4.4) instead of truncating to fragments at accessibility sizes.
+export const CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER = 2;
+
 export default {
     BOTTOM_TAB_HEIGHT,
     BOTTOM_TAB_ICON_SIZE,

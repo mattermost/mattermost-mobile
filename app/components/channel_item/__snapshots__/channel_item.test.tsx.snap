@@ -96,6 +96,7 @@ exports[`components/channel_list/categories/body/channel_item should match snaps
     </Text>
     <Text
       ellipsizeMode="tail"
+      maxFontSizeMultiplier={2}
       numberOfLines={1}
       style={
         [
@@ -232,6 +233,7 @@ exports[`components/channel_list/categories/body/channel_item should match snaps
     </Text>
     <Text
       ellipsizeMode="tail"
+      maxFontSizeMultiplier={2}
       numberOfLines={1}
       style={
         [
@@ -409,6 +411,7 @@ exports[`components/channel_list/categories/body/channel_item should match snaps
     </Text>
     <Text
       ellipsizeMode="tail"
+      maxFontSizeMultiplier={2}
       numberOfLines={1}
       style={
         [

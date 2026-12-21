@@ -9,6 +9,7 @@ import Animated, {cancelAnimation, Easing, useAnimatedStyle, useSharedValue, wit
 import {toggleCollapseCategory} from '@actions/local/category';
 import CompassIcon from '@components/compass_icon';
 import {CHANNELS_CATEGORY, FAVORITES_CATEGORY, DMS_CATEGORY} from '@constants/categories';
+import {CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER} from '@constants/view';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
@@ -106,6 +107,7 @@ const CategoryHeader = ({category, hasChannels}: Props) => {
                     size={20}
                 />
                 <Text
+                    maxFontSizeMultiplier={CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER}
                     style={styles.heading}
                     testID={`channel_list.category_header.${category.type}.display_name`}
                 >

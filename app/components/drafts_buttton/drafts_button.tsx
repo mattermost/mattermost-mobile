@@ -11,7 +11,7 @@ import {
 } from '@components/channel_item/channel_item';
 import CompassIcon from '@components/compass_icon';
 import FormattedText from '@components/formatted_text';
-import {HOME_PADDING} from '@constants/view';
+import {CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER, HOME_PADDING} from '@constants/view';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
 import {useIsTablet} from '@hooks/device';
@@ -128,6 +128,7 @@ const DraftsButton: React.FC<DraftListProps> = ({
                 <FormattedText
                     id='drafts'
                     defaultMessage='Drafts'
+                    maxFontSizeMultiplier={CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER}
                     style={textStyle}
                 />
                 <View style={customStyles.countBadgeContainer}>
@@ -145,6 +146,7 @@ const DraftsButton: React.FC<DraftListProps> = ({
                             />
                             <Text
                                 testID='channel_list.drafts.count'
+                                maxFontSizeMultiplier={CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER}
                                 style={customStyles.count}
                             >
                                 {draftsCount}
@@ -165,6 +167,7 @@ const DraftsButton: React.FC<DraftListProps> = ({
                             />
                             <Text
                                 testID='channel_list.scheduled_post.count'
+                                maxFontSizeMultiplier={CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER}
                                 style={[customStyles.count, scheduledPostHasError && customStyles.badgeOpacityWithError]}
                             >
                                 {scheduledPostCount}

@@ -84,6 +84,7 @@ exports[`Thread item in the channel list Threads Component should match snapshot
       󰍪
     </Text>
     <Text
+      maxFontSizeMultiplier={2}
       style={
         [
           {
@@ -196,6 +197,7 @@ exports[`Thread item in the channel list Threads Component should match snapshot
       󰍪
     </Text>
     <Text
+      maxFontSizeMultiplier={2}
       style={
         [
           {

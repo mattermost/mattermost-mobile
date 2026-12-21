@@ -14,7 +14,7 @@ import {
 import CompassIcon from '@components/compass_icon';
 import FormattedText from '@components/formatted_text';
 import {Screens} from '@constants';
-import {HOME_PADDING} from '@constants/view';
+import {CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER, HOME_PADDING} from '@constants/view';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
 import {useIsTablet} from '@hooks/device';
@@ -126,6 +126,7 @@ const ThreadsButton = ({
                 <FormattedText
                     id='threads'
                     defaultMessage='Threads'
+                    maxFontSizeMultiplier={CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER}
                     style={textStyle}
                 />
                 <Badge

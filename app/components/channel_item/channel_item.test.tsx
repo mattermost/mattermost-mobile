@@ -6,6 +6,7 @@ import React from 'react';
 import {StyleSheet} from 'react-native';
 
 import {Preferences} from '@constants';
+import {CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER} from '@constants/view';
 import {MM_TABLES} from '@constants/database';
 import {ThemeContext} from '@context/theme';
 import {renderWithIntlAndTheme} from '@test/intl-test-helper';
@@ -120,5 +121,27 @@ describe('components/channel_list/categories/body/channel_item', () => {
         const badgeStyle = StyleSheet.flatten(getByTestId('channel_item.hello.badge').props.style);
         expect(badgeStyle.backgroundColor).toBe(theme.dndIndicator);
         expect(badgeStyle.color).toBe(theme.buttonColor);
+    });
+
+    it('should cap the channel and team name font scale so they stay legible at accessibility text sizes', () => {
+        const {getByTestId} = renderWithIntlAndTheme(
+            <ChannelItem
+                channel={{displayName: 'Hello!', type: 'O', shared: false, name: 'hello', deleteAt: 0} as ChannelModel}
+                hasDraft={false}
+                isActive={false}
+                membersCount={0}
+                isMuted={false}
+                currentUserId='id'
+                testID='channel_item'
+                onPress={() => undefined}
+                isUnread={false}
+                mentionsCount={0}
+                hasCall={false}
+                teamDisplayName='Team'
+            />,
+        );
+
+        expect(getByTestId('channel_item.hello.display_name').props.maxFontSizeMultiplier).toBe(CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER);
+        expect(getByTestId('channel_item.hello.team_display_name').props.maxFontSizeMultiplier).toBe(CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER);
     });
 });

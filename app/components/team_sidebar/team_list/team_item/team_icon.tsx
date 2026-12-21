@@ -116,6 +116,7 @@ export default function TeamIcon({
 
         teamIconContent = (
             <Text
+                allowFontScaling={false}
                 style={textStyle}
                 testID={`${testID}.display_name_abbreviation`}
             >

@@ -12,7 +12,7 @@ import {ITEM_HEIGHT} from '@components/slide_up_panel_item';
 import TouchableWithFeedback from '@components/touchable_with_feedback';
 import {PUSH_PROXY_STATUS_NOT_AVAILABLE, PUSH_PROXY_STATUS_VERIFIED} from '@constants/push_proxy';
 import {SNACK_BAR_TYPE} from '@constants/snack_bar';
-import {HOME_PADDING} from '@constants/view';
+import {CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER, HOME_PADDING} from '@constants/view';
 import {useServerDisplayName, useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
 import {usePreventDoubleTap} from '@hooks/utils';
@@ -263,6 +263,7 @@ const ChannelListHeader = ({
                             <Text
                                 numberOfLines={2}
                                 ellipsizeMode='tail'
+                                maxFontSizeMultiplier={CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER}
                                 style={styles.headingStyles}
                                 testID='channel_list_header.team_display_name'
                             >
@@ -282,6 +283,7 @@ const ChannelListHeader = ({
                         <Text
                             numberOfLines={1}
                             ellipsizeMode='tail'
+                            maxFontSizeMultiplier={CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER}
                             style={styles.subHeadingStyles}
                             testID='channel_list_header.server_display_name'
                         >
@@ -339,6 +341,7 @@ const ChannelListHeader = ({
                     <Text
                         numberOfLines={1}
                         ellipsizeMode='tail'
+                        maxFontSizeMultiplier={CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER}
                         style={styles.noTeamHeadingStyles}
                         testID='channel_list_header.team_display_name'
                     >
@@ -351,6 +354,7 @@ const ChannelListHeader = ({
                     type='opacity'
                 >
                     <Text
+                        maxFontSizeMultiplier={CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER}
                         style={styles.noTeamHeadingStyles}
                         testID='channel_list_header.logout.label'
                     >

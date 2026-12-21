@@ -11,7 +11,7 @@ import {
 } from '@components/channel_item/channel_item';
 import CompassIcon from '@components/compass_icon';
 import FormattedText from '@components/formatted_text';
-import {HOME_PADDING} from '@constants/view';
+import {CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER, HOME_PADDING} from '@constants/view';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
 import {useIsTablet} from '@hooks/device';
@@ -85,6 +85,7 @@ const PlaybooksButton = ({shouldHighlightActive = false}: {shouldHighlightActive
                 <FormattedText
                     id='playbooks.home_button.title'
                     defaultMessage='Playbook checklists'
+                    maxFontSizeMultiplier={CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER}
                     style={textStyle}
                 />
             </View>
