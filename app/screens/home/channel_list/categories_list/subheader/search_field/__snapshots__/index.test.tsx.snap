@@ -24,9 +24,9 @@ exports[`Search Field should match snapshot 1`] = `
       "backgroundColor": "rgba(255,255,255,0.12)",
       "borderRadius": 8,
       "flex": 1,
-      "height": 40,
       "justifyContent": "flex-start",
       "marginVertical": 20,
+      "minHeight": 40,
       "padding": 8,
     }
   }
@@ -35,6 +35,7 @@ exports[`Search Field should match snapshot 1`] = `
   <View
     style={
       {
+        "alignItems": "center",
         "flexDirection": "row",
       }
     }
@@ -65,9 +66,11 @@ exports[`Search Field should match snapshot 1`] = `
       󰍉
     </Text>
     <Text
+      numberOfLines={1}
       style={
         {
           "color": "rgba(255,255,255,0.72)",
+          "flex": 1,
           "fontFamily": "OpenSans",
           "fontSize": 16,
           "fontWeight": "400",
