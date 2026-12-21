@@ -58,7 +58,7 @@ Maestro uses the **same simulators and emulators as Detox**. Targets are defined
 | Platform | Device | Notes |
 |---|---|---|
 | iOS | iPhone 17 Pro, iOS 26.2 | Release simulator build with embedded JS bundle (no Metro in CI) |
-| Android | `detox_pixel_8_api_35` (API 35) | Release APK with embedded JS bundle (no Metro in CI) |
+| Android | `detox_pixel_8_api_36` (API 36) | Release APK with embedded JS bundle (no Metro in CI) |
 
 ### 1. Install Maestro CLI
 
@@ -318,7 +318,7 @@ When multiple simulators are booted, pass `--device <UDID>` (same as CI). After
 
 ### Running on Android
 
-1. **Start the emulator** — use `detox_pixel_8_api_35` to match CI:
+1. **Start the emulator** — use `detox_pixel_8_api_36` to match CI:
    ```bash
    cd detox
    BOOTSTRAP_ONLY=true MAESTRO_ANDROID=true CI=true \
@@ -457,7 +457,7 @@ No Detox dependency is installed (see `android/settings.gradle`).
 | Platform | Runner | Bootstrap |
 |---|---|---|
 | iOS | `macos-26`, iPhone 17 Pro / iOS 26.2 | `ios_sim_prep.sh` with `IOS_SIM_PREWARM=0`, then `listapps` readiness poll |
-| Android | `ubuntu-latest-8-cores`, `detox_pixel_8_api_35` | `detox/create_android_emulator.sh` with `BOOTSTRAP_ONLY=true` + `MAESTRO_ANDROID=true` (no Metro) |
+| Android | `ubuntu-latest-8-cores`, `detox_pixel_8_api_36` | `detox/create_android_emulator.sh` with `BOOTSTRAP_ONLY=true` + `MAESTRO_ANDROID=true` (no Metro) |
 
 ### iOS CI runtime (optional parallelization)
 

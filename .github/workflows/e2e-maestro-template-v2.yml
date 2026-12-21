@@ -79,7 +79,7 @@ on:
       android_api_level:
         description: "Android API level"
         type: string
-        default: "35"
+        default: "36"
     outputs:
       report-url:
         description: "Test System IO report for this lane"
@@ -851,88 +851,17 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Set up Android SDK
-        run: |
-          export ANDROID_HOME=/usr/local/lib/android/sdk
-          export ANDROID_SDK_ROOT=/usr/local/lib/android/sdk
-          export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/tools/bin:$ANDROID_HOME/platform-tools:$PATH
-          {
-            echo "ANDROID_HOME=$ANDROID_HOME"
-            echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
-            echo "PATH=$PATH"
-          } >> "$GITHUB_ENV"
-
       - name: Start Xvfb
         run: |
           Xvfb :99 -screen 0 1920x1080x24 &
           echo "DISPLAY=:99" >> "$GITHUB_ENV"
 
-      - name: Accept Android licenses
-        run: |
-          mkdir -p ~/.android
-          { yes || true; } | sdkmanager --licenses > sdk_licenses_output.txt || true
-          if grep -q "All SDK package licenses accepted" sdk_licenses_output.txt; then
-            echo "All licenses accepted successfully."
-          else
-            echo "Licenses not fully accepted."
-            cat sdk_licenses_output.txt
-            exit 1
-          fi
-
-      # Same SDK cache strategy as e2e-android-template.yml (API 35, workspace cache).
-      - name: Cache Android SDK components
-        id: android-sdk-cache
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+      # platform-tools and the platform come from the runner image; the emulator and the system image, which it does not
+      # ship, are installed with retries.
+      - name: ci/android-emulator-install
+        uses: ./.github/actions/android-emulator-install
         with:
-          path: .android-sdk-cache
-          key: android-sdk-${{ env.E2E_ANDROID_API_LEVEL }}-google-apis-x86_64-v2
-
-      - name: Apply cached Android SDK components
-        if: steps.android-sdk-cache.outputs.cache-hit == 'true'
-        run: |
-          API_LEVEL='${{ env.E2E_ANDROID_API_LEVEL }}'
-          for component in platform-tools emulator; do
-            if [ -d ".android-sdk-cache/${component}" ]; then
-              rm -rf "${ANDROID_HOME:?}/${component}"
-              cp -a ".android-sdk-cache/${component}" "${ANDROID_HOME}/"
-            fi
-          done
-          if [ -d ".android-sdk-cache/platforms/android-${API_LEVEL}" ]; then
-            rm -rf "${ANDROID_HOME}/platforms/android-${API_LEVEL}"
-            mkdir -p "${ANDROID_HOME}/platforms"
-            cp -a ".android-sdk-cache/platforms/android-${API_LEVEL}" "${ANDROID_HOME}/platforms/"
-          fi
-          if [ -d ".android-sdk-cache/system-images/android-${API_LEVEL}" ]; then
-            rm -rf "${ANDROID_HOME}/system-images/android-${API_LEVEL}"
-            mkdir -p "${ANDROID_HOME}/system-images"
-            cp -a ".android-sdk-cache/system-images/android-${API_LEVEL}" "${ANDROID_HOME}/system-images/"
-          fi
-
-      - name: Install Android SDK components
-        if: steps.android-sdk-cache.outputs.cache-hit != 'true'
-        env:
-          JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
-        run: |
-          API_LEVEL='${{ env.E2E_ANDROID_API_LEVEL }}'
-          # Under pipefail, `yes` exits 141 (SIGPIPE) once sdkmanager closes stdin.
-          for attempt in 1 2 3; do
-            echo "SDK install attempt $attempt..."
-            if { yes || true; } | sdkmanager --install "platform-tools" "emulator" "platforms;android-${API_LEVEL}" "system-images;android-${API_LEVEL};google_apis;x86_64"; then
-              echo "SDK install succeeded on attempt $attempt"
-              break
-            fi
-            echo "Attempt $attempt failed, retrying..."
-            if [ "$attempt" = "3" ]; then
-              echo "SDK install failed after 3 attempts"
-              exit 1
-            fi
-            sleep 10
-          done
-          mkdir -p .android-sdk-cache/platforms .android-sdk-cache/system-images
-          cp -a "${ANDROID_HOME}/platform-tools" .android-sdk-cache/
-          cp -a "${ANDROID_HOME}/emulator" .android-sdk-cache/
-          cp -a "${ANDROID_HOME}/platforms/android-${API_LEVEL}" .android-sdk-cache/platforms/
-          cp -a "${ANDROID_HOME}/system-images/android-${API_LEVEL}" .android-sdk-cache/system-images/
+          api-level: ${{ env.E2E_ANDROID_API_LEVEL }}
 
       - name: Cache Android Emulator & AVD
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5

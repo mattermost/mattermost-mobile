@@ -6,7 +6,7 @@
 const fs = require('fs');
 const deviceName = process.env.DEVICE_NAME || 'iPhone 17 Pro';
 const deviceOSVersion = process.env.DEVICE_OS_VERSION || 'iOS 26.2';
-const avdName = process.env.AVD_NAME || 'detox_pixel_8_api_35';
+const avdName = process.env.AVD_NAME || 'detox_pixel_8_api_36';
 const simulatorId = process.env.SIMULATOR_ID || '';
 
 const detoxConfigTemplate = fs.readFileSync('../.detoxrc.json', 'utf8');

@@ -164,7 +164,7 @@ coderabbit --plain --type uncommitted
 | Setting | Value | Notes |
 |---------|-------|-------|
 | iOS device | iPhone 17 Pro / iOS 26.3 | Simulator |
-| Android device | `detox_pixel_8_api_35` AVD | Emulator |
+| Android device | `detox_pixel_8_api_36` AVD | Emulator |
 | `reinstallApp` | `false` | App not reinstalled between tests |
 | `launchApp` | `false` | Tests manually launch app |
 | `shutdownDevice` | `false` | Emulator/simulator stays up after suite |

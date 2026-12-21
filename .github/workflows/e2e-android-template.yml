@@ -121,7 +121,7 @@ on:
         description: "Android API level"
         required: false
         type: string
-        default: "35"
+        default: "36"
       artifact_run_id:
         description: "Run ID of the workflow that uploaded android-build-files-* (defaults to caller run)"
         required: false
@@ -556,92 +556,18 @@ jobs:
         env:
           ARTIFACT_RUN_ID: ${{ env.ARTIFACT_RUN_ID }}
 
-      - name: Set up Android SDK
-        run: |
-          export ANDROID_HOME=/usr/local/lib/android/sdk
-          export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/tools/bin:$ANDROID_HOME/platform-tools:$PATH
-          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
-          echo "PATH=$PATH" >> $GITHUB_ENV
-
       - name: Start Xvfb
         run: |
           Xvfb :99 -screen 0 1920x1080x24 &
           export DISPLAY=:99
           echo "DISPLAY=:99" >> $GITHUB_ENV
 
-      - name: Accept Android licenses
-        run: |
-          mkdir -p ~/.android
-          yes | sdkmanager --licenses > sdk_licenses_output.txt || true
-      
-          # Check if "All SDK package licenses accepted" appears in output
-          if grep -q "All SDK package licenses accepted" sdk_licenses_output.txt; then
-            echo "✅ All licenses accepted successfully."
-          else
-            echo "❌ Licenses not fully accepted."
-            cat sdk_licenses_output.txt
-            exit 1
-          fi
-
-      # Cache SDK under the workspace (not /usr/local) — tar restore into system
-      # SDK dirs often fails with exit code 2 when paths already exist on the image.
-      - name: Cache Android SDK components
-        id: android-sdk-cache
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+      # platform-tools and the platform come from the runner image; the emulator and the system image, which it does not
+      # ship, are installed with retries.
+      - name: ci/android-emulator-install
+        uses: ./.github/actions/android-emulator-install
         with:
-          path: .android-sdk-cache
-          key: android-sdk-${{ inputs.android_api_level }}-google-apis-x86_64-v2
-
-      - name: Apply cached Android SDK components
-        if: steps.android-sdk-cache.outputs.cache-hit == 'true'
-        env:
-          API_LEVEL: ${{ inputs.android_api_level }}
-        run: |
-          for component in platform-tools emulator; do
-            if [ -d ".android-sdk-cache/${component}" ]; then
-              rm -rf "${ANDROID_HOME:?}/${component}"
-              cp -a ".android-sdk-cache/${component}" "${ANDROID_HOME}/"
-            fi
-          done
-          if [ -d ".android-sdk-cache/platforms/android-${API_LEVEL}" ]; then
-            rm -rf "${ANDROID_HOME}/platforms/android-${API_LEVEL}"
-            mkdir -p "${ANDROID_HOME}/platforms"
-            cp -a ".android-sdk-cache/platforms/android-${API_LEVEL}" "${ANDROID_HOME}/platforms/"
-          fi
-          if [ -d ".android-sdk-cache/system-images/android-${API_LEVEL}" ]; then
-            rm -rf "${ANDROID_HOME}/system-images/android-${API_LEVEL}"
-            mkdir -p "${ANDROID_HOME}/system-images"
-            cp -a ".android-sdk-cache/system-images/android-${API_LEVEL}" "${ANDROID_HOME}/system-images/"
-          fi
-
-      - name: Install Android SDK components
-        if: steps.android-sdk-cache.outputs.cache-hit != 'true'
-        env:
-          API_LEVEL: ${{ inputs.android_api_level }}
-          JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
-        run: |
-          if ! [[ "$API_LEVEL" =~ ^[0-9]+$ ]]; then
-            echo "Invalid android_api_level: $API_LEVEL"
-            exit 1
-          fi
-          for attempt in 1 2 3; do
-            echo "SDK install attempt $attempt..."
-            if yes | sdkmanager --install "platform-tools" "emulator" "platforms;android-${API_LEVEL}" "system-images;android-${API_LEVEL};google_apis;x86_64"; then
-              echo "SDK install succeeded on attempt $attempt"
-              break
-            fi
-            echo "Attempt $attempt failed, retrying..."
-            if [ "$attempt" = "3" ]; then
-              echo "SDK install failed after 3 attempts"
-              exit 1
-            fi
-            sleep 10
-          done
-          mkdir -p .android-sdk-cache/platforms .android-sdk-cache/system-images
-          cp -a "${ANDROID_HOME}/platform-tools" .android-sdk-cache/
-          cp -a "${ANDROID_HOME}/emulator" .android-sdk-cache/
-          cp -a "${ANDROID_HOME}/platforms/android-${API_LEVEL}" .android-sdk-cache/platforms/
-          cp -a "${ANDROID_HOME}/system-images/android-${API_LEVEL}" .android-sdk-cache/system-images/
+          api-level: ${{ inputs.android_api_level }}
 
       # CI AVDs live under detox/.android/avd (see create_android_emulator.sh), not ~/.android/avd.
       - name: Cache Android Emulator & AVD
