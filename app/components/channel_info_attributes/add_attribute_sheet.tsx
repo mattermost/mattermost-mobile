@@ -7,6 +7,7 @@ import {defineMessages, useIntl} from 'react-intl';
 import {type ListRenderItemInfo} from 'react-native';
 
 import OptionItem, {ITEM_HEIGHT} from '@components/option_item';
+import {usePreventDoubleTap} from '@hooks/utils';
 import BottomSheetContent, {TITLE_HEIGHT} from '@screens/bottom_sheet/content';
 import {getPropertyFieldLabel, type ResolvedChannelAttribute} from '@utils/channel_attributes';
 import {bottomSheetSnapPoint} from '@utils/helpers';
@@ -39,11 +40,12 @@ const keyExtractor = (attribute: ResolvedChannelAttribute) => attribute.field.id
 const AddAttributeSheet = ({attributes, onSelect}: Props) => {
     const intl = useIntl();
 
-    const handleSelect = useCallback((fieldId: string | boolean) => {
+    // A second tap before the sheet closes would open a second editor.
+    const handleSelect = usePreventDoubleTap(useCallback((fieldId: string | boolean) => {
         if (typeof fieldId === 'string') {
             onSelect(fieldId);
         }
-    }, [onSelect]);
+    }, [onSelect]));
 
     const renderItem = useCallback(({item}: ListRenderItemInfo<ResolvedChannelAttribute>) => (
         <OptionItem
