@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
 
+# Says what CI uses and warns when this machine's toolchain is older; it never blocks the install. Skipped in CI, where
+# the runner is what CI uses.
+if [[ "${CI:-}" != "true" ]]; then
+    "$(dirname "${BASH_SOURCE[0]}")/check_toolchain.sh" || true
+fi
+
 function cocoapods() {
     echo "Installing Cocoapods"
     npm run ios-gems &> /dev/null || exit 1

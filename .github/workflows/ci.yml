@@ -42,11 +42,11 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: ci/toolchain-scripts-shellcheck
         shell: bash
-        run: shellcheck .github/actions/*/*.sh
+        run: shellcheck .github/actions/*/*.sh scripts/check_toolchain.sh scripts/test_check_toolchain.sh
       - name: ci/toolchain-scripts-tests
         shell: bash
         run: |
-          for test in .github/actions/*/test_*.sh; do
+          for test in .github/actions/*/test_*.sh scripts/test_check_toolchain.sh; do
             echo "::group::${test}"
             "${test}"
             echo "::endgroup::"

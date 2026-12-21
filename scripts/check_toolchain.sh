@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+#
+# Compares this machine's toolchain with what CI uses and says what CI uses. It only warns: CI is the gate, so a newer
+# version here is fine (and can still fail there), and an older or missing one is reported with how to fix it.
+#
+#   scripts/check_toolchain.sh            warn only, exit 0
+#   scripts/check_toolchain.sh --strict   exit 1 when something is older than CI's or missing
+#
+# CI's versions come from the files CI reads: .nvmrc, .ruby-version, android/gradle/wrapper/gradle-wrapper.properties and
+# .github/actions/prepare-android-build/toolchain-expectations.conf (Java, NDK, build-tools, platform).
+
+set -uo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+conf="${root}/.github/actions/prepare-android-build/toolchain-expectations.conf"
+strict=false
+[[ "${1:-}" == "--strict" ]] && strict=true
+
+warnings=0
+lines=()
+
+conf_value() {
+    sed -n "s/^$1=//p" "${conf}" 2> /dev/null | head -n 1
+}
+
+# $1 and $2 are "major[.minor]" versions: succeeds when $1 is at least $2.
+at_least() {
+    local have_major have_minor want_major want_minor
+    have_major="${1%%.*}"
+    have_minor="${1#*.}"
+    [[ "${1}" == *.* ]] || have_minor=0
+    want_major="${2%%.*}"
+    want_minor="${2#*.}"
+    [[ "${2}" == *.* ]] || want_minor=0
+    have_minor="${have_minor%%.*}"
+    want_minor="${want_minor%%.*}"
+    ((have_major > want_major)) || { ((have_major == want_major)) && ((have_minor >= want_minor)); }
+}
+
+# name, found version ("" when missing), wanted version, how CI gets it, how to fix it
+report() {
+    local name="$1" found="$2" wanted="$3" ci="$4" fix="$5"
+
+    if [[ -z "${found}" ]]; then
+        lines+=("  ! ${name}: not found (CI: ${ci}). ${fix}")
+        warnings=$((warnings + 1))
+    elif at_least "${found}" "${wanted}"; then
+        if [[ "${found%%.*}" == "${wanted%%.*}" ]]; then
+            lines+=("  ✓ ${name}: ${found} (CI: ${ci})")
+        else
+            lines+=("  ✓ ${name}: ${found}, newer than CI's ${ci}; it can pass here and still fail there")
+        fi
+    else
+        lines+=("  ! ${name}: ${found} is older than CI's ${ci}. ${fix}")
+        warnings=$((warnings + 1))
+    fi
+}
+
+node_expected="$(sed -nE 's/^[[:space:]]*v?([0-9]+).*/\1/p' "${root}/.nvmrc" 2> /dev/null | head -n 1)"
+ruby_expected="$(sed -nE 's/^[[:space:]]*(ruby-)?v?([0-9]+\.[0-9]+).*/\2/p' "${root}/.ruby-version" 2> /dev/null | head -n 1)"
+gradle_expected="$(sed -nE 's#^distributionUrl=.*/gradle-([0-9.]+)-(bin|all)\.zip$#\1#p' "${root}/android/gradle/wrapper/gradle-wrapper.properties" 2> /dev/null | head -n 1)"
+java_expected="$(conf_value JAVA_MAJOR)"
+ndk_expected="$(conf_value NDK_MAJOR)"
+build_tools_expected="$(conf_value BUILD_TOOLS_VERSION)"
+platform_expected="$(conf_value PLATFORM_API)"
+
+node_found=""
+if command -v node > /dev/null 2>&1; then
+    node_found="$(node --version 2> /dev/null | sed -nE 's/^v([0-9]+\.[0-9]+).*/\1/p')"
+fi
+
+java_found=""
+if command -v java > /dev/null 2>&1; then
+    java_found="$(java -version 2>&1 | sed -nE 's/.*version "([0-9]+)(\.[0-9]+)?.*/\1\2/p' | head -n 1)"
+    [[ "${java_found}" == 1.* ]] && java_found="${java_found#1.}"
+fi
+
+ruby_found=""
+if command -v ruby > /dev/null 2>&1; then
+    ruby_found="$(ruby --version 2> /dev/null | sed -nE 's/^ruby ([0-9]+\.[0-9]+).*/\1/p')"
+fi
+
+sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+if [[ -z "${sdk}" ]]; then
+    for candidate in "${HOME}/Library/Android/sdk" "${HOME}/Android/Sdk"; do
+        [[ -d "${candidate}" ]] && sdk="${candidate}" && break
+    done
+fi
+
+# The highest "major.minor" among the directories of $1 that are at least $2, else the highest there is.
+highest() {
+    local dir="$1" best="" name
+    [[ -d "${dir}" ]] || return 0
+    for entry in "${dir}"/*/; do
+        [[ -d "${entry}" ]] || continue
+        name="$(basename "${entry}")"
+        [[ "${name}" =~ ^[0-9]+(\.[0-9]+)* ]] || continue
+        if [[ -z "${best}" ]] || at_least "${name}" "${best}"; then
+            best="${name}"
+        fi
+    done
+    printf '%s' "${best}"
+}
+
+header="CI uses: Java ${java_expected:-?} · Node ${node_expected:-?} · Ruby ${ruby_expected:-?} · Gradle ${gradle_expected:-?} (wrapper) · NDK ${ndk_expected:-?}.x · build-tools ${build_tools_expected:-?} · android-${platform_expected:-?}"
+
+[[ -n "${node_expected}" ]] && report "Node" "${node_found}" "${node_expected}" "${node_expected} from .nvmrc" "Run: nvm install (or use the version in .nvmrc)."
+[[ -n "${java_expected}" ]] && report "Java" "${java_found}" "${java_expected}" "${java_expected}" "Install JDK ${java_expected} or newer and point JAVA_HOME (and Android Studio's Gradle JDK) at it."
+[[ -n "${ruby_expected}" ]] && report "Ruby" "${ruby_found}" "${ruby_expected}" "${ruby_expected} from .ruby-version" "Run: rbenv install $(tr -d '[:space:]' < "${root}/.ruby-version")."
+[[ -n "${gradle_expected}" ]] && lines+=("  · Gradle: ${gradle_expected} through the wrapper, the same as CI")
+
+if [[ -n "${sdk}" && -d "${sdk}" ]]; then
+    ndk_found="$(highest "${sdk}/ndk")"
+    [[ -n "${ndk_expected}" ]] && report "NDK" "${ndk_found}" "${ndk_expected}" "${ndk_expected}.x" "Install it in Android Studio's SDK Manager (SDK Tools, NDK (Side by side)) or: sdkmanager \"ndk;$(conf_value NDK_FALLBACK)\"."
+    tools_found="$(highest "${sdk}/build-tools")"
+    [[ -n "${build_tools_expected}" ]] && report "Build-tools" "${tools_found}" "${build_tools_expected}" "${build_tools_expected}.x" "Install it in Android Studio's SDK Manager or: sdkmanager \"build-tools;$(conf_value BUILD_TOOLS_FALLBACK)\"."
+    platform_found=""
+    for entry in "${sdk}"/platforms/android-*; do
+        [[ -d "${entry}" ]] || continue
+        level="$(basename "${entry}")"
+        level="${level#android-}"
+        [[ "${level}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || continue
+        if [[ -z "${platform_found}" ]] || at_least "${level}" "${platform_found}"; then
+            platform_found="${level}"
+        fi
+    done
+    [[ -n "${platform_expected}" ]] && report "Platform" "${platform_found}" "${platform_expected}" "android-${platform_expected}" "Install it in Android Studio's SDK Manager or: sdkmanager \"platforms;android-${platform_expected}\"."
+else
+    lines+=("  · Android SDK: ANDROID_HOME is not set and no SDK was found, so the NDK, build-tools and platform were not checked")
+fi
+
+echo "Toolchain check. ${header}"
+printf '%s\n' "${lines[@]}"
+if ((warnings > 0)); then
+    echo "CI is the gate: the lines marked ! may behave differently from CI on this machine."
+fi
+
+if [[ "${strict}" == "true" && "${warnings}" -gt 0 ]]; then
+    exit 1
+fi
+exit 0
