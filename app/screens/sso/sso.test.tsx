@@ -197,7 +197,7 @@ describe('SSO when the auth session cannot be opened', () => {
     test('should show the error and "try again" instead of staying on the redirect screen', async () => {
         jest.mocked(openAuthSessionAsync).mockRejectedValueOnce(new Error('could not present'));
 
-        const {getByTestId, queryByTestId} = renderWithIntl(<SSOAuthentication {...baseProps}/>);
+        const {getByTestId, getByText, queryByTestId} = renderWithIntl(<SSOAuthentication {...baseProps}/>);
         expect(getByTestId('mobile.oauth.switch_to_browser')).toBeDefined();
 
         // The auth session is opened from a 1s timer on mount.
@@ -205,6 +205,7 @@ describe('SSO when the auth session cannot be opened', () => {
             await advanceTimers(1000);
         });
 
+        expect(getByText('Your login attempt failed. Please try again.')).toBeTruthy();
         expect(getByTestId('mobile.oauth.try_again')).toBeDefined();
 
         expect(openAuthSessionAsync).toHaveBeenCalledTimes(1);
