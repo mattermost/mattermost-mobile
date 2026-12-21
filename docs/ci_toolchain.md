@@ -43,4 +43,11 @@ came from the image and what was downloaded.
 
 `npm run check:toolchain` (also run, warn only, by `npm install`) says what CI uses and compares it with this machine:
 a version older than CI's or a missing tool is reported with how to fix it, a newer one is fine. CI is the gate, so a
-newer version here can still fail there. `scripts/check_toolchain.sh --strict` exits 1 on a warning.
+newer version here can still fail there, and Java above the newest the app has been built with (`JAVA_NEWEST_TESTED`,
+21) is a warning: JDK 24 and newer fail the Android build's native configure step unless
+`JAVA_TOOL_OPTIONS=--enable-native-access=ALL-UNNAMED` is set. `scripts/check_toolchain.sh --strict` exits 1 on a warning.
+
+To fix an older or missing Android SDK part: Android Studio > Settings > Languages & Frameworks > Android SDK (SDK Tools >
+Show Package Details for build-tools and the NDK, SDK Platforms for the platform), or the command-line tools'
+`sdkmanager "build-tools;36.1.0"`. A Gradle build also installs a missing NDK or build-tools itself when the SDK licenses are
+accepted.

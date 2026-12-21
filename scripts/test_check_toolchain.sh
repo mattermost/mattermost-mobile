@@ -34,6 +34,7 @@ new_case() {
     echo 'distributionUrl=https\://services.gradle.org/distributions/gradle-9.0.0-all.zip' > "${repo}/android/gradle/wrapper/gradle-wrapper.properties"
     cat > "${repo}/.github/actions/prepare-android-build/toolchain-expectations.conf" <<'CONF'
 JAVA_MAJOR=17
+JAVA_NEWEST_TESTED=21
 NDK_MAJOR=27
 NDK_FALLBACK=27.3.13750724
 BUILD_TOOLS_VERSION=36.1
@@ -85,6 +86,22 @@ run
 check "no warnings" "0" "$(grep -c '^  !' <<< "${out}")"
 check "Java 21 is noted as newer" "1" "$(grep -c '✓ Java: 21.0, newer than CI' <<< "${out}")"
 check "Node 26 is noted as newer" "1" "$(grep -c '✓ Node: 26.15, newer than CI' <<< "${out}")"
+
+echo "== Java 24 and newer warns, and names the workaround"
+new_case
+stub_java 'openjdk version "25.0.5.1" 2026-11-17 LTS'
+run
+check "Java 25 is a warning" "1" "$(grep -c '^  ! Java: 25.0 fails the Android build' <<< "${out}")"
+check "it names the JAVA_TOOL_OPTIONS workaround for Java 25" "1" "$(grep -c 'for Java 25 set: export JAVA_TOOL_OPTIONS=--enable-native-access=ALL-UNNAMED' <<< "${out}")"
+check "and the JDK CI uses" "1" "$(grep -c 'Use JDK 17 (CI.s)' <<< "${out}")"
+run --strict
+check "--strict exits 1" 1 "${status}"
+out="$(env -i PATH="${case_dir}/bin" HOME="${case_dir}/home" ANDROID_HOME="${sdk}" JAVA_TOOL_OPTIONS="-Dfoo --enable-native-access=ALL-UNNAMED" /bin/bash "${repo}/scripts/check_toolchain.sh" 2>&1)"
+check "with the workaround set it is fine" "1 0" "$(grep -c '✓ Java: 25.0, newer than CI.s 17; JAVA_TOOL_OPTIONS has --enable-native-access' <<< "${out}") $(grep -c '^  ! Java' <<< "${out}")"
+new_case
+stub_java 'openjdk version "22.0.2" 2026-07-16'
+run
+check "Java 22 is newer than the newest tried, and is not a known failure" "1" "$(grep -c '^  ! Java: 22.0 is newer than the newest the app has been built with (21)' <<< "${out}")"
 
 echo "== older than CI warns"
 new_case

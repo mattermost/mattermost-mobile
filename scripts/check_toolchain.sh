@@ -60,6 +60,7 @@ node_expected="$(sed -nE 's/^[[:space:]]*v?([0-9]+).*/\1/p' "${root}/.nvmrc" 2> 
 ruby_expected="$(sed -nE 's/^[[:space:]]*(ruby-)?v?([0-9]+\.[0-9]+).*/\2/p' "${root}/.ruby-version" 2> /dev/null | head -n 1)"
 gradle_expected="$(sed -nE 's#^distributionUrl=.*/gradle-([0-9.]+)-(bin|all)\.zip$#\1#p' "${root}/android/gradle/wrapper/gradle-wrapper.properties" 2> /dev/null | head -n 1)"
 java_expected="$(conf_value JAVA_MAJOR)"
+java_newest_tested="$(conf_value JAVA_NEWEST_TESTED)"
 ndk_expected="$(conf_value NDK_MAJOR)"
 build_tools_expected="$(conf_value BUILD_TOOLS_VERSION)"
 platform_expected="$(conf_value PLATFORM_API)"
@@ -108,15 +109,33 @@ highest() {
 header="CI uses: Java ${java_expected:-?} · Node ${node_expected:-?} · Ruby ${ruby_expected:-?} · Gradle ${gradle_expected:-?} (wrapper) · NDK ${ndk_expected:-?}.x · build-tools ${build_tools_expected:-?} · android-${platform_expected:-?}"
 
 [[ -n "${node_expected}" ]] && report "Node" "${node_found}" "${node_expected}" "${node_expected} from .nvmrc" "Run: nvm install (or use the version in .nvmrc)."
-[[ -n "${java_expected}" ]] && report "Java" "${java_found}" "${java_expected}" "${java_expected}" "Install JDK ${java_expected} or newer and point JAVA_HOME (and Android Studio's Gradle JDK) at it."
+# Java: older than CI's is a warning; newer is fine up to the newest the app has been built with. Above that it warns: JDK 24
+# and newer fail the Android Gradle Plugin's native configure step (its prefab tool treats the JDK's native-access warning as
+# an error), which JAVA_TOOL_OPTIONS=--enable-native-access=ALL-UNNAMED avoids.
+if [[ -n "${java_expected}" ]]; then
+    java_major="${java_found%%.*}"
+    if [[ -n "${java_found}" && -n "${java_newest_tested}" ]] && ((java_major > java_newest_tested)); then
+        if ((java_major >= 24)) && [[ "${JAVA_TOOL_OPTIONS:-}" == *--enable-native-access* ]]; then
+            lines+=("  ✓ Java: ${java_found}, newer than CI's ${java_expected}; JAVA_TOOL_OPTIONS has --enable-native-access, the workaround for the Android Gradle Plugin's native configure step")
+        elif ((java_major >= 24)); then
+            lines+=("  ! Java: ${java_found} fails the Android build's native configure step (configureCMakeDebug: \"A restricted method in java.lang.System has been called\"). Use JDK ${java_expected} (CI's), or for Java ${java_major} set: export JAVA_TOOL_OPTIONS=--enable-native-access=ALL-UNNAMED")
+            warnings=$((warnings + 1))
+        else
+            lines+=("  ! Java: ${java_found} is newer than the newest the app has been built with (${java_newest_tested}) and has not been tried; CI uses ${java_expected}")
+            warnings=$((warnings + 1))
+        fi
+    else
+        report "Java" "${java_found}" "${java_expected}" "${java_expected}" "Install JDK ${java_expected} or newer and point JAVA_HOME (and Android Studio's Gradle JDK) at it."
+    fi
+fi
 [[ -n "${ruby_expected}" ]] && report "Ruby" "${ruby_found}" "${ruby_expected}" "${ruby_expected} from .ruby-version" "Run: rbenv install $(tr -d '[:space:]' < "${root}/.ruby-version")."
 [[ -n "${gradle_expected}" ]] && lines+=("  · Gradle: ${gradle_expected} through the wrapper, the same as CI")
 
 if [[ -n "${sdk}" && -d "${sdk}" ]]; then
     ndk_found="$(highest "${sdk}/ndk")"
-    [[ -n "${ndk_expected}" ]] && report "NDK" "${ndk_found}" "${ndk_expected}" "${ndk_expected}.x" "Install it in Android Studio's SDK Manager (SDK Tools, NDK (Side by side)) or: sdkmanager \"ndk;$(conf_value NDK_FALLBACK)\"."
+    [[ -n "${ndk_expected}" ]] && report "NDK" "${ndk_found}" "${ndk_expected}" "${ndk_expected}.x" "Install it: Android Studio > Settings > Languages & Frameworks > Android SDK > SDK Tools > Show Package Details > NDK (Side by side) $(conf_value NDK_FALLBACK); or the build installs it itself if the SDK licenses are accepted."
     tools_found="$(highest "${sdk}/build-tools")"
-    [[ -n "${build_tools_expected}" ]] && report "Build-tools" "${tools_found}" "${build_tools_expected}" "${build_tools_expected}.x" "Install it in Android Studio's SDK Manager or: sdkmanager \"build-tools;$(conf_value BUILD_TOOLS_FALLBACK)\"."
+    [[ -n "${build_tools_expected}" ]] && report "Build-tools" "${tools_found}" "${build_tools_expected}" "${build_tools_expected}.x" "Install it: Android Studio > Settings > Languages & Frameworks > Android SDK > SDK Tools > Show Package Details > Android SDK Build-Tools $(conf_value BUILD_TOOLS_FALLBACK); with the command-line tools: sdkmanager \"build-tools;$(conf_value BUILD_TOOLS_FALLBACK)\"; or the build installs it itself if the SDK licenses are accepted."
     platform_found=""
     for entry in "${sdk}"/platforms/android-*; do
         [[ -d "${entry}" ]] || continue
@@ -127,7 +146,7 @@ if [[ -n "${sdk}" && -d "${sdk}" ]]; then
             platform_found="${level}"
         fi
     done
-    [[ -n "${platform_expected}" ]] && report "Platform" "${platform_found}" "${platform_expected}" "android-${platform_expected}" "Install it in Android Studio's SDK Manager or: sdkmanager \"platforms;android-${platform_expected}\"."
+    [[ -n "${platform_expected}" ]] && report "Platform" "${platform_found}" "${platform_expected}" "android-${platform_expected}" "Install it: Android Studio > Settings > Languages & Frameworks > Android SDK > SDK Platforms > Android ${platform_expected}; or with the command-line tools: sdkmanager \"platforms;android-${platform_expected}\"."
 else
     lines+=("  · Android SDK: ANDROID_HOME is not set and no SDK was found, so the NDK, build-tools and platform were not checked")
 fi
