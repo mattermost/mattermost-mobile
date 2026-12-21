@@ -97,7 +97,13 @@ check "and the JDK CI uses" "1" "$(grep -c 'Use JDK 17 (CI.s)' <<< "${out}")"
 run --strict
 check "--strict exits 1" 1 "${status}"
 out="$(env -i PATH="${case_dir}/bin" HOME="${case_dir}/home" ANDROID_HOME="${sdk}" JAVA_TOOL_OPTIONS="-Dfoo --enable-native-access=ALL-UNNAMED" /bin/bash "${repo}/scripts/check_toolchain.sh" 2>&1)"
-check "with the workaround set it is fine" "1 0" "$(grep -c '✓ Java: 25.0, newer than CI.s 17; JAVA_TOOL_OPTIONS has --enable-native-access' <<< "${out}") $(grep -c '^  ! Java' <<< "${out}")"
+check "with the workaround set it is fine" "1 0" "$(grep -c '✓ Java: 25.0, newer than CI.s 17; JAVA_TOOL_OPTIONS has --enable-native-access=ALL-UNNAMED' <<< "${out}") $(grep -c '^  ! Java' <<< "${out}")"
+for opts in "--enable-native-access=java.base" "--enable-native-access=java.base,java.logging"; do
+    out="$(env -i PATH="${case_dir}/bin" HOME="${case_dir}/home" ANDROID_HOME="${sdk}" JAVA_TOOL_OPTIONS="${opts}" /bin/bash "${repo}/scripts/check_toolchain.sh" 2>&1)"
+    check "${opts} is not the workaround, so it still warns" "1 0" "$(grep -c '^  ! Java: 25.0 fails the Android build' <<< "${out}") $(grep -c '✓ Java' <<< "${out}")"
+done
+out="$(env -i PATH="${case_dir}/bin" HOME="${case_dir}/home" ANDROID_HOME="${sdk}" JAVA_TOOL_OPTIONS="--enable-native-access=java.base,ALL-UNNAMED" /bin/bash "${repo}/scripts/check_toolchain.sh" 2>&1)"
+check "ALL-UNNAMED inside a module list is the workaround" "1 0" "$(grep -c '✓ Java: 25.0' <<< "${out}") $(grep -c '^  ! Java' <<< "${out}")"
 new_case
 stub_java 'openjdk version "22.0.2" 2026-07-16'
 run

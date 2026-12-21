@@ -213,6 +213,8 @@ source detox/maestro/.maestro-test-env.sh
 # 2. Build release APK + boot emulator (CI-parity)
 echo "RUNNING_E2E=true" > .env
 cd android && ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 && cd ..
+# Once: the API 36 system image the script makes the AVD from (arm64 hosts: arm64-v8a instead of x86_64)
+sdkmanager "system-images;android-36;google_apis;x86_64"
 cd detox
 BOOTSTRAP_ONLY=true MAESTRO_ANDROID=true CI=true \
   ./create_android_emulator.sh 36 detox_pixel_8
@@ -282,6 +284,8 @@ fixtures — same as CI):
 ```bash
 echo "RUNNING_E2E=true" > .env
 cd android && ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 && cd ..
+# Once: the API 36 system image (arm64 hosts: arm64-v8a instead of x86_64)
+sdkmanager "system-images;android-36;google_apis;x86_64"
 cd detox
 BOOTSTRAP_ONLY=true MAESTRO_ANDROID=true CI=true \
   ./create_android_emulator.sh 36 detox_pixel_8
@@ -320,6 +324,8 @@ When multiple simulators are booted, pass `--device <UDID>` (same as CI). After
 
 1. **Start the emulator** — use `detox_pixel_8_api_36` to match CI:
    ```bash
+   # Once: the API 36 system image (arm64 hosts: arm64-v8a instead of x86_64)
+   sdkmanager "system-images;android-36;google_apis;x86_64"
    cd detox
    BOOTSTRAP_ONLY=true MAESTRO_ANDROID=true CI=true \
      ./create_android_emulator.sh 36 detox_pixel_8
