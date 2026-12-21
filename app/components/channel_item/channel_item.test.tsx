@@ -6,8 +6,8 @@ import React from 'react';
 import {StyleSheet} from 'react-native';
 
 import {Preferences} from '@constants';
-import {CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER} from '@constants/view';
 import {MM_TABLES} from '@constants/database';
+import {CHANNEL_LIST_MAX_FONT_SIZE_MULTIPLIER} from '@constants/view';
 import {ThemeContext} from '@context/theme';
 import {renderWithIntlAndTheme} from '@test/intl-test-helper';
 import TestHelper from '@test/test_helper';
