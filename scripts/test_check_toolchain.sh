@@ -110,6 +110,8 @@ for opts in '--enable-native-access="ALL-UNNAMED"' "--enable-native-access='ALL-
 done
 out="$(env -i PATH="${case_dir}/bin" HOME="${case_dir}/home" ANDROID_HOME="${sdk}" JAVA_TOOL_OPTIONS='--enable-native-access="java.base"' /bin/bash "${repo}/scripts/check_toolchain.sh" 2>&1)"
 check "a quoted java.base alone is still not the workaround" "1 0" "$(grep -c '^  ! Java: 25.0 fails the Android build' <<< "${out}") $(grep -c '✓ Java' <<< "${out}")"
+out="$(env -i PATH="${case_dir}/bin" HOME="${case_dir}/home" ANDROID_HOME="${sdk}" JAVA_TOOL_OPTIONS="-Dnote='use --enable-native-access=ALL-UNNAMED'" /bin/bash "${repo}/scripts/check_toolchain.sh" 2>&1)"
+check "the option inside a quoted property value is one argument, not the workaround" "1 0" "$(grep -c '^  ! Java: 25.0 fails the Android build' <<< "${out}") $(grep -c '✓ Java' <<< "${out}")"
 new_case
 stub_java 'openjdk version "22.0.2" 2026-07-16'
 run
