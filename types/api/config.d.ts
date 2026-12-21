@@ -130,6 +130,7 @@ interface ClientConfig {
     FeatureFlagAppsEnabled?: string;
     FeatureFlagChannelAttributes?: string;
     FeatureFlagChannelAttributesRequired?: string;
+    FeatureFlagPostAttributes?: string;
     FeatureFlagClassificationMarkings?: string;
     FeatureFlagCollapsedThreads?: string;
     FeatureFlagPostPriority?: string;

@@ -1,11 +1,12 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
+/* eslint-disable max-lines */
 
 import {Database} from '@nozbe/watermelondb';
 import {firstValueFrom} from 'rxjs';
 
 import {ActionType, License} from '@constants';
-import {SYSTEM_IDENTIFIERS} from '@constants/database';
+import {MM_TABLES, SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import ServerDataOperator from '@database/operator/server_data_operator';
 import TestHelper from '@test/test_helper';
@@ -29,6 +30,7 @@ import {
     countUsersFromMentions,
     findPostsWithPermalinkReferences,
     createAtOfNthPostOlderThan,
+    prepareDeletePost,
 } from './post';
 
 describe('Post Queries', () => {
@@ -412,6 +414,42 @@ describe('post query helpers', () => {
             await operator.handlePosts({posts: [post], order: [post.id], previousPostId: '', actionType: ActionType.POSTS.RECEIVED_NEW, prepareRecordsOnly: false});
             const result = await getPostById(database, post.id);
             expect(result?.id).toBe(post.id);
+        });
+    });
+
+    describe('prepareDeletePost', () => {
+        const makeValue = (id: string, targetId: string, targetType: string): PropertyValue => ({
+            id,
+            field_id: 'field1',
+            target_id: targetId,
+            target_type: targetType,
+            group_id: 'group1',
+            value: 'a',
+            create_at: 1,
+            update_at: 1,
+            delete_at: 0,
+        });
+
+        it('should include the values of the post, and no value of another target type that has the same id', async () => {
+            const post = TestHelper.fakePost({channel_id: TestHelper.basicChannel!.id});
+            const other = TestHelper.fakePost({channel_id: TestHelper.basicChannel!.id});
+            await operator.handlePosts({posts: [post, other], order: [post.id, other.id], previousPostId: '', actionType: ActionType.POSTS.RECEIVED_NEW, prepareRecordsOnly: false});
+            await operator.handlePropertyValues({
+                values: [
+                    makeValue('post-value', post.id, 'post'),
+                    makeValue('other-post-value', other.id, 'post'),
+                    makeValue('channel-value-same-id', post.id, 'channel'),
+                ],
+                prepareRecordsOnly: false,
+            });
+
+            const postModel = (await getPostById(database, post.id))!;
+            const models = await prepareDeletePost(postModel);
+            await operator.batchRecords(models, 'test');
+
+            const remaining = await database.get(MM_TABLES.SERVER.PROPERTY_VALUE).query().fetchIds();
+            expect(remaining.sort()).toEqual(['channel-value-same-id', 'other-post-value']);
+            expect(await getPostById(database, post.id)).toBeUndefined();
         });
     });
 

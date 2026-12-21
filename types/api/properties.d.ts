@@ -61,6 +61,10 @@ type PropertyFieldAttrs = {
     // onto linked fields by the server, so channel fields usually lack it.
     display_name?: string;
 
+    // Where a post attribute shows when it has no value. Server-validated; absent means
+    // 'when_set'. See getPostAttributeVisibility.
+    visibility?: 'always' | 'when_set' | 'hidden';
+
     [key: string]: unknown;
 };
 

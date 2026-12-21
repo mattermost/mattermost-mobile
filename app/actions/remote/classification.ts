@@ -8,7 +8,8 @@
 
 import {removeStoredFields} from '@actions/local/channel_attributes';
 import {channelAttributeWriteLockKey} from '@actions/remote/channel_attributes';
-import {ACCESS_CONTROL_GROUP_NAME, CHANNEL_ATTRIBUTE_OBJECT_TYPE, FEATURE_FLAG_CHANNEL_ATTRIBUTES, OPTION_BACKED_FIELD_TYPES, OWNED_OBJECT_TYPES} from '@constants/channel_attributes';
+import {OWNED_OBJECT_TYPES} from '@constants/attributes';
+import {ACCESS_CONTROL_GROUP_NAME, CHANNEL_ATTRIBUTE_OBJECT_TYPE, FEATURE_FLAG_CHANNEL_ATTRIBUTES, OPTION_BACKED_FIELD_TYPES} from '@constants/channel_attributes';
 import {
     CLASSIFICATIONS_FIELD_TARGET_ID,
     CLASSIFICATIONS_FIELD_TARGET_TYPE,
@@ -226,7 +227,7 @@ export async function refreshChannelAttributeData(serverUrl: string, channelId?:
  * per-option guard is what stops an option that is genuinely gone server-side
  * from causing a refetch loop.
  */
-async function resyncStaleOptions(serverUrl: string, database: Database, values: Array<PropertyValue<string>>) {
+export async function resyncStaleOptions(serverUrl: string, database: Database, values: Array<Pick<PropertyValue<unknown>, 'field_id' | 'value'>>) {
     // A multiselect value is an array, so both shapes have to be flattened before
     // anything can be compared against a field's option list.
     // Cache key is fieldId:optionId — scoped to the field so a short option ID

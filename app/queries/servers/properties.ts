@@ -14,6 +14,7 @@ import {
     FEATURE_FLAG_CLASSIFICATION_MARKINGS,
 } from '@constants/classification';
 import {MM_TABLES, SYSTEM_IDENTIFIERS} from '@constants/database';
+import {FEATURE_FLAG_POST_ATTRIBUTES, POST_ATTRIBUTE_OBJECT_TYPE, POST_ATTRIBUTES_PROPERTY_GROUP} from '@constants/post_attributes';
 import {
     deriveChannelAttributeBanner,
     renderNativeBannerText,
@@ -23,10 +24,15 @@ import {
     type ResolvedChannelAttribute,
 } from '@utils/channel_attributes';
 import {deriveClassificationBannerState} from '@utils/classification';
+import {isMinimumLicenseTier} from '@utils/helpers';
+import {isPostAttributeChipVisible, postAttributesSignature, resolvePostAttributes} from '@utils/post_attributes';
 
-import {getConfigValue, observeConfigBooleanValue, observeIsMinimumLicenseTier} from './system';
+import {getConfigValue, getLicense, observeConfigBooleanValue, observeIsMinimumLicenseTier} from './system';
+import {observeTeammateNameDisplay, queryUsersById} from './user';
 
 import type {PropertyFieldModel, PropertyValueModel, SystemModel} from '@database/models/server';
+import type PostModel from '@typings/database/models/servers/post';
+import type UserModel from '@typings/database/models/servers/user';
 
 const {SERVER: {PROPERTY_FIELD, PROPERTY_VALUE, SYSTEM}} = MM_TABLES;
 
@@ -56,7 +62,8 @@ export const getPropertyValuesByTargetAndField = (database: Database, targetId: 
 
 /**
  * The object types of the access_control group that are on for this server: the
- * system and channel fields when Classification or ChannelAttributes is on.
+ * system and channel fields when Classification or ChannelAttributes is on, and the
+ * post fields when PostAttributes is on.
  *
  * A pure DB read — no remote I/O — so it belongs in the query layer rather than
  * in the remote action file that imports it.
@@ -72,7 +79,34 @@ export const getEnabledAccessControlObjectTypes = async (database: Database): Pr
         types.push(CLASSIFICATIONS_SYSTEM_OBJECT_TYPE, CHANNEL_ATTRIBUTE_OBJECT_TYPE);
     }
 
+    if (await isPostAttributesEnabled(database)) {
+        types.push(POST_ATTRIBUTE_OBJECT_TYPE);
+    }
+
     return types;
+};
+
+/**
+ * Whether post attributes are available on this server: the PostAttributes flag plus an
+ * Enterprise Advanced licence, the same gate as channel attributes.
+ */
+export const isPostAttributesEnabled = async (database: Database) => {
+    const [flag, enterpriseReady, license] = await Promise.all([
+        getConfigValue(database, FEATURE_FLAG_POST_ATTRIBUTES),
+        getConfigValue(database, 'BuildEnterpriseReady'),
+        getLicense(database),
+    ]);
+
+    return flag === 'true' && enterpriseReady === 'true' && isMinimumLicenseTier(license, License.SKU_SHORT_NAME.EnterpriseAdvanced);
+};
+
+/**
+ * The value of the ?propertyGroup= request parameter that makes the server hydrate posts
+ * with their attribute values, or undefined when post attributes are off, so no request
+ * asks for them.
+ */
+export const getPostAttributesPropertyGroup = async (database: Database) => {
+    return (await isPostAttributesEnabled(database)) ? POST_ATTRIBUTES_PROPERTY_GROUP : undefined;
 };
 
 const EMPTY_FIELDS: PropertyFieldModel[] = [];
@@ -135,6 +169,16 @@ export const observeClassificationBannerState = (database: Database) => {
  */
 export const observeChannelAttributesEnabled = (database: Database) => {
     const flag = observeConfigBooleanValue(database, FEATURE_FLAG_CHANNEL_ATTRIBUTES, false);
+    const isLicensed = observeIsMinimumLicenseTier(database, License.SKU_SHORT_NAME.EnterpriseAdvanced);
+
+    return combineLatest([flag, isLicensed]).pipe(
+        map(([enabled, licensed]) => enabled && licensed),
+        distinctUntilChanged(),
+    );
+};
+
+export const observePostAttributesEnabled = (database: Database) => {
+    const flag = observeConfigBooleanValue(database, FEATURE_FLAG_POST_ATTRIBUTES, false);
     const isLicensed = observeIsMinimumLicenseTier(database, License.SKU_SHORT_NAME.EnterpriseAdvanced);
 
     return combineLatest([flag, isLicensed]).pipe(
@@ -233,6 +277,94 @@ export const observeResolvedChannelAttributes = (
         distinctUntilChanged((a, b) => a.signature === b.signature),
         map(({attributes}) => attributes),
     );
+};
+
+/**
+ * Every post attribute definition, scoped to the access_control group for the same
+ * reason as observeChannelAttributeFields.
+ */
+export const observePostAttributeFields = (database: Database) => {
+    return observeAccessControlGroupId(database).pipe(
+        switchMap((groupId) => {
+            if (!groupId) {
+                return of$(EMPTY_FIELDS);
+            }
+
+            return database.get<PropertyFieldModel>(PROPERTY_FIELD).query(
+                Q.where('group_id', groupId),
+                Q.where('object_type', POST_ATTRIBUTE_OBJECT_TYPE),
+                Q.where('delete_at', 0),
+            ).observeWithColumns(['update_at', 'delete_at', 'attrs', 'permission_values']);
+        }),
+    );
+};
+
+/**
+ * The post attributes this post has a value for, in display order. With `includeUnset`, every
+ * post attribute the user can see, the ones without a value included.
+ */
+export const observeResolvedPostAttributes = (
+    database: Database,
+    postId: string,
+    includeUnset = false,
+): Observable<ResolvedChannelAttribute[]> => {
+    return combineLatest([
+        observePostAttributeFields(database),
+        observePropertyValuesByTargetId(database, postId),
+    ]).pipe(
+        map(([fields, values]) => {
+            const attributes = resolvePostAttributes(fields, values, includeUnset);
+
+            // Snapshot; see postAttributesSignature.
+            return {attributes, signature: postAttributesSignature(attributes)};
+        }),
+        distinctUntilChanged((a, b) => a.signature === b.signature),
+        map(({attributes}) => attributes),
+    );
+};
+
+/**
+ * Whether the server could not load the post's values: the ones we hold may be stale.
+ */
+export const observePostAttributesUnavailable = (post: PostModel) => {
+    return post.observe().pipe(map((p) => p.metadata?.property_values_unavailable === true));
+};
+
+/**
+ * Whether the post has something to show in its Attributes sheet: a value that earns a chip, or
+ * the server's word that it could not load them. False while post attributes are off.
+ */
+export const observePostHasAttributesToShow = (database: Database, post: PostModel) => {
+    return observePostAttributesEnabled(database).pipe(
+        switchMap((enabled) => {
+            if (!enabled) {
+                return of$(false);
+            }
+
+            return combineLatest([
+                observeResolvedPostAttributes(database, post.id).pipe(map((attributes) => attributes.some(isPostAttributeChipVisible))),
+                observePostAttributesUnavailable(post),
+            ]).pipe(map(([hasValues, unavailable]) => hasValues || unavailable));
+        }),
+        distinctUntilChanged(),
+    );
+};
+
+const NO_USERS = {users: [] as UserModel[], teammateNameDisplay: ''};
+
+/**
+ * The users that user and multiuser attributes name, and the display setting that says how to
+ * write their names.
+ */
+export const observePostAttributeUserInfo = (database: Database, userIds: string[]) => {
+    if (!userIds.length) {
+        return of$(NO_USERS);
+    }
+
+    return combineLatest([
+        queryUsersById(database, userIds).observeWithColumns(['username', 'first_name', 'last_name', 'nickname']),
+        observeTeammateNameDisplay(database),
+    ]).pipe(map(([users, teammateNameDisplay]) => ({users, teammateNameDisplay})));
 };
 
 export const observeChannelAttributeBanner = (
