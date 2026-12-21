@@ -61,7 +61,7 @@ const SearchField = () => {
                 <FormattedText
                     defaultMessage='Find channels...'
                     id='channel_list.find_channels'
-                    numberOfLines={1}
+                    numberOfLines={2}
                     style={styles.input}
                 />
             </View>

@@ -66,7 +66,7 @@ exports[`Search Field should match snapshot 1`] = `
       󰍉
     </Text>
     <Text
-      numberOfLines={1}
+      numberOfLines={2}
       style={
         {
           "color": "rgba(255,255,255,0.72)",
