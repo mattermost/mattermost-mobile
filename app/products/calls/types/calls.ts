@@ -229,8 +229,9 @@ export type PhoneCallPostProps = {
 
 export type DialablePhone = {label: string; number: string};
 
+// expectedPostID is set when answering a ring: join only the call with that post, never start one.
 export type CallTarget =
-    | {type: 'channel'; channelID: string}
+    | {type: 'channel'; channelID: string; expectedPostID?: string}
     | {type: 'phone'; phone: PhoneTarget};
 
 export type CallsConnection = {
