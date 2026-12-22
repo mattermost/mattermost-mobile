@@ -43,6 +43,14 @@ const messages = defineMessages({
         id: 'channel_attributes.info.not_set',
         defaultMessage: 'Not set',
     },
+    selectAValue: {
+        id: 'channel_attributes.info.select_a_value',
+        defaultMessage: 'Select a value',
+    },
+    enterAValue: {
+        id: 'channel_attributes.info.enter_a_value',
+        defaultMessage: 'Enter a value',
+    },
     saveFailed: {
         id: 'channel_attributes.info.save_failed',
         defaultMessage: "Couldn't save {label}. Try again.",
@@ -68,6 +76,9 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
         ...typography('Body', 200),
         flexShrink: 1,
     },
+    labelMissing: {
+        color: theme.errorTextColor,
+    },
     value: {
         flex: 1,
         flexDirection: 'row',
@@ -79,6 +90,14 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     notSet: {
         color: changeOpacity(theme.centerChannelColor, 0.56),
         ...typography('Body', 200),
+    },
+    missingValue: {
+        paddingVertical: 2,
+        paddingHorizontal: 8,
+        borderRadius: 4,
+        backgroundColor: changeOpacity(theme.errorTextColor, 0.08),
+        color: theme.errorTextColor,
+        ...typography('Body', 75, 'SemiBold'),
     },
     chevron: {
         color: changeOpacity(theme.centerChannelColor, 0.56),
@@ -101,11 +120,14 @@ type Props = {
     editability: AttributeEditability;
     showLockReason: boolean;
 
+    // A required value the viewer must still set; shown in red, like the webapp.
+    missing: boolean;
+
     failed: boolean;
     onPress: (fieldId: string) => void;
 };
 
-const AttributeRow = ({attribute, editability, showLockReason, failed, onPress}: Props) => {
+const AttributeRow = ({attribute, editability, showLockReason, missing, failed, onPress}: Props) => {
     const theme = useTheme();
     const intl = useIntl();
     const styles = getStyleSheet(theme);
@@ -115,6 +137,11 @@ const AttributeRow = ({attribute, editability, showLockReason, failed, onPress}:
     const testID = `channel_info.attributes.${field.name}`;
 
     const handlePress = useCallback(() => onPress(field.id), [field.id, onPress]);
+
+    let emptyMessage = messages.notSet;
+    if (missing) {
+        emptyMessage = field.type === 'text' ? messages.enterAValue : messages.selectAValue;
+    }
 
     const value = (
         <View style={styles.value}>
@@ -133,9 +160,9 @@ const AttributeRow = ({attribute, editability, showLockReason, failed, onPress}:
                 </View>
             ) : (
                 <FormattedText
-                    {...messages.notSet}
-                    style={styles.notSet}
-                    testID={`${testID}.not_set`}
+                    {...emptyMessage}
+                    style={missing ? styles.missingValue : styles.notSet}
+                    testID={missing ? `${testID}.missing` : `${testID}.not_set`}
                 />
             )}
             {editability.editable && (
@@ -150,7 +177,7 @@ const AttributeRow = ({attribute, editability, showLockReason, failed, onPress}:
     const content = (
         <>
             <Text
-                style={styles.label}
+                style={missing ? [styles.label, styles.labelMissing] : styles.label}
                 numberOfLines={1}
             >
                 {label}
@@ -169,7 +196,7 @@ const AttributeRow = ({attribute, editability, showLockReason, failed, onPress}:
                     onPress={handlePress}
                     style={({pressed}) => [styles.row, pressed && styles.pressed]}
                     accessibilityRole='button'
-                    accessibilityLabel={`${label}: ${displayValue || intl.formatMessage(messages.notSet)}`}
+                    accessibilityLabel={`${label}: ${displayValue || intl.formatMessage(emptyMessage)}`}
                     testID={`${testID}.edit`}
                 >
                     {content}

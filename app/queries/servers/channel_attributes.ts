@@ -5,14 +5,18 @@ import {combineLatest, of as of$, type Observable} from 'rxjs';
 import {distinctUntilChanged, map, switchMap} from 'rxjs/operators';
 
 import {General, Permissions} from '@constants';
-import {CHANNEL_REQUIRED_ATTRIBUTES_ACTIONS_VERSION} from '@constants/versions';
+import {CHANNEL_REQUIRED_ATTRIBUTES_ACTIONS_VERSION, PENDING_CHANNEL_ATTRIBUTES_VERSION} from '@constants/versions';
+import DatabaseManager from '@database/manager';
+import EphemeralStore from '@store/ephemeral_store';
 import {isDMorGM} from '@utils/channel';
 import {
     EMPTY_TO_ASK,
     channelAttributePermissionsEqual,
     creatableFieldsSignature,
     getCreatableChannelAttributeFields,
+    getFixableMissingAttributes,
     getRequiredAttributesToAskForChannel,
+    getRequiredAttributesToAskForPendingChannel,
     hasCreationBlockingChannelAttribute,
     requiredAttributesToAskSignature,
     type ChannelAttributeCreateFlags,
@@ -25,6 +29,7 @@ import {isMinimumServerVersion} from '@utils/helpers';
 import {observeChannel} from './channel';
 import {
     observeChannelAttributeFields,
+    observeChannelAttributesEnabled,
     observeChannelAttributesRequiredEnabled,
     observeClassificationMarkingsEnabled,
     observePropertyValuesByTargetId,
@@ -79,8 +84,13 @@ const observeCreateInputs = (database: Database): Observable<[ChannelAttributeFi
     const flags = combineLatest([
         observeChannelAttributesRequiredEnabled(database),
         observeClassificationMarkingsEnabled(database),
+        observeConfigValue(database, 'Version'),
     ]).pipe(
-        map(([requiredEnforced, classificationAvailable]) => ({requiredEnforced, classificationAvailable})),
+        map(([requiredEnforced, classificationAvailable, version]) => ({
+            requiredEnforced,
+            classificationAvailable,
+            pendingChannelRulesSupported: isMinimumServerVersion(version, ...PENDING_CHANNEL_ATTRIBUTES_VERSION),
+        })),
     );
 
     return combineLatest([
@@ -116,12 +126,13 @@ const observeRequiredAttributesToAskForMember = (database: Database, channel: Ch
         observeCanManageSystem(database, user),
         observePermissionForChannelRBACOnly(database, channel, user, Permissions.MANAGE_CHANNEL_ROLES, false),
         observePermissionForChannelRBACOnly(database, channel, user, Permissions.READ_CHANNEL, false),
+        observeClassificationMarkingsEnabled(database),
     ]).pipe(
-        map(([fields, values, canManageSystem, canManageChannelRoles, canReadChannel]) => getRequiredAttributesToAskForChannel(
+        map(([fields, values, canManageSystem, canManageChannelRoles, canReadChannel, classificationAvailable]) => getRequiredAttributesToAskForChannel(
             fields,
             values,
             {canManageSystem, canManageChannelRoles, canReadChannel, isChannelCreator: channel.creatorId === user.id},
-            true,
+            {requiredEnforced: true, classificationAvailable},
         )),
     );
 };
@@ -154,6 +165,73 @@ export const observeRequiredAttributesToAskForChannel = (database: Database, cha
 
     return supported.pipe(
         switchMap((enforced) => (enforced ? enforcedForChannel : of$(EMPTY_TO_ASK))),
+        map((result) => ({result, signature: requiredAttributesToAskSignature(result)})),
+        distinctUntilChanged((a, b) => a.signature === b.signature),
+        map(({result}) => result),
+    );
+};
+
+const NO_MISSING_FIELDS: ChannelAttributeField[] = [];
+
+/**
+ * The missing required values the viewer can fix on this device, for the in-channel
+ * notice and the header placeholders. Like the webapp, only system admins and holders
+ * of manage_channel_roles see them, only on active public or private channels, and
+ * only once the channel's values have been fetched; until then a local gap may not
+ * be a real one.
+ */
+export const observeFixableMissingChannelAttributes = (database: Database, channelId: string): Observable<ChannelAttributeField[]> => {
+    const serverUrl = DatabaseManager.getServerUrlForDatabase(database);
+    if (!serverUrl) {
+        return of$(NO_MISSING_FIELDS);
+    }
+
+    const channel = observeChannel(database, channelId);
+    const isAttributeAdminOnFixableChannel = combineLatest([channel, observeCurrentUser(database)]).pipe(
+        switchMap(([c, user]) => {
+            if (!c || !user || c.deleteAt !== 0 || (c.type !== General.OPEN_CHANNEL && c.type !== General.PRIVATE_CHANNEL)) {
+                return of$(false);
+            }
+            return combineLatest([
+                observeCanManageSystem(database, user),
+                observePermissionForChannelRBACOnly(database, c, user, Permissions.MANAGE_CHANNEL_ROLES, false),
+            ]).pipe(
+                map(([canManageSystem, canManageChannelRoles]) => canManageSystem || canManageChannelRoles),
+            );
+        }),
+        distinctUntilChanged(),
+    );
+
+    const missing = combineLatest([
+        observeRequiredAttributesToAskForChannel(database, channelId),
+        channel,
+        observeChannelAttributePermissions(database, channelId),
+    ]).pipe(
+        map(([toAsk, c, permissions]) => getFixableMissingAttributes(toAsk, c, true, permissions)),
+    );
+
+    return combineLatest([
+        isAttributeAdminOnFixableChannel,
+        EphemeralStore.observeChannelAttributeValuesSynced(serverUrl, channelId),
+    ]).pipe(
+        switchMap(([eligible, synced]) => (eligible && synced ? missing : of$(NO_MISSING_FIELDS))),
+        map((fields) => ({fields, signature: creatableFieldsSignature(fields)})),
+        distinctUntilChanged((a, b) => a.signature === b.signature),
+        map(({fields}) => fields),
+    );
+};
+
+/**
+ * The required attributes a group message conversion must ask for. Fields aren't
+ * team-specific, so the result doesn't depend on the target team.
+ */
+export const observeRequiredAttributesToAskForGroupMessageConversion = (database: Database): Observable<RequiredAttributesToAsk> => {
+    const toAsk = observeCreateInputs(database).pipe(
+        map(([fields, canManageSystem, flags]) => getRequiredAttributesToAskForPendingChannel(fields, canManageSystem, flags)),
+    );
+
+    return observeChannelAttributesEnabled(database).pipe(
+        switchMap((enabled) => (enabled ? toAsk : of$(EMPTY_TO_ASK))),
         map((result) => ({result, signature: requiredAttributesToAskSignature(result)})),
         distinctUntilChanged((a, b) => a.signature === b.signature),
         map(({result}) => result),

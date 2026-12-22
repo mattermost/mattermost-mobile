@@ -53,6 +53,9 @@ type Props = {
     isPostAcknowledgementEnabled?: boolean;
     lastViewedAt: number;
     location: AvailableScreens;
+
+    // How far below the header the new messages pill must at least sit, to clear anything floating over the list.
+    moreMessagesMinTop?: number;
     onEndReached?: () => void;
     onViewableItemsChanged?: (viewableItems: ViewToken[]) => void;
     posts: PostModel[];
@@ -107,6 +110,7 @@ const PostList = ({
     isPostAcknowledgementEnabled,
     lastViewedAt,
     location,
+    moreMessagesMinTop = 0,
     onEndReached,
     onViewableItemsChanged: onViewableItemsChangedProp,
     posts,
@@ -602,6 +606,7 @@ const PostList = ({
                 channelId={channelId}
                 isCRTEnabled={isCRTEnabled}
                 newMessageLineIndex={initialIndex}
+                minTop={moreMessagesMinTop}
                 posts={orderedPosts}
                 registerScrollEndIndexListener={registerScrollEndIndexListener}
                 registerViewableItemsListener={registerViewableItemsListener}

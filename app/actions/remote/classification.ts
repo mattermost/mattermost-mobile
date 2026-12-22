@@ -8,7 +8,8 @@
 
 import {removeStoredFields} from '@actions/local/channel_attributes';
 import {channelAttributeWriteLockKey} from '@actions/remote/channel_attributes';
-import {ACCESS_CONTROL_GROUP_NAME, CHANNEL_ATTRIBUTE_OBJECT_TYPE, FEATURE_FLAG_CHANNEL_ATTRIBUTES, OPTION_BACKED_FIELD_TYPES, OWNED_OBJECT_TYPES} from '@constants/channel_attributes';
+import {OWNED_OBJECT_TYPES} from '@constants/attributes';
+import {ACCESS_CONTROL_GROUP_NAME, CHANNEL_ATTRIBUTE_OBJECT_TYPE, FEATURE_FLAG_CHANNEL_ATTRIBUTES, OPTION_BACKED_FIELD_TYPES} from '@constants/channel_attributes';
 import {
     CLASSIFICATIONS_FIELD_TARGET_ID,
     CLASSIFICATIONS_FIELD_TARGET_TYPE,
@@ -19,7 +20,7 @@ import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import {PROPERTY_FIELDS_SEARCH_VERSION} from '@constants/versions';
 import DatabaseManager from '@database/manager';
 import NetworkManager from '@managers/network_manager';
-import {getAccessControlGroupId, getPropertyFieldsByIds, isAccessControlPropertiesEnabled} from '@queries/servers/properties';
+import {getAccessControlGroupId, getEnabledAccessControlObjectTypes, getPropertyFieldsByIds} from '@queries/servers/properties';
 import {getConfigValue} from '@queries/servers/system';
 import EphemeralStore from '@store/ephemeral_store';
 import {getFullErrorMessage} from '@utils/errors';
@@ -57,14 +58,15 @@ export async function fetchAccessControlAttributeFields(serverUrl: string, force
         try {
             const {database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
 
-            if (await isAccessControlPropertiesEnabled(database)) {
+            const enabled = await getEnabledAccessControlObjectTypes(database);
+            if (enabled.length) {
                 const client = NetworkManager.getClient(serverUrl);
                 const serverVersion = await getConfigValue(database, 'Version');
 
                 let allFields: PropertyField[];
                 if (isMinimumServerVersion(serverVersion, ...PROPERTY_FIELDS_SEARCH_VERSION)) {
                     allFields = await client.searchPropertyFields(ACCESS_CONTROL_GROUP_NAME, {
-                        object_types: [CLASSIFICATIONS_SYSTEM_OBJECT_TYPE, CHANNEL_ATTRIBUTE_OBJECT_TYPE],
+                        object_types: enabled,
                         target_type: CLASSIFICATIONS_FIELD_TARGET_TYPE,
                         target_id: CLASSIFICATIONS_FIELD_TARGET_ID,
                     });
@@ -87,17 +89,18 @@ export async function fetchAccessControlAttributeFields(serverUrl: string, force
                         return {error: 'access control fields returned an unexpected group_id'};
                     }
 
-                    const values = await client.getSystemPropertyValues<string>(ACCESS_CONTROL_GROUP_NAME);
+                    // The system values drive the classification banner; no other type needs them.
+                    const values = enabled.includes(CLASSIFICATIONS_SYSTEM_OBJECT_TYPE) ? await client.getSystemPropertyValues<string>(ACCESS_CONTROL_GROUP_NAME) : undefined;
 
                     // Prune only the object types we fetched; user/session fields share
                     // this group and would otherwise be deleted.
-                    const fieldModels = await operator.handlePropertyFields({groupId, fields: allFields, objectTypes: [...OWNED_OBJECT_TYPES], prepareRecordsOnly: true});
-                    const valueModels = await operator.handlePropertyValues({
+                    const fieldModels = await operator.handlePropertyFields({groupId, fields: allFields, objectTypes: enabled, prepareRecordsOnly: true});
+                    const valueModels = values ? await operator.handlePropertyValues({
                         targetId: CLASSIFICATIONS_SYSTEM_VALUE_TARGET_ID,
                         groupId,
                         values,
                         prepareRecordsOnly: true,
-                    });
+                    }) : [];
 
                     // Same batch as the fields, so fields never exist without the group id
                     // the field observables scope by.
@@ -106,6 +109,13 @@ export async function fetchAccessControlAttributeFields(serverUrl: string, force
                         prepareRecordsOnly: true,
                     });
                     await operator.batchRecords([...fieldModels, ...valueModels, ...systemIdModels], 'fetchAccessControlAttributeFields', true);
+
+                    // The types that are off lose their stored fields; the group id stays
+                    // since the enabled ones still need it.
+                    const disabled = [...OWNED_OBJECT_TYPES].filter((type) => !enabled.includes(type));
+                    if (disabled.length) {
+                        await removeStoredFields(serverUrl, disabled);
+                    }
 
                     EphemeralStore.setClassificationBannerFetched(serverUrl);
                     return {};
@@ -217,7 +227,7 @@ export async function refreshChannelAttributeData(serverUrl: string, channelId?:
  * per-option guard is what stops an option that is genuinely gone server-side
  * from causing a refetch loop.
  */
-async function resyncStaleOptions(serverUrl: string, database: Database, values: Array<PropertyValue<string>>) {
+export async function resyncStaleOptions(serverUrl: string, database: Database, values: Array<Pick<PropertyValue<unknown>, 'field_id' | 'value'>>) {
     // A multiselect value is an array, so both shapes have to be flattened before
     // anything can be compared against a field's option list.
     // Cache key is fieldId:optionId — scoped to the field so a short option ID

@@ -109,6 +109,14 @@ type PostMetadata = {
     recipients?: string[];
     translations?: Record<string, PostTranslation>;
     redacted_file_count?: number;
+
+    // Only on a post fetched with ?propertyGroup=. Moved out of the metadata into the
+    // PropertyValue table when the post is stored, so it is never read from a stored post.
+    property_values?: Array<PropertyValue<unknown>>;
+
+    // Absent when the request didn't ask for values, false when they were loaded (a post
+    // with none has no property_values key), true when the lookup failed.
+    property_values_unavailable?: boolean;
 };
 
 type Post = {
@@ -208,6 +216,9 @@ type FetchPaginatedThreadOptions = {
     perPage?: number;
     fromCreateAt?: number;
     fromPost?: string;
+
+    // Asks the server to hydrate the posts with the values of this property group.
+    propertyGroup?: string;
 }
 
 type PostBoRConfig = {

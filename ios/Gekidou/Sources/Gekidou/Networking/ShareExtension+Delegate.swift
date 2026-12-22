@@ -97,7 +97,7 @@ extension ShareExtension: URLSessionDataDelegate {
                     fileId
                 )
                 
-                postMessageIfUploadFinished(forSession: session)
+                postMessageIfUploadFinished(forSessionId: id)
             } else {
                 os_log(
                     OSLogType.default,
@@ -146,30 +146,25 @@ extension ShareExtension: URLSessionDataDelegate {
             session.configuration.identifier ?? "no identifier"
         )
         
-        DispatchQueue.main.asyncAfter(
-            deadline: DispatchTime.now() + .seconds(1),
-            execute: {
-                if let handler = self.completionHandler {
-                    os_log(
-                        OSLogType.default,
-                        "Mattermost BackgroundSession: Called completionHandler"
-                    )
-                    handler()
-                }
-            })
+        // Upload events may finish before the follow-up POST and its database write.
+        pendingPosts.notify(queue: .main) {
+            let handler = self.completionHandler
+            self.completionHandler = nil
+            handler?()
+        }
     }
     
-    private func postMessageIfUploadFinished(forSession session: URLSession) {
+    func postMessageIfUploadFinished(forSessionId id: String) {
         lock.lock()
         defer { lock.unlock() }
 
-        guard let id = session.configuration.identifier, let data = getUploadSessionData(id: id)
+        guard let data = getUploadSessionData(id: id)
         else {
             os_log(
                 "Mattermost BackgroundSession: postMessageIfUploadFinished failed to getUploadSessionData identifier=%{public}@",
                 log: .default,
                 type: .error,
-                session.configuration.identifier ?? "no identifier"
+                id
             )
             return
         }
@@ -184,11 +179,10 @@ extension ShareExtension: URLSessionDataDelegate {
                 id
             )
 
-            ProcessInfo().performExpiringActivity(
-                withReason: "Need to post the message") {expires in
-                    self.postMessageForSession(withId: id)
-                    self.urlSessionDidFinishEvents(forBackgroundURLSession: session)
-                }
+            pendingPosts.enter()
+            postMessageForSession(withId: id) {
+                self.pendingPosts.leave()
+            }
         } else {
             os_log(
                 OSLogType.default,

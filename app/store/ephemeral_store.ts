@@ -3,6 +3,7 @@
 
 import {DeviceEventEmitter} from 'react-native';
 import {BehaviorSubject} from 'rxjs';
+import {distinctUntilChanged, map} from 'rxjs/operators';
 
 import {Events} from '@constants';
 import {CLASSIFICATION_BANNER_CACHE_TTL, CLASSIFICATION_BANNER_FAILURE_BACKOFF} from '@constants/classification';
@@ -11,6 +12,8 @@ import {toMilliseconds} from '@utils/datetime';
 
 const TIME_TO_CLEAR_WEBSOCKET_ACTIONS = toMilliseconds({seconds: 30});
 const TIME_TO_CLEAR_RECENTLY_UNSAVED_SAVED_POSTS = toMilliseconds({minutes: 2});
+const POST_ATTRIBUTE_TOUCHED_TTL = toMilliseconds({minutes: 5});
+const POST_ATTRIBUTE_TOUCHED_MAX_ENTRIES = 200;
 
 export type PendingChannelAccessChecks = {
     teamIds: Set<string>;
@@ -80,7 +83,21 @@ class EphemeralStoreSingleton {
     // Channels whose attribute values have been fetched from the server, so a
     // repeated channel switch does not refetch. Values stay fresh afterwards via
     // websocket events; the set is cleared when the connection drops.
-    private channelAttributeValuesSynced: {[serverUrl: string]: Set<string>} = {};
+    private channelAttributeValuesSynced: {[serverUrl: string]: BehaviorSubject<Set<string>>} = {};
+
+    // Channels whose newest page of posts was fetched this session, carrying their attribute values.
+    // A since fetch skips posts whose values changed without moving update_at, so a channel not in
+    // the set fetches that page once; the set is cleared on reconnect and when post attributes turn on.
+    private postAttributeValuesSynced: {[serverUrl: string]: Set<string>} = {};
+
+    // When a websocket event last wrote a post's attribute values, by client time. A post
+    // fetch that started before that time must not apply its (older) values. Only recent
+    // entries matter, since a request does not outlive them; see markPostAttributeValuesTouched.
+    private postAttributeValuesTouchedAt: {[serverUrl: string]: Map<string, number>} = {};
+
+    // When a websocket event cleared every value of a field, by client time. The event names
+    // no posts, so a post fetch that started before it drops its values of that field instead.
+    private propertyFieldValuesClearedAt: {[serverUrl: string]: Map<string, number>} = {};
 
     // Permalink previews whose linked post fetch already ran, keyed per server. Cleared on logout:
     // keys embed the redaction epoch, which restarts from the same values once the database is
@@ -555,23 +572,109 @@ class EphemeralStoreSingleton {
         delete this.classificationFieldSyncAttempted[serverUrl];
     };
 
+    private getChannelAttributeValuesSyncedSubject = (serverUrl: string) => {
+        if (!this.channelAttributeValuesSynced[serverUrl]) {
+            this.channelAttributeValuesSynced[serverUrl] = new BehaviorSubject(new Set());
+        }
+        return this.channelAttributeValuesSynced[serverUrl];
+    };
+
     getChannelAttributeValuesSynced = (serverUrl: string, channelId: string) => {
-        return this.channelAttributeValuesSynced[serverUrl]?.has(channelId) ?? false;
+        return this.channelAttributeValuesSynced[serverUrl]?.value.has(channelId) ?? false;
+    };
+
+    observeChannelAttributeValuesSynced = (serverUrl: string, channelId: string) => {
+        return this.getChannelAttributeValuesSyncedSubject(serverUrl).pipe(
+            map((synced) => synced.has(channelId)),
+            distinctUntilChanged(),
+        );
     };
 
     setChannelAttributeValuesSynced = (serverUrl: string, channelId: string) => {
-        if (!this.channelAttributeValuesSynced[serverUrl]) {
-            this.channelAttributeValuesSynced[serverUrl] = new Set();
+        const subject = this.getChannelAttributeValuesSyncedSubject(serverUrl);
+        if (!subject.value.has(channelId)) {
+            subject.next(new Set(subject.value).add(channelId));
         }
-        this.channelAttributeValuesSynced[serverUrl]?.add(channelId);
     };
 
     unsetChannelAttributeValuesSynced = (serverUrl: string, channelId: string) => {
-        this.channelAttributeValuesSynced[serverUrl]?.delete(channelId);
+        const subject = this.channelAttributeValuesSynced[serverUrl];
+        if (subject?.value.has(channelId)) {
+            const next = new Set(subject.value);
+            next.delete(channelId);
+            subject.next(next);
+        }
     };
 
+    // Emits an empty set rather than dropping the subject, so open observers see the reset.
     clearChannelAttributeValuesSynced = (serverUrl: string) => {
-        delete this.channelAttributeValuesSynced[serverUrl];
+        this.channelAttributeValuesSynced[serverUrl]?.next(new Set());
+    };
+
+    getPostAttributeValuesSynced = (serverUrl: string, channelId: string) => {
+        return this.postAttributeValuesSynced[serverUrl]?.has(channelId) ?? false;
+    };
+
+    setPostAttributeValuesSynced = (serverUrl: string, channelId: string) => {
+        if (!this.postAttributeValuesSynced[serverUrl]) {
+            this.postAttributeValuesSynced[serverUrl] = new Set();
+        }
+        this.postAttributeValuesSynced[serverUrl].add(channelId);
+    };
+
+    clearPostAttributeValuesSynced = (serverUrl: string) => {
+        delete this.postAttributeValuesSynced[serverUrl];
+    };
+
+    markPostAttributeValuesTouched = (serverUrl: string, postId: string) => {
+        const now = Date.now();
+        if (!this.postAttributeValuesTouchedAt[serverUrl]) {
+            this.postAttributeValuesTouchedAt[serverUrl] = new Map();
+        }
+        const touched = this.postAttributeValuesTouchedAt[serverUrl];
+        touched.set(postId, now);
+
+        // Drop what no request in flight can still be older than, so the map does not grow
+        // with every post whose values ever changed.
+        if (touched.size > POST_ATTRIBUTE_TOUCHED_MAX_ENTRIES) {
+            for (const [id, at] of touched) {
+                if (now - at > POST_ATTRIBUTE_TOUCHED_TTL) {
+                    touched.delete(id);
+                }
+            }
+        }
+    };
+
+    getPostAttributeValuesTouchedAt = (serverUrl: string, postId: string) => {
+        return this.postAttributeValuesTouchedAt[serverUrl]?.get(postId) ?? 0;
+    };
+
+    markPropertyFieldValuesCleared = (serverUrl: string, fieldId: string) => {
+        const now = Date.now();
+        if (!this.propertyFieldValuesClearedAt[serverUrl]) {
+            this.propertyFieldValuesClearedAt[serverUrl] = new Map();
+        }
+        const cleared = this.propertyFieldValuesClearedAt[serverUrl];
+        for (const [id, at] of cleared) {
+            if (now - at > POST_ATTRIBUTE_TOUCHED_TTL) {
+                cleared.delete(id);
+            }
+        }
+        cleared.set(fieldId, now);
+    };
+
+    getPropertyFieldValuesClearedAt = (serverUrl: string, fieldId: string) => {
+        return this.propertyFieldValuesClearedAt[serverUrl]?.get(fieldId) ?? 0;
+    };
+
+    /**
+     * A check for handlePosts: whether a post's values were written by a websocket event
+     * at or after `requestedAt`, the client time a post fetch started. Given a field id, it
+     * also says whether that field's values were all cleared since then.
+     */
+    createPostAttributeValuesTouchedCheck = (serverUrl: string, requestedAt: number) => {
+        return (postId: string, fieldId?: string) => this.getPostAttributeValuesTouchedAt(serverUrl, postId) >= requestedAt ||
+            (fieldId !== undefined && this.getPropertyFieldValuesClearedAt(serverUrl, fieldId) >= requestedAt);
     };
 
     hasLinkedPostFetchAttempt = (serverUrl: string, attemptKey: string) => {

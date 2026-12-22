@@ -7,10 +7,33 @@ import {of as of$, switchMap} from 'rxjs';
 import {MM_TABLES} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import {getAllServers} from '@queries/app/servers';
+import {getMyChannel} from '@queries/servers/channel';
+import {getFullErrorMessage} from '@utils/errors';
+import {logWarning} from '@utils/log';
 
 import type ChannelModel from '@typings/database/models/servers/channel';
 
 const {SERVER: {CHANNEL}} = MM_TABLES;
+
+export const recordShareDestination = async (serverUrl: string, channelId: string) => {
+    try {
+        const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+        await database.write(async () => {
+            const member = await getMyChannel(database, channelId);
+            const now = Date.now();
+            if (!member || member.lastViewedAt >= now) {
+                return;
+            }
+
+            await member.update((m) => {
+                m.lastViewedAt = now;
+            });
+        });
+    } catch (error) {
+        // A failure to update Recent must not prevent the share.
+        logWarning('recordShareDestination failed', getFullErrorMessage(error));
+    }
+};
 
 export const queryHasChannels = (serverUrl: string) => {
     try {

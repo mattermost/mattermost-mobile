@@ -3,7 +3,7 @@
 
 import {FlashList, type FlashListRef, type ListRenderItem, type ViewToken} from '@shopify/flash-list';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {DeviceEventEmitter, View} from 'react-native';
+import {DeviceEventEmitter, View, type LayoutChangeEvent} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {fetchDirectChannelsInfo, switchToChannelById} from '@actions/remote/channel';
@@ -34,7 +34,7 @@ type Props = {
     unreadChannelIds: Set<string>;
     onlyUnreads: boolean;
     isTablet: boolean;
-    listHeight: number;
+    listHeader?: React.ReactElement | null;
 };
 
 const ESTIMATED_ITEM_SIZE = 42;
@@ -62,7 +62,7 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     },
 }));
 
-const Categories = ({flattenedItems, unreadChannelIds, onlyUnreads, isTablet, listHeight}: Props) => {
+const Categories = ({flattenedItems, unreadChannelIds, onlyUnreads, isTablet, listHeader}: Props) => {
     const theme = useTheme();
     const styles = getStyleSheet(theme);
     const insets = useSafeAreaInsets();
@@ -82,6 +82,16 @@ const Categories = ({flattenedItems, unreadChannelIds, onlyUnreads, isTablet, li
     const [isChannelScreenActive, setChannelScreenActive] = useState(true);
     const [hasUnreadsAbove, setHasUnreadsAbove] = useState(false);
     const [hasUnreadsBelow, setHasUnreadsBelow] = useState(false);
+    const [listHeight, setListHeight] = useState(0);
+    const [headerHeight, setHeaderHeight] = useState(0);
+
+    const onListLayout = useCallback((e: LayoutChangeEvent) => {
+        setListHeight(e.nativeEvent.layout.height);
+    }, []);
+
+    const onHeaderLayout = useCallback((e: LayoutChangeEvent) => {
+        setHeaderHeight(e.nativeEvent.layout.height);
+    }, []);
 
     useEffect(() => {
         const listener = DeviceEventEmitter.addListener(Events.ACTIVE_SCREEN, (screen: string) => {
@@ -217,16 +227,28 @@ const Categories = ({flattenedItems, unreadChannelIds, onlyUnreads, isTablet, li
     const ListEmptyComponent = useMemo(() => {
         if (showEmptyState) {
             return (
-                <View style={{height: listHeight}}>
+                <View style={{height: Math.max(listHeight - (listHeader ? headerHeight : 0), 0)}}>
                     <Empty/>
                 </View>
             );
         }
         return undefined;
-    }, [showEmptyState, listHeight]);
+    }, [showEmptyState, listHeight, listHeader, headerHeight]);
+
+    const ListHeaderComponent = useMemo(() => {
+        if (!listHeader) {
+            return undefined;
+        }
+        return <View onLayout={onHeaderLayout}>{listHeader}</View>;
+    }, [listHeader, onHeaderLayout]);
 
     if (flattenedItems.length === 0 && !switchingTeam && !initialLoad && !onlyUnreads && !isInitialSync) {
-        return <LoadCategoriesError/>;
+        return (
+            <>
+                {listHeader}
+                <LoadCategoriesError/>
+            </>
+        );
     }
 
     const showLoading = switchingTeam || initialLoad || (isInitialSync && flattenedItems.length === 0);
@@ -237,6 +259,8 @@ const Categories = ({flattenedItems, unreadChannelIds, onlyUnreads, isTablet, li
                 <FlashList<FlattenedItem>
                     ref={listRef}
                     testID='channel_list.flat_list'
+                    style={styles.mainList}
+                    onLayout={onListLayout}
                     data={flattenedItems}
                     renderItem={renderItem}
                     keyExtractor={keyExtractor}
@@ -245,11 +269,13 @@ const Categories = ({flattenedItems, unreadChannelIds, onlyUnreads, isTablet, li
                     showsHorizontalScrollIndicator={false}
                     showsVerticalScrollIndicator={false}
                     contentContainerStyle={listContentStyle}
+                    ListHeaderComponent={ListHeaderComponent}
                     ListEmptyComponent={ListEmptyComponent}
                     onViewableItemsChanged={onViewableItemsChanged}
                     viewabilityConfig={VIEWABILITY_CONFIG}
                 />
             )}
+            {showLoading && listHeader}
             {showLoading && (
                 <View style={styles.loadingView}>
                     <Loading

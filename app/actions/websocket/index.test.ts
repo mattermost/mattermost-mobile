@@ -13,7 +13,6 @@ import {entry, handleEntryAfterLoadNavigation} from '@actions/remote/entry/commo
 import {deferredAppEntryActions} from '@actions/remote/entry/deferred';
 import {flushAuditQueue} from '@actions/remote/ephemeral_mode';
 import {fetchPostsForChannel, fetchPostThread} from '@actions/remote/post';
-import {openAllUnreadChannels} from '@actions/remote/preference';
 import {invalidateRedactionOnResync} from '@actions/websocket/access_control';
 import {loadConfigAndCalls} from '@calls/actions/calls';
 import {isSupportedServerCalls} from '@calls/utils';
@@ -23,6 +22,7 @@ import SessionAttributesManager from '@managers/session_attributes_manager';
 import {handlePlaybookReconnect} from '@playbooks/actions/websocket/reconnect';
 import {getActiveServerUrl} from '@queries/app/servers';
 import {getLastPostInThread} from '@queries/servers/post';
+import {isPostAttributesEnabled} from '@queries/servers/properties';
 import {getConfig, getCurrentChannelId, getCurrentTeamId, isRedactionEnforced, setLastFullSync} from '@queries/servers/system';
 import {getIsCRTEnabled} from '@queries/servers/thread';
 import {getCurrentUser} from '@queries/servers/user';
@@ -51,6 +51,7 @@ jest.mock('@database/manager');
 jest.mock('@managers/apps_manager');
 jest.mock('@queries/app/servers');
 jest.mock('@queries/servers/post');
+jest.mock('@queries/servers/properties');
 jest.mock('@queries/servers/system');
 jest.mock('@queries/servers/thread');
 jest.mock('@queries/servers/user');
@@ -181,7 +182,6 @@ describe('WebSocket Index Actions', () => {
             expect(setLastFullSync).toHaveBeenCalled();
             expect(loadConfigAndCalls).toHaveBeenCalled();
             expect(deferredAppEntryActions).toHaveBeenCalled();
-            expect(openAllUnreadChannels).toHaveBeenCalled();
             expect(dataRetentionCleanup).toHaveBeenCalled();
             expect(expiredBoRPostCleanup).toHaveBeenCalled();
             expect(flushAuditQueue).toHaveBeenCalledWith(serverUrl);
@@ -217,6 +217,17 @@ describe('WebSocket Index Actions', () => {
             expect(fetchPostsForChannel).toHaveBeenCalledWith(serverUrl, currentChannelId, false, false, 'WebSocket Reconnect', false);
             expect(markChannelAsRead).toHaveBeenCalledWith(serverUrl, currentChannelId, false, 'WebSocket Reconnect');
             expect(markChannelAsViewed).toHaveBeenCalledWith(serverUrl, currentChannelId, true);
+        });
+
+        it('should forget which channels synced their post attribute values before fetching the visible channel', async () => {
+            // Values written while the socket was down never move a post's update_at, so a since fetch misses them.
+            jest.mocked(NavigationStore.getScreensInStack).mockReturnValue(['channel']);
+
+            await handleReconnect(serverUrl);
+
+            expect(EphemeralStore.clearPostAttributeValuesSynced).toHaveBeenCalledWith(serverUrl);
+            expect(jest.mocked(EphemeralStore.clearPostAttributeValuesSynced).mock.invocationCallOrder[0]).
+                toBeLessThan(jest.mocked(fetchPostsForChannel).mock.invocationCallOrder[0]);
         });
 
         it('should raise the redaction epoch on a reconnect before fetching the visible channel', async () => {
@@ -272,6 +283,20 @@ describe('WebSocket Index Actions', () => {
             jest.mocked(EphemeralStore.getCurrentThreadId).mockReturnValue(threadId);
             jest.mocked(getLastPostInThread).mockResolvedValue(TestHelper.fakePostModel({id: 'post-id', createAt: 123}));
             jest.mocked(hasUnverifiedAttachmentPostsInThread).mockResolvedValue(true);
+
+            await handleReconnect(serverUrl);
+
+            expect(fetchPostThread).toHaveBeenCalledTimes(1);
+            expect(fetchPostThread).toHaveBeenCalledWith(serverUrl, threadId, {}, false, 'WebSocket Reconnect');
+        });
+
+        it('should fetch the newest thread page when post attributes are on, so the replies shown get their current values', async () => {
+            const threadId = 'thread-id';
+            jest.mocked(NavigationStore.getScreensInStack).mockReturnValue(['thread']);
+            jest.mocked(getIsCRTEnabled).mockResolvedValue(true);
+            jest.mocked(EphemeralStore.getCurrentThreadId).mockReturnValue(threadId);
+            jest.mocked(getLastPostInThread).mockResolvedValue(TestHelper.fakePostModel({id: 'post-id', createAt: 123}));
+            jest.mocked(isPostAttributesEnabled).mockResolvedValueOnce(true);
 
             await handleReconnect(serverUrl);
 

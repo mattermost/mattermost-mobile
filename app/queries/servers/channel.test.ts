@@ -25,7 +25,6 @@ import {prepareChannels,
     queryAllChannelsInfoForTeam,
     queryAllMyChannel,
     queryAllMyChannelsForTeam,
-    queryAllUnreadDMsAndGMsIds,
     queryChannelsById,
     queryChannelsByTypes,
     queryUserChannelsByTypes,
@@ -531,19 +530,6 @@ describe('Channel Queries', () => {
 
         expect(database.get).toHaveBeenCalledWith(MM_TABLES.SERVER.MY_CHANNEL);
         expect(mockQuery).toHaveBeenCalledWith(Q.on(MM_TABLES.SERVER.CHANNEL, Q.where('team_id', Q.oneOf([teamId, '']))));
-    });
-
-    it('should query all unread DMs and GMs ids', () => {
-        queryAllUnreadDMsAndGMsIds(database);
-
-        expect(database.get).toHaveBeenCalledWith(MM_TABLES.SERVER.CHANNEL);
-        expect(mockQuery).toHaveBeenCalledWith(
-            Q.on(MM_TABLES.SERVER.MY_CHANNEL, Q.or(
-                Q.where('mentions_count', Q.gt(0)),
-                Q.where('message_count', Q.gt(0)),
-            )),
-            Q.where('type', Q.oneOf([General.GM_CHANNEL, General.DM_CHANNEL])),
-        );
     });
 
     it('should query channels by their IDs', () => {

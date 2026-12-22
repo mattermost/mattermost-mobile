@@ -6,19 +6,43 @@ import {reconcilePersistenceFlag} from '@actions/local/ephemeral_mode/wipe';
 import {invalidateRedactionGlobally, RedactionInvalidationReason} from '@actions/local/redaction';
 import {storeConfig} from '@actions/local/systems';
 import {fetchCategories} from '@actions/remote/category';
+import {fetchAccessControlAttributeFields} from '@actions/remote/classification';
+import {fetchPostsForChannel} from '@actions/remote/post';
 import {applyPersistenceModeChange} from '@actions/remote/refresh';
 import {invalidateRedactionForCurrentUser} from '@actions/websocket/access_control';
 import {License} from '@constants';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
+import {POST_ATTRIBUTE_OBJECT_TYPE} from '@constants/post_attributes';
 import DatabaseManager from '@database/manager';
 import SessionAttributesManager from '@managers/session_attributes_manager';
-import {getConfig, getCurrentTeamId, getLicense} from '@queries/servers/system';
+import {getEnabledAccessControlObjectTypes} from '@queries/servers/properties';
+import {getConfig, getCurrentChannelId, getCurrentTeamId, getLicense} from '@queries/servers/system';
 import DmGmAccessStore from '@store/dm_gm_access_store';
 import EphemeralStore from '@store/ephemeral_store';
 import RenderPermissionsStore from '@store/render_permissions_store';
 import {getFullErrorMessage} from '@utils/errors';
 import {isMinimumLicenseTier} from '@utils/helpers';
 import {logError} from '@utils/log';
+
+// The access_control fields are cached for an hour, so a flag or licence change that turns one of
+// their object types on or off refetches them for that server, whether it is on screen or not. Turning
+// post attributes on also refetches the current channel's newest page, since the posts already stored
+// carry no values and a since fetch never brings them; other channels fetch theirs on their next visit.
+async function syncAccessControlTypes(serverUrl: string, prevTypes: PropertyFieldObjectType[], nextTypes: PropertyFieldObjectType[]) {
+    if (prevTypes.join(',') === nextTypes.join(',')) {
+        return;
+    }
+    fetchAccessControlAttributeFields(serverUrl, true);
+
+    if (!prevTypes.includes(POST_ATTRIBUTE_OBJECT_TYPE) && nextTypes.includes(POST_ATTRIBUTE_OBJECT_TYPE)) {
+        EphemeralStore.clearPostAttributeValuesSynced(serverUrl);
+        const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+        const currentChannelId = await getCurrentChannelId(database);
+        if (currentChannelId) {
+            fetchPostsForChannel(serverUrl, currentChannelId);
+        }
+    }
+}
 
 export async function handleLicenseChangedEvent(serverUrl: string, msg: WebSocketMessage): Promise<void> {
     try {
@@ -28,7 +52,9 @@ export async function handleLicenseChangedEvent(serverUrl: string, msg: WebSocke
         const systems: IdValue[] = [{id: SYSTEM_IDENTIFIERS.LICENSE, value: JSON.stringify(license)}];
 
         const prevLicense = await getLicense(database);
+        const prevAccessControlTypes = await getEnabledAccessControlObjectTypes(database);
         await operator.handleSystem({systems, prepareRecordsOnly: false});
+        await syncAccessControlTypes(serverUrl, prevAccessControlTypes, await getEnabledAccessControlObjectTypes(database));
 
         if (license?.LockTeammateNameDisplay && (prevLicense?.LockTeammateNameDisplay !== license.LockTeammateNameDisplay)) {
             updateDmGmDisplayName(serverUrl);
@@ -62,7 +88,9 @@ export async function handleConfigChangedEvent(serverUrl: string, msg: WebSocket
         const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
         const config = msg.data.config;
         const prevConfig = await getConfig(database);
+        const prevAccessControlTypes = await getEnabledAccessControlObjectTypes(database);
         await storeConfig(serverUrl, config);
+        const nextAccessControlTypes = await getEnabledAccessControlObjectTypes(database);
         if (config?.LockTeammateNameDisplay && (prevConfig?.LockTeammateNameDisplay !== config.LockTeammateNameDisplay)) {
             updateDmGmDisplayName(serverUrl);
         }
@@ -107,6 +135,9 @@ export async function handleConfigChangedEvent(serverUrl: string, msg: WebSocket
                 logError('handleConfigChangedEvent', getFullErrorMessage(modeChangeError));
             }
         }
+
+        // After the mode change, which can recreate the database the fetches write to.
+        await syncAccessControlTypes(serverUrl, prevAccessControlTypes, nextAccessControlTypes);
 
         const prevSessionAttributes = prevConfig?.FeatureFlagSessionAttributes === 'true';
         const newSessionAttributes = config?.FeatureFlagSessionAttributes === 'true';

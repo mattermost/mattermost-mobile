@@ -16,7 +16,6 @@ import {
     savePreference,
     deleteSavedPost,
     openChannelIfNeeded,
-    openAllUnreadChannels,
     setDirectChannelVisible,
     savePreferredSkinTone,
 } from './preference';
@@ -210,39 +209,6 @@ describe('preferences', () => {
 
         const result = await openChannelIfNeeded(serverUrl, channelId);
         expect(result).toMatchObject({});
-    });
-
-    it('openAllUnreadChannels - handle not found database', async () => {
-        const result = await openAllUnreadChannels('foo');
-        expect(result).toBeDefined();
-        expect(result.error).toBeDefined();
-    });
-
-    it('openAllUnreadChannels - base case', async () => {
-        await operator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.CURRENT_USER_ID, value: user1.id}], prepareRecordsOnly: false});
-
-        const {DIRECT_CHANNEL_SHOW, GROUP_CHANNEL_SHOW} = Preferences.CATEGORIES;
-        const dmPrefModel = {
-            user_id: user1.id,
-            name: channelId,
-            category: DIRECT_CHANNEL_SHOW,
-            value: 'true',
-        } as unknown as PreferenceModel;
-        const gmPrefModel = {
-            user_id: user1.id,
-            name: 'gmid',
-            category: GROUP_CHANNEL_SHOW,
-            value: 'true',
-        } as unknown as PreferenceModel;
-        (queryPreferencesByCategoryAndName as jest.Mock).mockReturnValue({fetch: jest.fn((d, c) => (c === DIRECT_CHANNEL_SHOW ? [dmPrefModel] : [gmPrefModel]))});
-
-        await operator.handleChannel({channels: [{...channel, type: 'D'}], prepareRecordsOnly: false});
-
-        const result = await openAllUnreadChannels(serverUrl);
-        expect(result).toBeDefined();
-        expect(result.error).toBeUndefined();
-        expect(result.preferences).toBeDefined();
-        expect(result.preferences?.length).toBe(0); // no unread channels
     });
 
     it('setDirectChannelVisible - handle not found database', async () => {

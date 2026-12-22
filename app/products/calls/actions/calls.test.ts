@@ -15,6 +15,7 @@ import * as Permissions from '@calls/actions/permissions';
 import {expectPhoneCallOutcome, needsRecordingWillBePostedAlert, needsRecordingErrorAlert} from '@calls/alerts';
 import {userLeftChannelErr, userRemovedFromChannelErr} from '@calls/errors';
 import {mirrorMuteToNativeCall} from '@calls/native_call';
+import {clearNativeCallMapping, setNativeCallMapping} from '@calls/native_call_mappings';
 import * as State from '@calls/state';
 import {
     myselfLeftCall,
@@ -57,6 +58,7 @@ import TestHelper from '@test/test_helper';
 import type {CallJobState, CallsVersionInfo} from '@mattermost/calls/lib/types';
 
 const mockClient = {
+    callsPluginId: 'com.mattermost.calls',
     getCalls: jest.fn(() => [
         {
             call: {
@@ -118,6 +120,7 @@ jest.mock('@actions/remote/channel', () => ({
 
 jest.mock('@calls/native_call', () => ({
     endNativeCall: jest.fn(),
+    getNativeCallUUIDForCall: jest.requireActual('@calls/native_call_mappings').getNativeCallUUIDForCall,
     registerOutgoingNativeCall: jest.fn(),
     reportNativeCallConnected: jest.fn(),
     mirrorMuteToNativeCall: jest.fn(),
@@ -254,6 +257,7 @@ describe('Actions.Calls', () => {
             ]
         ));
         mockClient.enableChannelCalls.mockClear();
+        mockClient.callsPluginId = 'com.mattermost.calls';
 
         // Reset rather than clear: tests that set a persistent channel here must not leak it
         // into the tests that follow.
@@ -405,6 +409,57 @@ describe('Actions.Calls', () => {
             });
 
             expect(getCurrentCall()?.channelId).toBe('other-channel');
+        });
+    });
+
+    describe('joinCall answering a native call', () => {
+        const intl = createIntl({locale: 'en', messages: {}});
+        const target = {type: 'channel' as const, channelID: 'channel-id', expectedPostID: 'post-id'};
+
+        beforeEach(() => {
+            setNativeCallMapping('native-uuid', {serverUrl: 'server1', channelId: 'channel-id', postId: 'post-id', threadId: ''});
+        });
+
+        afterEach(() => {
+            clearNativeCallMapping('native-uuid');
+        });
+
+        it('should not start a new call when call_end ends the answered call before the join is sent', async () => {
+            const {registerOutgoingNativeCall} = require('@calls/native_call');
+            registerOutgoingNativeCall.mockClear();
+
+            // call_end lands while joinCall awaits the plugin check, ending the native call.
+            mockClient.getPluginsManifests = jest.fn(() => {
+                clearNativeCallMapping('native-uuid');
+                return [{id: 'com.mattermost.calls'}];
+            });
+
+            let res: Awaited<ReturnType<typeof CallsActions.joinCall>>;
+            await act(async () => {
+                res = await CallsActions.joinCall('server1', target, 'myUserId', true, intl);
+            });
+
+            expect(res!.error).toBeDefined();
+            expect(registerOutgoingNativeCall).not.toHaveBeenCalled();
+            expect(getCurrentCall()).toBeNull();
+            expect(getConnectionForTesting()).toBeNull();
+        });
+
+        it('should join the call and send the expected post while the answered call is ongoing', async () => {
+            addFakeCall('server1', 'channel-id');
+
+            let res: Awaited<ReturnType<typeof CallsActions.joinCall>>;
+            await act(async () => {
+                res = await CallsActions.joinCall('server1', target, 'myUserId', true, intl);
+            });
+
+            expect(res!).toEqual({data: 'channel-id'});
+            expect(newCallConnection.mock.calls[0][1]).toEqual(target);
+            expect(getCurrentCall()?.channelId).toBe('channel-id');
+
+            await act(async () => {
+                CallsActions.leaveCall();
+            });
         });
     });
 
@@ -1397,6 +1452,27 @@ describe('Actions.Calls', () => {
         expect(disabledResult).toBeUndefined();
         expect(mockClient.getCallsConfig).toHaveBeenCalledTimes(1);
         expect(mockClient.getCalls).toHaveBeenCalledTimes(1);
+    });
+
+    it('checkIsCallsPluginEnabled detects the v2 plugin id', async () => {
+        mockClient.getPluginsManifests.mockReturnValueOnce([{id: 'com.mattermost.calls_v2'}]);
+        const result = await CallsActions.checkIsCallsPluginEnabled('server1');
+        expect(result.data).toBe(true);
+        expect(mockClient.callsPluginId).toBe('com.mattermost.calls_v2');
+    });
+
+    it('checkIsCallsPluginEnabled prefers v2 when both are enabled', async () => {
+        mockClient.getPluginsManifests.mockReturnValueOnce([{id: 'com.mattermost.calls'}, {id: 'com.mattermost.calls_v2'}]);
+        await CallsActions.checkIsCallsPluginEnabled('server1');
+        expect(mockClient.callsPluginId).toBe('com.mattermost.calls_v2');
+    });
+
+    it('checkIsCallsPluginEnabled keeps the previous plugin id when none is enabled', async () => {
+        mockClient.callsPluginId = 'com.mattermost.calls_v2';
+        mockClient.getPluginsManifests.mockReturnValueOnce([]);
+        const result = await CallsActions.checkIsCallsPluginEnabled('server1');
+        expect(result.data).toBe(false);
+        expect(mockClient.callsPluginId).toBe('com.mattermost.calls_v2');
     });
 
     it('checkIsCallsPluginEnabled', async () => {

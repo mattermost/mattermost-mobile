@@ -979,6 +979,7 @@ export async function makeDirectChannel(serverUrl: string, userId: string, displ
         let channel: Channel|ChannelModel|undefined = await getChannelByName(database, '', channelName);
         let result: {data?: Channel|ChannelModel; error?: any};
         if (channel) {
+            openChannelIfNeeded(serverUrl, channel.id);
             result = {data: channel};
         } else {
             result = await createDirectChannel(serverUrl, userId, displayName);
@@ -1208,7 +1209,6 @@ export async function switchToChannelById(serverUrl: string, channelId: string, 
     fetchChannelBookmarks(serverUrl, channelId, false, groupLabel);
     fetchChannelAttributeValues(serverUrl, channelId);
     await switchToChannel(serverUrl, channelId, teamId, skipLastUnread);
-    openChannelIfNeeded(serverUrl, channelId, groupLabel);
     markChannelAsRead(serverUrl, channelId, false, groupLabel);
     fetchChannelStats(serverUrl, channelId, false, groupLabel);
     fetchGroupsForChannelIfConstrained(serverUrl, channelId, false, groupLabel);
@@ -1641,7 +1641,7 @@ export async function switchToChannelByName(serverUrl: string, channelName: stri
     }
 }
 
-export const convertGroupMessageToPrivateChannel = async (serverUrl: string, channelId: string, targetTeamId: string, displayName: string) => {
+export const convertGroupMessageToPrivateChannel = async (serverUrl: string, channelId: string, targetTeamId: string, displayName: string, propertyValues?: PropertyValuePatchItem[]) => {
     try {
         const name = generateChannelNameFromDisplayName(displayName);
         const {database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
@@ -1652,7 +1652,7 @@ export const convertGroupMessageToPrivateChannel = async (serverUrl: string, cha
         }
 
         const client = NetworkManager.getClient(serverUrl);
-        const updatedChannel = await client.convertGroupMessageToPrivateChannel(channelId, targetTeamId, displayName, name);
+        const updatedChannel = await client.convertGroupMessageToPrivateChannel(channelId, targetTeamId, displayName, name, propertyValues);
 
         if (existingChannel) {
             existingChannel.prepareUpdate((channel) => {

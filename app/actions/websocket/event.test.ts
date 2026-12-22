@@ -336,6 +336,12 @@ describe('handleWebSocketEvent', () => {
         expect(calls.handleCallUserJoined).toHaveBeenCalledWith(serverUrl, msg);
     });
 
+    it('should handle CALLS_USER_JOINED event from the v2 calls plugin', async () => {
+        msg.event = 'custom_com.mattermost.calls_v2_user_joined';
+        await handleWebSocketEvent(serverUrl, msg);
+        expect(calls.handleCallUserJoined).toHaveBeenCalledWith(serverUrl, msg);
+    });
+
     it('should handle CALLS_USER_LEFT event', async () => {
         msg.event = WebsocketEvents.CALLS_USER_LEFT;
         await handleWebSocketEvent(serverUrl, msg);

@@ -138,6 +138,40 @@ describe('ClientPosts', () => {
         );
     });
 
+    describe('propertyGroup', () => {
+        const channelId = 'channel_id';
+        const postId = 'post_id';
+        const urlOfLastFetch = () => jest.mocked(client.doFetch).mock.calls[0][0];
+
+        it.each([
+            ['getPost', () => client.getPost(postId, undefined, 'access_control')],
+            ['getPostThread', () => client.getPostThread(postId, {propertyGroup: 'access_control'})],
+            ['getPosts', () => client.getPosts(channelId, 0, PER_PAGE_DEFAULT, false, false, undefined, 'access_control')],
+            ['getPostsSince', () => client.getPostsSince(channelId, 123, false, false, undefined, 'access_control')],
+            ['getPostsBefore', () => client.getPostsBefore(channelId, postId, 0, PER_PAGE_DEFAULT, false, false, 'access_control')],
+            ['getPostsAfter', () => client.getPostsAfter(channelId, postId, 0, PER_PAGE_DEFAULT, false, false, 'access_control')],
+        ])('should send propertyGroup with %s when it is given', async (_, request) => {
+            await request();
+
+            expect(urlOfLastFetch()).toMatch(/[?&]propertyGroup=access_control(&|$)/);
+        });
+
+        it.each([
+            ['getPost', () => client.getPost(postId)],
+            ['getPostThread', () => client.getPostThread(postId, {})],
+            ['getPosts', () => client.getPosts(channelId)],
+            ['getPostsSince', () => client.getPostsSince(channelId, 123)],
+            ['getPostsBefore', () => client.getPostsBefore(channelId, postId)],
+            ['getPostsAfter', () => client.getPostsAfter(channelId, postId)],
+        ])('should not send propertyGroup, nor a dangling "?" or "&", with %s when it is not given', async (_, request) => {
+            await request();
+
+            const url = urlOfLastFetch();
+            expect(url).not.toContain('propertyGroup');
+            expect(url).not.toMatch(/[?&]$/);
+        });
+    });
+
     test('getFileInfosForPost', async () => {
         const postId = 'post_id';
         await client.getFileInfosForPost(postId);

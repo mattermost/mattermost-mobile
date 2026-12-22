@@ -17,7 +17,6 @@ import {
 import {deferredAppEntryActions} from '@actions/remote/entry/deferred';
 import {flushAuditQueue} from '@actions/remote/ephemeral_mode';
 import {fetchPostsForChannel, fetchPostThread} from '@actions/remote/post';
-import {openAllUnreadChannels} from '@actions/remote/preference';
 import {autoUpdateTimezone} from '@actions/remote/user';
 import {invalidateRedactionOnResync} from '@actions/websocket/access_control';
 import {checkIsAgentsPluginEnabled} from '@agents/actions/remote/agents_status';
@@ -31,6 +30,7 @@ import SessionAttributesManager from '@managers/session_attributes_manager';
 import {handlePlaybookReconnect} from '@playbooks/actions/websocket/reconnect';
 import {getActiveServerUrl} from '@queries/app/servers';
 import {getLastPostInThread} from '@queries/servers/post';
+import {isPostAttributesEnabled} from '@queries/servers/properties';
 import {
     getConfig,
     getCurrentChannelId,
@@ -105,6 +105,9 @@ async function doReconnect(serverUrl: string, groupLabel?: BaseRequestGroupLabel
         // entry() commits its config models so the predicate reads the server's current state.
         const epochRaised = await invalidateRedactionOnResync(serverUrl);
 
+        // Post attribute values written while the socket was down never move update_at, so each
+        // channel fetches its newest page again, starting with the current one below.
+        EphemeralStore.clearPostAttributeValuesSynced(serverUrl);
         await fetchPostDataIfNeeded(serverUrl, epochRaised, groupLabel);
 
         const {id: currentUserId, locale: currentUserLocale} = (await getCurrentUser(database))!;
@@ -134,8 +137,6 @@ async function doReconnect(serverUrl: string, groupLabel?: BaseRequestGroupLabel
         await deferredAppEntryActions(serverUrl, lastFullSync, currentUserId, currentUserLocale, prefData.preferences, config, license, teamData, chData, meData, initialTeamId, undefined, groupLabel);
 
         await setLastFullSync(operator, now);
-
-        openAllUnreadChannels(serverUrl, groupLabel);
 
         doCleanup(serverUrl);
 
@@ -190,7 +191,10 @@ async function fetchPostDataIfNeeded(serverUrl: string, epochRaised: boolean, gr
             const rootId = EphemeralStore.getCurrentThreadId();
             if (rootId) {
                 const lastPost = await getLastPostInThread(database, rootId);
-                const needsPage = forceReverification || await hasUnverifiedAttachmentPostsInThread(database, rootId);
+
+                // Values written while the socket was down don't move a reply's update_at either, so
+                // with post attributes on the replies already shown are fetched again with the page.
+                const needsPage = forceReverification || await isPostAttributesEnabled(database) || await hasUnverifiedAttachmentPostsInThread(database, rootId);
                 const options: FetchPaginatedThreadOptions = {};
                 if (lastPost && !needsPage) {
                     options.fromCreateAt = lastPost.createAt;

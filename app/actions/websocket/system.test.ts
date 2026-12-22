@@ -5,11 +5,15 @@ import {updateDmGmDisplayName} from '@actions/local/channel';
 import {reconcilePersistenceFlag} from '@actions/local/ephemeral_mode/wipe';
 import {invalidateRedactionGlobally, RedactionInvalidationReason} from '@actions/local/redaction';
 import {storeConfig} from '@actions/local/systems';
+import {fetchAccessControlAttributeFields} from '@actions/remote/classification';
+import {fetchPostsForChannel} from '@actions/remote/post';
 import {invalidateRedactionForCurrentUser} from '@actions/websocket/access_control';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import SessionAttributesManager from '@managers/session_attributes_manager';
-import {getConfig, getLicense} from '@queries/servers/system';
+import {getEnabledAccessControlObjectTypes} from '@queries/servers/properties';
+import {getConfig, getCurrentChannelId, getLicense} from '@queries/servers/system';
+import EphemeralStore from '@store/ephemeral_store';
 import RenderPermissionsStore from '@store/render_permissions_store';
 
 import {handleLicenseChangedEvent, handleConfigChangedEvent} from './system';
@@ -33,6 +37,15 @@ jest.mock('@managers/session_attributes_manager', () => ({
     },
 }));
 jest.mock('@queries/servers/system');
+jest.mock('@queries/servers/properties', () => ({
+    getEnabledAccessControlObjectTypes: jest.fn(),
+}));
+jest.mock('@actions/remote/classification', () => ({
+    fetchAccessControlAttributeFields: jest.fn(),
+}));
+jest.mock('@actions/remote/post', () => ({
+    fetchPostsForChannel: jest.fn(),
+}));
 
 describe('WebSocket System Actions', () => {
     const serverUrl = 'baseHandler.test.com';
@@ -42,6 +55,7 @@ describe('WebSocket System Actions', () => {
 
     beforeEach(async () => {
         jest.clearAllMocks();
+        jest.mocked(getEnabledAccessControlObjectTypes).mockResolvedValue([]);
 
         await DatabaseManager.init([serverUrl]);
         operator = DatabaseManager.serverDatabases[serverUrl]!.operator;
@@ -127,6 +141,25 @@ describe('WebSocket System Actions', () => {
             await handleLicenseChangedEvent(serverUrl, {data: {license: professional}} as WebSocketMessage);
             expect(invalidateRedactionForCurrentUser).toHaveBeenCalledTimes(1);
             expect(invalidateRedactionForCurrentUser).toHaveBeenCalledWith(serverUrl, RedactionInvalidationReason.LicenseChanged);
+        });
+        it('should force the access control field fetch when the licence turns post attributes on', async () => {
+            jest.mocked(getLicense).mockResolvedValue({} as ClientLicense);
+            jest.mocked(getEnabledAccessControlObjectTypes).
+                mockResolvedValueOnce(['system', 'channel']).
+                mockResolvedValueOnce(['system', 'channel', 'post']);
+
+            jest.mocked(getCurrentChannelId).mockResolvedValue('channel1');
+            EphemeralStore.setPostAttributeValuesSynced(serverUrl, 'channel2');
+
+            await handleLicenseChangedEvent(serverUrl, {data: {license: {SkuShortName: 'advanced'}}} as WebSocketMessage);
+
+            expect(fetchAccessControlAttributeFields).toHaveBeenCalledTimes(1);
+            expect(fetchAccessControlAttributeFields).toHaveBeenCalledWith(serverUrl, true);
+
+            // The posts already stored carry no values, so every channel fetches its newest page again.
+            expect(EphemeralStore.getPostAttributeValuesSynced(serverUrl, 'channel2')).toBe(false);
+            expect(fetchPostsForChannel).toHaveBeenCalledTimes(1);
+            expect(fetchPostsForChannel).toHaveBeenCalledWith(serverUrl, 'channel1');
         });
     });
 
@@ -270,6 +303,42 @@ describe('WebSocket System Actions', () => {
             await handleConfigChangedEvent(serverUrl, msg);
 
             expect(reconcilePersistenceFlag).toHaveBeenCalledWith(serverUrl, mockConfig);
+        });
+        it('should force the access control field fetch when a flag change turns an object type on or off', async () => {
+            jest.mocked(getConfig).mockResolvedValue({} as ClientConfig);
+            jest.mocked(getEnabledAccessControlObjectTypes).
+                mockResolvedValueOnce(['system', 'channel', 'post']).
+                mockResolvedValueOnce(['system', 'channel']);
+
+            await handleConfigChangedEvent(serverUrl, {data: {config: {FeatureFlagPostAttributes: 'false'}}} as WebSocketMessage);
+
+            expect(fetchAccessControlAttributeFields).toHaveBeenCalledTimes(1);
+            expect(fetchAccessControlAttributeFields).toHaveBeenCalledWith(serverUrl, true);
+            expect(fetchPostsForChannel).not.toHaveBeenCalled();
+        });
+
+        it('should refetch the current channel\'s posts when a flag change turns post attributes on', async () => {
+            jest.mocked(getConfig).mockResolvedValue({} as ClientConfig);
+            jest.mocked(getCurrentChannelId).mockResolvedValue('channel1');
+            jest.mocked(getEnabledAccessControlObjectTypes).
+                mockResolvedValueOnce(['system', 'channel']).
+                mockResolvedValueOnce(['system', 'channel', 'post']);
+            EphemeralStore.setPostAttributeValuesSynced(serverUrl, 'channel2');
+
+            await handleConfigChangedEvent(serverUrl, {data: {config: {FeatureFlagPostAttributes: 'true'}}} as WebSocketMessage);
+
+            expect(EphemeralStore.getPostAttributeValuesSynced(serverUrl, 'channel2')).toBe(false);
+            expect(fetchPostsForChannel).toHaveBeenCalledTimes(1);
+            expect(fetchPostsForChannel).toHaveBeenCalledWith(serverUrl, 'channel1');
+        });
+
+        it('should not refetch the access control fields when the enabled object types are unchanged', async () => {
+            jest.mocked(getConfig).mockResolvedValue({} as ClientConfig);
+            jest.mocked(getEnabledAccessControlObjectTypes).mockResolvedValue(['system', 'channel']);
+
+            await handleConfigChangedEvent(serverUrl, {data: {config: {FeatureFlagClassificationMarkings: 'false'}}} as WebSocketMessage);
+
+            expect(fetchAccessControlAttributeFields).not.toHaveBeenCalled();
         });
     });
 });

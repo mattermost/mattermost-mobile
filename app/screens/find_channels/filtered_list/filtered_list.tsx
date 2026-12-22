@@ -9,6 +9,7 @@ import Animated, {FadeInDown, FadeOutUp, useAnimatedStyle, type SharedValue} fro
 import {switchToGlobalThreads} from '@actions/local/thread';
 import {joinChannelIfNeeded, makeDirectChannel, searchAllChannels, switchToChannelById} from '@actions/remote/channel';
 import {getDmGmStartDenial} from '@actions/remote/dm_gm_access';
+import {openChannelIfNeeded} from '@actions/remote/preference';
 import {searchProfiles} from '@actions/remote/user';
 import ChannelItem from '@components/channel_item';
 import Loading from '@components/loading';
@@ -192,6 +193,7 @@ const FilteredList = ({
 
     const onSwitchToChannel = useCallback(async (c: Channel | ChannelModel) => {
         await close();
+        openChannelIfNeeded(serverUrl, c.id);
         switchToChannelById(serverUrl, c.id);
     }, [serverUrl, close]);
 

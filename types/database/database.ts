@@ -98,6 +98,13 @@ export type HandlePostsArgs = {
   // Supplied only for responses that went through ABAC sanitization; local mutations omit it so the
   // stored value is preserved. Never sent to the server.
   redactionVerifiedEpoch?: number;
+
+  // Says whether a websocket event wrote a post's attribute values after the request that
+  // fetched the post started. Such a post takes no values from the response: nothing is
+  // stored for it and nothing is pruned. Given a field id, it also says whether every value
+  // of that field was cleared since then, and only that field's values are dropped.
+  // Omit it when the posts did not come from a fetch.
+  postValuesTouchedSince?: (postId: string, fieldId?: string) => boolean;
 };
 
 // Threaded from handlePosts to the transformer on the raw itself, because transformers take no
@@ -345,7 +352,15 @@ export type HandlePropertyFieldsArgs = PrepareOnly & {
 
 export type HandlePropertyValuesArgs = PrepareOnly & {
   values?: PropertyValue[];
+
+  // Treats the list as the authoritative set for this target: stored values
+  // missing from it are pruned. Shorthand for targetIds: [targetId].
   targetId?: string;
+
+  // Same as targetId, for several targets in one query.
+  targetIds?: string[];
+
+  // Limits the prune to this group's values.
   groupId?: string;
 };
 

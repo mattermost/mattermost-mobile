@@ -16,6 +16,7 @@ import {
 } from '@database/operator/server_data_operator/transformers/post';
 import {getRawRecordPairs, getUniqueRawsBy, getValidRecordsForUpdate} from '@database/operator/utils/general';
 import {createPostsChain, getPostListEdges} from '@database/operator/utils/post';
+import {getAccessControlGroupId} from '@queries/servers/properties';
 import {queryScheduledPostsForTeam} from '@queries/servers/scheduled_post';
 import {getCurrentTeamId, isRedactionEnforced} from '@queries/servers/system';
 import FileModel from '@typings/database/models/servers/file';
@@ -27,6 +28,8 @@ import {logDebug, logWarning} from '@utils/log';
 import {shouldUpdateScheduledPostRecord} from '../comparators/scheduled_post';
 
 import type ServerDataOperatorBase from '.';
+import type {PropertyValueModel} from '@database/models/server';
+import type {PropertiesHandlerMix} from '@database/operator/server_data_operator/handlers/properties';
 import type Database from '@nozbe/watermelondb/Database';
 import type Model from '@nozbe/watermelondb/Model';
 import type {HandleDraftArgs, HandleFilesArgs, HandlePostsArgs, HandlePostsResult, HandleScheduledPostErrorCodeArgs, HandleScheduledPostsArgs, PostWithRedactionEpoch, RecordPair, RevokedFile} from '@typings/database/database';
@@ -41,6 +44,7 @@ const {
     POST,
     POSTS_IN_CHANNEL,
     POSTS_IN_THREAD,
+    PROPERTY_VALUE,
     SCHEDULED_POST,
 } = MM_TABLES.SERVER;
 
@@ -295,6 +299,17 @@ function shouldUpdateForRedaction(e: PostModel, n: Post): boolean {
 }
 
 /**
+ * The server stamps property_values_unavailable on a post per request and never moves update_at,
+ * so a refetch whose only change is that flag would be dropped. Only a payload that carries the
+ * flag counts: one without it (search, a websocket event) says nothing about the values.
+ */
+function shouldUpdateForUnavailableValues(e: PostModel, n: Post): boolean {
+    return Boolean(n.metadata) &&
+        'property_values_unavailable' in n.metadata &&
+        n.metadata.property_values_unavailable !== e.metadata?.property_values_unavailable;
+}
+
+/**
  * A write without an epoch (a natively fetched notification payload, a local mutation) keeps the
  * stored stamp, which is only safe while it leaves the redaction state alone. When it changes that
  * state the stamp would vouch for a decision it never saw: an allowed payload fetched before a denial
@@ -328,7 +343,9 @@ async function resetEpochForUnstampedRedactionChanges(database: Database, posts:
     }
 }
 
-const PostHandler = <TBase extends Constructor<ServerDataOperatorBase>>(superclass: TBase) => class extends superclass {
+// handlePosts stores the attribute values it takes out of posts through handlePropertyValues, which
+// the operator mixes in from PropertiesHandler.
+const PostHandler = <TBase extends Constructor<ServerDataOperatorBase & PropertiesHandlerMix>>(superclass: TBase) => class extends superclass {
     /**
      * handleScheduledPosts: Handler responsible for the Create/Update operations occurring the SchedulePost table from the 'Server' schema
      * @param {HandleScheduledPostsArgs} ScheduledPostsArgs
@@ -475,6 +492,48 @@ const PostHandler = <TBase extends Constructor<ServerDataOperatorBase>>(supercla
     };
 
     /**
+     * Writes the attribute values taken out of fetched posts, in a write of their own rather than
+     * in the caller's batch. The values are not stored on the post: they go in the PropertyValue
+     * table, which the chips observe by post id.
+     *
+     * The caller may commit its batch long after handlePosts returns (after fetching authors, or
+     * a whole chunk of channels later), and a websocket write to the same post can commit in
+     * between. Writes run one at a time, and the websocket path marks the post touched before it
+     * prepares its own write, so checking again inside this write is enough: a websocket write
+     * either lands after this one, or is seen here and the post is skipped.
+     *
+     * Another group can hold values for the same post id, so the prune is scoped to ours, and
+     * skipped (merge only) until the group id is known.
+     *
+     * A failure throws, like the rest of handlePosts, so the caller doesn't commit the posts (and
+     * the channel's last fetched time) without their values: a value write doesn't move the post's
+     * update_at, so a later since-fetch would not return the post again.
+     */
+    writePostPropertyValues = async (values: PropertyValue[], authoritativeTargets: Set<string>, touchedSince?: (postId: string, fieldId?: string) => boolean) => {
+        await this.database.write(async (writer) => {
+            const isFresh = (postId: string) => !touchedSince?.(postId);
+
+            // A field cleared after the request started drops only that field's values; the
+            // prune below then removes what is stored of it.
+            const freshValues = values.filter((value) => !touchedSince?.(value.target_id, value.field_id));
+            const groupId = await getAccessControlGroupId(this.database);
+            const pruneTargets = groupId ? [...authoritativeTargets].filter(isFresh) : [];
+            if (!freshValues.length && !pruneTargets.length) {
+                return;
+            }
+
+            const models = await this.handlePropertyValues({
+                values: freshValues,
+                ...(pruneTargets.length ? {targetIds: pruneTargets, groupId} : {}),
+                prepareRecordsOnly: true,
+            });
+            if (models.length) {
+                await writer.batch(...models);
+            }
+        }, 'handlePosts property values');
+    };
+
+    /**
      * handlePosts: Handler responsible for the Create/Update operations occurring on the Post table from the 'Server' schema
      * @param {HandlePostsArgs} handlePosts
      * @param {string} handlePosts.actionType
@@ -484,9 +543,10 @@ const PostHandler = <TBase extends Constructor<ServerDataOperatorBase>>(supercla
      * @param {boolean | undefined} handlePosts.prepareRecordsOnly
      * @param {boolean | undefined} handlePosts.skipPostsInChannel - store the posts without recording them in PostsInChannel
      * @param {number | undefined} handlePosts.redactionVerifiedEpoch - epoch the (ABAC-sanitized) response was requested under; omit for local or unsanitized posts
+     * @param {Function | undefined} handlePosts.postValuesTouchedSince - whether a websocket event wrote a post's attribute values after the request that fetched it started; such a post takes no values from the response
      * @returns {Promise<HandlePostsResult>} the prepared models, and revokedFiles: files of posts reported as redacted; delete their bytes only after the batch commits
      */
-    handlePosts = async ({actionType, order, posts, previousPostId = '', prepareRecordsOnly = false, skipPostsInChannel = false, redactionVerifiedEpoch}: HandlePostsArgs): Promise<HandlePostsResult> => {
+    handlePosts = async ({actionType, order, posts, previousPostId = '', prepareRecordsOnly = false, skipPostsInChannel = false, redactionVerifiedEpoch, postValuesTouchedSince}: HandlePostsArgs): Promise<HandlePostsResult> => {
         const tableName = POST;
 
         // We rely on the posts array; if it is empty, we stop processing
@@ -504,6 +564,8 @@ const PostHandler = <TBase extends Constructor<ServerDataOperatorBase>>(supercla
         const pendingPostsToDelete: Post[] = [];
         const postsInThread: Record<string, Post[]> = {};
         const receivedFilesSet = new Set<string>();
+        const propertyValues: PropertyValue[] = [];
+        const authoritativeValueTargets = new Set<string>();
         const supersededPostIds = await getSupersededPostIds(this.database, posts, redactionVerifiedEpoch);
 
         // Let's process the post data
@@ -565,6 +627,32 @@ const PostHandler = <TBase extends Constructor<ServerDataOperatorBase>>(supercla
                     }
                 }
 
+                // Extracts attribute values from post's metadata. A pending or failed post keeps
+                // them there instead: retrying it sends its metadata back to the server.
+                if (post.id !== post.pending_post_id) {
+                    const touched = postValuesTouchedSince?.(post.id) ?? false;
+                    if (touched) {
+                        // The flag is as old as the values: keep the stored one, which the
+                        // transformer does when the key is missing.
+                        delete data.property_values_unavailable;
+                    }
+
+                    // A post received as deleted is removed with its values below; taking its
+                    // values here would store them again after that.
+                    if (!isSuperseded && !touched && post.delete_at === 0) {
+                        if (data.property_values?.length) {
+                            propertyValues.push(...data.property_values);
+                        }
+
+                        // Hydrated with no values has no property_values key, only the flag, and
+                        // the post's stored values are then stale.
+                        if (data.property_values_unavailable === false) {
+                            authoritativeValueTargets.add(post.id);
+                        }
+                    }
+                    delete data.property_values;
+                }
+
                 post.metadata = data;
             }
 
@@ -603,13 +691,19 @@ const PostHandler = <TBase extends Constructor<ServerDataOperatorBase>>(supercla
 
         const database: Database = this.database;
         if (deletedPostIds.size) {
-            const postsToDelete = await database.get<PostModel>(POST).query(Q.where('id', Q.oneOf(Array.from(deletedPostIds)))).fetch();
-            if (postsToDelete.length) {
-                await database.write(async () => {
-                    const promises = postsToDelete.map((p) => p.destroyPermanently());
-                    await Promise.all(promises);
-                });
-            }
+            const deletedIds = Array.from(deletedPostIds);
+
+            // Looked up inside the write: a value refetch re-checks the post inside its own
+            // write, and writes run one at a time, so its values are either found here or not
+            // stored at all.
+            await database.write(async () => {
+                const [postsToDelete, valuesToDelete] = await Promise.all([
+                    database.get<PostModel>(POST).query(Q.where('id', Q.oneOf(deletedIds))).fetch(),
+                    database.get<PropertyValueModel>(PROPERTY_VALUE).query(Q.where('target_type', 'post'), Q.where('target_id', Q.oneOf(deletedIds))).fetch(),
+                ]);
+                const promises = [...postsToDelete, ...valuesToDelete].map((m) => m.destroyPermanently());
+                await Promise.all(promises);
+            });
         }
 
         // Process the posts to get which ones need to be created and which updated
@@ -633,6 +727,10 @@ const PostHandler = <TBase extends Constructor<ServerDataOperatorBase>>(supercla
 
                 // ABAC decisions never move update_at; an older payload must not roll back an edit.
                 if (n.update_at >= e.updateAt && shouldUpdateForRedaction(e, n)) {
+                    return true;
+                }
+
+                if (n.update_at >= e.updateAt && shouldUpdateForUnavailableValues(e, n)) {
                     return true;
                 }
 
@@ -676,6 +774,10 @@ const PostHandler = <TBase extends Constructor<ServerDataOperatorBase>>(supercla
                 batch.push(f.prepareDestroyPermanently());
             }
         });
+
+        if (propertyValues.length || authoritativeValueTargets.size) {
+            await this.writePostPropertyValues(propertyValues, authoritativeValueTargets, postValuesTouchedSince);
+        }
 
         if (emojis.length) {
             const postEmojis = await this.handleCustomEmojis({emojis, prepareRecordsOnly: true});

@@ -185,6 +185,29 @@ describe('newRtcdConnection', () => {
         expect(wsSend).toHaveBeenCalledWith('reconnect', {channelID: 'channelID', originalConnID: 'originalConnID', prevConnID: 'prevConnID'});
     });
 
+    it('should send the expected post in the join so the server only joins the rung call', async () => {
+        const wsSend = jest.fn();
+
+        // @ts-ignore
+        WebSocketClient.mockImplementation(() => ({
+            initialize: jest.fn(),
+            on: (event: string, handler: any) => {
+                if (event === 'open') {
+                    handler();
+                }
+            },
+            send: wsSend,
+        }));
+
+        await newRtcdConnection('http://localhost:8065', {type: 'channel', channelID: 'channelID', expectedPostID: 'postID'}, () => {}, onChannelResolved,
+            () => {},
+            true,
+            mockIntl,
+        );
+
+        expect(wsSend).toHaveBeenCalledWith('join', expect.objectContaining({channelID: 'channelID', expectedPostID: 'postID'}));
+    });
+
     it('should start the audio session and route manager on join, and stop both on disconnect', async () => {
         const wsSend = jest.fn();
 
@@ -395,6 +418,137 @@ describe('newRtcdConnection', () => {
         // @ts-ignore
         errorHandler(wsReconnectionTimeoutErr);
         expect(mockCloseCb).toHaveBeenCalled();
+    });
+
+    it('should fail the peer connection right away when the server rejects an answered call', async () => {
+        let errorHandler: (err: unknown) => void;
+
+        // @ts-ignore
+        WebSocketClient.mockImplementation(() => ({
+            initialize: jest.fn(),
+            on: (event: string, handler: any) => {
+                if (event === 'error') {
+                    errorHandler = handler;
+                }
+            },
+            send: jest.fn(),
+            close: jest.fn(),
+        }));
+
+        const connection = await newRtcdConnection('http://localhost:8065', {type: 'channel', channelID: 'channelID', expectedPostID: 'postID'}, () => {}, onChannelResolved,
+            () => {},
+            false,
+            mockIntl,
+        );
+
+        const res = connection.waitForPeerConnection();
+        errorHandler!({connID: 'connID', data: 'call is no longer ongoing'});
+
+        await expect(res).rejects.toEqual(new Error('answered call is no longer ongoing'));
+    });
+
+    describe('errors that are not a rejection of the answer', () => {
+        let errorHandler: (err: unknown) => void;
+        let joinHandler: () => Promise<void>;
+
+        beforeEach(() => {
+            // @ts-ignore
+            WebSocketClient.mockImplementation(() => ({
+                initialize: jest.fn(),
+                on: (event: string, handler: any) => {
+                    if (event === 'error') {
+                        errorHandler = handler;
+                    } else if (event === 'join') {
+                        joinHandler = handler;
+                    }
+                },
+                send: jest.fn(),
+                close: jest.fn(),
+            }));
+        });
+
+        const expectStillWaiting = async (res: Promise<string>) => {
+            let settled = false;
+            res.then(() => {
+                settled = true;
+            }, () => {
+                settled = true;
+            });
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(settled).toBe(false);
+            jest.advanceTimersByTime(10000);
+            await expect(res).rejects.toThrow('timed out waiting for peer connection');
+        };
+
+        it('should keep waiting on a raw socket error so the reconnect can recover the answer', async () => {
+            const connection = await newRtcdConnection('http://localhost:8065', {type: 'channel', channelID: 'channelID', expectedPostID: 'postID'}, () => {}, onChannelResolved,
+                () => {},
+                false,
+                mockIntl,
+            );
+
+            const res = connection.waitForPeerConnection();
+            errorHandler({message: 'Socket closed'});
+
+            await expectStillWaiting(res);
+        });
+
+        it('should keep waiting on a server error after the join ack, before the peer exists', async () => {
+            let finishAudioRouteStart: () => void;
+            mockAudioRouteManager.start.mockImplementationOnce(() => new Promise<void>((resolve) => {
+                finishAudioRouteStart = resolve;
+            }));
+
+            const connection = await newRtcdConnection('http://localhost:8065', {type: 'channel', channelID: 'channelID', expectedPostID: 'postID'}, () => {}, onChannelResolved,
+                () => {},
+                false,
+                mockIntl,
+            );
+
+            const res = connection.waitForPeerConnection();
+            const joining = joinHandler();
+            await Promise.resolve();
+            errorHandler({connID: 'connID', data: 'some later error'});
+
+            await expectStillWaiting(res);
+            finishAudioRouteStart!();
+            await joining;
+        });
+    });
+
+    it('should not create a peer when the connection closes while the audio route starts', async () => {
+        let joinHandler: () => Promise<void>;
+        let finishAudioRouteStart: () => void;
+        mockAudioRouteManager.start.mockImplementationOnce(() => new Promise<void>((resolve) => {
+            finishAudioRouteStart = resolve;
+        }));
+
+        // @ts-ignore
+        WebSocketClient.mockImplementation(() => ({
+            initialize: jest.fn(),
+            on: (event: string, handler: any) => {
+                if (event === 'join') {
+                    joinHandler = handler;
+                }
+            },
+            send: jest.fn(),
+            close: jest.fn(),
+        }));
+
+        const connection = await newRtcdConnection('http://localhost:8065', {type: 'channel', channelID: 'channelID'}, () => {}, onChannelResolved,
+            () => {},
+            false,
+            mockIntl,
+        );
+
+        const joining = joinHandler!();
+        await Promise.resolve();
+        connection.disconnect();
+        finishAudioRouteStart!();
+        await joining;
+
+        expect(RTCPeer).not.toHaveBeenCalled();
     });
 
     it('ws close', async () => {

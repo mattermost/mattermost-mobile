@@ -5,19 +5,29 @@ import {waitFor} from '@testing-library/react-native';
 import {firstValueFrom} from 'rxjs';
 
 import {setAccessControlGroupId} from '@actions/local/channel_attributes';
-import {License} from '@constants';
+import {ActionType, License} from '@constants';
 import {FEATURE_FLAG_CHANNEL_ATTRIBUTES, FEATURE_FLAG_CHANNEL_ATTRIBUTES_REQUIRED} from '@constants/channel_attributes';
 import {CLASSIFICATIONS_SYSTEM_VALUE_TARGET_ID, FEATURE_FLAG_CLASSIFICATION_MARKINGS} from '@constants/classification';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
+import {FEATURE_FLAG_POST_ATTRIBUTES} from '@constants/post_attributes';
 import DatabaseManager from '@database/manager';
+import TestHelper from '@test/test_helper';
 
+import {getPostById} from './post';
 import {
+    getEnabledAccessControlObjectTypes,
+    getPostAttributesPropertyGroup,
+    getPropertyValuesByTargetAndField,
+    isPostAttributesEnabled,
     observeChannelAttributeBanner,
     observeChannelAttributeFields,
     observeChannelAttributesRequiredEnabled,
     observeClassificationBannerState,
     observeClassificationMarkingsEnabled,
+    observePostAttributesEnabled,
+    observePostHasAttributesToShow,
     observeResolvedChannelAttributes,
+    observeResolvedPostAttributes,
 } from './properties';
 
 import type ServerDataOperator from '@database/operator/server_data_operator';
@@ -420,6 +430,264 @@ describe('feature flag observables', () => {
             const emissions = await emissionsWhile(observeClassificationMarkingsEnabled(database), () => seedConfig([{id: FEATURE_FLAG_CLASSIFICATION_MARKINGS, value: 'true'}]));
 
             expect(emissions).toEqual([false, true]);
+        });
+    });
+});
+
+describe('getPropertyValuesByTargetAndField', () => {
+    it('should return only the values of that target, field and group', async () => {
+        await seedValues([
+            makeValue({id: 'match', target_id: 'ch1', target_type: 'channel', field_id: 'f1'}),
+            makeValue({id: 'other-field', target_id: 'ch1', target_type: 'channel', field_id: 'f2'}),
+            makeValue({id: 'other-target', target_id: 'ch2', target_type: 'channel', field_id: 'f1'}),
+            makeValue({id: 'other-group', target_id: 'ch1', target_type: 'channel', field_id: 'f1', group_id: 'other_group'}),
+        ]);
+
+        const values = await getPropertyValuesByTargetAndField(database, 'ch1', 'f1', groupId);
+
+        expect(values).toHaveLength(1);
+        expect(values[0].id).toBe('match');
+    });
+});
+
+describe('access control object types', () => {
+    const seedConfig = (configs: Array<{id: string; value: string}>) => operator.handleConfigs({
+        configs,
+        configsToDelete: [],
+        prepareRecordsOnly: false,
+    });
+
+    it('should enable the system and channel types when ChannelAttributes is on', async () => {
+        await seedConfig([{id: FEATURE_FLAG_CHANNEL_ATTRIBUTES, value: 'true'}]);
+
+        expect(await getEnabledAccessControlObjectTypes(database)).toEqual(['system', 'channel']);
+    });
+
+    it('should enable the system and channel types when only Classification is on', async () => {
+        await seedConfig([{id: FEATURE_FLAG_CLASSIFICATION_MARKINGS, value: 'true'}]);
+
+        expect(await getEnabledAccessControlObjectTypes(database)).toEqual(['system', 'channel']);
+    });
+
+    it('should enable no type when every flag is off', async () => {
+        await seedConfig([
+            {id: FEATURE_FLAG_CLASSIFICATION_MARKINGS, value: 'false'},
+            {id: FEATURE_FLAG_CHANNEL_ATTRIBUTES, value: 'false'},
+        ]);
+
+        expect(await getEnabledAccessControlObjectTypes(database)).toEqual([]);
+    });
+});
+
+describe('post attributes', () => {
+    const postId = 'post-123';
+
+    const seedConfig = (configs: Array<{id: string; value: string}>) => operator.handleConfigs({
+        configs,
+        configsToDelete: [],
+        prepareRecordsOnly: false,
+    });
+
+    const seedLicense = (sku: string) => operator.handleSystem({
+        systems: [{id: SYSTEM_IDENTIFIERS.LICENSE, value: {IsLicensed: 'true', SkuShortName: sku}}],
+        prepareRecordsOnly: false,
+    });
+
+    const enablePostAttributes = async () => {
+        await seedLicense(License.SKU_SHORT_NAME.EnterpriseAdvanced);
+        await seedConfig([
+            {id: 'BuildEnterpriseReady', value: 'true'},
+            {id: FEATURE_FLAG_POST_ATTRIBUTES, value: 'true'},
+        ]);
+    };
+
+    describe('the gate', () => {
+        it('should be on with the flag and an Enterprise Advanced licence', async () => {
+            await enablePostAttributes();
+
+            expect(await isPostAttributesEnabled(database)).toBe(true);
+            expect(await getPostAttributesPropertyGroup(database)).toBe('access_control');
+            expect(await firstValueFrom(observePostAttributesEnabled(database))).toBe(true);
+        });
+
+        it('should be off, with no property group, when the flag is off', async () => {
+            await enablePostAttributes();
+            await seedConfig([{id: FEATURE_FLAG_POST_ATTRIBUTES, value: 'false'}]);
+
+            expect(await isPostAttributesEnabled(database)).toBe(false);
+            expect(await getPostAttributesPropertyGroup(database)).toBeUndefined();
+            expect(await firstValueFrom(observePostAttributesEnabled(database))).toBe(false);
+        });
+
+        it('should be off when the licence is below Enterprise Advanced', async () => {
+            await enablePostAttributes();
+            await seedLicense(License.SKU_SHORT_NAME.Enterprise);
+
+            expect(await isPostAttributesEnabled(database)).toBe(false);
+            expect(await getPostAttributesPropertyGroup(database)).toBeUndefined();
+            expect(await firstValueFrom(observePostAttributesEnabled(database))).toBe(false);
+        });
+
+        it('should be off when the server does not send the flag', async () => {
+            await seedLicense(License.SKU_SHORT_NAME.EnterpriseAdvanced);
+            await seedConfig([{id: 'BuildEnterpriseReady', value: 'true'}]);
+
+            expect(await isPostAttributesEnabled(database)).toBe(false);
+        });
+
+        it('should follow the flag as it is turned on and off', async () => {
+            await enablePostAttributes();
+            const emissions: boolean[] = [];
+            const subscription = observePostAttributesEnabled(database).subscribe((value) => emissions.push(value));
+
+            await seedConfig([{id: FEATURE_FLAG_POST_ATTRIBUTES, value: 'false'}]);
+            await waitFor(() => expect(emissions).toEqual([true, false]));
+            subscription.unsubscribe();
+        });
+    });
+
+    describe('getEnabledAccessControlObjectTypes', () => {
+        it('should enable only post when only PostAttributes is on', async () => {
+            await enablePostAttributes();
+
+            expect(await getEnabledAccessControlObjectTypes(database)).toEqual(['post']);
+        });
+
+        it('should enable system, channel and post when everything is on', async () => {
+            await enablePostAttributes();
+            await seedConfig([{id: FEATURE_FLAG_CHANNEL_ATTRIBUTES, value: 'true'}]);
+
+            expect(await getEnabledAccessControlObjectTypes(database)).toEqual(['system', 'channel', 'post']);
+        });
+
+        it('should not enable post when the flag is on without the licence', async () => {
+            await seedConfig([{id: FEATURE_FLAG_POST_ATTRIBUTES, value: 'true'}, {id: 'BuildEnterpriseReady', value: 'true'}]);
+
+            expect(await getEnabledAccessControlObjectTypes(database)).toEqual([]);
+        });
+    });
+
+    describe('observeResolvedPostAttributes', () => {
+        const postField = (overrides?: Partial<PropertyField>) => makeField({id: 'pf-1', name: 'status', object_type: 'post', target_type: 'system', attrs: {options: [{id: 'open', name: 'Open', color: '#00FF00'}]}, ...overrides});
+        const postValue = (overrides?: Partial<PropertyValue<string>>) => makeValue({id: 'pv-1', target_id: postId, target_type: 'post', field_id: 'pf-1', value: 'open', ...overrides});
+
+        it('should pair a post field with this post\'s value', async () => {
+            await seedFields([postField()]);
+            await seedValues([postValue()]);
+
+            const resolved = await firstValueFrom(observeResolvedPostAttributes(database, postId));
+
+            expect(resolved).toHaveLength(1);
+            expect(resolved[0].field.name).toBe('status');
+            expect(resolved[0].displayValue).toBe('Open');
+        });
+
+        it('should leave out fields of other object types, other groups and deleted fields, and fields this post has no value for', async () => {
+            await seedFields([
+                postField(),
+                postField({id: 'pf-channel', object_type: 'channel'}),
+                postField({id: 'pf-other-group', group_id: 'other_group'}),
+                postField({id: 'pf-deleted', delete_at: 5000}),
+                postField({id: 'pf-unset', name: 'unset'}),
+            ]);
+            await seedValues([postValue()]);
+
+            const resolved = await firstValueFrom(observeResolvedPostAttributes(database, postId));
+
+            expect(resolved.map((r) => r.field.id)).toEqual(['pf-1']);
+        });
+
+        it('should not show another post\'s value, or another group\'s value for this post', async () => {
+            await seedFields([postField()]);
+            await seedValues([
+                postValue({id: 'pv-other-post', target_id: 'other-post'}),
+                postValue({id: 'pv-other-group', group_id: 'other_group'}),
+            ]);
+
+            expect(await firstValueFrom(observeResolvedPostAttributes(database, postId))).toHaveLength(0);
+        });
+
+        it('should list the fields this post has no value for when asked, in the same order', async () => {
+            await seedFields([
+                postField(),
+                postField({id: 'pf-unset', name: 'unset', attrs: {sort_order: 0}}),
+                postField({id: 'pf-channel', object_type: 'channel'}),
+            ]);
+            await seedValues([postValue()]);
+
+            const resolved = await firstValueFrom(observeResolvedPostAttributes(database, postId, true));
+
+            expect(resolved.map((r) => r.field.id)).toEqual(['pf-unset', 'pf-1']);
+            expect(resolved.map((r) => r.displayValue)).toEqual(['', 'Open']);
+        });
+
+        it('should re-emit when the value changes and when it is removed', async () => {
+            await seedFields([postField()]);
+            await seedValues([postValue()]);
+            const emissions: string[][] = [];
+            const subscription = observeResolvedPostAttributes(database, postId).subscribe((resolved) => emissions.push(resolved.map((r) => r.displayValue)));
+
+            await seedFields([postField({update_at: 2000, attrs: {options: [{id: 'open', name: 'Opened', color: '#00FF00'}]}})]);
+            await waitFor(() => expect(emissions).toEqual([['Open'], ['Opened']]));
+
+            await operator.handlePropertyValues({values: [], targetId: postId, groupId, prepareRecordsOnly: false});
+            await waitFor(() => expect(emissions).toEqual([['Open'], ['Opened'], []]));
+            subscription.unsubscribe();
+        });
+    });
+
+    describe('observePostHasAttributesToShow', () => {
+        const postField = () => makeField({id: 'pf-1', name: 'status', object_type: 'post', target_type: 'system', attrs: {}, type: 'text'});
+        const postValue = () => makeValue({id: 'pv-1', target_id: postId, target_type: 'post', field_id: 'pf-1', value: 'x'});
+        const savePost = async (metadata: PostMetadata = {}) => {
+            await operator.handlePosts({
+                actionType: ActionType.POSTS.RECEIVED_IN_CHANNEL,
+                order: [postId],
+                posts: [TestHelper.fakePost({id: postId, channel_id: 'channel1', metadata})],
+                prepareRecordsOnly: false,
+            });
+            return (await getPostById(database, postId))!;
+        };
+
+        it('should be true for a post with a value, and false for one without', async () => {
+            await enablePostAttributes();
+            await seedFields([postField()]);
+            const post = await savePost();
+
+            expect(await firstValueFrom(observePostHasAttributesToShow(database, post))).toBe(false);
+
+            await seedValues([postValue()]);
+            expect(await firstValueFrom(observePostHasAttributesToShow(database, post))).toBe(true);
+        });
+
+        it('should be false for a post whose only values are on hidden fields, and true once a visible one has a value', async () => {
+            await enablePostAttributes();
+            await seedFields([{...postField(), attrs: {visibility: 'hidden'}}, {...postField(), id: 'pf-2', name: 'other'}]);
+            await seedValues([postValue()]);
+            const post = await savePost();
+
+            expect(await firstValueFrom(observePostHasAttributesToShow(database, post))).toBe(false);
+
+            await seedValues([{...postValue(), id: 'pv-2', field_id: 'pf-2'}]);
+            expect(await firstValueFrom(observePostHasAttributesToShow(database, post))).toBe(true);
+        });
+
+        it('should be true for a post the server could not load the values of, whatever is stored', async () => {
+            await enablePostAttributes();
+            await seedFields([postField()]);
+            const post = await savePost({property_values_unavailable: true});
+
+            expect(await firstValueFrom(observePostHasAttributesToShow(database, post))).toBe(true);
+        });
+
+        it('should be false while post attributes are off', async () => {
+            await enablePostAttributes();
+            await seedFields([postField()]);
+            await seedValues([postValue()]);
+            const post = await savePost();
+            await seedConfig([{id: FEATURE_FLAG_POST_ATTRIBUTES, value: 'false'}]);
+
+            expect(await firstValueFrom(observePostHasAttributesToShow(database, post))).toBe(false);
         });
     });
 });

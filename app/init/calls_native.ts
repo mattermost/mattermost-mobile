@@ -18,11 +18,21 @@ defineMessages({
 });
 
 import {storeVoIPDeviceToken} from '@actions/app/global';
-import {applyNativeCallMute, dismissIncomingCall, hasMicrophonePermission, joinCall, leaveCall, unmuteMyself} from '@calls/actions';
+import {
+    applyNativeCallMute,
+    checkIsCallsPluginEnabled,
+    dismissIncomingCall,
+    hasMicrophonePermission,
+    joinCall,
+    leaveCall,
+    loadCallForChannel,
+    unmuteMyself,
+} from '@calls/actions';
 import {hasBluetoothPermission} from '@calls/actions/permissions';
 import {
     clearNativeCallMapping,
     getNativeCallMapping,
+    type NativeCallMapping,
     setNativeCallMapping,
 } from '@calls/native_call';
 import {
@@ -129,7 +139,7 @@ class CallsNativeSingleton {
             return;
         }
 
-        const {serverUrl, channelId, threadId} = mapping;
+        const {serverUrl, channelId, postId, threadId} = mapping;
 
         try {
             const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
@@ -152,12 +162,28 @@ class CallsNativeSingleton {
             const hasMic = await hasMicrophonePermission();
             setMicPermissionsGranted(hasMic);
 
+            // The caller may have hung up while the user was answering. Joining an
+            // empty channel would start a new call owned by us instead.
+            if (!await this.isAnsweredCallOngoing(uuid, mapping)) {
+                logDebug('onCallAnswered: answered call is no longer ongoing', uuid);
+                CallsNative.reportEnded(uuid, 'remoteEnded');
+                clearNativeCallMapping(uuid);
+                return;
+            }
+
             const intl = getIntlShape(user.locale);
-            const res = await joinCall(serverUrl, {type: 'channel', channelID: channelId}, user.id, hasMic, intl, undefined, threadId);
+            const target = {type: 'channel' as const, channelID: channelId, expectedPostID: postId};
+            const res = await joinCall(serverUrl, target, user.id, hasMic, intl, undefined, threadId);
             if (res.error) {
                 logError('onCallAnswered: joinCall failed', res.error);
                 CallsNative.reportEnded(uuid, 'failed');
                 clearNativeCallMapping(uuid);
+                return;
+            }
+
+            // call_end arrived while joining and already ended the native call.
+            if (!getNativeCallMapping(uuid)) {
+                logDebug('onCallAnswered: native call ended while joining', uuid);
                 return;
             }
 
@@ -175,6 +201,23 @@ class CallsNativeSingleton {
             CallsNative.reportEnded(uuid, 'failed');
             clearNativeCallMapping(uuid);
         }
+    };
+
+    // Keyed on the call's post rather than mapping.callId: on a cold start callId stays
+    // empty until call_started backfills it, and the calls state may not be loaded yet.
+    private isAnsweredCallOngoing = async (uuid: string, {serverUrl, channelId, postId}: NativeCallMapping) => {
+        // Resolves which Calls plugin the server runs, which a cold start may not have done yet.
+        const plugin = await checkIsCallsPluginEnabled(serverUrl);
+        if (plugin.error) {
+            throw plugin.error;
+        }
+
+        const res = await loadCallForChannel(serverUrl, channelId);
+        if (res.error) {
+            throw res.error;
+        }
+
+        return Boolean(getNativeCallMapping(uuid) && res.data?.call) && res.data?.postId === postId;
     };
 
     private onCallDeclined = async (event: CallActionPayload) => {

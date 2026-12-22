@@ -338,12 +338,12 @@ export async function handleUserAddedToChannelEvent(serverUrl: string, msg: any)
                 }
             }
 
-            const {posts, order, authors, actionType, previousPostId, redactionVerifiedEpoch} = await fetchPostsForChannel(serverUrl, channelId, true);
+            const {posts, order, authors, actionType, previousPostId, redactionVerifiedEpoch, valuesRequestedAt} = await fetchPostsForChannel(serverUrl, channelId, true);
             if (posts?.length && order?.length && actionType) {
                 const {models: prepared, revokedFiles: preparedRevokedFiles} = await storePostsForChannel(
                     serverUrl, channelId,
                     posts, order, previousPostId ?? '',
-                    actionType, authors || [], true, redactionVerifiedEpoch,
+                    actionType, authors || [], true, redactionVerifiedEpoch, valuesRequestedAt,
                 );
 
                 if (prepared?.length) {
