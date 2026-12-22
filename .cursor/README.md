@@ -8,7 +8,7 @@ Native iOS/Android work belongs on a Mac development node, not this VM.
 
 | File | Role |
 |------|------|
-| `environment.json` | Cloud Agent config (image, install, start) |
+| `environment.json` | Cloud Agent config (image, install, start, nested virtualization for `/dev/kvm`) |
 | `Dockerfile` | Ubuntu 24.04 + Node 24.15.0 + GitHub CLI |
 | `scripts/cloud-agent-install.sh` | Idempotent JS dep hydration (same as PR CI) |
 | `scripts/cloud-agent-start.sh` | Copies `cursor.md` → `AGENTS.md` |
