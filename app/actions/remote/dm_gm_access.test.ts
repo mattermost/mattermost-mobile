@@ -41,7 +41,7 @@ const allowed = readAnswer({allowed: true, evaluated: true});
 const denied = readAnswer({allowed: false, evaluated: true});
 const perConversation = readAnswer({allowed: true, evaluated: true, depends_on_other_users: true});
 
-const enableFeature = async (version = '12.2.0') => {
+const enableFeature = async (version = '12.4.0') => {
     await operator.handleConfigs({
         configs: [
             {id: 'FeatureFlagPermissionPolicies', value: 'true'},
@@ -93,7 +93,7 @@ describe('fetchDmGmAccess', () => {
     });
 
     it('should make no request on servers older than the direct and group message access version', async () => {
-        await enableFeature('12.1.0');
+        await enableFeature('12.3.0');
 
         await fetchDmGmAccess(serverUrl);
 

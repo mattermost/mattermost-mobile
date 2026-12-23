@@ -13,7 +13,7 @@ export const CHANNEL_READ_ACCESS_VERSION = [12, 2, 0];
 
 // First release with the direct and group message permission policy actions (dm_gm_start,
 // dm_gm_read_access, dm_gm_write_access) and their decisions on the system permission resource.
-export const DM_GM_ACCESS_VERSION = [12, 2, 0];
+export const DM_GM_ACCESS_VERSION = [12, 4, 0];
 
 // First release that lets a creator set creator and everyone level channel attributes on create,
 // and accepts property_values on group message conversion (mattermost/mattermost#40252, cherry-picked to 12.2 in
