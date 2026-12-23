@@ -36,6 +36,7 @@
     {"spec": "detox/e2e/test/products/channels/channel_attributes/channel_attributes_editing_6.e2e.ts", "target": "B"},
     {"spec": "detox/e2e/test/products/channels/channel_attributes/channel_attributes_editing_member.e2e.ts", "target": "B"},
     {"spec": "detox/e2e/test/products/channels/channel_attributes/channel_attributes_editing_5.e2e.ts", "target": "B"},
+    {"spec": "detox/e2e/test/products/channels/channel_attributes/channel_attributes_add_attribute.e2e.ts", "target": "B"},
     {"spec": "detox/e2e/test/products/channels/channel_settings/share_with_connected_workspaces.e2e.ts", "target": "B", "iosTarget": "site3"},
     {"spec": "detox/e2e/test/products/channels/channel_settings/share_with_connected_workspaces_no_remotes.e2e.ts", "target": "B", "iosTarget": "site3"},
     {"spec": "detox/e2e/test/products/channels/channel_settings/share_with_connected_workspaces_toggle.e2e.ts", "target": "B", "iosTarget": "site3"},

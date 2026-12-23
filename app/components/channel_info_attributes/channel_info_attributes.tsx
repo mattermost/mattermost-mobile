@@ -3,20 +3,23 @@
 
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {defineMessages} from 'react-intl';
-import {useWindowDimensions, View} from 'react-native';
+import {Pressable, useWindowDimensions, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {setChannelAttributeValue, type ChannelAttributeValueInput} from '@actions/remote/channel_attributes';
 import ChannelAttributeEditor from '@components/channel_attribute_editor';
 import {getChannelAttributeEditorSnapPoints} from '@components/channel_attribute_editor/utils';
+import CompassIcon from '@components/compass_icon';
 import FormattedText from '@components/formatted_text';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
 import {useIsTablet} from '@hooks/device';
 import useDidMount from '@hooks/did_mount';
-import {bottomSheet} from '@screens/navigation';
+import {usePreventDoubleTap} from '@hooks/utils';
+import {bottomSheet, dismissBottomSheet} from '@screens/navigation';
 import {
     canEditAttributeField,
+    compareChannelAttributeFields,
     getAttributeEditability,
     getEmptyPropertyValue,
     getPropertyFieldChangePolicy,
@@ -31,6 +34,7 @@ import {logDebug} from '@utils/log';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 import {typography} from '@utils/typography';
 
+import AddAttributeSheet, {addAttributeMessages, getAddAttributeSheetSnapPoints} from './add_attribute_sheet';
 import AttributeRow from './attribute_row';
 
 function isAttributeEditable(attribute: ResolvedChannelAttribute, permissions: ChannelAttributePermissions): boolean {
@@ -75,6 +79,23 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
         marginBottom: 8,
         ...typography('Body', 75),
     },
+    addButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        alignSelf: 'flex-start',
+        gap: 4,
+        minHeight: 40,
+    },
+    pressed: {
+        opacity: 0.72,
+    },
+    addIcon: {
+        color: theme.buttonBg,
+    },
+    addText: {
+        color: theme.buttonBg,
+        ...typography('Body', 200, 'SemiBold'),
+    },
 }));
 
 // Channel Info is still sliding in when a focused editor is asked for, and a sheet
@@ -85,6 +106,9 @@ const FOCUS_EDITOR_DELAY = 500;
 type Props = {
     channelId: string;
     attributes: ResolvedChannelAttribute[];
+
+    // Optional, unset attributes this viewer may set: offered by Add attribute.
+    addableAttributes: ResolvedChannelAttribute[];
     permissions: ChannelAttributePermissions;
 
     // Required fields the viewer can set that still have no value; the same set the channel notice uses.
@@ -133,12 +157,13 @@ function validateSubmission(attribute: ResolvedChannelAttribute, value: ChannelA
  * A required attribute with no value is listed rather than omitted: that empty
  * row tells an administrator the channel is incomplete. When the viewer can set
  * it, the row is red with "Select a value" or "Enter a value", like the webapp;
- * otherwise it reads "Not set". Optional unset attributes are not listed at all — on the webapp
- * they are reached through Add attribute, which is a later story.
+ * otherwise it reads "Not set". Optional unset attributes are reached through
+ * Add attribute, as on the webapp: picking one lists its row for this visit and
+ * opens its editor.
  *
  * Failed saves are reported here, beside the row; the editor sheet has no error surface.
  */
-const ChannelInfoAttributes = ({channelId, attributes, permissions, missingFieldIds, focusFieldId}: Props) => {
+const ChannelInfoAttributes = ({channelId, attributes, addableAttributes, permissions, missingFieldIds, focusFieldId}: Props) => {
     const theme = useTheme();
     const styles = getStyleSheet(theme);
     const serverUrl = useServerUrl();
@@ -147,6 +172,10 @@ const ChannelInfoAttributes = ({channelId, attributes, permissions, missingField
     const {height: windowHeight} = useWindowDimensions();
 
     const [failedFieldIds, setFailedFieldIds] = useState<Set<string>>(() => new Set());
+
+    // Added through Add attribute this visit. Until a value is saved nothing else lists
+    // the row, and a failed save needs that row to report on.
+    const [revealedFieldIds, setRevealedFieldIds] = useState<string[]>([]);
 
     // visitToken drops every in-flight result on a channel switch; saveSequence drops a field's
     // superseded result without touching other fields.
@@ -174,15 +203,21 @@ const ChannelInfoAttributes = ({channelId, attributes, permissions, missingField
         saveSequence.current = new Map();
         pendingWrites.current = new Map();
         setFailedFieldIds(new Set());
+        setRevealedFieldIds([]);
     }, [channelId]);
 
+    // Addable attributes are included so an added row can be edited and saved before it
+    // holds a value; once saved it moves to attributes.
     const byFieldId = useMemo(() => {
         const map = new Map<string, ResolvedChannelAttribute>();
+        for (const attribute of addableAttributes) {
+            map.set(attribute.field.id, attribute);
+        }
         for (const attribute of attributes) {
             map.set(attribute.field.id, attribute);
         }
         return map;
-    }, [attributes]);
+    }, [attributes, addableAttributes]);
     const byFieldIdRef = useRef(byFieldId);
     const permissionsRef = useRef(permissions);
 
@@ -191,14 +226,28 @@ const ChannelInfoAttributes = ({channelId, attributes, permissions, missingField
         permissionsRef.current = permissions;
     }, [byFieldId, permissions]);
 
-    const rows = useMemo(() => attributes.map((attribute) => ({
+    const listedAttributes = useMemo(() => {
+        const listedIds = new Set(attributes.map((attribute) => attribute.field.id));
+        const revealed = addableAttributes.filter((attribute) => revealedFieldIds.includes(attribute.field.id) && !listedIds.has(attribute.field.id));
+        if (revealed.length === 0) {
+            return attributes;
+        }
+        return [...attributes, ...revealed].sort((a, b) => compareChannelAttributeFields(a.field, b.field));
+    }, [attributes, addableAttributes, revealedFieldIds]);
+
+    const attributesToAdd = useMemo(
+        () => addableAttributes.filter((attribute) => !revealedFieldIds.includes(attribute.field.id)),
+        [addableAttributes, revealedFieldIds],
+    );
+
+    const rows = useMemo(() => listedAttributes.map((attribute) => ({
         attribute,
         editability: getAttributeEditability(
             attribute.field,
             attribute.rawValue,
             canEditAttributeField(attribute.field, permissions),
         ),
-    })), [attributes, permissions]);
+    })), [listedAttributes, permissions]);
 
     const anyRowEditable = rows.some(({editability}) => editability.editable);
 
@@ -283,6 +332,26 @@ const ChannelInfoAttributes = ({channelId, attributes, permissions, missingField
         handleRowPressRef.current = handleRowPress;
     }, [handleRowPress]);
 
+    const handleAddSelect = useCallback(async (fieldId: string) => {
+        // The picker is a sheet too; only one shows at a time.
+        await dismissBottomSheet();
+        if (!isMounted.current) {
+            return;
+        }
+        setRevealedFieldIds((current) => (current.includes(fieldId) ? current : [...current, fieldId]));
+        handleRowPressRef.current(fieldId);
+    }, []);
+
+    const handleAddPress = usePreventDoubleTap(useCallback(() => {
+        const renderContent = () => (
+            <AddAttributeSheet
+                attributes={attributesToAdd}
+                onSelect={handleAddSelect}
+            />
+        );
+        bottomSheet(renderContent, getAddAttributeSheetSnapPoints(attributesToAdd.length));
+    }, [attributesToAdd, handleAddSelect]));
+
     // Decided once: websocket updates and re-renders must not reopen the editor.
     useEffect(() => {
         if (!focusFieldId || focusHandled.current) {
@@ -310,7 +379,7 @@ const ChannelInfoAttributes = ({channelId, attributes, permissions, missingField
     // Returning null here rather than having the parent gate on it: the list is
     // only known by subscribing to it, and Channel Info doing that itself would
     // mean a second subscription to the same query.
-    if (attributes.length === 0) {
+    if (rows.length === 0 && attributesToAdd.length === 0) {
         return null;
     }
 
@@ -335,6 +404,25 @@ const ChannelInfoAttributes = ({channelId, attributes, permissions, missingField
                     onPress={handleRowPress}
                 />
             ))}
+
+            {attributesToAdd.length > 0 && (
+                <Pressable
+                    onPress={handleAddPress}
+                    style={({pressed}) => [styles.addButton, pressed && styles.pressed]}
+                    accessibilityRole='button'
+                    testID='channel_info.attributes.add.button'
+                >
+                    <CompassIcon
+                        name='plus'
+                        size={18}
+                        style={styles.addIcon}
+                    />
+                    <FormattedText
+                        {...addAttributeMessages.add}
+                        style={styles.addText}
+                    />
+                </Pressable>
+            )}
         </View>
     );
 };
