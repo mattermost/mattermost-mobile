@@ -58,7 +58,7 @@ Maestro uses the **same simulators and emulators as Detox**. Targets are defined
 | Platform | Device | Notes |
 |---|---|---|
 | iOS | iPhone 17 Pro, iOS 26.2 | Release simulator build with embedded JS bundle (no Metro in CI) |
-| Android | `detox_pixel_8_api_35` (API 35) | Release APK with embedded JS bundle (no Metro in CI) |
+| Android | `detox_pixel_8_api_36` (API 36) | Release APK with embedded JS bundle (no Metro in CI) |
 
 ### 1. Install Maestro CLI
 
@@ -213,9 +213,11 @@ source detox/maestro/.maestro-test-env.sh
 # 2. Build release APK + boot emulator (CI-parity)
 echo "RUNNING_E2E=true" > .env
 cd android && ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 && cd ..
+# Once: the API 36 system image the script makes the AVD from (arm64 hosts: arm64-v8a instead of x86_64)
+sdkmanager "system-images;android-36;google_apis;x86_64"
 cd detox
 BOOTSTRAP_ONLY=true MAESTRO_ANDROID=true CI=true \
-  ./create_android_emulator.sh 35 detox_pixel_8
+  ./create_android_emulator.sh 36 detox_pixel_8
 cd ..
 
 # 3. Run flows
@@ -282,9 +284,11 @@ fixtures — same as CI):
 ```bash
 echo "RUNNING_E2E=true" > .env
 cd android && ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 && cd ..
+# Once: the API 36 system image (arm64 hosts: arm64-v8a instead of x86_64)
+sdkmanager "system-images;android-36;google_apis;x86_64"
 cd detox
 BOOTSTRAP_ONLY=true MAESTRO_ANDROID=true CI=true \
-  ./create_android_emulator.sh 35 detox_pixel_8
+  ./create_android_emulator.sh 36 detox_pixel_8
 ```
 
 **Do not use** `npm run e2e:android-build` / `app-debug.apk` for Maestro unless Metro is
@@ -318,11 +322,13 @@ When multiple simulators are booted, pass `--device <UDID>` (same as CI). After
 
 ### Running on Android
 
-1. **Start the emulator** — use `detox_pixel_8_api_35` to match CI:
+1. **Start the emulator** — use `detox_pixel_8_api_36` to match CI:
    ```bash
+   # Once: the API 36 system image (arm64 hosts: arm64-v8a instead of x86_64)
+   sdkmanager "system-images;android-36;google_apis;x86_64"
    cd detox
    BOOTSTRAP_ONLY=true MAESTRO_ANDROID=true CI=true \
-     ./create_android_emulator.sh 35 detox_pixel_8
+     ./create_android_emulator.sh 36 detox_pixel_8
    ```
    Or ensure any emulator appears in `adb devices` and install the release APK manually.
 2. **Seed and env** — `./detox/maestro/scripts/setup_local.sh` then `source detox/maestro/.maestro-test-env.sh`.
@@ -457,7 +463,7 @@ No Detox dependency is installed (see `android/settings.gradle`).
 | Platform | Runner | Bootstrap |
 |---|---|---|
 | iOS | `macos-26`, iPhone 17 Pro / iOS 26.2 | `ios_sim_prep.sh` with `IOS_SIM_PREWARM=0`, then `listapps` readiness poll |
-| Android | `ubuntu-latest-8-cores`, `detox_pixel_8_api_35` | `detox/create_android_emulator.sh` with `BOOTSTRAP_ONLY=true` + `MAESTRO_ANDROID=true` (no Metro) |
+| Android | `ubuntu-latest-8-cores`, `detox_pixel_8_api_36` | `detox/create_android_emulator.sh` with `BOOTSTRAP_ONLY=true` + `MAESTRO_ANDROID=true` (no Metro) |
 
 ### iOS CI runtime (optional parallelization)
 

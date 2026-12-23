@@ -410,6 +410,7 @@ Components use hierarchical testIDs: `component.subcomponent.element`
 
 ## Configuration
 
+- **CI toolchain**: CI uses the runner image's JDK, NDK, build-tools, Node and Ruby when they have the expected version and downloads only what is missing (`.github/actions/prepare-android-build/`, expectations in `toolchain-expectations.conf`, `.nvmrc` and `.ruby-version`). Bump a version there, not in a workflow. See [docs/ci_toolchain.md](docs/ci_toolchain.md); `npm run check:toolchain` compares your machine with CI
 - **Patches**: Applied via `patch-package` on postinstall (`patches/` directory)
 - **Self-compiled apps**: Require your own Mattermost Push Notification Service
 - **Self-signed certificates**: Not supported

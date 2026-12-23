@@ -969,9 +969,9 @@ test("lanes names each lane's status with the required check and each build's af
     assert.deepEqual(JSON.parse(out.outputs.labels), {
         "detox-ios": "detox-ios, iPhone 17 Pro",
         "detox-ipad": "detox-ipad, iPad Pro 13-inch (M5)",
-        "detox-android": "detox-android, Pixel 8 (API 35)",
+        "detox-android": "detox-android, Pixel 8 (API 36)",
         "maestro-ios": "maestro-ios, iPhone 17 Pro",
-        "maestro-android": "maestro-android, Pixel 8 (API 35)",
+        "maestro-android": "maestro-android, Pixel 8 (API 36)",
     });
     for (const lane of ["detox-ios", "detox-ipad", "detox-android", "maestro-ios", "maestro-android"] as const) {
         const longest = laneText(lane, "not run: e2e-test-app-build.yml dispatch got no response, not retried");
@@ -984,7 +984,7 @@ test("lanes names each lane's status with the required check and each build's af
     });
     assert.deepEqual(devices["maestro-android"], {
         android_avd_name: "detox_pixel_8",
-        android_api_level: "35",
+        android_api_level: "36",
     });
     const builds = JSON.parse(out.outputs.builds) as Record<string, { context: string; name: string }>;
     assert.deepEqual(Object.fromEntries(Object.entries(builds).map(([target, build]) => [target, build.context])), {
