@@ -57,7 +57,7 @@ const AttachmentImage = ({imageUrl, imageMetadata, layoutWidth, location, postId
     const [error, setError] = useState(false);
     const fileId = useMemo(() => `uid-${urlSafeBase64Encode(imageUrl)}`, [imageUrl]);
     const isTablet = useIsTablet();
-    const {height, width} = calculateDimensions(imageMetadata.height, imageMetadata.width, layoutWidth || getViewPortWidth(false, isTablet, true));
+    const {height, width} = calculateDimensions(imageMetadata.height, imageMetadata.width, layoutWidth ?? getViewPortWidth(false, isTablet, true));
     const style = getStyleSheet(theme);
     const progressiveImageStyle = useMemo(() => ({width, height}), [width, height]);
 

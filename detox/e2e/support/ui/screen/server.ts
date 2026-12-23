@@ -57,7 +57,13 @@ class ServerScreen {
         await this.toBeVisible();
         await this.serverUrlInput.replaceText(serverUrl);
         await this.serverDisplayNameInput.replaceText(serverDisplayName);
-        await this.tapConnectButton();
+        if (isIos()) {
+            // the keyboard covers connect on compact screens, including a folded duo
+            await waitFor(this.connectButton).toExist().withTimeout(timeouts.TEN_SEC);
+            await this.serverDisplayNameInput.tapReturnKey();
+        } else {
+            await this.tapConnectButton();
+        }
 
         if (isAndroid()) {
             await this.waitForAndroidLoginAvailable(timeouts.ONE_MIN);

@@ -20,6 +20,7 @@ type Props = {
     isLargeTitle: boolean;
     heightOffset: number;
     leftComponent?: React.ReactElement;
+    besideBack?: React.ReactElement;
     onBackPress?: () => void;
     onTitlePress?: () => void;
     rightButtons?: NavigationButtonProps[];
@@ -87,6 +88,10 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
         alignItems: 'center',
         flexDirection: 'row',
     },
+    leftGroup: {
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
     leftContainer: {
         height: '100%',
         justifyContent: 'center',
@@ -135,6 +140,7 @@ const Header = ({
     isLargeTitle,
     heightOffset,
     leftComponent,
+    besideBack,
     onBackPress,
     onTitlePress,
     rightButtons,
@@ -182,19 +188,20 @@ const Header = ({
         [styles.container, containerAnimatedStyle]), [styles, containerAnimatedStyle]);
 
     const additionalTitleStyle = useMemo(() => {
+        const rightPadding = rightButtons?.length === 2 || rightComponent ? 90 : 60;
         return {
             marginLeft: Platform.select({android: showBackButton && !leftComponent ? 20 : 0}),
             paddingHorizontal: Platform.select({
-                ios: rightButtons?.length === 2 || rightComponent ? 90 : 60,
+                ios: besideBack ? 108 : rightPadding,
                 android: 8,
             }),
         };
-    }, [leftComponent, showBackButton, rightButtons, rightComponent]);
+    }, [besideBack, leftComponent, showBackButton, rightButtons, rightComponent]);
 
     return (
         <Animated.View style={containerStyle}>
             {showBackButton &&
-            <Animated.View style={styles.leftContainer}>
+            <Animated.View style={[styles.leftContainer, besideBack && styles.leftGroup]}>
                 <TouchableWithFeedback
                     borderlessRipple={true}
                     onPress={onBackPress}
@@ -212,6 +219,7 @@ const Header = ({
                         {leftComponent}
                     </Animated.View>
                 </TouchableWithFeedback>
+                {besideBack}
             </Animated.View>
             }
             <Animated.View style={[styles.titleContainer, additionalTitleStyle]}>

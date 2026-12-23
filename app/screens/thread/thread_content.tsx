@@ -3,7 +3,7 @@
 
 import {PortalHost} from '@gorhom/portal';
 import React from 'react';
-import {StyleSheet} from 'react-native';
+import {Platform, StyleSheet} from 'react-native';
 
 import ChannelBanner from '@components/channel_banner';
 import {KeyboardAwarePostDraftContainer} from '@components/keyboard_aware_post_draft_container';
@@ -49,6 +49,7 @@ const ThreadContent = ({
     return (
         <KeyboardStateProvider
             tabBarHeight={0}
+            resizeList={Platform.OS === 'ios'}
             enabled={enabled}
         >
             <KeyboardAwarePostDraftContainer

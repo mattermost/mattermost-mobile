@@ -9,7 +9,7 @@ import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import {PostPriorityType} from '@constants/post';
 import DatabaseManager from '@database/manager';
 import RenderPermissionsStore, {RENDER_PERMISSIONS_TTL_MS} from '@store/render_permissions_store';
-import {renderWithEverything, waitFor} from '@test/intl-test-helper';
+import {cleanup, renderWithEverything, waitFor} from '@test/intl-test-helper';
 import TestHelper from '@test/test_helper';
 
 import QuickActions from './index';
@@ -66,6 +66,7 @@ describe('QuickActions upload permission', () => {
     });
 
     afterEach(async () => {
+        cleanup();
         RenderPermissionsStore.removeServer(serverUrl);
         await DatabaseManager.destroyServerDatabase(serverUrl);
     });
@@ -143,6 +144,7 @@ describe('QuickActions burn-on-read permission', () => {
     });
 
     afterEach(async () => {
+        cleanup();
         RenderPermissionsStore.removeServer(serverUrl);
         await DatabaseManager.destroyServerDatabase(serverUrl);
     });

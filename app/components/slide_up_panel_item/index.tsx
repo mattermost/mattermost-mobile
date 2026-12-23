@@ -19,6 +19,7 @@ type SlideUpPanelProps = {
     leftIcon?: CompassIconName | ImageSource;
     leftImageStyles?: StyleProp<ImageStyle>;
     leftIconStyles?: StyleProp<TextStyle>;
+    multiline?: boolean;
     rightIcon?: CompassIconName | ImageSource;
     rightImageStyles?: StyleProp<ImageStyle>;
     rightIconStyles?: StyleProp<TextStyle>;
@@ -33,9 +34,14 @@ export const ITEM_HEIGHT = 48;
 const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
     return {
         container: {
-            height: ITEM_HEIGHT,
             marginHorizontal: -20,
             paddingHorizontal: 20,
+        },
+        fixedHeight: {
+            height: ITEM_HEIGHT,
+        },
+        multiline: {
+            minHeight: ITEM_HEIGHT,
         },
         destructive: {
             color: theme.dndIndicator,
@@ -43,6 +49,7 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
         row: {
             width: '100%',
             flexDirection: 'row',
+            alignItems: 'center',
         },
         iconContainer: {
             height: ITEM_HEIGHT,
@@ -59,8 +66,10 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
         textContainer: {
             justifyContent: 'center',
             flex: 1,
-            height: ITEM_HEIGHT,
             marginRight: 5,
+        },
+        multilineText: {
+            paddingVertical: 4,
         },
         text: {
             color: theme.centerChannelColor,
@@ -74,6 +83,7 @@ const SlideUpPanelItem = ({
     leftIcon,
     leftImageStyles,
     leftIconStyles,
+    multiline = false,
     rightIcon,
     rightImageStyles,
     rightIconStyles,
@@ -84,6 +94,7 @@ const SlideUpPanelItem = ({
 }: SlideUpPanelProps) => {
     const theme = useTheme();
     const style = getStyleSheet(theme);
+    const heightStyle = multiline ? style.multiline : style.fixedHeight;
 
     const {image: leftImage, iconStyle: leftIconStyle} = useImageAndStyle(leftIcon, leftImageStyles, leftIconStyles, destructive);
     const {image: rightImage, iconStyle: rightIconStyle} = useImageAndStyle(rightIcon, rightImageStyles, rightIconStyles, destructive);
@@ -102,7 +113,7 @@ const SlideUpPanelItem = ({
     return (
         <TouchableHighlight
             onPress={handleOnPress}
-            style={style.container}
+            style={[style.container, heightStyle]}
             testID={testID}
             underlayColor={changeOpacity(theme.buttonBg, 0.08)}
         >
@@ -113,7 +124,7 @@ const SlideUpPanelItem = ({
                 {Boolean(leftImage) &&
                     <View style={leftIconStyle}>{leftImage}</View>
                 }
-                <View style={style.textContainer}>
+                <View style={[style.textContainer, heightStyle, multiline && style.multilineText]}>
                     <Text style={[style.text, destructive && style.destructive, textStyles]}>{text}</Text>
                 </View>
                 {Boolean(rightImage) &&

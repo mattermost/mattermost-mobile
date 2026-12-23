@@ -129,6 +129,11 @@ class ThreadScreen {
         } catch {
             // Back button not in hierarchy, tap failed, or thread remained visible — fall through.
         }
+        if (!navigated && !isAndroid()) {
+            // the native vertical bar has no shared navigation header
+            await this.threadScreen.swipe('right', 'fast', 0.8, 0.01, 0.4);
+            navigated = true;
+        }
         if (!navigated && isAndroid()) {
             // Thread-from-search can leave no hittable header back; a single
             // system back sometimes only dismisses the keyboard or a transient overlay.

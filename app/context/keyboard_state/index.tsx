@@ -33,6 +33,8 @@ type KeyboardStateContextValue = {
         isEmojiPickerActive: () => boolean;
     };
 
+    resizeList: boolean;
+
     // Scroll handler
     onScroll: ReturnType<typeof useAnimatedScrollHandler>;
 
@@ -67,10 +69,11 @@ const KeyboardStateContext = createContext<KeyboardStateContextValue | undefined
 
 type KeyboardStateProviderProps = PropsWithChildren<{
     tabBarHeight: number;
+    resizeList?: boolean;
     enabled?: boolean; // Whether keyboard events should be processed (default: false)
 }>;
 
-export function KeyboardStateProvider({children, tabBarHeight, enabled = false}: KeyboardStateProviderProps) {
+export function KeyboardStateProvider({children, tabBarHeight, enabled = false, resizeList = false}: KeyboardStateProviderProps) {
     // Create refs here (not in StateContext to avoid freezing by worklets)
     const listRef = useAnimatedRef<Animated.FlatList<string | PostModel>>();
     const inputRef = useRef<PasteTextInputInstance | null>(null);
@@ -326,6 +329,7 @@ export function KeyboardStateProvider({children, tabBarHeight, enabled = false}:
         listRef,
         inputRef,
         stateMachine,
+        resizeList,
         onScroll,
         showInputAccessoryView,
         setShowInputAccessoryView,
@@ -342,6 +346,7 @@ export function KeyboardStateProvider({children, tabBarHeight, enabled = false}:
 
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }), [
+        resizeList,
         stateMachine,
         onScroll,
         showInputAccessoryView,
@@ -382,6 +387,7 @@ export function useKeyboardState() {
         listRef: fallbackListRef,
         inputRef: {current: null} as React.MutableRefObject<PasteTextInputInstance | null>,
         stateMachine: fallbackStateMachine,
+        resizeList: false,
         onScroll: fallbackOnScroll,
         showInputAccessoryView: false,
         setShowInputAccessoryView: () => { /* no-op */ },
