@@ -22,6 +22,7 @@ import android.text.TextUtils;
 import android.util.Base64;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.VisibleForTesting;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.app.Person;
@@ -36,6 +37,7 @@ import com.mattermost.turbolog.TurboLog;
 import java.io.IOException;
 import java.security.KeyFactory;
 import java.security.PublicKey;
+import java.security.interfaces.ECPublicKey;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Date;
 import java.util.Objects;
@@ -355,11 +357,8 @@ public class CustomPushNotificationHelper {
     }
 
     private static boolean verifyJwt(DatabaseHelper dbHelper, String signature, String ackId, String signingKey) {
+        String deviceToken;
         try {
-            byte[] encoded = Base64.decode(signingKey, 0);
-            KeyFactory kf = KeyFactory.getInstance("EC");
-            PublicKey pubKey = (PublicKey) kf.generatePublic(new X509EncodedKeySpec(encoded));
-
             String storedDeviceToken = getDeviceToken(dbHelper);
             if (storedDeviceToken == null) {
                 TurboLog.Companion.i("Mattermost Notifications Signature verification", "No device token stored");
@@ -370,9 +369,30 @@ public class CustomPushNotificationHelper {
                 TurboLog.Companion.i("Mattermost Notifications Signature verification", "Wrong stored device token format");
                 return false;
             }
-            String deviceToken = tokenParts[1].substring(0, tokenParts[1].length() -1 );
+            deviceToken = tokenParts[1].substring(0, tokenParts[1].length() -1 );
             if (deviceToken.isEmpty()) {
                 TurboLog.Companion.i("Mattermost Notifications Signature verification", "Empty stored device token");
+                return false;
+            }
+        } catch (Exception e) {
+            TurboLog.Companion.i("Mattermost Notifications Signature verification", String.format("Exception while parsing JWT: %s", e.getMessage()));
+            e.printStackTrace();
+            return false;
+        }
+
+        return verifyJwt(signature, ackId, signingKey, deviceToken);
+    }
+
+    @VisibleForTesting
+    static boolean verifyJwt(String signature, String ackId, String signingKey, String deviceToken) {
+        try {
+            byte[] encoded = Base64.decode(signingKey, 0);
+            KeyFactory kf = KeyFactory.getInstance("EC");
+            PublicKey pubKey = (PublicKey) kf.generatePublic(new X509EncodedKeySpec(encoded));
+
+            int fieldSize = ((ECPublicKey) pubKey).getParams().getCurve().getField().getFieldSize();
+            if (fieldSize != 256 && fieldSize != 384) {
+                TurboLog.Companion.i("Mattermost Notifications Signature verification", "Unsupported signing key curve");
                 return false;
             }
 
