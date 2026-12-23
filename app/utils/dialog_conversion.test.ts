@@ -1822,6 +1822,19 @@ describe('dialog_conversion', () => {
 
             expect(merged).toEqual({attachment: 'real-id'});
         });
+
+        it('drops an accumulated FILE entry when a later step redeclares the name as a non-file type', () => {
+            const textEl = (name: string): DialogElement => ({...fileEl(name), type: DialogElementTypes.TEXT});
+
+            const merged = mergeFileFieldValues(
+                {attachment: 'file-a', keep_file: 'file-b'},
+                {attachment: 'description'},
+                [textEl('attachment')],
+            );
+
+            // The redeclared field loses its stale file_ids; a file not redeclared this step stays.
+            expect(merged).toEqual({keep_file: 'file-b'});
+        });
     });
 
     describe('flattenFileFieldValues', () => {

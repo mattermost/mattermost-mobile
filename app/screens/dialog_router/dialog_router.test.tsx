@@ -494,6 +494,53 @@ describe('DialogRouter', () => {
             });
         });
 
+        it('should keep completed-step answers when the current step is refreshed before submit', async () => {
+            // Step 1 submit advances to step 2.
+            mockInteractiveDialogAdapter.convertResponseToAppCall.mockReturnValueOnce({
+                data: {type: 'form', form: {callback_id: 'test-callback', title: 'Step 2', elements: stepTwoElements}},
+            } as any);
+
+            // Step 2 submit completes the dialog.
+            mockInteractiveDialogAdapter.convertResponseToAppCall.mockReturnValueOnce({
+                data: {type: 'ok'},
+            } as any);
+
+            // A refresh of step 2 returns step 2 unchanged.
+            mockSubmitInteractiveDialog.mockResolvedValue({
+                data: {type: 'form', form: {callback_id: 'test-callback', title: 'Step 2', elements: stepTwoElements}},
+            });
+
+            renderWithIntl(
+                <DialogRouter
+                    config={stepOneConfig}
+                    channelId='channel-id-1'
+                />,
+            );
+
+            const stepOneSubmit = mockAppsFormComponent.mock.calls[0][0].submit;
+            await act(async () => {
+                await stepOneSubmit({first_name: 'Ada'});
+            });
+
+            // Refresh step 2 (refresh_on_return) before submitting it: this must not drop
+            // first_name from step 1's accumulated answers.
+            const refreshForm = mockAppsFormComponent.mock.calls[mockAppsFormComponent.mock.calls.length - 1][0].refreshForm;
+            await act(async () => {
+                await refreshForm({confirmed: false});
+            });
+
+            const stepTwoSubmit = mockAppsFormComponent.mock.calls[mockAppsFormComponent.mock.calls.length - 1][0].submit;
+            await act(async () => {
+                await stepTwoSubmit({confirmed: true});
+            });
+
+            const finalCall = mockSubmitInteractiveDialog.mock.calls[mockSubmitInteractiveDialog.mock.calls.length - 1];
+            expect(finalCall[1].submission).toEqual({
+                first_name: 'Ada',
+                confirmed: true,
+            });
+        });
+
         it('should use the latest declaration when a field is redeclared in a later step', async () => {
             // Step 2 redeclares first_name as a bool, so the accumulated string value
             // must convert using the NEWER element definition.
@@ -577,6 +624,84 @@ describe('DialogRouter', () => {
                 confirmed: true,
             });
         });
+
+        const sectionElement = (name: string, elements: DialogElement[]): DialogElement => ({
+            ...textElement(name),
+            type: 'collapsible',
+            collapsible_config: {elements},
+        });
+
+        it('should keep values of fields inside collapsible sections from an earlier step', async () => {
+            mockInteractiveDialogAdapter.convertResponseToAppCall.mockReturnValueOnce({
+                data: {
+                    type: 'form',
+                    form: {
+                        callback_id: 'test-callback',
+                        title: 'Step 2',
+                        elements: [sectionElement('step_two_section', [sectionElement('inner', stepTwoElements as DialogElement[])])],
+                    },
+                },
+            } as any);
+            mockInteractiveDialogAdapter.convertResponseToAppCall.mockReturnValueOnce({
+                data: {type: 'ok'},
+            } as any);
+
+            renderWithIntl(
+                <DialogRouter
+                    config={{...stepOneConfig, dialog: {...stepOneConfig.dialog, elements: [sectionElement('step_one_section', [textElement('first_name')])]}}}
+                    channelId='channel-id-1'
+                />,
+            );
+
+            const stepOneSubmit = mockAppsFormComponent.mock.calls[0][0].submit;
+            await act(async () => {
+                await stepOneSubmit({first_name: 'Ada'});
+            });
+
+            const stepTwoSubmit = mockAppsFormComponent.mock.calls[mockAppsFormComponent.mock.calls.length - 1][0].submit;
+            await act(async () => {
+                await stepTwoSubmit({confirmed: true});
+            });
+
+            const finalCall = mockSubmitInteractiveDialog.mock.calls[mockSubmitInteractiveDialog.mock.calls.length - 1];
+            expect(finalCall[1].submission).toEqual({
+                first_name: 'Ada',
+                confirmed: true,
+            });
+        });
+
+        it('should submit values of fields inside collapsible sections after a field refresh', async () => {
+            const elements = [textElement('first_name'), sectionElement('details', [textElement('nickname')])];
+            mockSubmitInteractiveDialog.mockResolvedValueOnce({
+                data: {type: 'form', form: {...stepOneConfig.dialog, elements}},
+            });
+            mockInteractiveDialogAdapter.convertResponseToAppCall.mockReturnValueOnce({
+                data: {type: 'ok'},
+            } as any);
+
+            renderWithIntl(
+                <DialogRouter
+                    config={{...stepOneConfig, dialog: {...stepOneConfig.dialog, elements}}}
+                    channelId='channel-id-1'
+                />,
+            );
+
+            const refreshOnSelect = mockAppsFormComponent.mock.calls[0][0].refreshOnSelect;
+            await act(async () => {
+                await refreshOnSelect({name: 'first_name'} as AppField, {first_name: 'Ada', nickname: 'Adie'});
+            });
+
+            const submit = mockAppsFormComponent.mock.calls[mockAppsFormComponent.mock.calls.length - 1][0].submit;
+            await act(async () => {
+                await submit({first_name: 'Ada', nickname: 'Adie'});
+            });
+
+            const finalCall = mockSubmitInteractiveDialog.mock.calls[mockSubmitInteractiveDialog.mock.calls.length - 1];
+            expect(finalCall[1].submission).toEqual({
+                first_name: 'Ada',
+                nickname: 'Adie',
+            });
+        });
     });
 
     describe('refresh requests', () => {
@@ -636,6 +761,74 @@ describe('DialogRouter', () => {
             await act(() => latestProps().refreshOnSelect({name: 'test_field', refresh: true} as AppField, {test_field: 'typed'}));
 
             expect(latestProps().form.fields[0].value).toBe('typed');
+        });
+
+        it('should keep the typed value for a field inside a collapsible section after a field refresh', async () => {
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue({
+                ...mockAppForm,
+                fields: [
+                    mockAppForm.fields![0],
+                    {
+                        name: 'contact_section',
+                        type: 'collapsible',
+                        collapsible_config: {fields: [{name: 'email', type: 'text'} as AppField]},
+                    } as AppField,
+                ],
+            });
+            mockSubmitInteractiveDialog.mockResolvedValue({data: {type: 'form', form: refreshedDialog}});
+            renderRouter({source_url: sourceUrl});
+
+            await act(() => latestProps().refreshOnSelect({name: 'test_field', refresh: true} as AppField, {test_field: 'typed', email: 'ada@example.com'}));
+
+            const section = latestProps().form.fields[1];
+            expect(section.type).toBe('collapsible');
+            expect(section.collapsible_config.fields).toHaveLength(1);
+            expect(section.collapsible_config.fields[0].value).toBe('ada@example.com');
+        });
+
+        it('should keep the typed value for a field inside a nested collapsible section after a field refresh', async () => {
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue({
+                ...mockAppForm,
+                fields: [
+                    mockAppForm.fields![0],
+                    {
+                        name: 'outer',
+                        type: 'collapsible',
+                        collapsible_config: {
+                            fields: [{
+                                name: 'inner',
+                                type: 'collapsible',
+                                collapsible_config: {fields: [{name: 'deep', type: 'text'} as AppField]},
+                            } as AppField],
+                        },
+                    } as AppField,
+                ],
+            });
+            mockSubmitInteractiveDialog.mockResolvedValue({data: {type: 'form', form: refreshedDialog}});
+            renderRouter({source_url: sourceUrl});
+
+            await act(() => latestProps().refreshOnSelect({name: 'test_field', refresh: true} as AppField, {test_field: 'typed', deep: 'kept'}));
+
+            const inner = latestProps().form.fields[1].collapsible_config.fields[0];
+            expect(inner.type).toBe('collapsible');
+            expect(inner.collapsible_config.fields[0].value).toBe('kept');
+        });
+
+        it('should keep the value the server sends for a field inside a collapsible section', async () => {
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue({
+                ...mockAppForm,
+                fields: [{
+                    name: 'contact_section',
+                    type: 'collapsible',
+                    collapsible_config: {fields: [{name: 'email', type: 'text', value: 'server@example.com'} as AppField]},
+                } as AppField],
+            });
+            mockSubmitInteractiveDialog.mockResolvedValue({data: {type: 'form', form: refreshedDialog}});
+            renderRouter({source_url: sourceUrl});
+
+            await act(() => latestProps().refreshOnSelect({name: 'test_field', refresh: true} as AppField, {email: 'typed@example.com'}));
+
+            expect(latestProps().form.fields[0].collapsible_config.fields[0].value).toBe('server@example.com');
         });
 
         // e.g. a submit_buttons "Add Note" that returns the dialog again: carrying the
@@ -733,6 +926,199 @@ describe('DialogRouter', () => {
 
             expect(await act(() => first)).toEqual({data: {type: 'form'}});
             expect(mockInteractiveDialogAdapter.convertToAppForm).not.toHaveBeenCalledWith(expect.objectContaining({dialog: expect.objectContaining({title: 'Stale'})}));
+        });
+
+        const checkboxGroup = (options: string[], value: AppFormValue = []): AppField => ({
+            name: 'opts',
+            type: 'checkbox_group',
+            value,
+            options: options.map((v) => ({label: v.toUpperCase(), value: v})),
+        } as AppField);
+
+        it('should restore a checkbox selection when the refreshed default is an empty array', async () => {
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue({
+                ...mockAppForm,
+                fields: [{
+                    name: 'contact_section',
+                    type: 'collapsible',
+                    collapsible_config: {fields: [checkboxGroup(['a', 'b'])]},
+                } as AppField],
+            });
+            mockSubmitInteractiveDialog.mockResolvedValue({data: {type: 'form', form: refreshedDialog}});
+            renderRouter({source_url: sourceUrl});
+
+            await act(() => latestProps().refreshOnSelect({name: 'test_field', refresh: true} as AppField, {opts: ['a', 'b']}));
+
+            expect(latestProps().form.fields[0].collapsible_config.fields[0].value).toEqual(['a', 'b']);
+        });
+
+        it('should drop a saved checkbox_group option the refresh removed', async () => {
+            // The refreshed field only offers 'b', so the saved 'a' must not be restored.
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue({
+                ...mockAppForm,
+                fields: [checkboxGroup(['b'])],
+            });
+            mockSubmitInteractiveDialog.mockResolvedValue({data: {type: 'form', form: refreshedDialog}});
+            renderRouter({source_url: sourceUrl});
+
+            await act(() => latestProps().refreshOnSelect({name: 'test_field', refresh: true} as AppField, {opts: ['a', 'b']}));
+
+            expect(latestProps().form.fields[0].value).toEqual(['b']);
+        });
+
+        it('should drop a saved checkbox_matrix entry whose row the refresh removed', async () => {
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue({
+                ...mockAppForm,
+                fields: [{
+                    name: 'opts',
+                    type: 'checkbox_matrix',
+                    value: [],
+                    matrix_config: {rows: [{label: 'R2', value: 'r2'}], columns: [{label: 'C1', value: 'c1'}]},
+                } as AppField],
+            });
+            mockSubmitInteractiveDialog.mockResolvedValue({data: {type: 'form', form: refreshedDialog}});
+            renderRouter({source_url: sourceUrl});
+
+            // r1 was removed from the refreshed rows; only r2:c1 survives.
+            await act(() => latestProps().refreshOnSelect({name: 'test_field', refresh: true} as AppField, {opts: ['r1:c1', 'r2:c1']}));
+
+            expect(latestProps().form.fields[0].value).toEqual(['r2:c1']);
+        });
+
+        it('should keep a non-empty server default over a saved checkbox selection', async () => {
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue({
+                ...mockAppForm,
+                fields: [checkboxGroup(['a', 'b', 'server'], ['server'])],
+            });
+            mockSubmitInteractiveDialog.mockResolvedValue({data: {type: 'form', form: refreshedDialog}});
+            renderRouter({source_url: sourceUrl});
+
+            await act(() => latestProps().refreshOnSelect({name: 'test_field', refresh: true} as AppField, {opts: ['a', 'b']}));
+
+            expect(latestProps().form.fields[0].value).toEqual(['server']);
+        });
+
+        it('should drop a prefill for a field a returning refresh removed', async () => {
+            const formWithNotes = {
+                ...mockAppForm,
+                fields: [mockAppForm.fields![0], {name: 'notes', type: 'text'} as AppField],
+            };
+            const formWithoutNotes = {...mockAppForm, fields: [mockAppForm.fields![0]]};
+
+            mockSubmitInteractiveDialog.mockResolvedValue({data: {type: 'form', form: refreshedDialog}});
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue(formWithNotes);
+            renderRouter({source_url: sourceUrl, refresh_on_return: true});
+
+            // A field refresh saves the note.
+            await act(() => latestProps().refreshOnSelect({name: 'notes', refresh: true} as AppField, {notes: 'saved'}));
+            expect(latestProps().form.fields[1].value).toBe('saved');
+
+            // A refresh on return brings back a form without the note, dropping its prefill.
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue(formWithoutNotes);
+            await act(() => latestProps().refreshForm({}));
+
+            // The note returns later without a value, so it must start empty, not 'saved'.
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue(formWithNotes);
+            await act(() => latestProps().refreshForm({}));
+
+            const notes = latestProps().form.fields[1];
+            expect(notes.name).toBe('notes');
+            expect(notes.value).toBeUndefined();
+        });
+
+        it('should not resurrect a removed field when it returns through a later field refresh', async () => {
+            const formWithNotes = {
+                ...mockAppForm,
+                fields: [mockAppForm.fields![0], {name: 'notes', type: 'text'} as AppField],
+            };
+            const formWithoutNotes = {...mockAppForm, fields: [mockAppForm.fields![0]]};
+
+            mockSubmitInteractiveDialog.mockResolvedValue({data: {type: 'form', form: refreshedDialog}});
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue(formWithNotes);
+            renderRouter({source_url: sourceUrl, refresh_on_return: true});
+
+            // A field refresh saves the note.
+            await act(() => latestProps().refreshOnSelect({name: 'notes', refresh: true} as AppField, {notes: 'saved'}));
+            expect(latestProps().form.fields[1].value).toBe('saved');
+
+            // A refresh on return brings back a form without the note, invalidating it.
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue(formWithoutNotes);
+            await act(() => latestProps().refreshForm({}));
+
+            // A later field refresh re-adds the note without a value; it must stay empty.
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue(formWithNotes);
+            await act(() => latestProps().refreshOnSelect({name: 'test_field', refresh: true} as AppField, {}));
+
+            const notes = latestProps().form.fields[1];
+            expect(notes.name).toBe('notes');
+            expect(notes.value).toBeUndefined();
+        });
+
+        it('should not resurrect a field a field refresh removed and a later field refresh re-adds', async () => {
+            const formWithNotes = {
+                ...mockAppForm,
+                fields: [mockAppForm.fields![0], {name: 'notes', type: 'text'} as AppField],
+            };
+            const formWithoutNotes = {...mockAppForm, fields: [mockAppForm.fields![0]]};
+
+            mockSubmitInteractiveDialog.mockResolvedValue({data: {type: 'form', form: refreshedDialog}});
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue(formWithNotes);
+            renderRouter({source_url: sourceUrl});
+
+            // A field refresh saves the note.
+            await act(() => latestProps().refreshOnSelect({name: 'notes', refresh: true} as AppField, {notes: 'saved'}));
+            expect(latestProps().form.fields[1].value).toBe('saved');
+
+            // A field refresh removes the note, invalidating it.
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue(formWithoutNotes);
+            await act(() => latestProps().refreshOnSelect({name: 'test_field', refresh: true} as AppField, {}));
+
+            // A later field refresh re-adds the note without a value; it must stay empty.
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue(formWithNotes);
+            await act(() => latestProps().refreshOnSelect({name: 'test_field', refresh: true} as AppField, {}));
+
+            const notes = latestProps().form.fields[1];
+            expect(notes.name).toBe('notes');
+            expect(notes.value).toBeUndefined();
+        });
+
+        it('should drop a removed file field id from the final submission', async () => {
+            const el = (name: string, type: string): DialogElement => ({
+                name,
+                type,
+                display_name: name,
+                optional: true,
+                default: '',
+                placeholder: '',
+                help_text: '',
+                min_length: 0,
+                max_length: 0,
+                data_source: '',
+                options: [],
+            } as DialogElement);
+            const fileField = {name: 'attachment', type: 'file'} as AppField;
+            const noteField = {name: 'note', type: 'text'} as AppField;
+            const formWithFile = {...mockAppForm, fields: [fileField, noteField]};
+            const formWithoutFile = {...mockAppForm, fields: [noteField]};
+            const noteOnlyForm = {...mockConfig.dialog, elements: [el('note', 'text')]};
+
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue(formWithFile);
+            mockSubmitInteractiveDialog.mockResolvedValue({data: {type: 'form', form: noteOnlyForm}});
+            renderRouter({source_url: sourceUrl, elements: [el('attachment', 'file'), el('note', 'text')]});
+
+            // A field refresh saves an uploaded file id plus a note.
+            await act(() => latestProps().refreshOnSelect({name: 'attachment'} as AppField, {attachment: 'file-a', note: 'hi'}));
+
+            // A whole-form refresh removes the file field.
+            mockInteractiveDialogAdapter.convertToAppForm.mockReturnValue(formWithoutFile);
+            await act(() => latestProps().refreshForm({note: 'hi'}));
+
+            // Submitting the remaining form must not carry the removed file's id.
+            mockInteractiveDialogAdapter.convertResponseToAppCall.mockReturnValueOnce({data: {type: 'ok'}} as any);
+            await act(() => latestProps().submit({note: 'hi'}));
+
+            const finalCall = mockSubmitInteractiveDialog.mock.calls[mockSubmitInteractiveDialog.mock.calls.length - 1];
+            expect(finalCall[1].file_ids).toBeUndefined();
         });
     });
 });
