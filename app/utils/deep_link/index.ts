@@ -34,7 +34,7 @@ import {removeProtocol, stripTrailingSlashes} from '@utils/url';
 import {
     TEAM_NAME_PATH_PATTERN,
     IDENTIFIER_PATH_PATTERN,
-    ID_PATH_PATTERN,
+    isValidId,
     TOKEN_PATH_PATTERN,
 } from '@utils/url/path';
 
@@ -308,11 +308,6 @@ function isValidTeamName(teamName: string): boolean {
 
 function isValidIdentifierPathPattern(id: string): boolean {
     const regex = new RegExp(`^${IDENTIFIER_PATH_PATTERN}$`);
-    return regex.test(id);
-}
-
-function isValidId(id: string): boolean {
-    const regex = new RegExp(`^${ID_PATH_PATTERN}$`);
     return regex.test(id);
 }
 

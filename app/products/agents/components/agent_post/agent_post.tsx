@@ -3,6 +3,8 @@
 
 import React from 'react';
 
+import {isValidId} from '@utils/url/path';
+
 import AgentPostLegacy from './agent_post_legacy';
 import AgentPostNew from './agent_post_new';
 
@@ -21,7 +23,7 @@ export interface AgentPostProps {
 const AgentPost = (props: AgentPostProps) => {
     const postProps = props.post.props as Record<string, unknown> | undefined;
     const rawConversationId = postProps?.conversation_id;
-    const conversationId = typeof rawConversationId === 'string' && rawConversationId !== '' ? rawConversationId : undefined;
+    const conversationId = isValidId(rawConversationId) ? rawConversationId : undefined;
 
     if (conversationId) {
         return (

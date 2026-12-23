@@ -6,6 +6,8 @@ import {Linking} from 'react-native';
 
 import * as ClientConstants from '@client/rest/constants';
 
+import {isValidId} from './path';
+
 import {
     cleanUpUrlable,
     cleanUrlForLogging,
@@ -511,5 +513,56 @@ describe('isParsableUrl', () => {
         expect(isParsableUrl('   ')).toBe(false);
         expect(isParsableUrl(null as unknown as string)).toBe(false);
         expect(isParsableUrl(undefined as unknown as string)).toBe(false);
+    });
+});
+
+describe('isValidId', () => {
+    const VALID_ID = 'a1b2c3d4e5f6g7h8i9j0k1l2m3';
+
+    it.each([
+        VALID_ID,
+        '0'.repeat(26),
+        'a'.repeat(26),
+    ])('should return true for valid 26-char id %j on repeated checks', (id) => {
+        expect(isValidId(id)).toBe(true);
+        expect(isValidId(id)).toBe(true);
+    });
+
+    it.each<unknown>([
+        '',
+        'a'.repeat(25),
+        'a'.repeat(27),
+        'A'.repeat(26),
+        `${'a'.repeat(25)}A`,
+        '../x',
+        '..%2fx',
+        '%2e%2e/x',
+        '%252e%252e%252fx',
+        'a/b',
+        'a\\b',
+        'a?b',
+        'a#b',
+        `${VALID_ID}/../x`,
+        `../${VALID_ID}`,
+        `${VALID_ID}?a=1`,
+        `${VALID_ID}#frag`,
+        `${VALID_ID}\n`,
+        `\n${VALID_ID}`,
+        `${VALID_ID}\r`,
+        `${VALID_ID}\0`,
+        ` ${VALID_ID}`,
+        `${VALID_ID} `,
+        `${'a'.repeat(25)}\u0430`,
+        `${'a'.repeat(25)}\uff10`,
+        null,
+        undefined,
+        123,
+        true,
+        [VALID_ID],
+        {toString: () => VALID_ID},
+        Object.create(null),
+        Symbol(VALID_ID),
+    ])('should return false for invalid id %p', (id) => {
+        expect(isValidId(id)).toBe(false);
     });
 });
