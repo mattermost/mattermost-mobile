@@ -57,7 +57,7 @@ Maestro uses the **same simulators and emulators as Detox**. Targets are defined
 
 | Platform | Device | Notes |
 |---|---|---|
-| iOS | iPhone 17 Pro, iOS 26.2 | Release simulator build with embedded JS bundle (no Metro in CI) |
+| iOS | iPhone 18 Pro, iOS 27.2 | Release simulator build with embedded JS bundle (no Metro in CI) |
 | Android | `detox_pixel_8_api_35` (API 35) | Release APK with embedded JS bundle (no Metro in CI) |
 
 ### 1. Install Maestro CLI
@@ -106,8 +106,7 @@ JS bundle at build time. See [Building the app for Maestro](#building-the-app-fo
 
 ### 5. Configure the simulator for stable test runs (iOS)
 
-These settings mirror what CI applies automatically. For CI-parity boot, install, and
-pre-warm, use [`detox/scripts/ios_sim_prep.sh`](../scripts/ios_sim_prep.sh)
+These settings mirror what CI applies automatically. For CI-parity boot and install, use [`detox/scripts/ios_sim_prep.sh`](../scripts/ios_sim_prep.sh)
 after placing the `.app` under `mobile-artifacts/`:
 
 ```bash
@@ -116,7 +115,7 @@ echo "RUNNING_E2E=true" > .env
 cd fastlane && bundle exec fastlane ios simulator --env ios.simulator && cd ..
 unzip -o Mattermost-simulator-*.app.zip -d mobile-artifacts/
 
-DEVICE_NAME="iPhone 17 Pro" DEVICE_OS_VERSION="iOS 26.2" \
+DEVICE_NAME="iPhone 18 Pro" DEVICE_OS_VERSION="iOS 27.2" \
   bash detox/scripts/ios_sim_prep.sh
 ```
 
@@ -193,7 +192,7 @@ source detox/maestro/.maestro-test-env.sh
 echo "RUNNING_E2E=true" > .env
 cd fastlane && bundle exec fastlane ios simulator --env ios.simulator && cd ..
 unzip -o Mattermost-simulator-*.app.zip -d mobile-artifacts/
-DEVICE_NAME="iPhone 17 Pro" DEVICE_OS_VERSION="iOS 26.2" \
+DEVICE_NAME="iPhone 18 Pro" DEVICE_OS_VERSION="iOS 27.2" \
   bash detox/scripts/ios_sim_prep.sh
 
 # 2b. Stage the channel-bookmark fixture into the File Provider Storage dir
@@ -259,7 +258,7 @@ echo "RUNNING_E2E=true" > .env
 cd fastlane && bundle exec fastlane ios simulator --env ios.simulator
 # Produces Mattermost-simulator-*.app.zip in repo root; unzip to mobile-artifacts/
 unzip -o Mattermost-simulator-*.app.zip -d mobile-artifacts/
-DEVICE_NAME="iPhone 17 Pro" DEVICE_OS_VERSION="iOS 26.2" \
+DEVICE_NAME="iPhone 18 Pro" DEVICE_OS_VERSION="iOS 27.2" \
   bash detox/scripts/ios_sim_prep.sh
 ```
 
@@ -454,14 +453,17 @@ No Detox dependency is installed (see `android/settings.gradle`).
 
 ### Device setup in CI (matches Detox)
 
+This table is the v2 pipeline (`e2e-maestro-template-v2.yml`). The v1 template (`e2e-maestro-template.yml`) still runs
+`macos-26` with iPhone 17 Pro / iOS 26.2.
+
 | Platform | Runner | Bootstrap |
 |---|---|---|
-| iOS | `macos-26`, iPhone 17 Pro / iOS 26.2 | `ios_sim_prep.sh` with `IOS_SIM_PREWARM=0`, then `listapps` readiness poll |
+| iOS | `xcode-27` (Xcode 27.2), iPhone 18 Pro / iOS 27.2 | `ios_sim_prep.sh` |
 | Android | `ubuntu-latest-8-cores`, `detox_pixel_8_api_35` | `detox/create_android_emulator.sh` with `BOOTSTRAP_ONLY=true` + `MAESTRO_ANDROID=true` (no Metro) |
 
 ### iOS CI runtime (optional parallelization)
 
-Maestro iOS currently runs ~8 sequential batches on one `macos-26` runner (~60+ minutes).
+Maestro iOS (v2) currently runs ~8 sequential batches on one `xcode-27` runner (~60+ minutes).
 Each batch repeats `login.yml` with `clearState:true`, which dominates wall time.
 
 **Option A — matrix split (recommended if infra approves):** add a `batch-range` input to
