@@ -403,12 +403,11 @@ public class CustomPushNotificationHelper {
                     .build()
                     .parseSignedClaims(signature);
         } catch (MissingClaimException e) {
-            TurboLog.Companion.i("Mattermost Notifications Signature verification", String.format("Missing claim: %s", e.getMessage()));
-            e.printStackTrace();
+            // The exception message embeds the claim values (push token, ack id), so log only the claim name
+            TurboLog.Companion.i("Mattermost Notifications Signature verification", String.format("Missing claim: %s", e.getClaimName()));
             return false;
         } catch (IncorrectClaimException e) {
-            TurboLog.Companion.i("Mattermost Notifications Signature verification", String.format("Incorrect claim: %s", e.getMessage()));
-            e.printStackTrace();
+            TurboLog.Companion.i("Mattermost Notifications Signature verification", String.format("Incorrect claim: %s", e.getClaimName()));
             return false;
         } catch (JwtException e) {
             TurboLog.Companion.i("Mattermost Notifications Signature verification", String.format("Cannot verify JWT: %s", e.getMessage()));
