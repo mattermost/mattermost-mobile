@@ -709,6 +709,106 @@ describe('SecurityManager - Event Handlers', () => {
                 expect(ensureMAMSpy).not.toHaveBeenCalled();
                 ensureMAMSpy.mockRestore();
             });
+
+            test('should run jailbreak and biometric checks immediately when MobileEnableBiometrics turns on for active server', async () => {
+                jest.mocked(IntuneManager.getPolicy).mockResolvedValue(null);
+                jest.mocked(isRootedExperimentalAsync).mockResolvedValue(false);
+                jest.mocked(Emm.isDeviceSecured).mockResolvedValue(true);
+                jest.mocked(Emm.authenticate).mockResolvedValue(true);
+                const ensureMAMSpy = jest.spyOn(SecurityManager, 'ensureMAMEnrollmentForActiveServer').mockResolvedValue(true);
+                const jailbreakSpy = jest.spyOn(SecurityManager, 'isDeviceJailbroken');
+                const biometricSpy = jest.spyOn(SecurityManager, 'authenticateWithBiometricsIfNeeded');
+
+                await SecurityManager.setActiveServer({serverUrl: serverUrl1, options: {skipMAMEnrollmentCheck: true, skipJailbreakCheck: true, skipBiometricCheck: true}});
+
+                await SecurityManager.onConfigChanged({serverUrl: serverUrl1, config: mockConfig});
+
+                expect(ensureMAMSpy).toHaveBeenCalledWith(serverUrl1);
+                expect(jailbreakSpy).toHaveBeenCalledWith(serverUrl1);
+                expect(biometricSpy).toHaveBeenCalledWith(serverUrl1);
+                expect(Emm.authenticate).toHaveBeenCalledTimes(1);
+                expect(SecurityManager.getServerConfig(serverUrl1)?.authenticated).toBe(true);
+
+                ensureMAMSpy.mockRestore();
+                jailbreakSpy.mockRestore();
+                biometricSpy.mockRestore();
+            });
+
+            test('should stop before biometric check when device is jailbroken upon MobileEnableBiometrics turning on', async () => {
+                jest.mocked(IntuneManager.getPolicy).mockResolvedValue(null);
+                const ensureMAMSpy = jest.spyOn(SecurityManager, 'ensureMAMEnrollmentForActiveServer').mockResolvedValue(true);
+                const jailbreakSpy = jest.spyOn(SecurityManager, 'isDeviceJailbroken').mockResolvedValue(true);
+                const biometricSpy = jest.spyOn(SecurityManager, 'authenticateWithBiometricsIfNeeded');
+
+                await SecurityManager.setActiveServer({serverUrl: serverUrl1, options: {skipMAMEnrollmentCheck: true, skipJailbreakCheck: true, skipBiometricCheck: true}});
+
+                await SecurityManager.onConfigChanged({serverUrl: serverUrl1, config: mockConfig});
+
+                expect(jailbreakSpy).toHaveBeenCalledWith(serverUrl1);
+                expect(biometricSpy).not.toHaveBeenCalled();
+
+                ensureMAMSpy.mockRestore();
+                jailbreakSpy.mockRestore();
+                biometricSpy.mockRestore();
+            });
+
+            test('should not re-run jailbreak or biometric checks when MobileEnableBiometrics was already enabled', async () => {
+                jest.mocked(IntuneManager.getPolicy).mockResolvedValue(null);
+                await SecurityManager.addServer(serverUrl1, {SiteName: 'Test Server 1', MobileEnableBiometrics: 'true'} as SecurityClientConfig, true);
+                await SecurityManager.setActiveServer({serverUrl: serverUrl1, options: {skipMAMEnrollmentCheck: true, skipJailbreakCheck: true, skipBiometricCheck: true}});
+                const ensureMAMSpy = jest.spyOn(SecurityManager, 'ensureMAMEnrollmentForActiveServer').mockResolvedValue(true);
+                const jailbreakSpy = jest.spyOn(SecurityManager, 'isDeviceJailbroken');
+                const biometricSpy = jest.spyOn(SecurityManager, 'authenticateWithBiometricsIfNeeded');
+
+                await SecurityManager.onConfigChanged({serverUrl: serverUrl1, config: mockConfig});
+
+                expect(jailbreakSpy).not.toHaveBeenCalled();
+                expect(biometricSpy).not.toHaveBeenCalled();
+
+                ensureMAMSpy.mockRestore();
+                jailbreakSpy.mockRestore();
+                biometricSpy.mockRestore();
+            });
+
+            test('should re-prompt when MobileEnableBiometrics turns off and then back on mid-session', async () => {
+                jest.mocked(IntuneManager.getPolicy).mockResolvedValue(null);
+                jest.mocked(isRootedExperimentalAsync).mockResolvedValue(false);
+                jest.mocked(Emm.isDeviceSecured).mockResolvedValue(true);
+                jest.mocked(Emm.authenticate).mockResolvedValue(true);
+                await SecurityManager.addServer(serverUrl1, {SiteName: 'Test Server 1', MobileEnableBiometrics: 'true'} as SecurityClientConfig, true);
+                await SecurityManager.setActiveServer({serverUrl: serverUrl1, options: {skipMAMEnrollmentCheck: true, skipJailbreakCheck: true, skipBiometricCheck: true}});
+                const ensureMAMSpy = jest.spyOn(SecurityManager, 'ensureMAMEnrollmentForActiveServer').mockResolvedValue(true);
+
+                await SecurityManager.onConfigChanged({
+                    serverUrl: serverUrl1,
+                    config: {...mockConfig, MobileEnableBiometrics: 'false'},
+                });
+                expect(SecurityManager.getServerConfig(serverUrl1)?.authenticated).toBe(false);
+                expect(Emm.authenticate).not.toHaveBeenCalled();
+
+                await SecurityManager.onConfigChanged({serverUrl: serverUrl1, config: mockConfig});
+                expect(Emm.authenticate).toHaveBeenCalledTimes(1);
+                expect(SecurityManager.getServerConfig(serverUrl1)?.authenticated).toBe(true);
+
+                ensureMAMSpy.mockRestore();
+            });
+
+            test('should skip jailbreak and biometric checks when an auth prompt is already showing', async () => {
+                jest.mocked(IntuneManager.getPolicy).mockResolvedValue(null);
+                await SecurityManager.setActiveServer({serverUrl: serverUrl1, options: {skipMAMEnrollmentCheck: true, skipJailbreakCheck: true, skipBiometricCheck: true}});
+                SecurityManager.showingAuthRequiredAlert = true;
+                const jailbreakSpy = jest.spyOn(SecurityManager, 'isDeviceJailbroken');
+                const biometricSpy = jest.spyOn(SecurityManager, 'authenticateWithBiometricsIfNeeded');
+
+                await SecurityManager.onConfigChanged({serverUrl: serverUrl1, config: mockConfig});
+
+                expect(jailbreakSpy).not.toHaveBeenCalled();
+                expect(biometricSpy).not.toHaveBeenCalled();
+
+                SecurityManager.showingAuthRequiredAlert = false;
+                jailbreakSpy.mockRestore();
+                biometricSpy.mockRestore();
+            });
         });
 
         describe('onLicenseChanged', () => {
