@@ -41,13 +41,20 @@ class ConvertGmToChannelScreen {
     };
 
     // Detox's `enabled` attribute does not reflect a disabled Pressable on either platform,
-    // so check the behavior instead: tapping Convert keeps the screen open and sends nothing.
-    expectConvertBlocked = async () => {
+    // so check the behavior instead: tapping Convert keeps the screen open, shows no error,
+    // and the server still has a group message. On a slow server the screen can still be up
+    // after the wait even though the conversion went through, so the screen checks alone pass.
+    expectConvertBlocked = async (getChannelType: () => Promise<string>) => {
         await waitFor(this.convertButton).toExist().withTimeout(timeouts.TEN_SEC);
         await this.convertButton.tap();
         await wait(timeouts.ONE_SEC);
         await expect(this.screen).toExist();
         await expect(this.errorText).not.toExist();
+
+        const type = await getChannelType();
+        if (type !== 'G') {
+            throw new Error(`Expected Convert to be blocked, but the group message became type ${type}`);
+        }
     };
 }
 

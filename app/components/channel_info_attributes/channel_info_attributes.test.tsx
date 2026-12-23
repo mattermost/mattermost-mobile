@@ -5,9 +5,10 @@ import {act, fireEvent, waitFor} from '@testing-library/react-native';
 import React, {type ComponentProps, type ReactElement} from 'react';
 
 import {setChannelAttributeValue} from '@actions/remote/channel_attributes';
-import {Preferences} from '@constants';
+import {Preferences, Screens} from '@constants';
 import DatabaseManager from '@database/manager';
 import {bottomSheet} from '@screens/navigation';
+import {NavigationStore} from '@store/navigation_store';
 import {renderWithEverything} from '@test/intl-test-helper';
 
 import ChannelInfoAttributes from './channel_info_attributes';
@@ -546,6 +547,7 @@ describe('ChannelInfoAttributes', () => {
 
         beforeEach(() => {
             jest.useFakeTimers({doNotFake: ['nextTick']});
+            jest.spyOn(NavigationStore, 'getVisibleScreen').mockReturnValue(Screens.CHANNEL_INFO);
         });
 
         afterEach(() => {
@@ -576,7 +578,30 @@ describe('ChannelInfoAttributes', () => {
             expect(mockedBottomSheet).not.toHaveBeenCalled();
         });
 
-        it('should not open the editor when the field is locked before the delay ends', () => {
+        it('should open the editor once the focused field becomes editable after Channel Info opens', () => {
+            const result = renderFocused('cf-1', permissions({canManageChannelProperties: false}));
+            act(() => {
+                jest.runOnlyPendingTimers();
+            });
+
+            result.rerender(
+                <ChannelInfoAttributes
+                    channelId={channelId}
+                    attributes={[attribute()]}
+                    permissions={permissions()}
+                    missingFieldIds={NO_MISSING}
+                    focusFieldId='cf-1'
+                />,
+            );
+            act(() => {
+                jest.runOnlyPendingTimers();
+            });
+
+            expect(mockedBottomSheet).toHaveBeenCalledTimes(1);
+            expect(sheetProps().attribute.field.id).toBe('cf-1');
+        });
+
+        it('should not open the editor when the field is locked before the delay ends, and open it once unlocked again', () => {
             const result = renderFocused('cf-1');
 
             result.rerender(
@@ -584,6 +609,92 @@ describe('ChannelInfoAttributes', () => {
                     channelId={channelId}
                     attributes={[attribute()]}
                     permissions={permissions({canManageChannelProperties: false})}
+                    missingFieldIds={NO_MISSING}
+                    focusFieldId='cf-1'
+                />,
+            );
+            act(() => {
+                jest.runOnlyPendingTimers();
+            });
+
+            expect(mockedBottomSheet).not.toHaveBeenCalled();
+
+            result.rerender(
+                <ChannelInfoAttributes
+                    channelId={channelId}
+                    attributes={[attribute()]}
+                    permissions={permissions()}
+                    missingFieldIds={NO_MISSING}
+                    focusFieldId='cf-1'
+                />,
+            );
+            act(() => {
+                jest.runOnlyPendingTimers();
+            });
+
+            expect(mockedBottomSheet).toHaveBeenCalledTimes(1);
+        });
+
+        it('should not open the editor when another screen is in front once the delay ends', () => {
+            renderFocused('cf-1');
+            jest.mocked(NavigationStore.getVisibleScreen).mockReturnValue(Screens.MANAGE_CHANNEL_MEMBERS);
+
+            act(() => {
+                jest.runOnlyPendingTimers();
+            });
+
+            expect(mockedBottomSheet).not.toHaveBeenCalled();
+        });
+
+        it('should stop waiting for the focused field to become editable after the wait limit', () => {
+            const result = renderFocused('cf-1', permissions({canManageChannelProperties: false}));
+            act(() => {
+                jest.advanceTimersByTime(6000);
+            });
+
+            result.rerender(
+                <ChannelInfoAttributes
+                    channelId={channelId}
+                    attributes={[attribute()]}
+                    permissions={permissions()}
+                    missingFieldIds={NO_MISSING}
+                    focusFieldId='cf-1'
+                />,
+            );
+            act(() => {
+                jest.runOnlyPendingTimers();
+            });
+
+            expect(mockedBottomSheet).not.toHaveBeenCalled();
+        });
+
+        it('should drop a pending focus request when the channel changes before the field is editable', () => {
+            const result = renderFocused('cf-1', permissions({canManageChannelProperties: false}));
+
+            result.rerender(
+                <ChannelInfoAttributes
+                    channelId='other-channel'
+                    attributes={[attribute()]}
+                    permissions={permissions()}
+                    missingFieldIds={NO_MISSING}
+                    focusFieldId='cf-1'
+                />,
+            );
+            act(() => {
+                jest.runOnlyPendingTimers();
+            });
+
+            expect(mockedBottomSheet).not.toHaveBeenCalled();
+        });
+
+        it('should not open the editor for another channel when the channel changes during the delay', () => {
+            const result = renderFocused('cf-1');
+
+            result.rerender(
+                <ChannelInfoAttributes
+                    channelId='other-channel'
+                    attributes={[attribute()]}
+                    permissions={permissions()}
                     missingFieldIds={NO_MISSING}
                     focusFieldId='cf-1'
                 />,

@@ -22,6 +22,7 @@ type ChannelContentProps = {
     containerHeight: number;
     enabled?: boolean;
     moreMessagesMinTop: number;
+    postListTopInset: number;
 }
 
 const CHANNEL_POST_DRAFT_TESTID = 'channel.post_draft';
@@ -44,6 +45,7 @@ const ChannelContent = ({
     containerHeight,
     enabled = true,
     moreMessagesMinTop,
+    postListTopInset,
 }: ChannelContentProps) => {
     const isTablet = useIsTablet();
     const tabBarHeight = isTablet ? BOTTOM_TAB_HEIGHT : 0;
@@ -60,6 +62,7 @@ const ChannelContent = ({
                     <ChannelPostList
                         channelId={channelId}
                         moreMessagesMinTop={moreMessagesMinTop}
+                        topInset={postListTopInset}
                     />
                 )}
             >

@@ -80,10 +80,15 @@ class EphemeralStoreSingleton {
     // option that is genuinely gone server-side does not trigger an infinite re-fetch loop.
     private classificationFieldSyncAttempted: {[serverUrl: string]: Set<string>} = {};
 
-    // Channels whose attribute values have been fetched from the server, so a
-    // repeated channel switch does not refetch. Values stay fresh afterwards via
-    // websocket events; the set is cleared when the connection drops.
+    // Channels whose attribute values have been fetched from the server at least
+    // once. The missing-value indicators wait for it, so they never judge a
+    // channel before its values are in the database. Kept across reconnects.
     private channelAttributeValuesSynced: {[serverUrl: string]: BehaviorSubject<Set<string>>} = {};
+
+    // Channels whose attribute values are known to be current, so a repeated
+    // channel switch does not refetch. Values stay fresh afterwards via websocket
+    // events; the set is dropped when the connection drops.
+    private channelAttributeValuesFresh: {[serverUrl: string]: Set<string>} = {};
 
     // Channels whose newest page of posts was fetched this session, carrying their attribute values.
     // A since fetch skips posts whose values changed without moving update_at, so a channel not in
@@ -580,7 +585,7 @@ class EphemeralStoreSingleton {
     };
 
     getChannelAttributeValuesSynced = (serverUrl: string, channelId: string) => {
-        return this.channelAttributeValuesSynced[serverUrl]?.value.has(channelId) ?? false;
+        return this.channelAttributeValuesFresh[serverUrl]?.has(channelId) ?? false;
     };
 
     observeChannelAttributeValuesSynced = (serverUrl: string, channelId: string) => {
@@ -591,6 +596,11 @@ class EphemeralStoreSingleton {
     };
 
     setChannelAttributeValuesSynced = (serverUrl: string, channelId: string) => {
+        if (!this.channelAttributeValuesFresh[serverUrl]) {
+            this.channelAttributeValuesFresh[serverUrl] = new Set();
+        }
+        this.channelAttributeValuesFresh[serverUrl].add(channelId);
+
         const subject = this.getChannelAttributeValuesSyncedSubject(serverUrl);
         if (!subject.value.has(channelId)) {
             subject.next(new Set(subject.value).add(channelId));
@@ -598,6 +608,7 @@ class EphemeralStoreSingleton {
     };
 
     unsetChannelAttributeValuesSynced = (serverUrl: string, channelId: string) => {
+        this.channelAttributeValuesFresh[serverUrl]?.delete(channelId);
         const subject = this.channelAttributeValuesSynced[serverUrl];
         if (subject?.value.has(channelId)) {
             const next = new Set(subject.value);
@@ -608,7 +619,14 @@ class EphemeralStoreSingleton {
 
     // Emits an empty set rather than dropping the subject, so open observers see the reset.
     clearChannelAttributeValuesSynced = (serverUrl: string) => {
+        delete this.channelAttributeValuesFresh[serverUrl];
         this.channelAttributeValuesSynced[serverUrl]?.next(new Set());
+    };
+
+    // Makes the next fetch for every channel go to the server, without telling
+    // observers the values are gone: the database still holds the last ones.
+    markChannelAttributeValuesStale = (serverUrl: string) => {
+        delete this.channelAttributeValuesFresh[serverUrl];
     };
 
     getPostAttributeValuesSynced = (serverUrl: string, channelId: string) => {

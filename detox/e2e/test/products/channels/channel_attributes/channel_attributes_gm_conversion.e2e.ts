@@ -209,7 +209,7 @@ async function createGroupMessage(userIds: string[]) {
         // # Type a name; with the required values still missing, Convert does nothing yet.
         const displayName = `gmconverted${getRandomId(6)}`;
         await ConvertGmToChannelScreen.nameInput.replaceText(displayName);
-        await ConvertGmToChannelScreen.expectConvertBlocked();
+        await ConvertGmToChannelScreen.expectConvertBlocked(async () => (await getChannelOrThrow(groupMessage.id)).type);
 
         // # Pick both values.
         await ChannelAttributeForm.openEditor(ADMIN_FIELD_NAME);
