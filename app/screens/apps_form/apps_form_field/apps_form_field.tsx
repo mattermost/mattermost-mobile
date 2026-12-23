@@ -30,6 +30,8 @@ import {typography} from '@utils/typography';
 import AppsFormFileField from '../apps_form_file_field';
 
 import AppsFormActionButton from './apps_form_action_button';
+import InsetFieldContainer from './inset_field_container';
+import {InsetSelectField, InsetTextField} from './inset_fields';
 
 const TEXT_DEFAULT_MAX_LENGTH = 150;
 const TEXTAREA_DEFAULT_MAX_LENGTH = 3000;
@@ -47,7 +49,14 @@ export type Props = {
     setFieldUploading?: (fieldName: string, uploading: boolean) => void;
     channelId?: string;
     serverUrl?: string;
+
+    // 'inset' lays the field out for a grid row's view: floating-label inputs
+    // and selects, and every other field in a rounded card, inset from the
+    // screen edges.
+    variant?: AppsFormFieldVariant;
 }
+
+export type AppsFormFieldVariant = 'default' | 'inset';
 
 const dialogOptionToAppSelectOption = (option: DialogOption): AppSelectOption => ({
     label: option.text,
@@ -77,6 +86,7 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
 
 const getDateTimeStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     container: {marginBottom: 24},
+    insetContainer: {marginBottom: 0},
     labelContainer: {flexDirection: 'row', marginTop: 15, marginBottom: 10, marginLeft: 15, marginRight: 15, alignItems: 'center', justifyContent: 'space-between'},
     label: {color: theme.centerChannelColor, flexShrink: 1, marginRight: 8, ...typography('Body', 100, 'Regular')},
     asterisk: {color: theme.errorTextColor, ...typography('Body', 100, 'Regular')},
@@ -113,6 +123,7 @@ const AppsFormFieldComponent = React.memo(({
     setFieldUploading,
     channelId,
     serverUrl,
+    variant = 'default',
 }: Props) => {
     const theme = useTheme();
     const intl = useIntl();
@@ -232,12 +243,36 @@ const AppsFormFieldComponent = React.memo(({
         return value as string;
     }, [field, value]);
 
+    const isInset = variant === 'inset';
+    const inset = (node: React.ReactElement) => (isInset ? <InsetFieldContainer bordered={true}>{node}</InsetFieldContainer> : node);
+
     switch (field.type) {
         case AppFieldTypes.TEXT: {
+            const maxLength = field.max_length || (field.subtype === 'textarea' ? TEXTAREA_DEFAULT_MAX_LENGTH : TEXT_DEFAULT_MAX_LENGTH);
+            if (isInset) {
+                return (
+                    <InsetTextField
+                        label={displayName}
+                        required={Boolean(field.is_required)}
+                        maxLength={maxLength}
+                        value={value as string}
+                        placeholder={placeholder}
+                        helpText={field.description}
+                        errorText={errorText}
+                        onChange={handleChange}
+                        multiline={field.subtype === 'textarea'}
+                        keyboardType={selectKeyboardType(field.subtype)}
+                        secureTextEntry={field.subtype === 'password'}
+                        textContentType={field.subtype === 'password' ? 'oneTimeCode' : undefined}
+                        disabled={Boolean(field.readonly)}
+                        testID={testID}
+                    />
+                );
+            }
             return (
                 <TextSetting
                     label={displayName}
-                    maxLength={field.max_length || (field.subtype === 'textarea' ? TEXTAREA_DEFAULT_MAX_LENGTH : TEXT_DEFAULT_MAX_LENGTH)}
+                    maxLength={maxLength}
                     value={value as string}
                     placeholder={placeholder}
                     helpText={field.description}
@@ -263,6 +298,25 @@ const AppsFormFieldComponent = React.memo(({
         case AppFieldTypes.CHANNEL:
         case AppFieldTypes.STATIC_SELECT:
         case AppFieldTypes.DYNAMIC_SELECT: {
+            if (isInset) {
+                return (
+                    <InsetSelectField
+                        label={displayName}
+                        required={Boolean(field.is_required)}
+                        dataSource={selectDataSource(field.type)}
+                        options={options}
+                        onSelected={handleSelect}
+                        getDynamicOptions={field.type === AppFieldTypes.DYNAMIC_SELECT ? getDynamicOptions : undefined}
+                        helpText={field.description}
+                        errorText={errorText}
+                        placeholder={placeholder}
+                        selected={selectedValue}
+                        disabled={field.readonly}
+                        isMultiselect={field.multiselect}
+                        testID={testID}
+                    />
+                );
+            }
             return (
                 <AutocompleteSelector
                     label={displayName}
@@ -284,7 +338,7 @@ const AppsFormFieldComponent = React.memo(({
             );
         }
         case AppFieldTypes.BOOL: {
-            return (
+            return inset(
                 <BoolSetting
                     label={displayName}
                     value={value as boolean}
@@ -297,11 +351,11 @@ const AppsFormFieldComponent = React.memo(({
                     testID={testID}
                     location={Screens.APPS_FORM}
                     labelPosition={field.label_position}
-                />
+                />,
             );
         }
         case AppFieldTypes.RADIO: {
-            return (
+            return inset(
                 <RadioSetting
                     label={displayName}
                     helpText={field.description}
@@ -313,11 +367,11 @@ const AppsFormFieldComponent = React.memo(({
                     value={value as string}
                     location={Screens.APPS_FORM}
                     labelPosition={field.label_position}
-                />
+                />,
             );
         }
         case AppFieldTypes.CHECKBOX_GROUP: {
-            return (
+            return inset(
                 <CheckboxGroupSetting
                     label={displayName}
                     helpText={field.description}
@@ -330,7 +384,7 @@ const AppsFormFieldComponent = React.memo(({
                     optional={!field.is_required}
                     disabled={field.readonly}
                     location={Screens.APPS_FORM}
-                />
+                />,
             );
         }
         case AppFieldTypes.CHECKBOX_MATRIX: {
@@ -338,7 +392,7 @@ const AppsFormFieldComponent = React.memo(({
                 return null;
             }
 
-            return (
+            return inset(
                 <CheckboxMatrixSetting
                     id={name}
                     label={displayName}
@@ -351,7 +405,7 @@ const AppsFormFieldComponent = React.memo(({
                     disabled={field.readonly}
                     testID={testID}
                     location={Screens.APPS_FORM}
-                />
+                />,
             );
         }
         case AppFieldTypes.MARKDOWN: {
@@ -382,7 +436,7 @@ const AppsFormFieldComponent = React.memo(({
             );
         }
         case AppFieldTypes.FILE: {
-            return (
+            return inset(
                 <AppsFormFileField
                     name={name}
                     displayName={displayName}
@@ -396,7 +450,7 @@ const AppsFormFieldComponent = React.memo(({
                     channelId={channelId || ''}
                     serverUrl={serverUrl || ''}
                     testID={testID}
-                />
+                />,
             );
         }
         case AppFieldTypes.DATE:
@@ -404,8 +458,8 @@ const AppsFormFieldComponent = React.memo(({
             const hasValue = Boolean(value);
             const timezoneAbbr = showTimezoneIndicator ? moment.tz(displayTimezone).format('z') : '';
 
-            return (
-                <View style={dateTimeStyles.container}>
+            return inset(
+                <View style={[dateTimeStyles.container, isInset && dateTimeStyles.insetContainer]}>
                     <View style={dateTimeStyles.labelContainer}>
                         <Text
                             style={dateTimeStyles.label}
@@ -479,7 +533,7 @@ const AppsFormFieldComponent = React.memo(({
                             {errorText}
                         </Text>
                     )}
-                </View>
+                </View>,
             );
         }
     }

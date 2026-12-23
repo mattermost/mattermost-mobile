@@ -125,6 +125,11 @@ jest.mock('expo-router', () => ({
     },
 }));
 
+jest.mock('@react-navigation/native', () => ({
+    ...jest.requireActual('@react-navigation/native'),
+    usePreventRemove: jest.fn(),
+}));
+
 jest.mock('@react-native-camera-roll/camera-roll', () => ({}));
 
 jest.mock('@react-native-documents/viewer', () => ({
