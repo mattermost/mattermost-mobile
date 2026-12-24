@@ -18,6 +18,14 @@ type Props = {
     focus: () => void;
 }
 
+const hasAtMentionBeforeCursor = (value: string, cursorPosition: number) => {
+    const beforeCursor = value.slice(0, cursorPosition);
+    const tokenStart = Math.max(beforeCursor.lastIndexOf(' '), beforeCursor.lastIndexOf('\n')) + 1;
+    const token = beforeCursor.slice(tokenStart);
+    const atIndex = token.lastIndexOf('@');
+    return atIndex === 0 || (atIndex > 0 && /\W/.test(token[atIndex - 1]));
+};
+
 const getStyleSheet = makeStyleSheetFromTheme((theme) => {
     return {
         disabled: {
@@ -50,15 +58,21 @@ export default function InputQuickAction({
                 let newValue: string;
 
                 if (inputType === 'at') {
-                    let insertedText = '@';
-                    const charBeforeCursor = currentCursorPosition > 0 ? v[currentCursorPosition - 1] : '';
+                    const cursorPosition = Math.min(Math.max(currentCursorPosition, 0), v.length);
 
-                    if (currentCursorPosition === v.length && currentCursorPosition > 0 && charBeforeCursor !== ' ') {
+                    if (hasAtMentionBeforeCursor(v, cursorPosition)) {
+                        return v;
+                    }
+
+                    let insertedText = '@';
+                    const charBeforeCursor = cursorPosition > 0 ? v[cursorPosition - 1] : '';
+
+                    if (cursorPosition === v.length && cursorPosition > 0 && charBeforeCursor !== ' ') {
                         insertedText = ' @';
                     }
 
-                    newValue = v.slice(0, currentCursorPosition) + insertedText + v.slice(currentCursorPosition);
-                    newCursorPosition = currentCursorPosition + insertedText.length;
+                    newValue = v.slice(0, cursorPosition) + insertedText + v.slice(cursorPosition);
+                    newCursorPosition = cursorPosition + insertedText.length;
                 } else {
                     newValue = v.slice(0, currentCursorPosition) + '/' + v.slice(currentCursorPosition);
                     newCursorPosition = currentCursorPosition + 1;
@@ -76,6 +90,9 @@ export default function InputQuickAction({
         } else {
             updateValue((v) => {
                 if (inputType === 'at') {
+                    if (hasAtMentionBeforeCursor(v, v.length)) {
+                        return v;
+                    }
                     if (v.length > 0 && !v.endsWith(' ')) {
                         return `${v} @`;
                     }
