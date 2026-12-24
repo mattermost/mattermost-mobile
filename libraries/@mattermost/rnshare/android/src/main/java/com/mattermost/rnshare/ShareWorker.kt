@@ -37,11 +37,13 @@ class ShareWorker(private val context: Context, workerParameters: WorkerParamete
         private const val HEADER_SESSION_ATTRIBUTES = "X-MM-Session-Attributes"
 
         var getSessionAttributesHeader: ((String) -> String?)? = null
+        var configureTls: ((OkHttpClient.Builder) -> OkHttpClient.Builder)? = null
     }
     private val jsonType: MediaType? = "application/json; charset=utf-8".toMediaTypeOrNull()
     private val okHttpClient: OkHttpClient
         get() {
             val builder = OkHttpClient.Builder()
+            configureTls?.invoke(builder)
             val fingerprintsMap = getCertificatesFingerPrints()
             if (fingerprintsMap.isNotEmpty()) {
                 val pinner = CertificatePinner.Builder()
