@@ -99,7 +99,8 @@ final class ShareRecentChannelTests: XCTestCase {
         let id = UUID().uuidString
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(id)
         try Data().write(to: file)
-        share.createUploadSessionData(id: id, serverUrl: "https://share.example", channelId: "0", message: "", files: [file.path])
+        defer { try? FileManager.default.removeItem(at: file) }
+        share.createUploadSessionData(id: id, serverUrl: "https://share.example", channelId: "0", message: "", files: [file.absoluteString])
         share.appendCompletedUploadToSession(id: id, fileId: "uploaded-file")
 
         let finished = expectation(description: "Background session completed")
@@ -112,6 +113,7 @@ final class ShareRecentChannelTests: XCTestCase {
         share.urlSessionDidFinishEvents(forBackgroundURLSession: session)
         DispatchQueue.main.async { session.delegateQueue.isSuspended = false }
         wait(for: [finished], timeout: 5)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
 
     func testFailedPostsLeaveRecentsUnchanged() throws {

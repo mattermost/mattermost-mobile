@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import Gekidou
 import UIKit
 import UniformTypeIdentifiers
 
@@ -47,10 +48,9 @@ class LocalFileManager {
   
   func clearTempDirectory(_ files: [String]) {
     guard let _ = self.cacheURL else {return}
-    let fileMgr = FileManager.default
     files.forEach{ path in
       do {
-        try fileMgr.removeItem(atPath: path)
+        try ShareAttachmentCache.remove(URL(fileURLWithPath: path))
       } catch {
         print("Error deleting file \(path)")
       }
@@ -58,27 +58,22 @@ class LocalFileManager {
   }
   
   func saveAttachment(url: URL, type: AttachmentType) -> AttachmentModel? {
-    let fileMgr = FileManager.default
-    let fileName = url.lastPathComponent
-    let tempFileURL = cacheURL?
-      .appendingPathComponent(fileName)
-    
+    guard let cacheURL = cacheURL,
+          let staged = try? ShareAttachmentCache.stage(url, in: cacheURL) else {return nil}
+    return attachment(at: staged, type: type)
+  }
+
+  private func attachment(at url: URL, type: AttachmentType) -> AttachmentModel? {
     do {
-      if (tempFileURL != url) {
-        try? FileManager.default.removeItem(at: tempFileURL!)
-        try fileMgr.copyItem(at: url, to: tempFileURL!)
-      }
-      
-      let attr = try fileMgr.attributesOfItem(atPath: (tempFileURL?.path)!) as NSDictionary
-      let attachment = AttachmentModel(
-        fileName: fileName,
+      let attr = try FileManager.default.attributesOfItem(atPath: url.path) as NSDictionary
+      return AttachmentModel(
+        fileName: url.lastPathComponent,
         fileSize: Int64(attr.fileSize()),
-        fileUrl: tempFileURL!,
+        fileUrl: url,
         type: type
       )
-      
-      return attachment
     } catch {
+      try? ShareAttachmentCache.remove(url)
       return nil
     }
   }
@@ -90,7 +85,7 @@ class LocalFileManager {
     else {return nil}
     
     if (try? data.write(to: tempImageURL)) != nil {
-      return saveAttachment(url: tempImageURL, type: .image)
+      return attachment(at: tempImageURL, type: .image)
     }
     
     return nil
