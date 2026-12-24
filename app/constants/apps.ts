@@ -42,6 +42,7 @@ export const AppFieldTypes: { [name: string]: AppFieldType } = {
     CHECKBOX_GROUP: 'checkbox_group',
     CHECKBOX_MATRIX: 'checkbox_matrix',
     ACTION_BUTTON: 'action_button',
+    PREVIEW: 'preview',
     COLLAPSIBLE: 'collapsible',
 };
 

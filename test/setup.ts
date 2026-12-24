@@ -131,6 +131,10 @@ jest.mock('@react-native-documents/viewer', () => ({
     viewDocument: jest.fn(),
 }));
 
+jest.mock('@mattermost/pdf-page-renderer', () => ({
+    renderFirstPage: jest.fn(),
+}));
+
 jest.mock('@mattermost/react-native-turbo-log', () => ({
     configure: jest.fn(),
     logDebug: jest.fn(),
