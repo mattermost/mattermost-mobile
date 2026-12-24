@@ -14,6 +14,7 @@ import Archived from './archived';
 import DraftHandler from './draft_handler';
 import ReadOnly from './read_only';
 
+import type {DmGmScope} from '@store/dm_gm_access_store';
 import type {AvailableScreens} from '@typings/screens/navigation';
 
 const AUTOCOMPLETE_ADJUST = -5;
@@ -24,7 +25,9 @@ type Props = {
     channelIsArchived?: boolean;
     channelIsReadOnly: boolean;
     deactivatedChannel: boolean;
+    dmGmWriteScope?: DmGmScope;
     files?: FileInfo[];
+    isDmGm: boolean;
     isSearch?: boolean;
     message?: string;
     rootId?: string;
@@ -44,7 +47,9 @@ function PostDraft({
     channelIsArchived,
     channelIsReadOnly,
     deactivatedChannel,
+    dmGmWriteScope,
     files,
+    isDmGm,
     isSearch,
     message = '',
     rootId = '',
@@ -101,6 +106,8 @@ function PostDraft({
             <ReadOnly
                 testID={readOnlyTestID}
                 writeDenied={writeDenied}
+                isDmGm={isDmGm}
+                dmGmWriteScope={dmGmWriteScope}
             />
         );
     }

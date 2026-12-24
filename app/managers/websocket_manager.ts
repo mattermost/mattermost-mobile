@@ -18,6 +18,7 @@ import {General} from '@constants';
 import DatabaseManager from '@database/manager';
 import {getCurrentUserId} from '@queries/servers/system';
 import {queryAllUsers} from '@queries/servers/user';
+import DmGmAccessStore from '@store/dm_gm_access_store';
 import RenderPermissionsStore from '@store/render_permissions_store';
 import {toMilliseconds} from '@utils/datetime';
 import {isMainActivity} from '@utils/helpers';
@@ -278,6 +279,7 @@ class WebsocketManagerSingleton {
         logDebug('WebSocketManager.expireNetworkBoundDecisions: network changed, cached permission decisions marked for refetch on servers', serverUrls.length);
         for (const serverUrl of serverUrls) {
             RenderPermissionsStore.expireServer(serverUrl);
+            DmGmAccessStore.expireServer(serverUrl);
         }
     };
 

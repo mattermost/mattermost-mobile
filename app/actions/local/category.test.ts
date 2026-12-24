@@ -11,9 +11,11 @@ import {
     storeCategories,
     toggleCollapseCategory,
     addChannelToDefaultCategory,
+    addDirectChannelsToDefaultCategories,
 } from './category';
 
 import type ServerDataOperator from '@database/operator/server_data_operator';
+import type CategoryChannelModel from '@typings/database/models/servers/category_channel';
 import type ChannelModel from '@typings/database/models/servers/channel';
 
 describe('category local actions', () => {
@@ -269,6 +271,46 @@ describe('category local actions', () => {
 
         it('error - database not prepared', async () => {
             const {error} = await addChannelToDefaultCategory('', channel);
+            expect(error).toBeDefined();
+        });
+    });
+
+    describe('addDirectChannelsToDefaultCategories', () => {
+        const serverUrl = 'baseHandler.test.com';
+        const teamIds = ['team_id_1', 'team_id_2'];
+
+        afterEach(async () => {
+            await DatabaseManager.destroyServerDatabase(serverUrl);
+        });
+
+        it('should add the conversations to every team\'s Direct Messages category only', async () => {
+            await DatabaseManager.init([serverUrl]);
+            const operator = DatabaseManager.serverDatabases[serverUrl]!.operator;
+            await operator.handleTeam({teams: teamIds.map((id) => ({id} as Team)), prepareRecordsOnly: false});
+            await operator.handleMyTeam({myTeams: teamIds.map((id) => ({id, roles: 'team_user'})), prepareRecordsOnly: false});
+            await operator.handleCategories({
+                categories: teamIds.flatMap((teamId) => [
+                    {id: `${teamId}_channels`, team_id: teamId, type: 'channels'} as Category,
+                    {id: `${teamId}_dms`, team_id: teamId, type: DMS_CATEGORY} as Category,
+                ]),
+                prepareRecordsOnly: false,
+            });
+
+            const {models, error} = await addDirectChannelsToDefaultCategories(serverUrl, ['dm1', 'gm1']);
+
+            expect(error).toBeUndefined();
+            expect(models).toHaveLength(4);
+            const rows = await operator.database.get<CategoryChannelModel>('CategoryChannel').query().fetch();
+            expect(rows.map((r) => `${r.categoryId}:${r.channelId}`).sort()).toEqual([
+                'team_id_1_dms:dm1',
+                'team_id_1_dms:gm1',
+                'team_id_2_dms:dm1',
+                'team_id_2_dms:gm1',
+            ]);
+        });
+
+        it('should return an error when the database is not prepared', async () => {
+            const {error} = await addDirectChannelsToDefaultCategories('', ['dm1']);
             expect(error).toBeDefined();
         });
     });

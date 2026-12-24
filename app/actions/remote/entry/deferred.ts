@@ -4,6 +4,7 @@
 import RNUtils from '@mattermost/rnutils';
 
 import {fetchMissingDirectChannelsInfo, fetchMyChannelsForTeam, type MyChannelsRequest} from '@actions/remote/channel';
+import {fetchDmGmDecisionsAfterSync} from '@actions/remote/dm_gm_access';
 import {fetchGroupsForMember} from '@actions/remote/groups';
 import {fetchPostsForUnreadChannels} from '@actions/remote/post';
 import {fetchRoles} from '@actions/remote/role';
@@ -135,7 +136,10 @@ export async function restDeferredAppEntryActions(
 
                 // previously we were deleting the models via processEntryModels, but we don't want to delete any
                 // teams or channels until we have fetched all the data for the team, which now is later in the code
-                processEntryModelsForDeletion({serverUrl, operator, teamData, chData: uniqueChannelsData, channelsFetchComplete});
+                // With no conversation left after sync, a policy may deny reading them all: the sidebar
+                // needs the session's decisions to hide the empty category.
+                processEntryModelsForDeletion({serverUrl, operator, teamData, chData: uniqueChannelsData, channelsFetchComplete}).
+                    then(() => fetchDmGmDecisionsAfterSync(serverUrl));
 
                 if (uniqueChannelsData?.channels?.length && uniqueChannelsData.memberships?.length && initialTeamId) {
                     if (isCRTEnabled && initialTeamId) {

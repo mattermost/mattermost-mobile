@@ -32,6 +32,7 @@ type Props = {
     hasGMasDMFeature: boolean;
     channelNotifyProps?: Partial<ChannelNotifyProps>;
     userNotifyProps?: Partial<UserNotifyProps> | null;
+    writeDenied: boolean;
 }
 
 const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
@@ -121,6 +122,7 @@ const DirectChannel = ({
     hasGMasDMFeature,
     channelNotifyProps,
     userNotifyProps,
+    writeDenied,
 }: Props) => {
     const serverUrl = useServerUrl();
     const styles = getStyleSheet(theme);
@@ -213,7 +215,7 @@ const DirectChannel = ({
             {message}
             <IntroOptions
                 channelId={channel.id}
-                header={true}
+                header={!writeDenied}
                 favorite={true}
                 canAddMembers={false}
             />

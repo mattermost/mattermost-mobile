@@ -4,7 +4,7 @@
 import {PortalHost} from '@gorhom/portal';
 import {useIsFocused} from '@react-navigation/native';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {useIntl} from 'react-intl';
+import {defineMessage, useIntl} from 'react-intl';
 import {type LayoutChangeEvent, StyleSheet} from 'react-native';
 import {SafeAreaView, useSafeAreaInsets, type Edge} from 'react-native-safe-area-context';
 
@@ -31,6 +31,7 @@ import {useDefaultHeaderHeight} from '@hooks/header';
 import {usePreventDoubleTap} from '@hooks/utils';
 import {TITLE_HEIGHT} from '@screens/bottom_sheet/content';
 import {bottomSheet, dismissBottomSheet, navigateBack} from '@screens/navigation';
+import {getDmGmCreateDenial, getStartDenialMessage} from '@utils/dm_gm_start';
 import {getFullErrorMessage} from '@utils/errors';
 import {bottomSheetSnapPoint} from '@utils/helpers';
 import {logError} from '@utils/log';
@@ -39,6 +40,11 @@ import AgentChatContent from './agent_chat_content';
 import AgentChatHeader from './header';
 
 import type AiBotModel from '@agents/types/database/models/ai_bot';
+
+const errorCreatingChannelMessage = defineMessage({
+    id: 'agents.chat.error_creating_channel',
+    defaultMessage: 'Failed to start conversation. Please try again.',
+});
 
 type Props = {
     bots: AiBotModel[];
@@ -154,10 +160,8 @@ const AgentChat = ({bots, selectedAgentId}: Props) => {
             );
 
             if (channelError || !data) {
-                setError(intl.formatMessage({
-                    id: 'agents.chat.error_creating_channel',
-                    defaultMessage: 'Failed to start conversation. Please try again.',
-                }));
+                const denial = getDmGmCreateDenial(serverUrl, channelError);
+                setError(intl.formatMessage(denial ? getStartDenialMessage(denial, 1) : errorCreatingChannelMessage));
                 return;
             }
 
