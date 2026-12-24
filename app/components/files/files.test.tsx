@@ -170,6 +170,38 @@ describe('Files', () => {
         expect(queryByTestId('image-row')).not.toBeVisible();
     });
 
+    it('should stack multiple audio files in rows instead of in the image row', async () => {
+        const filesInfo = [
+            TestHelper.fakeFileInfo({id: 'audio1', mime_type: 'audio/mp4'}),
+            TestHelper.fakeFileInfo({id: 'audio2', mime_type: 'audio/mp4'}),
+            TestHelper.fakeFileInfo({id: 'audio3', mime_type: 'audio/mp4'}),
+        ];
+        jest.mocked(useImageAttachments).mockImplementation((fi) => {
+            return useMemo(() => ({
+                images: [],
+                nonImages: fi,
+            }), [fi]);
+        });
+
+        const {getByTestId, queryByTestId} = render(
+            <Files
+                {...getBaseProps()}
+                filesInfo={filesInfo}
+            />,
+        );
+
+        await waitFor(() => {
+            expect(getByTestId('audio1')).toBeVisible();
+        });
+
+        expect(queryByTestId('image-row')).toBeNull();
+        expect(getByTestId('audio2')).toBeVisible();
+        expect(getByTestId('audio3')).toBeVisible();
+        expect(getByTestId('audio1-file-container')).toBeVisible();
+        expect(getByTestId('audio2-file-container')).toBeVisible();
+        expect(getByTestId('audio3-file-container')).toBeVisible();
+    });
+
     it('should have different opacity if failed', async () => {
         const baseProps = getBaseProps();
         baseProps.failed = true;
