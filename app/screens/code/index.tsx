@@ -59,6 +59,7 @@ const CodeScreen = ({code, language, textStyle}: CodeScreenProps) => {
         <View style={styles.flex}>
             <SyntaxHiglight
                 code={code}
+                fullScreen={true}
                 language={language}
                 selectable={managedConfig.copyAndPasteProtection !== 'true'}
                 textStyle={textStyle}
