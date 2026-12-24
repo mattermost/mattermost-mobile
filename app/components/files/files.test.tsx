@@ -10,7 +10,7 @@ import {Events} from '@constants';
 import {useIsTablet} from '@hooks/device';
 import {useImageAttachments} from '@hooks/files';
 import TestHelper from '@test/test_helper';
-import {fileExists, isImage, isVideo} from '@utils/file';
+import {fileExistsWithSize, isImage, isVideo} from '@utils/file';
 import {fileToGalleryItem, openGalleryAtIndex} from '@utils/gallery';
 import {getViewPortWidth} from '@utils/images';
 
@@ -45,7 +45,7 @@ jest.mock('@hooks/utils', () => ({
 }));
 
 jest.mock('@utils/file', () => ({
-    fileExists: jest.fn().mockResolvedValue(true),
+    fileExistsWithSize: jest.fn().mockReturnValue(true),
     isImage: jest.fn().mockReturnValue(true),
     isVideo: jest.fn().mockReturnValue(false),
 }));
@@ -105,8 +105,8 @@ describe('Files', () => {
         };
         jest.clearAllMocks();
 
-        // Mock fileExists to resolve immediately to avoid timing issues
-        jest.mocked(fileExists).mockImplementation(() => true);
+        // Mock fileExistsWithSize to resolve immediately to avoid timing issues
+        jest.mocked(fileExistsWithSize).mockImplementation(() => true);
     });
 
     it('should render attachments, with images in the image row', async () => {
@@ -718,21 +718,21 @@ describe('Files', () => {
             />,
         );
 
-        // fileExists should not be called since no files have localPath
+        // fileExistsWithSize should not be called since no files have localPath
         await act(async () => {
             await new Promise((resolve) => setTimeout(resolve, 0));
         });
 
-        expect(fileExists).not.toHaveBeenCalled();
+        expect(fileExistsWithSize).not.toHaveBeenCalled();
     });
 
     it('should validate files with localPath', async () => {
         const filesInfo = [
-            TestHelper.fakeFileInfo({id: '1', localPath: '/path/to/file1.png'}),
-            TestHelper.fakeFileInfo({id: '2', localPath: '/path/to/file2.png'}),
+            TestHelper.fakeFileInfo({id: '1', localPath: '/path/to/file1.png', size: 1111}),
+            TestHelper.fakeFileInfo({id: '2', localPath: '/path/to/file2.png', size: 2222}),
         ];
 
-        jest.mocked(fileExists).mockReturnValue(true);
+        jest.mocked(fileExistsWithSize).mockReturnValue(true);
         jest.mocked(useImageAttachments).mockImplementation((fi) => {
             return useMemo(() => ({
                 images: fi,
@@ -748,8 +748,8 @@ describe('Files', () => {
         );
 
         await waitFor(() => {
-            expect(fileExists).toHaveBeenCalledWith('/path/to/file1.png');
-            expect(fileExists).toHaveBeenCalledWith('/path/to/file2.png');
+            expect(fileExistsWithSize).toHaveBeenCalledWith('/path/to/file1.png', 1111);
+            expect(fileExistsWithSize).toHaveBeenCalledWith('/path/to/file2.png', 2222);
         });
     });
 
@@ -759,8 +759,8 @@ describe('Files', () => {
             TestHelper.fakeFileInfo({id: '2', localPath: '/invalid/path.png'}),
         ];
 
-        // Mock fileExists to return true for first file, false for second
-        jest.mocked(fileExists).
+        // Mock fileExistsWithSize to return true for first file, false for second
+        jest.mocked(fileExistsWithSize).
             mockReturnValueOnce(true).
             mockReturnValueOnce(false);
 
@@ -783,7 +783,7 @@ describe('Files', () => {
 
         // Wait for validation to complete
         await waitFor(() => {
-            expect(fileExists).toHaveBeenCalledTimes(2);
+            expect(fileExistsWithSize).toHaveBeenCalledTimes(2);
         });
 
         // After validation, useImageAttachments should receive updated filesInfo
@@ -797,12 +797,12 @@ describe('Files', () => {
 
     it('should only validate files with localPath', async () => {
         const filesInfo = [
-            TestHelper.fakeFileInfo({id: '1', localPath: '/path/to/file1.png'}),
+            TestHelper.fakeFileInfo({id: '1', localPath: '/path/to/file1.png', size: 1111}),
             TestHelper.fakeFileInfo({id: '2', localPath: ''}),
-            TestHelper.fakeFileInfo({id: '3', localPath: '/path/to/file3.png'}),
+            TestHelper.fakeFileInfo({id: '3', localPath: '/path/to/file3.png', size: 3333}),
         ];
 
-        jest.mocked(fileExists).mockReturnValue(true);
+        jest.mocked(fileExistsWithSize).mockReturnValue(true);
         jest.mocked(useImageAttachments).mockImplementation((fi) => {
             return useMemo(() => ({
                 images: fi,
@@ -818,10 +818,10 @@ describe('Files', () => {
         );
 
         await waitFor(() => {
-            // Should only call fileExists for files with localPath
-            expect(fileExists).toHaveBeenCalledTimes(2);
-            expect(fileExists).toHaveBeenCalledWith('/path/to/file1.png');
-            expect(fileExists).toHaveBeenCalledWith('/path/to/file3.png');
+            // Should only call fileExistsWithSize for files with localPath
+            expect(fileExistsWithSize).toHaveBeenCalledTimes(2);
+            expect(fileExistsWithSize).toHaveBeenCalledWith('/path/to/file1.png', 1111);
+            expect(fileExistsWithSize).toHaveBeenCalledWith('/path/to/file3.png', 3333);
         });
     });
 });

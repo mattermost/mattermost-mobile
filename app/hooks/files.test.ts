@@ -7,7 +7,7 @@ import {getLocalFileInfo} from '@actions/local/file';
 import {buildFilePreviewUrl, buildFileUrl, downloadFile} from '@actions/remote/file';
 import {useServerUrl} from '@context/server';
 import TestHelper from '@test/test_helper';
-import {fileExists, getLocalFilePathFromFile, isGif, isImage, isPdf, isVideo} from '@utils/file';
+import {fileExistsWithSize, getLocalFilePathFromFile, isGif, isImage, isPdf, isVideo} from '@utils/file';
 import {getImageSize} from '@utils/gallery';
 
 import {useChannelBookmarkFiles, useDownloadFileAndPreview, useImageAttachments} from './files';
@@ -26,7 +26,7 @@ jest.mock('@utils/file', () => ({
     isVideo: jest.fn(),
     isAudio: jest.fn(),
     isPdf: jest.fn(),
-    fileExists: jest.fn(),
+    fileExistsWithSize: jest.fn(),
     getLocalFilePathFromFile: jest.fn(),
     deleteFile: jest.fn(),
 }));
@@ -215,7 +215,7 @@ describe('useDownloadFileAndPreview', () => {
     beforeEach(() => {
         jest.mocked(useServerUrl).mockReturnValue(serverUrl);
         jest.spyOn(require('react-intl'), 'useIntl').mockReturnValue({formatMessage: jest.fn((d: any) => d.defaultMessage || d.id)});
-        jest.mocked(fileExists).mockReturnValue(false);
+        jest.mocked(fileExistsWithSize).mockReturnValue(false);
         jest.mocked(getLocalFilePathFromFile).mockReturnValue('/local/path/file.pdf');
         jest.mocked(isPdf).mockReturnValue(false);
     });
@@ -230,7 +230,7 @@ describe('useDownloadFileAndPreview', () => {
     it('should set downloading to true when file does not exist locally', async () => {
         const progressPromise: any = Object.assign(Promise.resolve(), {progress: jest.fn(), cancel: jest.fn()});
         jest.mocked(downloadFile).mockReturnValue(progressPromise);
-        jest.mocked(fileExists).mockReturnValue(false);
+        jest.mocked(fileExistsWithSize).mockReturnValue(false);
 
         const file = TestHelper.fakeFileInfo({id: 'file1', localPath: ''});
         const {result} = renderHook(() => useDownloadFileAndPreview(false));
@@ -244,7 +244,7 @@ describe('useDownloadFileAndPreview', () => {
 
     it('should open document directly when file exists locally', async () => {
         const {viewDocument} = require('@react-native-documents/viewer');
-        jest.mocked(fileExists).mockReturnValue(true);
+        jest.mocked(fileExistsWithSize).mockReturnValue(true);
 
         const file = TestHelper.fakeFileInfo({id: 'file1', localPath: '/local/existing/file.pdf'});
         const {result} = renderHook(() => useDownloadFileAndPreview(false));
@@ -256,9 +256,45 @@ describe('useDownloadFileAndPreview', () => {
         expect(viewDocument).toHaveBeenCalled();
     });
 
+    it('should not reuse a short cached file when reopening the document', async () => {
+        const {viewDocument} = require('@react-native-documents/viewer');
+
+        // The truncated file is on disk, so an existence-only check would reuse it.
+        jest.mocked(fileExistsWithSize).mockImplementation((_path, expectedSize) => expectedSize === undefined);
+        jest.mocked(downloadFile).mockReturnValue(Object.assign(
+            Promise.resolve(), {progress: jest.fn(), cancel: jest.fn()},
+        ) as unknown as ReturnType<typeof downloadFile>);
+
+        const file = TestHelper.fakeFileInfo({id: 'file1', localPath: '/local/truncated/file.pdf', size: 155000000});
+        const {result} = renderHook(() => useDownloadFileAndPreview(false));
+
+        await act(async () => {
+            result.current.toggleDownloadAndPreview(file);
+        });
+
+        expect(fileExistsWithSize).toHaveBeenCalledWith('/local/truncated/file.pdf', 155000000);
+
+        // The short file must be re-downloaded, not reused, and the fresh copy opened.
+        expect(downloadFile).toHaveBeenCalledWith(serverUrl, file.id, '/local/path/file.pdf');
+        expect(viewDocument).toHaveBeenCalledWith(expect.objectContaining({uri: '/local/path/file.pdf'}));
+    });
+
+    it('should check the cached file against the expected size before reusing it', async () => {
+        jest.mocked(fileExistsWithSize).mockReturnValue(true);
+
+        const file = TestHelper.fakeFileInfo({id: 'file1', localPath: '/local/existing/file.pdf', size: 155000000});
+        const {result} = renderHook(() => useDownloadFileAndPreview(false));
+
+        await act(async () => {
+            result.current.toggleDownloadAndPreview(file);
+        });
+
+        expect(fileExistsWithSize).toHaveBeenCalledWith('/local/existing/file.pdf', 155000000);
+    });
+
     it('should open pdf with previewPdf when enableSecureFilePreview is true and file is pdf', async () => {
         const {previewPdf: previewPdfMock} = require('@utils/navigation');
-        jest.mocked(fileExists).mockReturnValue(true);
+        jest.mocked(fileExistsWithSize).mockReturnValue(true);
         jest.mocked(isPdf).mockReturnValue(true);
 
         const file = TestHelper.fakeFileInfo({id: 'file1', localPath: '/local/file.pdf'});
@@ -278,7 +314,6 @@ describe('useDownloadFileAndPreview', () => {
             Promise.reject(new Error('network error')),
             {progress: jest.fn(), cancel: jest.fn()},
         ) as unknown as ReturnType<typeof downloadFile>);
-        jest.mocked(fileExists).mockReturnValue(false);
 
         const file = TestHelper.fakeFileInfo({id: 'file1', localPath: ''});
         const {result} = renderHook(() => useDownloadFileAndPreview(false));
