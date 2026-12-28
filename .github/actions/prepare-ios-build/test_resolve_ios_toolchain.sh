@@ -46,12 +46,16 @@ FAKE
 #!/usr/bin/env bash
 [[ "$1" == "-s" ]] || exit 2
 echo "${2%/Contents/Developer}" > "${FAKE_STATE}/selected"
+rm -f "${FAKE_STATE}/no_xcode"
 FAKE
     cat > "${work}/bin/xcrun" <<'FAKE'
 #!/usr/bin/env bash
 app="$(active_app)"
 case "$*" in
-    "--sdk iphonesimulator --show-sdk-version") cat "${app}/sdk" ;;
+    "--sdk iphonesimulator --show-sdk-version")
+        [[ ! -f "${FAKE_STATE}/no_xcode" ]] || exit 1
+        cat "${app}/sdk"
+        ;;
     "simctl list runtimes")
         echo x >> "${FAKE_STATE}/simctl_calls"
         if [[ "$(wc -l < "${FAKE_STATE}/simctl_calls" | tr -d ' ')" -le "${FAKE_CORESIM_FAIL_FIRST:-0}" ]]; then
@@ -67,7 +71,12 @@ FAKE
 #!/usr/bin/env bash
 app="$(active_app)"
 case "$*" in
-    "-version") echo "Xcode $(cat "${app}/version")"; echo "Build version 1" ;;
+    "-version")
+        # A selected Command Line Tools has no xcodebuild to speak of: it fails.
+        [[ ! -f "${FAKE_STATE}/no_xcode" ]] || { echo "xcode-select: error: tool 'xcodebuild' requires Xcode" >&2; exit 1; }
+        echo "Xcode $(cat "${app}/version")"
+        echo "Build version 1"
+        ;;
     "-downloadPlatform iOS"*)
         echo "$*" >> "${FAKE_STATE}/downloads"
         if [[ "$(wc -l < "${FAKE_STATE}/downloads" | tr -d ' ')" -le "${FAKE_DOWNLOAD_FAIL_FIRST:-0}" ]]; then
@@ -198,6 +207,14 @@ new_case
 echo 26.9 > "${APPLICATIONS_DIR}/Xcode_27.3.app/version"
 run_resolver
 check "fails the job" 1 "${status}"
+
+echo "== no usable Xcode is selected (the Command Line Tools): the resolver selects one, it does not stop silently"
+new_case
+touch "${FAKE_STATE}/no_xcode"
+run_resolver
+check "exits 0" 0 "${status}"
+check "says it switched" "1" "$(grep -c 'Switching Xcode' "${case_dir}/log")"
+check "selects the newest Xcode 27" "${APPLICATIONS_DIR}/Xcode_27.3.app" "$(cat "${FAKE_STATE}/selected")"
 
 echo "== no Xcode of the expected major on the image"
 new_case

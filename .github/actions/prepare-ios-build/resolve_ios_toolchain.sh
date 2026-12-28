@@ -127,7 +127,8 @@ resolve_xcode() {
     local current current_xcode app source xcode_version
 
     current="$(active_sdk_version)"
-    current_xcode="$(xcodebuild -version 2> /dev/null | sed -n '1s/^Xcode //p')"
+    # "|| true": with no usable Xcode selected, xcodebuild fails and set -e would end the script before it can select one.
+    current_xcode="$(xcodebuild -version 2> /dev/null | sed -n '1s/^Xcode //p' || true)"
     # Kept only when both its SDK and its own version meet the minimums.
     if major_at_least "${current}" "${IOS_SDK_MAJOR}" && major_at_least "${current_xcode}" "${XCODE_MAJOR}"; then
         source="image"
@@ -146,7 +147,7 @@ resolve_xcode() {
     sdk_version="$(active_sdk_version)"
     major_at_least "${sdk_version}" "${IOS_SDK_MAJOR}" || fail "the active Xcode's iOS SDK is '${sdk_version:-none}', expected ${IOS_SDK_MAJOR} or newer"
 
-    xcode_version="$(xcodebuild -version 2> /dev/null | sed -n '1s/^Xcode //p')"
+    xcode_version="$(xcodebuild -version 2> /dev/null | sed -n '1s/^Xcode //p' || true)"
     major_at_least "${xcode_version}" "${XCODE_MAJOR}" || fail "the active Xcode is '${xcode_version:-unknown}', expected ${XCODE_MAJOR} or newer"
     emit_output xcode_version "${xcode_version}"
     emit_output sdk_version "${sdk_version}"
