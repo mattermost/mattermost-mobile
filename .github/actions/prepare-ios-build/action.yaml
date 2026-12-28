@@ -19,6 +19,10 @@ outputs:
     description: "'true' when the runner image lacked the iOS Simulator runtime, or the cached Node or Ruby, and it is downloaded"
     value: ${{ steps.ios-toolchain.outputs.toolchain_downloaded == 'true' || steps.node-ruby.outputs.toolchain_downloaded == 'true' }}
 
+  runtime-source:
+    description: "'image' when the iOS Simulator runtime of the active SDK was already installed, 'downloaded' when it was downloaded"
+    value: ${{ steps.ios-toolchain.outputs.runtime_source }}
+
 runs:
   using: composite
   steps:
