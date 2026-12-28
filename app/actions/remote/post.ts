@@ -5,7 +5,7 @@
 /* eslint-disable max-lines */
 
 import {deletePostsForChannel, markChannelAsUnread, updateLastPostAt} from '@actions/local/channel';
-import {addPostAcknowledgement, batchRecordsAndDeleteRevokedFiles, hasUnverifiedAttachmentPosts, removePost, removePostAcknowledgement, storePostsForChannel} from '@actions/local/post';
+import {addPostAcknowledgement, batchRecordsAndDeleteRevokedFiles, hasUnverifiedAttachmentPosts, removePost, removePostAcknowledgement, removePosts, storePostsForChannel} from '@actions/local/post';
 import {addRecentReaction} from '@actions/local/reactions';
 import {captureRedactionEpoch} from '@actions/local/redaction';
 import {createThreadFromNewPost} from '@actions/local/thread';
@@ -18,7 +18,7 @@ import NetworkManager from '@managers/network_manager';
 import {getMyChannel, prepareMissingChannelsForAllTeams, queryAllMyChannel} from '@queries/servers/channel';
 import {queryAllCustomEmojis} from '@queries/servers/custom_emoji';
 import {getFilesByIds, queryFilesForPost} from '@queries/servers/file';
-import {getPostById, getRecentPostsInChannel, queryPostsInChannel} from '@queries/servers/post';
+import {getPostById, getRecentPostsInChannel, queryDeletedPostsInChannel, queryPostsInChannel} from '@queries/servers/post';
 import {getPostAttributesPropertyGroup, isPostAttributesEnabled} from '@queries/servers/properties';
 import {getCurrentUserId} from '@queries/servers/system';
 import {getIsCRTEnabled, prepareThreadsFromReceivedPosts} from '@queries/servers/thread';
@@ -376,6 +376,16 @@ export async function fetchPostsForChannel(serverUrl: string, channelId: string,
         }
         if (!fetchOnly && actionType === ActionType.POSTS.RECEIVED_IN_CHANNEL) {
             EphemeralStore.setPostAttributeValuesSynced(serverUrl, channelId);
+        }
+
+        // The native push code stores deleted posts as rows with delete_at set and moves lastFetchedAt
+        // past them, and a permanently deleted post is never returned by the server again. In both
+        // cases no since-fetch reports the deletion, so remove those rows here or they never go away.
+        if (!fetchOnly && actionType === ActionType.POSTS.RECEIVED_SINCE) {
+            const deletedPosts = await queryDeletedPostsInChannel(database, channelId).fetch();
+            if (deletedPosts.length) {
+                await removePosts(serverUrl, deletedPosts);
+            }
         }
 
         // A since-fetch is the only path that receives deletions, and handlePosts destroys

@@ -1398,6 +1398,58 @@ describe('get posts', () => {
         expect(await getRecentPostsInChannel(database, channelId)).not.toHaveLength(0);
     });
 
+    describe('fetchPostsForChannel - deleted posts the server no longer reports', () => {
+        const live = TestHelper.fakePost({channel_id: channelId, id: 'live', user_id: user1.id, create_at: 5000, update_at: 5000});
+        const stuck = TestHelper.fakePost({channel_id: channelId, id: 'stuck', user_id: user1.id, create_at: 4000, update_at: 4000});
+        const elsewhere = TestHelper.fakePost({channel_id: 'otherchannelid', id: 'elsewhere', user_id: user1.id, create_at: 4500, update_at: 4500});
+
+        beforeEach(async () => {
+            await operator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.CURRENT_USER_ID, value: user1.id}], prepareRecordsOnly: false});
+            await operator.handleChannel({channels: [channel1], prepareRecordsOnly: false});
+            await operator.handleMyChannel({channels: [channel1], myChannels: [channelMember1], prepareRecordsOnly: false});
+            await operator.handlePosts({
+                actionType: ActionType.POSTS.RECEIVED_IN_CHANNEL,
+                order: [live.id, stuck.id],
+                posts: [live, stuck],
+                prepareRecordsOnly: false,
+            });
+            await operator.handlePosts({
+                actionType: ActionType.POSTS.RECEIVED_IN_CHANNEL,
+                order: [elsewhere.id],
+                posts: [elsewhere],
+                prepareRecordsOnly: false,
+            });
+
+            // What the native push code leaves behind: rows with delete_at set
+            const database = DatabaseManager.serverDatabases[serverUrl]!.database;
+            const rows = await queryPostsById(database, [stuck.id, elsewhere.id]).fetch();
+            await database.write(async () => {
+                await Promise.all(rows.map((row) => row.update((p) => {
+                    p.deleteAt = 6000;
+                })));
+            });
+
+            mockClient.getPostsSince.mockImplementationOnce(jest.fn(() => ({posts: {}, order: []})));
+        });
+
+        it('should remove them from the opened channel only', async () => {
+            const {error} = await fetchPostsForChannel(serverUrl, channelId);
+
+            const database = DatabaseManager.serverDatabases[serverUrl]!.database;
+            expect(error).toBeUndefined();
+            expect(await getPostById(database, stuck.id)).toBeUndefined();
+            expect(await getPostById(database, live.id)).toBeDefined();
+            expect(await getPostById(database, elsewhere.id)).toBeDefined();
+        });
+
+        it('should keep them when only fetching', async () => {
+            await fetchPostsForChannel(serverUrl, channelId, true);
+
+            const database = DatabaseManager.serverDatabases[serverUrl]!.database;
+            expect(await getPostById(database, stuck.id)).toBeDefined();
+        });
+    });
+
     it('refreshPostsForChannel - should do a plain fetch and keep cached posts when not blank', async () => {
         await operator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.CURRENT_USER_ID, value: user1.id}], prepareRecordsOnly: false});
         await operator.handleMyChannel({channels: [channel1], myChannels: [channelMember1], prepareRecordsOnly: false});

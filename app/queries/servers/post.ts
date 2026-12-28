@@ -132,6 +132,13 @@ export const queryPostsInChannel = (database: Database, channelId: string) => {
     );
 };
 
+export const queryDeletedPostsInChannel = (database: Database, channelId: string) => {
+    return database.get<PostModel>(POST).query(
+        Q.where('channel_id', channelId),
+        Q.where('delete_at', Q.gt(0)),
+    );
+};
+
 export const queryPostsInThread = (database: Database, rootId: string, sorted = false, includeDeleted = false) => {
     const clauses: Q.Clause[] = [Q.where('root_id', rootId)];
     if (!includeDeleted) {
