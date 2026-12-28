@@ -171,6 +171,107 @@ describe('thread remote actions', () => {
             expect(result2.models?.length).toBe(1); // 1 team thread sync
         });
 
+        it('syncTeamThreads - clears stale unread counts for threads read on another device', async () => {
+            await operator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.CURRENT_USER_ID, value: user1.id}], prepareRecordsOnly: false});
+            await operator.handleUsers({users: [user1], prepareRecordsOnly: false});
+            await operator.handleChannel({
+                channels: [
+                    TestHelper.fakeChannel({id: channelId, team_id: team.id}),
+                    TestHelper.fakeChannel({id: 'dmchannel1', team_id: '', type: 'D'}),
+                ],
+                prepareRecordsOnly: false,
+            });
+            const unreadTeamThread: ThreadWithLastFetchedAt = {
+                ...thread1,
+                id: 'unread-team-thread',
+                is_following: true,
+                last_reply_at: 10,
+                last_viewed_at: 5,
+                lastFetchedAt: 10,
+                unread_replies: 3,
+                unread_mentions: 1,
+                post: TestHelper.fakePost({id: 'unread-team-thread', channel_id: channelId, user_id: user1.id, create_at: 10}),
+            };
+            const unreadDmThread: ThreadWithLastFetchedAt = {
+                ...thread1,
+                id: 'unread-dm-thread',
+                is_following: true,
+                last_reply_at: 10,
+                last_viewed_at: 5,
+                lastFetchedAt: 10,
+                unread_replies: 2,
+                unread_mentions: 0,
+                post: TestHelper.fakePost({id: 'unread-dm-thread', channel_id: 'dmchannel1', user_id: user1.id, create_at: 10}),
+            };
+            await operator.handlePosts({
+                actionType: ActionType.POSTS.RECEIVED_IN_CHANNEL,
+                order: [unreadTeamThread.id, unreadDmThread.id],
+                posts: [unreadTeamThread.post, unreadDmThread.post],
+                prepareRecordsOnly: false,
+            });
+            await operator.handleThreads({threads: [unreadTeamThread, unreadDmThread], prepareRecordsOnly: false, teamId: team.id});
+            await operator.handleTeamThreadsSync({data: [{id: team.id, earliest: 1, latest: 10}], prepareRecordsOnly: false});
+
+            const database = DatabaseManager.serverDatabases[serverUrl]!.database;
+
+            // Server reports no unread threads and no new threads since latest.
+            jest.mocked(mockClient.getThreads).mockResolvedValue({threads: [], total: 0, total_unread_mentions: 0, total_unread_threads: 0});
+
+            // With excludeDirect: true, only the team thread is reconciled; DM stays unread.
+            const excludeDirectResult = await syncTeamThreads(serverUrl, team.id, {excludeDirect: true});
+            expect(excludeDirectResult.error).toBeFalsy();
+            expect((await getThreadById(database, unreadTeamThread.id))?.unreadReplies).toBe(0);
+            expect((await getThreadById(database, unreadTeamThread.id))?.unreadMentions).toBe(0);
+            expect((await getThreadById(database, unreadDmThread.id))?.unreadReplies).toBe(2);
+
+            // With excludeDirect: false, DM/GM threads are reconciled too.
+            const includeDirectResult = await syncTeamThreads(serverUrl, team.id, {excludeDirect: false});
+            expect(includeDirectResult.error).toBeFalsy();
+            expect((await getThreadById(database, unreadDmThread.id))?.unreadReplies).toBe(0);
+
+            jest.mocked(mockClient.getThreads).mockImplementation(() => Promise.resolve({threads, total: threads.length, total_unread_mentions: 0, total_unread_threads: 0}));
+        });
+
+        it('syncTeamThreads - keeps local unread counts when unread fetch fails', async () => {
+            await operator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.CURRENT_USER_ID, value: user1.id}], prepareRecordsOnly: false});
+            await operator.handleUsers({users: [user1], prepareRecordsOnly: false});
+            await operator.handleChannel({
+                channels: [TestHelper.fakeChannel({id: channelId, team_id: team.id})],
+                prepareRecordsOnly: false,
+            });
+            const unreadTeamThread: ThreadWithLastFetchedAt = {
+                ...thread1,
+                id: 'unread-on-error',
+                is_following: true,
+                last_reply_at: 10,
+                last_viewed_at: 5,
+                lastFetchedAt: 10,
+                unread_replies: 2,
+                unread_mentions: 1,
+                post: TestHelper.fakePost({id: 'unread-on-error', channel_id: channelId, user_id: user1.id, create_at: 10}),
+            };
+            await operator.handlePosts({
+                actionType: ActionType.POSTS.RECEIVED_IN_CHANNEL,
+                order: [unreadTeamThread.id],
+                posts: [unreadTeamThread.post],
+                prepareRecordsOnly: false,
+            });
+            await operator.handleThreads({threads: [unreadTeamThread], prepareRecordsOnly: false, teamId: team.id});
+            await operator.handleTeamThreadsSync({data: [{id: team.id, earliest: 1, latest: 10}], prepareRecordsOnly: false});
+
+            jest.mocked(mockClient.getThreads).mockRejectedValueOnce(new Error('unread fetch failed'));
+
+            const result = await syncTeamThreads(serverUrl, team.id);
+            expect(result.error).toBeTruthy();
+
+            const database = DatabaseManager.serverDatabases[serverUrl]!.database;
+            const threadRecord = await getThreadById(database, unreadTeamThread.id);
+            expect(threadRecord?.unreadReplies).toBe(2);
+            expect(threadRecord?.unreadMentions).toBe(1);
+
+            jest.mocked(mockClient.getThreads).mockImplementation(() => Promise.resolve({threads, total: threads.length, total_unread_mentions: 0, total_unread_threads: 0}));
+        });
+
         it('syncThreadsIfNeeded - handle error', async () => {
             const result = await syncThreadsIfNeeded('foo', true, []);
             expect(result).toBeDefined();

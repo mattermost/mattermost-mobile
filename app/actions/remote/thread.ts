@@ -11,7 +11,7 @@ import AppsManager from '@managers/apps_manager';
 import NetworkManager from '@managers/network_manager';
 import {getPostById} from '@queries/servers/post';
 import {getConfigValue, getCurrentChannelId, getCurrentTeamId} from '@queries/servers/system';
-import {getIsCRTEnabled, getThreadById, getTeamThreadsSyncData} from '@queries/servers/thread';
+import {getIsCRTEnabled, getThreadById, getTeamThreadsSyncData, queryThreads} from '@queries/servers/thread';
 import {getCurrentUser} from '@queries/servers/user';
 import {getFullErrorMessage} from '@utils/errors';
 import {deleteDownloadedFiles} from '@utils/file';
@@ -372,6 +372,7 @@ export const syncTeamThreads = async (
         } as TeamThreadsSync;
 
         const threads: Thread[] = [];
+        let unreadThreadsResult: Thread[] | undefined;
 
         /**
          * If Syncing for the first time,
@@ -402,6 +403,8 @@ export const syncTeamThreads = async (
             if (allUnreadThreads.error || latestThreads.error) {
                 return {error: allUnreadThreads.error || latestThreads.error};
             }
+
+            unreadThreadsResult = allUnreadThreads.threads;
 
             if (latestThreads.threads?.length) {
                 // We are fetching the threads for the first time. We get "latest" and "earliest" values.
@@ -440,6 +443,9 @@ export const syncTeamThreads = async (
             if (allNewThreads.error) {
                 return {error: allNewThreads.error};
             }
+            if (!allUnreadThreads.error) {
+                unreadThreadsResult = allUnreadThreads.threads;
+            }
             if (allNewThreads.threads?.length) {
                 // As we are syncing, we get all new threads and we will update the "latest" value.
                 const {latestThread} = getThreadsListEdges(allNewThreads.threads);
@@ -476,17 +482,40 @@ export const syncTeamThreads = async (
                     models.push(...updateModels);
                 }
             }
+        }
 
-            if (!fetchOnly && models?.length) {
-                try {
-                    await operator.batchRecords(models, 'syncTeamThreads', true);
-                    deleteDownloadedFiles(serverUrl, revokedFiles);
-                } catch (err) {
-                    if (__DEV__) {
-                        throw err;
-                    }
-                    return {error: err};
+        // Reconcile locally unread threads that were read on another device and thus
+        // omitted from both the unread-only query and the `since` incremental query.
+        if (unreadThreadsResult) {
+            const unreadIds = new Set(unreadThreadsResult.map((t) => t.id));
+            const receivedIds = new Set(threads.map((t) => t.id));
+            const localUnreadThreads = await queryThreads(database, {
+                teamId,
+                onlyUnreads: true,
+                includeDmGm: !excludeDirect,
+            }).fetch();
+
+            for (const localThread of localUnreadThreads) {
+                if (!unreadIds.has(localThread.id) && !receivedIds.has(localThread.id)) {
+                    models.push(localThread.prepareUpdate((record) => {
+                        record.unreadReplies = 0;
+                        record.unreadMentions = 0;
+                        record.lastViewedAt = Math.max(record.lastViewedAt, record.lastReplyAt);
+                        record.viewedAt = Math.max(record.viewedAt, record.lastReplyAt);
+                    }));
                 }
+            }
+        }
+
+        if (!fetchOnly && models?.length) {
+            try {
+                await operator.batchRecords(models, 'syncTeamThreads', true);
+                deleteDownloadedFiles(serverUrl, revokedFiles);
+            } catch (err) {
+                if (__DEV__) {
+                    throw err;
+                }
+                return {error: err};
             }
         }
         return {error: false, models, revokedFiles};
