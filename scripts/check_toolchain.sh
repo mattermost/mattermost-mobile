@@ -202,9 +202,10 @@ if [[ "${check_ios}" == "1" && -f "${ios_conf}" ]]; then
     [[ -n "${xcode_expected}" ]] && report "Xcode" "${xcode_found}" "${xcode_expected}" "${xcode_expected}+" "Install Xcode ${xcode_expected} or newer and select it: sudo xcode-select -s /Applications/Xcode.app."
     if [[ -n "${ios_sdk_expected}" && -n "${xcode_found}" ]]; then
         report "iOS SDK" "${ios_sdk_found}" "${ios_sdk_expected}" "${ios_sdk_expected}+" "Select an Xcode that ships the iOS ${ios_sdk_expected} SDK: sudo xcode-select -s /Applications/Xcode.app."
-        ios_runtimes=""
-        command -v xcrun > /dev/null 2>&1 && ios_runtimes="$(xcrun simctl list runtimes 2> /dev/null)"
-        if [[ -n "${ios_sdk_found}" && -n "${ios_runtimes}" ]] && ! grep -qE "iOS ${ios_sdk_found//./\\.}( |$)" <<< "${ios_runtimes}"; then
+        if ! command -v xcrun > /dev/null 2>&1 || ! ios_runtimes="$(xcrun simctl list runtimes 2> /dev/null)"; then
+            lines+=("  ! iOS Simulator runtime: could not list the installed runtimes (xcrun simctl list runtimes failed), so iOS ${ios_sdk_found:-?} was not checked")
+            warnings=$((warnings + 1))
+        elif [[ -n "${ios_sdk_found}" ]] && ! grep -qE "iOS ${ios_sdk_found//./\\.}( |$)" <<< "${ios_runtimes}"; then
             lines+=("  ! iOS Simulator runtime: iOS ${ios_sdk_found} is not installed (CI uses the image's). Install it: Xcode > Settings > Components, or: xcodebuild -downloadPlatform iOS")
             warnings=$((warnings + 1))
         fi

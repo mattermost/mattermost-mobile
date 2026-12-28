@@ -185,6 +185,14 @@ new_ios_case 27.3 27.3 27.2
 run_ios
 check "warns and names the download" "1" "$(grep -c '! iOS Simulator runtime: iOS 27.3 is not installed' <<< "${out}")"
 
+echo "== iOS: the runtime query fails"
+new_ios_case 27.3 27.3 27.3
+printf '#!/bin/sh\ncase "$*" in\n  "--sdk iphonesimulator --show-sdk-version") echo 27.3 ;;\n  *) exit 1 ;;\nesac\n' > "${case_dir}/bin/xcrun"
+run_ios
+check "warns that the runtime could not be checked" "1" "$(grep -c '! iOS Simulator runtime: could not list the installed runtimes' <<< "${out}")"
+run_ios --strict
+check "--strict exits 1" 1 "${status}"
+
 echo "== iOS: Xcode not installed"
 new_ios_case 27.3 27.3 27.3
 rm "${case_dir}/bin/xcodebuild"

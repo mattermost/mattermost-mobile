@@ -68,12 +68,16 @@ FAKE
 app="$(active_app)"
 case "$*" in
     "-version") echo "Xcode $(cat "${app}/version")"; echo "Build version 1" ;;
-    "-downloadPlatform iOS")
-        echo x >> "${FAKE_STATE}/downloads"
+    "-downloadPlatform iOS"*)
+        echo "$*" >> "${FAKE_STATE}/downloads"
         if [[ "$(wc -l < "${FAKE_STATE}/downloads" | tr -d ' ')" -le "${FAKE_DOWNLOAD_FAIL_FIRST:-0}" ]]; then
             exit 1
         fi
-        echo "iOS ${FAKE_DOWNLOAD_INSTALLS:-$(cat "${app}/sdk")} (x) - ID" >> "${FAKE_STATE}/runtimes"
+        # Asked for a version, it installs that one; untargeted, it installs Xcode's bundled one (FAKE_DOWNLOAD_INSTALLS).
+        args="$*"
+        wanted=""
+        [[ "${args}" == *"-buildVersion "* ]] && wanted="${args##*-buildVersion }"
+        echo "iOS ${FAKE_DOWNLOAD_INSTALLS:-${wanted:-$(cat "${app}/sdk")}} (x) - ID" >> "${FAKE_STATE}/runtimes"
         ;;
     *) exit 2 ;;
 esac
@@ -179,7 +183,17 @@ echo "iOS 28.0 (x) - ID" >> "${FAKE_STATE}/runtimes"
 run_resolver
 check "selects 28.0" "${APPLICATIONS_DIR}/Xcode_28.0.app" "$(cat "${FAKE_STATE}/selected")"
 
-echo "== the Xcode's own version is below the minimum although its SDK is not"
+echo "== the active Xcode's own version is below the minimum although its SDK is not: another Xcode is selected"
+new_case
+echo 26.9 > "${APPLICATIONS_DIR}/Xcode_27.3.app/version"
+make_app Xcode_28.0.app 28.0 28.0
+echo "iOS 28.0 (x) - ID" >> "${FAKE_STATE}/runtimes"
+export XCODE_MAJOR=28 IOS_SDK_MAJOR=27
+run_resolver
+check "exits 0" 0 "${status}"
+check "selects the Xcode that meets both minimums" "${APPLICATIONS_DIR}/Xcode_28.0.app" "$(cat "${FAKE_STATE}/selected")"
+
+echo "== the Xcode's own version is below the minimum and nothing better is installed"
 new_case
 echo 26.9 > "${APPLICATIONS_DIR}/Xcode_27.3.app/version"
 run_resolver
@@ -226,6 +240,12 @@ export FAKE_DOWNLOAD_FAIL_FIRST=9
 run_resolver
 check "fails the job" 1 "${status}"
 check "stops after the retries" 3 "$(downloads)"
+
+echo "== the download is asked for the SDK's version"
+new_case
+echo "iOS 26.4 (x) - ID" > "${FAKE_STATE}/runtimes"
+run_resolver
+check "passes -buildVersion with the SDK version" "-downloadPlatform iOS -buildVersion 27.3" "$(head -n 1 "${FAKE_STATE}/downloads")"
 
 echo "== download succeeds but installs another iOS"
 new_case

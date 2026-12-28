@@ -124,17 +124,19 @@ newest_installed_xcode() {
 # The Xcode the build uses: the active one when its SDK and its own version have at least the expected major, else the
 # newest one the image has of at least that major, selected for this and the later steps. Xcode itself is never downloaded.
 resolve_xcode() {
-    local current app source xcode_version
+    local current current_xcode app source xcode_version
 
     current="$(active_sdk_version)"
-    if major_at_least "${current}" "${IOS_SDK_MAJOR}"; then
+    current_xcode="$(xcodebuild -version 2> /dev/null | sed -n '1s/^Xcode //p')"
+    # Kept only when both its SDK and its own version meet the minimums.
+    if major_at_least "${current}" "${IOS_SDK_MAJOR}" && major_at_least "${current_xcode}" "${XCODE_MAJOR}"; then
         source="image"
     else
         app="$(newest_installed_xcode "${XCODE_MAJOR}")"
         if [[ -z "${app}" ]]; then
-            fail "no Xcode ${XCODE_MAJOR} or newer is installed (the active Xcode's iOS SDK is '${current:-none}'); run this job on the xcode-${XCODE_MAJOR} runner image"
+            fail "no Xcode ${XCODE_MAJOR} or newer is installed (the active Xcode is '${current_xcode:-none}', its iOS SDK '${current:-none}'); run this job on the xcode-${XCODE_MAJOR} runner image"
         fi
-        echo "Switching Xcode from the default (iOS SDK ${current:-none}) to ${app##*/}"
+        echo "Switching Xcode from the default (${current_xcode:-none}, iOS SDK ${current:-none}) to ${app##*/}"
         ${SUDO:+${SUDO} }xcode-select -s "${app}/Contents/Developer"
         export DEVELOPER_DIR="${app}/Contents/Developer"
         emit_env DEVELOPER_DIR "${DEVELOPER_DIR}"
@@ -186,9 +188,9 @@ resolve_runtime() {
         source=""
         for ((attempt = 1; attempt <= INSTALL_RETRIES; attempt++)); do
             echo "::group::xcodebuild -downloadPlatform iOS (attempt ${attempt}/${INSTALL_RETRIES})"
-            # The download can exit 0 and install a different iOS (it follows Xcode's bundled SDK, which can lag), so the
-            # exact version is checked again instead of failing later with "Ineligible destinations".
-            if xcodebuild -downloadPlatform iOS < /dev/null && runtime_installed; then
+            # The version is asked for: without it the download follows Xcode's bundled SDK, which can lag. It is still
+            # checked afterwards instead of failing later with "Ineligible destinations".
+            if xcodebuild -downloadPlatform iOS -buildVersion "${sdk_version}" < /dev/null && runtime_installed; then
                 echo "::endgroup::"
                 source="downloaded"
                 break
