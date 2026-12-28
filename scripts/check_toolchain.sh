@@ -7,12 +7,19 @@
 #   scripts/check_toolchain.sh --strict   exit 1 when something is older than CI's or missing
 #
 # CI's versions come from the files CI reads: .nvmrc, .ruby-version, android/gradle/wrapper/gradle-wrapper.properties and
-# .github/actions/prepare-android-build/toolchain-expectations.conf (Java, NDK, build-tools, platform).
+# .github/actions/prepare-android-build/toolchain-expectations.conf (Java, NDK, build-tools, platform) and, on macOS,
+# .github/actions/prepare-ios-build/ios-toolchain-expectations.conf (Xcode, iOS SDK). CHECK_IOS=1 or 0 forces the iOS part on
+# or off; by default it runs on macOS only.
 
 set -uo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 conf="${root}/.github/actions/prepare-android-build/toolchain-expectations.conf"
+ios_conf="${root}/.github/actions/prepare-ios-build/ios-toolchain-expectations.conf"
+check_ios="${CHECK_IOS:-auto}"
+if [[ "${check_ios}" == "auto" ]]; then
+    [[ "${OSTYPE:-}" == darwin* ]] && check_ios=1 || check_ios=0
+fi
 strict=false
 [[ "${1:-}" == "--strict" ]] && strict=true
 
@@ -21,6 +28,10 @@ lines=()
 
 conf_value() {
     sed -n "s/^$1=//p" "${conf}" 2> /dev/null | head -n 1
+}
+
+ios_conf_value() {
+    sed -n "s/^$1=//p" "${ios_conf}" 2> /dev/null | head -n 1
 }
 
 # $1 and $2 are "major[.minor]" versions: succeeds when $1 is at least $2.
@@ -174,6 +185,34 @@ if [[ -n "${sdk}" && -d "${sdk}" ]]; then
     [[ -n "${platform_expected}" ]] && report "Platform" "${platform_found}" "${platform_expected}" "android-${platform_expected}" "Install it: Android Studio > Settings > Languages & Frameworks > Android SDK > SDK Platforms > Android ${platform_expected}; or with the command-line tools: sdkmanager \"platforms;android-${platform_expected}\"."
 else
     lines+=("  · Android SDK: ANDROID_HOME is not set and no SDK was found, so the NDK, build-tools and platform were not checked")
+fi
+
+# iOS: the Xcode that CI selects has the expected major, and its iOS SDK the major of IOS_SDK_MAJOR. CI also uses the image's
+# simulator runtime of the SDK's version; locally, Xcode > Settings > Components installs it.
+if [[ "${check_ios}" == "1" && -f "${ios_conf}" ]]; then
+    xcode_expected="$(ios_conf_value XCODE_MAJOR)"
+    ios_sdk_expected="$(ios_conf_value IOS_SDK_MAJOR)"
+    header="${header} · Xcode ${xcode_expected:-?}+ · iOS SDK ${ios_sdk_expected:-?}+"
+    xcode_found=""
+    ios_sdk_found=""
+    if command -v xcodebuild > /dev/null 2>&1; then
+        xcode_found="$(xcodebuild -version 2> /dev/null | sed -nE '1s/^Xcode ([0-9]+(\.[0-9]+)?).*/\1/p')"
+        ios_sdk_found="$(xcrun --sdk iphonesimulator --show-sdk-version 2> /dev/null | sed -nE 's/^([0-9]+(\.[0-9]+)?).*/\1/p')"
+    fi
+    [[ -n "${xcode_expected}" ]] && report "Xcode" "${xcode_found}" "${xcode_expected}" "${xcode_expected}+" "Install Xcode ${xcode_expected} or newer and select it: sudo xcode-select -s /Applications/Xcode.app."
+    if [[ -n "${ios_sdk_expected}" && -n "${xcode_found}" ]]; then
+        report "iOS SDK" "${ios_sdk_found}" "${ios_sdk_expected}" "${ios_sdk_expected}+" "Select an Xcode that ships the iOS ${ios_sdk_expected} SDK: sudo xcode-select -s /Applications/Xcode.app."
+        ios_runtimes=""
+        command -v xcrun > /dev/null 2>&1 && ios_runtimes="$(xcrun simctl list runtimes 2> /dev/null)"
+        if [[ -n "${ios_sdk_found}" && -n "${ios_runtimes}" ]] && ! grep -qE "iOS ${ios_sdk_found//./\\.}( |$)" <<< "${ios_runtimes}"; then
+            lines+=("  ! iOS Simulator runtime: iOS ${ios_sdk_found} is not installed (CI uses the image's). Install it: Xcode > Settings > Components, or: xcodebuild -downloadPlatform iOS")
+            warnings=$((warnings + 1))
+        fi
+    fi
+fi
+
+if [[ "${check_ios}" != "1" && -f "${ios_conf}" ]]; then
+    lines+=("  · iOS: Xcode, the iOS SDK and the Simulator runtime were not checked, because that needs macOS")
 fi
 
 echo "Toolchain check. ${header}"

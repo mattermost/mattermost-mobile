@@ -1,6 +1,6 @@
 # CI toolchain
 
-CI builds and tests the Android app on the toolchain the GitHub runner image already ships, and only downloads what the
+CI builds and tests the Android and iOS apps on the toolchain the GitHub runner image already ships, and only downloads what the
 image lacks. This is done by `.github/actions/prepare-android-build/resolve_toolchain.sh`, the first step of that action.
 
 ## What is used
@@ -27,6 +27,33 @@ image lacks. This is done by `.github/actions/prepare-android-build/resolve_tool
 - JDK 17 is what React Native's setup docs use. Java 21 builds; Java 25 fails in the Android Gradle Plugin's native
   configure step unless `JAVA_TOOL_OPTIONS=--enable-native-access=ALL-UNNAMED` is set, and Gradle 9.9.4 breaks the Kotlin
   compile of React Native's Gradle plugins, so both wait for a React Native or Expo upgrade.
+
+## iOS
+
+`.github/actions/prepare-ios-build/resolve_ios_toolchain.sh` resolves the Xcode and the Simulator runtime;
+`prepare-ios-build` runs it after the Android resolver has handled Node and Ruby (`TOOLCHAIN_COMPONENTS="node ruby"`, the same
+rule and the same `.nvmrc` / `.ruby-version` rewrite as above, titled "Node and Ruby" in the job summary).
+
+| Toolchain | Expected | Where the expectation lives |
+|---|---|---|
+| Xcode | 27 or newer | `XCODE_MAJOR` in `.github/actions/prepare-ios-build/ios-toolchain-expectations.conf` |
+| iOS SDK | 27 or newer | `IOS_SDK_MAJOR` in the same file |
+| iOS Simulator runtime | the active SDK's exact version | derived: `xcodebuild` reports "iOS X.Y is not installed" for another one |
+
+- The expectations are minimums. The image's default Xcode is used when it meets them; otherwise the newest
+  `/Applications/Xcode_<version>.app` that does is selected (`xcode-select`, and `DEVELOPER_DIR` for the later steps).
+- Xcode is never downloaded. An image without one that meets the minimum fails the build and names the runner to use
+  (`xcode-27`).
+- Only a missing Simulator runtime is downloaded (`xcodebuild -downloadPlatform iOS`, with retries and a check that the exact
+  version arrived), and that is listed in the job summary and in a warning.
+- The action's `toolchain-downloaded` output is `true` when the runtime, Node or Ruby was downloaded.
+- The legacy v1 E2E templates keep their own runners and iOS versions until they are deleted.
+
+## The local check
+
+`npm run check:toolchain` (also run by `npm install`) says what CI uses and warns when this machine is older. The iOS part
+(Xcode, iOS SDK, Simulator runtime) runs on macOS only; on other systems it says it was not checked. `CHECK_IOS=1` or `0`
+forces it on or off.
 
 ## The e2e emulator
 

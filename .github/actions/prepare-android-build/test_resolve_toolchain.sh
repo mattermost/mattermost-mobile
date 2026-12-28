@@ -360,6 +360,13 @@ export NDK_FALLBACK=27.1.12297006
 run_resolver
 check "installs the overridden fallback" "ndk;27.1.12297006" "$(head -n 1 "${FAKE_CALLS_FILE}")"
 
+echo "== summary title"
+new_case
+SUMMARY_TITLE="Node and Ruby" TOOLCHAIN_COMPONENTS="node ruby" run_resolver
+check "titles the summary as asked" "1" "$(grep -c '^### Node and Ruby$' "${GITHUB_STEP_SUMMARY}")"
+run_resolver
+check "titles it Android toolchain by default" "1" "$(grep -c '^### Android toolchain$' "${GITHUB_STEP_SUMMARY}")"
+
 echo "== missing expectation"
 new_case
 grep -v '^NDK_MAJOR=' "${EXPECTATIONS_FILE}" > "${case_dir}/expectations.env"

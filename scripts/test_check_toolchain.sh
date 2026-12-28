@@ -152,6 +152,52 @@ out="$(env -i PATH="${case_dir}/bin" HOME="${case_dir}/home" /bin/bash "${repo}/
 check "no Android SDK: says it did not check the SDK parts" "1" "$(grep -c 'Android SDK: ANDROID_HOME is not set' <<< "${out}")"
 check "no Android SDK: no warning for it" "0" "$(grep -cE '! (NDK|Build-tools|Platform)' <<< "${out}")"
 
+echo "== iOS: Xcode, SDK and runtime as CI has them"
+new_ios_case() {
+    new_case
+    mkdir -p "${repo}/.github/actions/prepare-ios-build"
+    printf 'XCODE_MAJOR=27\nIOS_SDK_MAJOR=27\n' > "${repo}/.github/actions/prepare-ios-build/ios-toolchain-expectations.conf"
+    ln -sf "$(command -v grep)" "${case_dir}/bin/grep"
+    printf '#!/bin/sh\necho "Xcode %s"\n' "$1" > "${case_dir}/bin/xcodebuild"
+    printf '#!/bin/sh\ncase "$*" in\n  "--sdk iphonesimulator --show-sdk-version") echo %s ;;\n  "simctl list runtimes") echo "iOS %s (x) - ID" ;;\nesac\n' "$2" "$3" > "${case_dir}/bin/xcrun"
+    chmod +x "${case_dir}/bin/xcodebuild" "${case_dir}/bin/xcrun"
+}
+run_ios() {
+    out="$(env -i PATH="${case_dir}/bin" HOME="${case_dir}/home" ANDROID_HOME="${sdk}" CHECK_IOS=1 /bin/bash "${repo}/scripts/check_toolchain.sh" "$@" 2>&1)"
+    status=$?
+}
+new_ios_case 27.3 27.3 27.3
+run_ios
+check "no warnings" "0" "$(grep -c '^  !' <<< "${out}")"
+check "says what CI uses for iOS" "1" "$(grep -c 'Xcode 27+ · iOS SDK 27+' <<< "${out}")"
+check "Xcode and SDK match" "2" "$(grep -cE '✓ (Xcode|iOS SDK): 27.3 \(CI: 27\+\)' <<< "${out}")"
+
+echo "== iOS: older Xcode warns"
+new_ios_case 26.4 26.4 26.4
+run_ios
+check "two warnings: Xcode and SDK" "2" "$(grep -c '^  !' <<< "${out}")"
+check "Xcode names its fix" "1" "$(grep -c '! Xcode: 26.4 is older than CI.s 27+. Install Xcode 27' <<< "${out}")"
+run_ios --strict
+check "--strict exits 1" 1 "${status}"
+
+echo "== iOS: runtime of the SDK is missing"
+new_ios_case 27.3 27.3 27.2
+run_ios
+check "warns and names the download" "1" "$(grep -c '! iOS Simulator runtime: iOS 27.3 is not installed' <<< "${out}")"
+
+echo "== iOS: Xcode not installed"
+new_ios_case 27.3 27.3 27.3
+rm "${case_dir}/bin/xcodebuild"
+run_ios
+check "Xcode not found" "1" "$(grep -c '! Xcode: not found' <<< "${out}")"
+
+echo "== iOS: not checked off macOS"
+new_ios_case 27.3 27.3 27.3
+out="$(env -i PATH="${case_dir}/bin" HOME="${case_dir}/home" ANDROID_HOME="${sdk}" CHECK_IOS=0 /bin/bash "${repo}/scripts/check_toolchain.sh" 2>&1)"
+check "no iOS checks" "0" "$(grep -cE '(✓|!) (Xcode|iOS SDK)' <<< "${out}")"
+check "says iOS was not checked and why" "1" "$(grep -c 'iOS: .* not checked, because that needs macOS' <<< "${out}")"
+check "that is not a warning" "0" "$(grep -c '^  !' <<< "${out}")"
+
 echo
 echo "${checks} checks, ${failures} failed"
 [[ "${failures}" -eq 0 ]]

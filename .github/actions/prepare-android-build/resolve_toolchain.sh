@@ -17,6 +17,8 @@
 #   TOOLCHAIN_COMPONENTS what to resolve, default "ndk build-tools platform java node ruby" (gradle is expected to
 #                        download and is only resolved when asked for); a job that only runs a
 #                        prebuilt app asks for "node java". The expectations a component needs are the only ones required.
+#   SUMMARY_TITLE        heading of the job summary table, default "Android toolchain" (the iOS action resolves node and ruby
+#                        here and calls it "Node and Ruby")
 #   EXPECTATIONS_FILE    expectations file, default toolchain-expectations.conf beside this script; values already
 #                        set in the environment win over the file
 #   ANDROID_HOME         Android SDK root (ANDROID_SDK_ROOT is the fallback)
@@ -41,6 +43,7 @@ NVMRC_FILE="${NVMRC_FILE:-.nvmrc}"
 RUBY_VERSION_FILE="${RUBY_VERSION_FILE:-.ruby-version}"
 REWRITE_VERSION_FILES="${REWRITE_VERSION_FILES:-}"
 GRADLE_PROJECT_DIR="${GRADLE_PROJECT_DIR:-android}"
+SUMMARY_TITLE="${SUMMARY_TITLE:-Android toolchain}"
 INSTALL_RETRIES="${INSTALL_RETRIES:-3}"
 INSTALL_RETRY_DELAY="${INSTALL_RETRY_DELAY:-5}"
 
@@ -402,7 +405,7 @@ write_log_table() {
 write_summary() {
     [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] || return 0
     {
-        echo "### Android toolchain"
+        echo "### ${SUMMARY_TITLE}"
         echo
         echo "| Toolchain | Expected | Used | Source |"
         echo "|---|---|---|---|"
