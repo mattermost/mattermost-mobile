@@ -609,6 +609,7 @@
   "interactive_dialog.submission_failed_with_details": "Submission failed: {error}",
   "interactive_dialog.submit": "Submit",
   "interactive_messages.translation_error": "This interactive message could not be displayed.",
+  "interactive_messages.truncated": "Part of this message is too long to display.",
   "intro.add_members": "Add members",
   "intro.channel_info": "Info",
   "intro.created_by": "created by {creator} on {date}.",

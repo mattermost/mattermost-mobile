@@ -15,7 +15,7 @@ import {logDebug} from '@utils/log';
 import {translateAdaptiveCards} from './adaptive_cards';
 import {translateAttachments} from './attachments';
 import {translateBlockKit} from './block_kit';
-import {applyBlockTranslationLimits} from './limits';
+import {applyBlockTranslationLimits, ATTACHMENT_TRANSLATION_LIMITS, BLOCK_TRANSLATION_LIMITS} from './limits';
 import {translateMMBlocks} from './mm_block';
 
 import type {IntlShape} from 'react-intl';
@@ -72,6 +72,7 @@ export function hasInteractiveMessageProps(props: Record<string, unknown> | unde
 export function translatePostProps(props: Record<string, unknown>, intl: IntlShape): MmBlock[] | null {
     try {
         let blocks: MmBlock[];
+        let limits = BLOCK_TRANSLATION_LIMITS;
         if (Array.isArray(props.mm_blocks) && props.mm_blocks.length > 0) {
             blocks = translateMMBlocks(props.mm_blocks);
         } else if (Array.isArray(props.blocks) && props.blocks.length > 0) {
@@ -80,13 +81,18 @@ export function translatePostProps(props: Record<string, unknown>, intl: IntlSha
             blocks = translateAdaptiveCards(props.cards);
         } else if (Array.isArray(props.attachments) && props.attachments.length > 0) {
             blocks = translateAttachments(props.attachments, intl);
+            limits = ATTACHMENT_TRANSLATION_LIMITS;
         } else {
             return null;
         }
         if (blocks.length === 0) {
             return [];
         }
-        return applyBlockTranslationLimits(blocks);
+        const truncatedNotice = intl.formatMessage({
+            id: 'interactive_messages.truncated',
+            defaultMessage: 'Part of this message is too long to display.',
+        });
+        return applyBlockTranslationLimits(blocks, truncatedNotice, limits);
     } catch (error) {
         logDebug('error on translatePostProps', getFullErrorMessage(error));
         return buildTranslationErrorBlocks(intl, error);
