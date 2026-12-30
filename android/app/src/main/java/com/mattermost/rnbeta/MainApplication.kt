@@ -14,6 +14,7 @@ import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.common.ReleaseLevel
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint
 import com.facebook.react.modules.network.OkHttpClientProvider
+import com.google.firebase.FirebaseApp
 import com.mattermost.helpers.IntuneHelper
 import com.mattermost.networkclient.RCTOkHttpClientFactory
 import com.mattermost.networkclient.sessionattributes.SessionAttributes
@@ -28,12 +29,15 @@ import com.wix.reactnativenotifications.core.AppLifecycleFacade
 import com.wix.reactnativenotifications.core.JsIOHelper
 import com.wix.reactnativenotifications.core.notification.INotificationsApplication
 import com.wix.reactnativenotifications.core.notification.IPushNotification
+import com.wix.reactnativenotifications.fcm.FcmToken
+import com.wix.reactnativenotifications.fcm.IFcmToken
+import com.wix.reactnativenotifications.fcm.INotificationsFcmApplication
 import expo.modules.ApplicationLifecycleDispatcher
 import expo.modules.ExpoReactHostFactory
 import expo.modules.image.okhttp.ExpoImageOkHttpClientGlideModule
 import java.io.File
 
-class MainApplication : Application(), ReactApplication, INotificationsApplication {
+class MainApplication : Application(), ReactApplication, INotificationsApplication, INotificationsFcmApplication {
 
     override val reactHost: ReactHost by lazy {
         DefaultNewArchitectureEntryPoint.releaseLevel = try {
@@ -83,6 +87,14 @@ class MainApplication : Application(), ReactApplication, INotificationsApplicati
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         ApplicationLifecycleDispatcher.onConfigurationChanged(this, newConfig)
+    }
+
+    override fun getFcmToken(context: Context?): IFcmToken? {
+        val appContext = context?.applicationContext ?: return null
+        if (FirebaseApp.getApps(appContext).isEmpty()) {
+            return null
+        }
+        return object : FcmToken(appContext) {}
     }
 
     override fun getPushNotification(
