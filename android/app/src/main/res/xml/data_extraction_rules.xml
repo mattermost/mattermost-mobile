@@ -4,10 +4,8 @@
         <exclude domain="sharedpref"/>
         <exclude domain="file" path="./databases"/>
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="sharedpref"/>
+        <exclude domain="file" path="./databases"/>
     </device-transfer>
-    -->
 </data-extraction-rules>
