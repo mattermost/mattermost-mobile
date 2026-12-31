@@ -5,6 +5,7 @@ import {withDatabase, withObservables} from '@nozbe/watermelondb/react';
 import {switchMap, combineLatestWith, map} from 'rxjs/operators';
 
 import {DEFAULT_LOCALE} from '@i18n';
+import {observeDmGmReadDeniedEverywhere} from '@queries/servers/render_permissions';
 import {observeCurrentTeamId, observeOnlyUnreads} from '@queries/servers/system';
 import {observeCurrentUser} from '@queries/servers/user';
 
@@ -22,9 +23,14 @@ const enhanced = withObservables(['isTablet'], ({database, isTablet}: Props) => 
     const currentUser = observeCurrentUser(database);
     const onlyUnreads = observeOnlyUnreads(database);
 
+    // Subscribed outside the switch: tearing down its last subscriber when the unread filter is toggled
+    // removes system-table observers while WatermelonDB is notifying them, and the notification then skips
+    // the onlyUnreads subscriber below, leaving the list with the wrong filter.
+    const dmGmHidden = observeDmGmReadDeniedEverywhere(database);
+
     const categoriesData = currentUser.pipe(
-        combineLatestWith(onlyUnreads, currentTeamId),
-        switchMap(([user, isOnlyUnreads, teamId]) => {
+        combineLatestWith(onlyUnreads, currentTeamId, dmGmHidden),
+        switchMap(([user, isOnlyUnreads, teamId, isDmGmHidden]) => {
             return observeFlattenedCategories(
                 database,
                 user?.id || '',
@@ -32,6 +38,7 @@ const enhanced = withObservables(['isTablet'], ({database, isTablet}: Props) => 
                 isTablet,
                 isOnlyUnreads,
                 teamId,
+                isDmGmHidden,
             );
         }),
     );

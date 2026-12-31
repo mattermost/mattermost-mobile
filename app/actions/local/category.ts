@@ -71,6 +71,39 @@ export const toggleCollapseCategory = async (serverUrl: string, categoryId: stri
     }
 };
 
+// Every team's Direct Messages category, but the skipped teams', with the given conversations first.
+async function getDirectCategoriesWithChannels(database: Database, channelIds: string[], skipTeamIds?: Set<string>) {
+    const allTeamIds = await queryMyTeams(database).fetchIds();
+    const teamIds = skipTeamIds?.size ? allTeamIds.filter((id) => !skipTeamIds.has(id)) : allTeamIds;
+    const categories = await queryCategoriesByTeamIds(database, teamIds).fetch();
+    const categoriesWithChannels: CategoryWithChannels[] = [];
+    for await (const cc of categories.filter((c) => c.type === DMS_CATEGORY)) {
+        const cwc = await cc.toCategoryWithChannels();
+        cwc.channel_ids.unshift(...channelIds);
+        categoriesWithChannels.push(cwc);
+    }
+    return categoriesWithChannels;
+}
+
+/**
+ * Puts direct and group messages back in every team's Direct Messages category, without a request.
+ * Teams whose categories the caller stores from the server are skipped (skipTeamIds), so each link is
+ * prepared once.
+ */
+export async function addDirectChannelsToDefaultCategories(serverUrl: string, channelIds: string[], prepareRecordsOnly = false, skipTeamIds?: Set<string>) {
+    try {
+        const {database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
+        const models = await prepareCategoryChannels(operator, await getDirectCategoriesWithChannels(database, channelIds, skipTeamIds));
+        if (models.length && !prepareRecordsOnly) {
+            await operator.batchRecords(models, 'addDirectChannelsToDefaultCategories');
+        }
+        return {models};
+    } catch (error) {
+        logError('error on addDirectChannelsToDefaultCategories', getFullErrorMessage(error));
+        return {error};
+    }
+}
+
 export async function addChannelToDefaultCategory(serverUrl: string, channel: Channel | ChannelModel, prepareRecordsOnly = false) {
     try {
         const {database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
@@ -84,14 +117,7 @@ export async function addChannelToDefaultCategory(serverUrl: string, channel: Ch
         const categoriesWithChannels: CategoryWithChannels[] = [];
 
         if (isDMorGM(channel)) {
-            const allTeamIds = await queryMyTeams(database).fetchIds();
-            const categories = await queryCategoriesByTeamIds(database, allTeamIds).fetch();
-            const channelCategories = categories.filter((c) => c.type === DMS_CATEGORY);
-            for await (const cc of channelCategories) {
-                const cwc = await cc.toCategoryWithChannels();
-                cwc.channel_ids.unshift(channel.id);
-                categoriesWithChannels.push(cwc);
-            }
+            categoriesWithChannels.push(...await getDirectCategoriesWithChannels(database, [channel.id]));
         } else {
             const cwc = await prepareAddNonGMDMChannelToDefaultCategory(database, teamId, channel.id);
             if (cwc) {

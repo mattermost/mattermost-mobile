@@ -32,6 +32,11 @@ jest.mock('expo-application', () => {
 });
 
 jest.mock('expo-crypto', () => ({
+    CryptoDigestAlgorithm: {SHA1: 'SHA-1', SHA256: 'SHA-256'},
+    digestStringAsync: jest.fn(async (algorithm: string, data: string) => {
+        const {createHash} = jest.requireActual('crypto');
+        return createHash(algorithm.replace('-', '').toLowerCase()).update(data).digest('hex');
+    }),
     randomUUID: jest.fn(() => '12345678-1234-1234-1234-1234567890ab'),
     getRandomValues: jest.fn((arr: Uint8Array) => {
         // deterministic non-zero bytes for tests

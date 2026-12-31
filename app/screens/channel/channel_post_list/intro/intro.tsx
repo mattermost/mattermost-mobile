@@ -20,6 +20,7 @@ import type RoleModel from '@typings/database/models/servers/role';
 type Props = {
     channel?: ChannelModel;
     managementDenied: boolean;
+    writeDenied: boolean;
     roles: RoleModel[];
 }
 
@@ -33,7 +34,7 @@ const styles = StyleSheet.create({
     },
 });
 
-const Intro = ({channel, managementDenied, roles}: Props) => {
+const Intro = ({channel, managementDenied, roles, writeDenied}: Props) => {
     const theme = useTheme();
     const serverUrl = useServerUrl();
     const [fetching, setFetching] = useState(EphemeralStore.isLoadingMessagesForChannel(serverUrl, channel?.id || ''));
@@ -72,10 +73,11 @@ const Intro = ({channel, managementDenied, roles}: Props) => {
                     <DirectChannel
                         channel={channel}
                         theme={theme}
+                        writeDenied={writeDenied}
                     />
                 );
         }
-    }, [channel, managementDenied, roles, theme]);
+    }, [channel, managementDenied, roles, theme, writeDenied]);
 
     useEffect(() => {
         const listener = DeviceEventEmitter.addListener(Events.LOADING_CHANNEL_POSTS, ({serverUrl: eventServerUrl, channelId: eventChannelId, value}) => {

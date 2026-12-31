@@ -9,7 +9,7 @@ import {markChannelAsViewed, removeCurrentUserFromChannel, setChannelDeleteAt, s
 import {switchToGlobalDrafts} from '@actions/local/draft';
 import {switchToGlobalThreads} from '@actions/local/thread';
 import {loadCallForChannel} from '@calls/actions/calls';
-import {DeepLink, Events, General, Preferences, Screens, ServerErrors} from '@constants';
+import {DeepLink, Events, General, Preferences, Screens} from '@constants';
 import DatabaseManager from '@database/manager';
 import {privateChannelJoinPrompt} from '@helpers/api/channel';
 import {getTeammateNameDisplaySetting} from '@helpers/api/preference';
@@ -23,11 +23,12 @@ import {getNthLastChannelFromTeam, getMyTeamById, getTeamByName, queryMyTeams, r
 import {getIsCRTEnabled} from '@queries/servers/thread';
 import {getCurrentUser} from '@queries/servers/user';
 import {navigateToRoot} from '@screens/navigation';
+import DmGmAccessStore, {DmGmScope, getDmGmReadScope} from '@store/dm_gm_access_store';
 import EphemeralStore from '@store/ephemeral_store';
 import {setTeamLoading} from '@store/team_load_store';
 import {generateChannelNameFromDisplayName, getDirectChannelName, isDMorGM} from '@utils/channel';
-import {expireChannelDecisionsOnDenial} from '@utils/channel_policy';
-import {getFullErrorMessage, getServerError, isErrorWithStatusCode} from '@utils/errors';
+import {ReadDenial, expireChannelDecisionsOnDenial, getReadDenial} from '@utils/channel_policy';
+import {getFullErrorMessage, isErrorWithStatusCode} from '@utils/errors';
 import {isTablet} from '@utils/helpers';
 import {logDebug, logError, logInfo} from '@utils/log';
 import {showMuteChannelSnackbar} from '@utils/snack_bar';
@@ -762,8 +763,8 @@ export async function markChannelAsRead(serverUrl: string, channelId: string, up
         return {};
     } catch (error) {
         logDebug('error on markChannelAsRead', getFullErrorMessage(error));
-        if (getServerError(error) === ServerErrors.CHANNEL_ACCESS_DENIED) {
-            await handleChannelAccessDenied(serverUrl, channelId);
+        if (getReadDenial(error)) {
+            await handleChannelAccessDenied(serverUrl, channelId, error);
         }
         return {error};
     }
@@ -1533,7 +1534,34 @@ export const handleKickFromChannel = async (serverUrl: string, channelId: string
     }
 };
 
-export const handleChannelAccessDenied = async (serverUrl: string, channelId: string) => {
+/**
+ * The event for an open direct or group message lost to a read denial: of every conversation, or of this
+ * one because of the people in it. Taken from the server's error when there is one, else from the
+ * session's answer. A policy change expires that answer and refetches it after a delay, while the
+ * channel's own read decision can deny the conversation at once, so an expired or missing answer is
+ * asked for again here rather than trusted.
+ */
+export const getDmGmAccessRevokedEvent = async (serverUrl: string, error?: unknown) => {
+    switch (getReadDenial(error)) {
+        case ReadDenial.DmGmRecipient:
+            return Events.DM_GM_RECIPIENT_ACCESS_REVOKED;
+        case ReadDenial.DmGm:
+            return Events.DM_GM_ACCESS_REVOKED;
+    }
+
+    let entry = DmGmAccessStore.getEntry(serverUrl);
+    if (!entry || entry.expired) {
+        try {
+            const {decisions = {}} = await NetworkManager.getClient(serverUrl).searchDmGmDecisions();
+            entry = {decisions};
+        } catch (e) {
+            logDebug('error on getDmGmAccessRevokedEvent', getFullErrorMessage(e));
+        }
+    }
+    return getDmGmReadScope(entry) === DmGmScope.PerConversation ? Events.DM_GM_RECIPIENT_ACCESS_REVOKED : Events.DM_GM_ACCESS_REVOKED;
+};
+
+export const handleChannelAccessDenied = async (serverUrl: string, channelId: string, error?: unknown) => {
     const key = `${serverUrl}|${channelId}`;
     if (channelAccessDenialsInFlight.has(key)) {
         logDebug('handleChannelAccessDenied: denial already being handled', channelId);
@@ -1550,20 +1578,16 @@ export const handleChannelAccessDenied = async (serverUrl: string, channelId: st
             return {};
         }
 
-        const channel = await myChannel.channel.fetch();
-        if (isDMorGM(channel)) {
-            logDebug('handleChannelAccessDenied: ignoring denial for a direct or group channel', channelId);
-            return {};
-        }
-
         if (channelId === await getCurrentChannelId(database)) {
-            await handleKickFromChannel(serverUrl, channelId, Events.CHANNEL_ACCESS_REVOKED);
+            const channel = await myChannel.channel.fetch();
+            const event = channel && isDMorGM(channel) ? await getDmGmAccessRevokedEvent(serverUrl, error) : Events.CHANNEL_ACCESS_REVOKED;
+            await handleKickFromChannel(serverUrl, channelId, event);
         }
         await removeCurrentUserFromChannel(serverUrl, channelId);
         return {};
-    } catch (error) {
-        logDebug('error on handleChannelAccessDenied', getFullErrorMessage(error));
-        return {error};
+    } catch (e) {
+        logDebug('error on handleChannelAccessDenied', getFullErrorMessage(e));
+        return {error: e};
     } finally {
         channelAccessDenialsInFlight.delete(key);
     }

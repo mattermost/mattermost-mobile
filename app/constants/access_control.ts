@@ -15,6 +15,20 @@ export type RenderPermissionActionName = typeof RenderPermissionAction[keyof typ
 
 export const RENDER_PERMISSION_RESOURCE_CHANNEL = 'channel';
 
+// Direct and group message actions, evaluated against the system permission resource (type 'permission',
+// empty id) rather than a channel: one decision per action covers every conversation unless a rule reads
+// the other people in it (server app/dm_gm_access.go). In a DM or GM, the channel resource's channel access
+// actions are answered through them, for that conversation.
+export const DmGmAction = {
+    Start: 'dm_gm_start',
+    ReadAccess: 'dm_gm_read_access',
+    WriteAccess: 'dm_gm_write_access',
+} as const;
+export type DmGmActionName = typeof DmGmAction[keyof typeof DmGmAction];
+export const DM_GM_ACTIONS: string[] = Object.values(DmGmAction);
+
+export const RENDER_PERMISSION_RESOURCE_PERMISSION = 'permission';
+
 // The permission policy action the server sanitizes post file metadata under, which the client acts on
 // through redaction rather than a render decision.
 export const DOWNLOAD_FILE_ATTACHMENT_ACTION = 'download_file_attachment';

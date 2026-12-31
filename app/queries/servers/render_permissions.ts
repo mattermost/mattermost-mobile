@@ -7,6 +7,8 @@ import {distinctUntilChanged, map, shareReplay, switchMap} from 'rxjs/operators'
 import {observeRedactionEnforced, observeRequiredRedactionEpoch} from '@actions/local/redaction';
 import {License} from '@constants';
 import {RENDER_PERMISSIONS_VERSION} from '@constants/versions';
+import DatabaseManager from '@database/manager';
+import DmGmAccessStore, {DmGmScope, getDmGmReadScope} from '@store/dm_gm_access_store';
 import RenderPermissionsStore from '@store/render_permissions_store';
 import {isMinimumLicenseTier, isMinimumServerVersion} from '@utils/helpers';
 import {resolveRenderPermission, shouldFetchRenderPermissions} from '@utils/render_permissions';
@@ -130,5 +132,22 @@ export const observeShouldFetchRenderPermissions = (database: Database, serverUr
         RenderPermissionsStore.observeEntry(serverUrl, channelId),
     ]).pipe(
         map(([enforced, requiredEpoch, entry]) => shouldFetchRenderPermissions(enforced, requiredEpoch, entry)),
+    );
+};
+
+/**
+ * Whether reading direct and group messages is denied in every conversation, as last answered for the
+ * session, while the server enforces channel access. Never fetches the answer itself.
+ */
+export const observeDmGmReadDeniedEverywhere = (database: Database): Observable<boolean> => {
+    const serverUrl = DatabaseManager.getServerUrlForDatabase(database);
+    if (!serverUrl) {
+        return of$(false);
+    }
+
+    return observeChannelAccessEnforced(database).pipe(
+        switchMap((enforced) => (enforced ? DmGmAccessStore.observeEntry(serverUrl) : of$(undefined))),
+        map((entry) => getDmGmReadScope(entry) === DmGmScope.Denied),
+        distinctUntilChanged(),
     );
 };

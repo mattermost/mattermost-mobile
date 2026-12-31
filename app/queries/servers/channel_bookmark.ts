@@ -3,15 +3,18 @@
 
 import {Q, type Database} from '@nozbe/watermelondb';
 import {of as of$} from 'rxjs';
-import {distinctUntilChanged, switchMap, combineLatestWith} from 'rxjs/operators';
+import {distinctUntilChanged, map, switchMap, combineLatestWith} from 'rxjs/operators';
 
 import {General, Permissions} from '@constants';
+import {RenderPermissionAction} from '@constants/access_control';
 import {MM_TABLES} from '@constants/database';
+import DatabaseManager from '@database/manager';
 import ChannelBookmarkModel from '@typings/database/models/servers/channel_bookmark';
 import {isDMorGM} from '@utils/channel';
 import {isMinimumServerVersion} from '@utils/helpers';
 
 import {observeChannel} from './channel';
+import {observeChannelActionDenied} from './render_permissions';
 import {observePermissionForChannel} from './role';
 import {observeConfigValue} from './system';
 import {observeCurrentUser} from './user';
@@ -34,8 +37,12 @@ const observeHasPermissionToBookmarks = (
                 return of$(false);
             }
 
+            // The server answers bookmarks in a direct or group message through its write policy.
             if (isDMorGM(c)) {
-                return of$(true);
+                const serverUrl = DatabaseManager.getServerUrlForDatabase(database);
+                return serverUrl ? observeChannelActionDenied(database, serverUrl, c.id, RenderPermissionAction.ChannelWriteAccess).pipe(
+                    map((denied) => !denied),
+                ) : of$(true);
             }
 
             const permission = c.type === General.OPEN_CHANNEL ? public_permission : private_permission;

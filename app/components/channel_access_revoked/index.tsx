@@ -26,6 +26,9 @@ const messages = defineMessages({
 
 type Props = {
     text: string;
+
+    // Defaults to the channel title.
+    title?: string;
 }
 
 const BUTTON_HEIGHT = 48; // From /app/utils/buttonStyles.ts, lg button
@@ -60,7 +63,7 @@ const close = () => {
     dismissBottomSheet();
 };
 
-const ChannelAccessRevoked = ({text}: Props) => {
+const ChannelAccessRevoked = ({text, title}: Props) => {
     const theme = useTheme();
     const style = getStyleSheet(theme);
     const intl = useIntl();
@@ -70,10 +73,16 @@ const ChannelAccessRevoked = ({text}: Props) => {
 
     return (
         <View style={containerStyle}>
-            <FormattedText
-                {...messages.title}
-                style={style.title}
-            />
+            {title ? (
+                <Text style={style.title}>
+                    {title}
+                </Text>
+            ) : (
+                <FormattedText
+                    {...messages.title}
+                    style={style.title}
+                />
+            )}
             <Text style={style.body}>
                 {text}
             </Text>

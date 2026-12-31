@@ -175,8 +175,10 @@ const enhanced = withObservables(['channelId'], ({channelId, serverUrl, database
         switchMap((version) => of$(isMinimumServerVersion(version || '', 9, 1))),
     );
 
-    const convertGMOptionAvailable = combineLatest([isConvertGMFeatureAvailable, type, isGuestUser]).pipe(
-        switchMap(([available, chType, guest]) => of$(available && chType === General.GM_CHANNEL && !guest)),
+    // A group message's write policy covers converting it to a channel.
+    const writeDenied = observeChannelActionDenied(database, serverUrl, channelId, RenderPermissionAction.ChannelWriteAccess);
+    const convertGMOptionAvailable = combineLatest([isConvertGMFeatureAvailable, type, isGuestUser, writeDenied]).pipe(
+        switchMap(([available, chType, guest, denied]) => of$(available && chType === General.GM_CHANNEL && !guest && !denied)),
     );
 
     // Channel autotranslation observable

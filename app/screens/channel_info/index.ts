@@ -8,11 +8,13 @@ import {distinctUntilChanged, switchMap, combineLatestWith} from 'rxjs/operators
 import {observeIsCallsEnabledInChannel} from '@calls/observers';
 import {observeCallsConfig} from '@calls/state';
 import {General, Permissions} from '@constants';
+import {RenderPermissionAction} from '@constants/access_control';
 import {withServerUrl} from '@context/server';
 import {observeIsPlaybooksEnabled} from '@playbooks/database/queries/version';
 import {observeChannelAutotranslation, observeCurrentChannel} from '@queries/servers/channel';
 import {observeCanAddBookmarks} from '@queries/servers/channel_bookmark';
 import {observeChannelBookmarksEnabled} from '@queries/servers/features';
+import {observeChannelActionDenied} from '@queries/servers/render_permissions';
 import {observeCanManageChannelAutotranslations, observeCanManageChannelMembers, observeCanManageChannelSettings, observePermissionForChannelRBACOnly, observePermissionForTeam} from '@queries/servers/role';
 import {
     observeConfigValue,
@@ -199,8 +201,12 @@ const observeHasChannelSettingsActions = (
         }),
     );
 
-    const convertGMOptionAvailable = combineLatest([isConvertGMFeatureAvailable, type, isGuestUser]).pipe(
-        switchMap(([available, chType, guest]) => of$(available && chType === General.GM_CHANNEL && !guest)),
+    // A group message's write policy covers converting it to a channel.
+    const writeDenied = channelId.pipe(
+        switchMap((cId) => observeChannelActionDenied(database, serverUrl, cId, RenderPermissionAction.ChannelWriteAccess)),
+    );
+    const convertGMOptionAvailable = combineLatest([isConvertGMFeatureAvailable, type, isGuestUser, writeDenied]).pipe(
+        switchMap(([available, chType, guest, denied]) => of$(available && chType === General.GM_CHANNEL && !guest && !denied)),
     );
 
     // Check if any channel_settings action is available

@@ -40,6 +40,7 @@ const enhanced = withObservables(['channelId'], ({channelId, database, serverUrl
         channel,
         managementDenied: observeChannelActionDenied(database, serverUrl, channelId, RenderPermissionAction.ChannelManagementAccess),
         roles,
+        writeDenied: observeChannelActionDenied(database, serverUrl, channelId, RenderPermissionAction.ChannelWriteAccess),
     };
 });
 

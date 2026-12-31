@@ -4,7 +4,7 @@
 import {nativeApplicationVersion} from 'expo-application';
 import {RESULTS} from 'react-native-permissions';
 
-import {handleKickFromChannel, fetchChannelById, fetchMyChannelsForTeam} from '@actions/remote/channel';
+import {handleKickFromChannel, fetchChannelById, fetchMyChannelsForTeam, getDmGmAccessRevokedEvent} from '@actions/remote/channel';
 import {fetchMyPreferences} from '@actions/remote/preference';
 import {fetchRoles} from '@actions/remote/role';
 import {fetchConfigAndLicense} from '@actions/remote/systems';
@@ -513,6 +513,18 @@ describe('actions/remote/entry/common', () => {
                 await kickOpenChannel();
 
                 expect(handleKickFromChannel).toHaveBeenCalledWith(serverUrl, 'channel1', Events.CHANNEL_ACCESS_REVOKED);
+            });
+
+            it('should report a direct message read denial with the event for its cause', async () => {
+                const error = {server_error_id: ServerErrors.DM_GM_READ_ACCESS_RECIPIENT_DENIED, status_code: 403};
+                jest.mocked(getChannelById).mockResolvedValue(TestHelper.fakeChannelModel({id: 'channel1', type: 'D'}));
+                jest.mocked(fetchChannelById).mockResolvedValue({error});
+                jest.mocked(getDmGmAccessRevokedEvent).mockResolvedValue(Events.DM_GM_RECIPIENT_ACCESS_REVOKED);
+
+                await kickOpenChannel();
+
+                expect(getDmGmAccessRevokedEvent).toHaveBeenCalledWith(serverUrl, error);
+                expect(handleKickFromChannel).toHaveBeenCalledWith(serverUrl, 'channel1', Events.DM_GM_RECIPIENT_ACCESS_REVOKED);
             });
 
             it('should report any other cause as a removal without asking the server while access is not enforced', async () => {

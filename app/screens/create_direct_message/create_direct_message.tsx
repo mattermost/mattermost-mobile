@@ -7,6 +7,7 @@ import {Keyboard, Platform, View} from 'react-native';
 import {SafeAreaView, type Edge} from 'react-native-safe-area-context';
 
 import {makeDirectChannel, makeGroupChannel} from '@actions/remote/channel';
+import {getDmGmStartDenial} from '@actions/remote/dm_gm_access';
 import {fetchProfiles, fetchProfilesInTeam, searchProfiles} from '@actions/remote/user';
 import Loading from '@components/loading';
 import Search from '@components/search';
@@ -17,7 +18,9 @@ import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
 import {TutorialProvider} from '@context/tutorial';
 import useAndroidHardwareBackHandler from '@hooks/android_back_handler';
+import {useDmGmStartDenial} from '@hooks/dm_gm_start';
 import {navigateBack} from '@screens/navigation';
+import {alertDmGmCreateDenial, alertStartDenial, getStartDeniedSelectionMessage} from '@utils/dm_gm_start';
 import {alertErrorWithFallback} from '@utils/draft';
 import {changeOpacity, getKeyboardAppearanceFromTheme, makeStyleSheetFromTheme} from '@utils/theme';
 import {typography} from '@utils/typography';
@@ -50,6 +53,9 @@ type Props = {
 }
 
 const safeAreaEdges: Edge[] = ['bottom', 'left', 'right'];
+
+// Waits for the selection to settle before asking whether a conversation with it may be started.
+const START_CHECK_DEBOUNCE_MS = 300;
 
 const close = () => {
     Keyboard.dismiss();
@@ -117,6 +123,7 @@ export default function CreateDirectMessage({
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set<string>());
     const [showToast, setShowToast] = useState(false);
     const selectedCount = selectedIds.size;
+    const startDenial = useDmGmStartDenial(Array.from(selectedIds), selectedCount > 0, START_CHECK_DEBOUNCE_MS);
 
     const clearSearch = useCallback(() => {
         setTerm('');
@@ -129,7 +136,7 @@ export default function CreateDirectMessage({
     const createDirectChannel = useCallback(async (id: string): Promise<boolean> => {
         const result = await makeDirectChannel(serverUrl, id);
 
-        if (result.error) {
+        if (result.error && !alertDmGmCreateDenial(serverUrl, intl, result.error, 1)) {
             alertErrorWithFallback(intl, result.error, messages.dm);
         }
 
@@ -139,7 +146,7 @@ export default function CreateDirectMessage({
     const createGroupChannel = useCallback(async (ids: string[]): Promise<boolean> => {
         const result = await makeGroupChannel(serverUrl, ids);
 
-        if (result.error) {
+        if (result.error && !alertDmGmCreateDenial(serverUrl, intl, result.error, ids.length)) {
             alertErrorWithFallback(intl, result.error, messages.gm);
         }
 
@@ -154,8 +161,16 @@ export default function CreateDirectMessage({
         setStartingConversation(true);
 
         const idsToUse = selectedId ? [selectedId] : Array.from(selectedIds);
+
+        // Checked again on submit: the selection may not have settled, and the answer is cached.
+        const denial = idsToUse.length ? await getDmGmStartDenial(serverUrl, idsToUse) : undefined;
+        if (denial && selectedId) {
+            // Starting with yourself shows no selection to show the reason under.
+            alertStartDenial(intl, denial, 1);
+        }
+
         let success;
-        if (idsToUse.length === 0) {
+        if (idsToUse.length === 0 || denial) {
             success = false;
         } else if (idsToUse.length > 1) {
             success = await createGroupChannel(idsToUse);
@@ -168,7 +183,7 @@ export default function CreateDirectMessage({
         } else {
             setStartingConversation(false);
         }
-    }, [startingConversation, selectedIds, createGroupChannel, createDirectChannel]);
+    }, [startingConversation, selectedIds, serverUrl, intl, createGroupChannel, createDirectChannel]);
 
     const handleSelectProfile = useCallback((user: UserProfile) => {
         if (user.id === currentUserId) {
@@ -299,6 +314,8 @@ export default function CreateDirectMessage({
                     onRemove={handleRemoveProfile}
                     teammateNameDisplay={teammateNameDisplay}
                     onPress={startConversation}
+                    buttonDisabled={Boolean(startDenial)}
+                    errorMessage={startDenial ? formatMessage(getStartDeniedSelectionMessage(selectedCount)) : undefined}
                     buttonIcon={'forum-outline'}
                     buttonText={formatMessage(messages.buttonText)}
                     testID='create_direct_message'

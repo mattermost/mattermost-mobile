@@ -6,13 +6,20 @@ import {firstValueFrom} from 'rxjs';
 import {RedactionInvalidationReason, invalidateChannelRedaction} from '@actions/local/redaction';
 import {fetchRenderPermissions} from '@actions/remote/render_permissions';
 import {License} from '@constants';
-import {RenderPermissionAction} from '@constants/access_control';
+import {DmGmAction, RenderPermissionAction} from '@constants/access_control';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import NetworkManager from '@managers/network_manager';
+import DmGmAccessStore from '@store/dm_gm_access_store';
 import RenderPermissionsStore, {RENDER_PERMISSIONS_TTL_MS} from '@store/render_permissions_store';
 
-import {isChannelAccessEnforced, observeChannelActionDenied, observeRenderPermission, observeShouldFetchRenderPermissions} from './render_permissions';
+import {
+    isChannelAccessEnforced,
+    observeChannelActionDenied,
+    observeDmGmReadDeniedEverywhere,
+    observeRenderPermission,
+    observeShouldFetchRenderPermissions,
+} from './render_permissions';
 
 import type ServerDataOperator from '@database/operator/server_data_operator';
 
@@ -175,6 +182,41 @@ describe('render permission observables', () => {
             RenderPermissionsStore.setEntry(serverUrl, channelId, {epoch: 1, decisions: {[write]: {allowed: false, evaluated: true}}}, RENDER_PERMISSIONS_TTL_MS);
 
             expect(await firstValueFrom(observeChannelActionDenied(operator.database, serverUrl, channelId, write))).toBe(false);
+        });
+    });
+
+    describe('observeDmGmReadDeniedEverywhere', () => {
+        const storeReadDecision = (decision: RenderPermissionDecision) => {
+            const claim = DmGmAccessStore.startFetch(serverUrl) as object;
+            DmGmAccessStore.finishFetch(serverUrl, claim, {decisions: {[DmGmAction.ReadAccess]: decision}});
+        };
+
+        afterEach(() => {
+            DmGmAccessStore.removeServer(serverUrl);
+        });
+
+        it('should follow the session read answer on Enterprise Advanced', async () => {
+            await operator.handleSystem({
+                systems: [{id: SYSTEM_IDENTIFIERS.LICENSE, value: {IsLicensed: 'true', SkuShortName: License.SKU_SHORT_NAME.EnterpriseAdvanced}}],
+                prepareRecordsOnly: false,
+            });
+            const values: boolean[] = [];
+            const subscription = observeDmGmReadDeniedEverywhere(operator.database).subscribe((v) => values.push(v));
+            await flush();
+
+            storeReadDecision({allowed: false, evaluated: true});
+            await flush();
+            storeReadDecision({allowed: false, evaluated: true, depends_on_other_users: true});
+            await flush();
+            subscription.unsubscribe();
+
+            expect(values).toEqual([false, true, false]);
+        });
+
+        it('should not be denied below Enterprise Advanced, where the server does not enforce channel access', async () => {
+            storeReadDecision({allowed: false, evaluated: true});
+
+            expect(await firstValueFrom(observeDmGmReadDeniedEverywhere(operator.database))).toBe(false);
         });
     });
 

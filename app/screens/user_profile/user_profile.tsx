@@ -12,13 +12,14 @@ import {getDialablePhones, NO_PHONES} from '@calls/utils';
 import {Screens} from '@constants';
 import {useServerUrl} from '@context/server';
 import useDidMount from '@hooks/did_mount';
+import {useDmGmStartDenial} from '@hooks/dm_gm_start';
 import {getLocaleFromLanguage} from '@i18n';
 import BottomSheet from '@screens/bottom_sheet';
 import {bottomSheetSnapPoint} from '@utils/helpers';
 import {getUserCustomStatus, getUserTimezone, isBot, isCustomStatusExpired, isDeactivated} from '@utils/user';
 
 import ManageUserOptions, {DIVIDER_MARGIN} from './manage_user_options';
-import UserProfileOptions, {type OptionsType} from './options';
+import UserProfileOptions, {getSendMessageAvailability, isSendMessageDisabled, SendMessageAvailability, START_DENIED_CAPTION_HEIGHT, type OptionsType} from './options';
 import UserProfileTitle, {HEADER_TEXT_HEIGHT} from './title';
 import UserInfo from './user_info';
 
@@ -129,12 +130,17 @@ const UserProfile = ({
     }
 
     const showCustomStatus = isCustomStatusEnabled && Boolean(customStatus) && !user.isBot && !isCustomStatusExpired(user);
-    const showUserProfileOptions = shouldShowUserProfileOptions({
+    const canShowUserProfileOptions = shouldShowUserProfileOptions({
         channelContext,
         isDirectMessageWithUser,
         manageMode,
         override,
     });
+
+    // Messaging someone the user has no DM with yet starts one, which a policy may prevent.
+    const startDenial = useDmGmStartDenial([user.id], canShowUserProfileOptions);
+    const sendMessage = getSendMessageAvailability(startDenial);
+    const showUserProfileOptions = canShowUserProfileOptions && !(showOptions === 'message' && sendMessage === SendMessageAvailability.Hidden);
     const showNickname = Boolean(user.nickname) && !override && !user.isBot && !manageMode;
     const showPosition = Boolean(user.position) && !override && !user.isBot && !manageMode;
     const showLocalTime = Boolean(localTime) && !override && !user.isBot && !manageMode;
@@ -158,6 +164,9 @@ const UserProfile = ({
 
         if (showUserProfileOptions) {
             title += showOptions === 'all' ? OPTIONS_HEIGHT : SINGLE_OPTION_HEIGHT;
+            if (isSendMessageDisabled(sendMessage)) {
+                title += START_DENIED_CAPTION_HEIGHT;
+            }
         }
 
         const optionsCount = [
@@ -189,6 +198,7 @@ const UserProfile = ({
     }, [
         headerText,
         showUserProfileOptions,
+        sendMessage,
         showCustomStatus,
         showNickname,
         showPosition,
@@ -226,6 +236,7 @@ const UserProfile = ({
                 {showUserProfileOptions &&
                     <UserProfileOptions
                         location={location}
+                        sendMessage={sendMessage}
                         type={showOptions}
                         username={user.username}
                         userId={user.id}

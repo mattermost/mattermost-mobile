@@ -5,6 +5,7 @@ import {createIntl} from 'react-intl';
 import {Alert} from 'react-native';
 
 import {joinIfNeededAndSwitchToChannel, makeDirectChannel} from '@actions/remote/channel';
+import {getDmGmStartDenial} from '@actions/remote/dm_gm_access';
 import {showPermalink} from '@actions/remote/permalink';
 import {fetchUsersByUsernames} from '@actions/remote/user';
 import {DeepLink, Launch, Preferences, Screens} from '@constants';
@@ -69,8 +70,12 @@ jest.mock('@utils/server', () => ({
 }));
 
 jest.mock('@actions/remote/channel', () => ({
-    makeDirectChannel: jest.fn(),
+    makeDirectChannel: jest.fn(() => Promise.resolve({})),
     joinIfNeededAndSwitchToChannel: jest.fn(),
+}));
+
+jest.mock('@actions/remote/dm_gm_access', () => ({
+    getDmGmStartDenial: jest.fn(() => Promise.resolve(undefined)),
 }));
 
 jest.mock('@utils/draft', () => ({
@@ -189,6 +194,20 @@ describe('parseAndHandleDeepLink', () => {
         jest.mocked(queryUsersByUsername).mockReturnValueOnce(TestHelper.fakeQuery([]));
         const result = await parseAndHandleDeepLink('https://existingserver.com/team/messages/@user-id', intl);
         expect(makeDirectChannel).toHaveBeenCalledWith('https://existingserver.com', 'user-id', '', true);
+        expect(result).toEqual({error: false});
+    });
+
+    it('should not start a direct message a policy refuses, and say why', async () => {
+        jest.mocked(DatabaseManager.searchUrl).mockReturnValueOnce('https://existingserver.com');
+        jest.mocked(getActiveServerUrl).mockResolvedValueOnce('https://existingserver.com');
+        (queryUsersByUsername as jest.Mock).mockReturnValueOnce(TestHelper.fakeQuery([TestHelper.fakeUserModel({id: 'user-id'})]));
+        jest.mocked(getDmGmStartDenial).mockResolvedValueOnce('recipient');
+        const alert = jest.spyOn(Alert, 'alert');
+
+        const result = await parseAndHandleDeepLink('https://existingserver.com/team/messages/@user-id', intl);
+
+        expect(makeDirectChannel).not.toHaveBeenCalled();
+        expect(alert).toHaveBeenCalledWith("Can't start conversation", "You can't start a conversation with this person.");
         expect(result).toEqual({error: false});
     });
 

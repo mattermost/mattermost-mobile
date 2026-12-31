@@ -11,6 +11,8 @@ export default keyMirror({
     CLOSE_BOTTOM_SHEET: null,
     CLOSE_GALLERY: null,
     CONFIG_CHANGED: null,
+    DM_GM_ACCESS_REVOKED: null,
+    DM_GM_RECIPIENT_ACCESS_REVOKED: null,
     LICENSE_CHANGED: null,
     FREEZE_SCREEN: null,
     GALLERY_ACTIONS: null,

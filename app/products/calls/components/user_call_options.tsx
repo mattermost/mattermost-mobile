@@ -27,7 +27,11 @@ const messages = defineMessages({
     },
 });
 
-export const showUserCallOptions = (intl: IntlShape, serverUrl: string, userId: string, phones: DialablePhone[], startCall: () => void) => {
+/**
+ * Offers a call in the DM with the user, when startCall is given (a policy may prevent opening the DM),
+ * and a phone call to each of their numbers.
+ */
+export const showUserCallOptions = (intl: IntlShape, serverUrl: string, userId: string, phones: DialablePhone[], startCall?: () => void) => {
     const runAfterDismiss = (action: () => void) => async () => {
         await dismissBottomSheet();
         action();
@@ -35,12 +39,14 @@ export const showUserCallOptions = (intl: IntlShape, serverUrl: string, userId: 
 
     const renderContent = () => (
         <View>
-            <SlideUpPanelItem
-                leftIcon='phone'
-                onPress={runAfterDismiss(startCall)}
-                text={intl.formatMessage(messages.startCall)}
-                testID='user_call_options.start_call'
-            />
+            {startCall && (
+                <SlideUpPanelItem
+                    leftIcon='phone'
+                    onPress={runAfterDismiss(startCall)}
+                    text={intl.formatMessage(messages.startCall)}
+                    testID='user_call_options.start_call'
+                />
+            )}
             {phones.map(({label, number}) => (
                 <SlideUpPanelItem
                     key={`${label}:${number}`}
@@ -59,5 +65,6 @@ export const showUserCallOptions = (intl: IntlShape, serverUrl: string, userId: 
         </View>
     );
 
-    bottomSheet(renderContent, [1, bottomSheetSnapPoint(phones.length + 2, ITEM_HEIGHT)]);
+    const itemCount = phones.length + (startCall ? 2 : 1);
+    bottomSheet(renderContent, [1, bottomSheetSnapPoint(itemCount, ITEM_HEIGHT)]);
 };

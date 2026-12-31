@@ -320,15 +320,20 @@ export const observeFlattenedCategories = (
     isTablet: boolean,
     onlyUnreads: boolean,
     currentTeamId: string,
+    dmGmHidden: boolean,
 ): Observable<FlattenedCategoriesData> => {
     if (onlyUnreads) {
         return observeFlattenedUnreads(database, currentTeamId, isTablet);
     }
 
-    // Observe categories for the current team
+    // Observe categories for the current team. Direct Messages is hidden while reading them is denied
+    // everywhere.
     const categories = queryCategoriesByTeamIds(database, [currentTeamId]).observeWithColumns(['sort_order', 'collapsed']);
 
     return categories.pipe(
-        switchMap((cats) => observeFlattenedCategoriesNormal(sortCategories(cats), database, currentUserId, locale, isTablet)),
+        switchMap((cats) => {
+            const shown = dmGmHidden ? cats.filter((c) => c.type !== DMS_CATEGORY) : cats;
+            return observeFlattenedCategoriesNormal(sortCategories(shown), database, currentUserId, locale, isTablet);
+        }),
     );
 };
