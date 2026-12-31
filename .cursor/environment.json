@@ -1,6 +1,7 @@
 {
   "name": "Mattermost Mobile PR babysitter",
   "user": "ubuntu",
+  "virtualization": "nested",
   "build": {
     "dockerfile": "Dockerfile"
   },

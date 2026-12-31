@@ -53,3 +53,131 @@ index 1998115..10c48f1 100644
    } else {
      newState = RCTCurrentAppState();
    }
+diff --git a/node_modules/react-native/ReactCommon/react/renderer/components/view/YogaLayoutableShadowNode.cpp b/node_modules/react-native/ReactCommon/react/renderer/components/view/YogaLayoutableShadowNode.cpp
+index bd327ef..5154082 100644
+--- a/node_modules/react-native/ReactCommon/react/renderer/components/view/YogaLayoutableShadowNode.cpp
++++ b/node_modules/react-native/ReactCommon/react/renderer/components/view/YogaLayoutableShadowNode.cpp
+@@ -466,6 +466,7 @@ void YogaLayoutableShadowNode::updateYogaProps() {
+ 
+ void YogaLayoutableShadowNode::configureYogaTree(
+     float pointScaleFactor,
++    Float fontSizeMultiplier,
+     YGErrata defaultErrata,
+     bool swapLeftAndRight) {
+   ensureUnsealed();
+@@ -475,6 +476,19 @@ void YogaLayoutableShadowNode::configureYogaTree(
+   YGConfigSetErrata(&yogaConfig_, errata);
+   YGConfigSetPointScaleFactor(&yogaConfig_, pointScaleFactor);
+ 
++  // A measurable node's measurement depends on `fontSizeMultiplier`, but unlike
++  // `pointScaleFactor` it is not part of the Yoga config, so a change does not
++  // invalidate Yoga's layout cache. Dirty the node when it changes to force
++  // re-measurement. We propagate up to the root so an unchanged, still-cached
++  // ancestor isn't skipped by `calculateLayoutInternal` before reaching us. An
++  // owner that is already dirty stops it; the child loop below covers that.
++  if (ReactNativeFeatureFlags::enableFontScaleChangesUpdatingLayout() &&
++      getTraits().check(ShadowNodeTraits::Trait::MeasurableYogaNode) &&
++      !floatEquality(
++          getLayoutMetrics().fontSizeMultiplier, fontSizeMultiplier)) {
++    yogaNode_.markDirtyAndPropagate();
++  }
++
+   // TODO: `swapLeftAndRight` modified backing props and cannot be undone
+   if (swapLeftAndRight) {
+     swapStyleLeftAndRight();
+@@ -493,6 +507,8 @@ void YogaLayoutableShadowNode::configureYogaTree(
+ 
+     if (child.yogaTreeHasBeenConfigured_ &&
+         childLayoutMetrics.pointScaleFactor == pointScaleFactor &&
++        floatEquality(
++            childLayoutMetrics.fontSizeMultiplier, fontSizeMultiplier) &&
+         childLayoutMetrics.wasLeftAndRightSwapped == swapLeftAndRight &&
+         childErrata == child.resolveErrata(errata)) {
+       continue;
+@@ -501,10 +517,22 @@ void YogaLayoutableShadowNode::configureYogaTree(
+     if (doesOwn(child)) {
+       auto& mutableChild = const_cast<YogaLayoutableShadowNode&>(child);
+       mutableChild.configureYogaTree(
+-          pointScaleFactor, child.resolveErrata(errata), swapLeftAndRight);
++          pointScaleFactor,
++          fontSizeMultiplier,
++          child.resolveErrata(errata),
++          swapLeftAndRight);
+     } else {
+       cloneChildInPlace(i).configureYogaTree(
+-          pointScaleFactor, errata, swapLeftAndRight);
++          pointScaleFactor, fontSizeMultiplier, errata, swapLeftAndRight);
++    }
++
++    // An in-place clone can come back dirty without dirtying this node, from
++    // `setSize()` in a descriptor's `adopt()` or from `completeClone()`.
++    // Apply the rule of `updateYogaChildren()` so Yoga doesn't skip it.
++    const auto& updatedYogaNode = yogaLayoutableChildren_[i]->yogaNode_;
++    if (updatedYogaNode.isDirty() && !yogaNode_.isDirty() &&
++        yogaNode_.style().display() != yoga::Display::None) {
++      yogaNode_.setDirty(true);
+     }
+   }
+ }
+@@ -601,6 +629,7 @@ void YogaLayoutableShadowNode::layoutTree(
+     TraceSection s2("YogaLayoutableShadowNode::configureYogaTree");
+     configureYogaTree(
+         layoutContext.pointScaleFactor,
++        layoutContext.fontSizeMultiplier,
+         YGErrataAll /*defaultErrata*/,
+         swapLeftAndRight);
+   }
+@@ -666,6 +695,7 @@ void YogaLayoutableShadowNode::layoutTree(
+   if (yogaNode_.getHasNewLayout()) {
+     auto layoutMetrics = layoutMetricsFromYogaNode(yogaNode_);
+     layoutMetrics.pointScaleFactor = layoutContext.pointScaleFactor;
++    layoutMetrics.fontSizeMultiplier = layoutContext.fontSizeMultiplier;
+     layoutMetrics.wasLeftAndRightSwapped = swapLeftAndRight;
+     setLayoutMetrics(layoutMetrics);
+     yogaNode_.setHasNewLayout(false);
+@@ -713,9 +743,12 @@ void YogaLayoutableShadowNode::layout(LayoutContext layoutContext) {
+ 
+       auto newLayoutMetrics = layoutMetricsFromYogaNode(*childYogaNode);
+       newLayoutMetrics.pointScaleFactor = layoutContext.pointScaleFactor;
++      newLayoutMetrics.fontSizeMultiplier = layoutContext.fontSizeMultiplier;
++      // Store the swap that `configureYogaTree` applied, which comes from the
++      // root, not this node's direction. Otherwise a `direction` override never
++      // matches the skip check there and is configured again on every pass.
+       newLayoutMetrics.wasLeftAndRightSwapped =
+-          layoutContext.swapLeftAndRightInRTL &&
+-          newLayoutMetrics.layoutDirection == LayoutDirection::RightToLeft;
++          layoutMetrics_.wasLeftAndRightSwapped;
+ 
+       // Child node's layout has changed. When a node is added to
+       // `affectedNodes`, onLayout event is called on the component. Comparing
+diff --git a/node_modules/react-native/ReactCommon/react/renderer/components/view/YogaLayoutableShadowNode.h b/node_modules/react-native/ReactCommon/react/renderer/components/view/YogaLayoutableShadowNode.h
+index 25714d5..fff9c00 100644
+--- a/node_modules/react-native/ReactCommon/react/renderer/components/view/YogaLayoutableShadowNode.h
++++ b/node_modules/react-native/ReactCommon/react/renderer/components/view/YogaLayoutableShadowNode.h
+@@ -137,7 +137,8 @@ class YogaLayoutableShadowNode : public LayoutableShadowNode {
+    * ShadowTree has been constructed, but before it has been is laid out or
+    * committed.
+    */
+-  void configureYogaTree(float pointScaleFactor, YGErrata defaultErrata, bool swapLeftAndRight);
++  void
++  configureYogaTree(float pointScaleFactor, Float fontSizeMultiplier, YGErrata defaultErrata, bool swapLeftAndRight);
+ 
+   /**
+    * Return an errata based on a `layoutConformance` prop if given, otherwise
+diff --git a/node_modules/react-native/ReactCommon/react/renderer/core/LayoutMetrics.h b/node_modules/react-native/ReactCommon/react/renderer/core/LayoutMetrics.h
+index 8be251a..9b3fb1f 100644
+--- a/node_modules/react-native/ReactCommon/react/renderer/core/LayoutMetrics.h
++++ b/node_modules/react-native/ReactCommon/react/renderer/core/LayoutMetrics.h
+@@ -40,6 +40,12 @@ struct LayoutMetrics {
+   bool wasLeftAndRightSwapped{false};
+   // Pixel density. Number of device pixels per density-independent pixel.
+   Float pointScaleFactor{1.0};
++#ifndef __ANDROID__
++  // Surface font scale this node was last laid out with.
++  // Android links the prebuilt React Native binary while some libraries compile
++  // against this header, so the struct must keep its original layout there.
++  Float fontSizeMultiplier{1.0};
++#endif
+   // How much the children of the node actually overflow in each direction.
+   // Positive values indicate that children are overflowing outside of the node.
+   // Negative values indicate that children are clipped inside the node
