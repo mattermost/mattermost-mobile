@@ -1,6 +1,7 @@
 import Foundation
 import UserNotifications
 import SwiftJWT
+import CryptoKit
 
 struct NotificationClaims : Claims {
     var ack_id: String;
@@ -153,31 +154,9 @@ extension PushNotification {
     }
 
     private func verifyJwt(signature: String, signingKey: String, userInfo: [AnyHashable: Any], storedDeviceToken: String?) -> Bool {
-        let keyPEM = """
------BEGIN PUBLIC KEY-----
-\(signingKey)
------END PUBLIC KEY-----
-"""
-        guard let keyPEMData = keyPEM.data(using: .utf8) else {
-            GekidouLogger.shared.log(.info, "Gekidou PushNotification: Signature verification: Failed to encode key PEM as UTF-8")
-            return false
-        }
-
-        let jwtVerifier = JWTVerifier.es256(publicKey: keyPEMData)
-        guard let newJWT = try? JWT<NotificationClaims>(jwtString: signature, verifier: jwtVerifier)
-        else {
-            GekidouLogger.shared.log(.info, "Gekidou PushNotification: Signature verification: Cannot verify the signature")
-            return false
-        }
-
         guard let ackId = userInfo["ack_id"] as? String
         else {
             GekidouLogger.shared.log(.info, "Gekidou PushNotification: Signature verification: No ack_id in the notification")
-            return false
-        }
-
-        if (ackId != newJWT.claims.ack_id) {
-            GekidouLogger.shared.log(.info, "Gekidou PushNotification: Signature verification: ackId is different")
             return false
         }
 
@@ -196,6 +175,55 @@ extension PushNotification {
         let deviceToken = tokenParts[1].dropLast(1)
         if (deviceToken.isEmpty) {
             GekidouLogger.shared.log(.info, "Gekidou PushNotification: Signature verification: Empty stored device token")
+            return false
+        }
+
+        return PushNotification.verifyJwt(signature: signature, signingKey: signingKey, ackId: ackId, deviceToken: String(deviceToken))
+    }
+
+    static func verifyJwt(signature: String, signingKey: String, ackId: String, deviceToken: String) -> Bool {
+        let keyPEM = """
+-----BEGIN PUBLIC KEY-----
+\(signingKey)
+-----END PUBLIC KEY-----
+"""
+        guard let keyPEMData = keyPEM.data(using: .utf8) else {
+            GekidouLogger.shared.log(.info, "Gekidou PushNotification: Signature verification: Failed to encode key PEM as UTF-8")
+            return false
+        }
+
+        guard let keyDER = Data(base64Encoded: signingKey, options: .ignoreUnknownCharacters) else {
+            GekidouLogger.shared.log(.info, "Gekidou PushNotification: Signature verification: Signing key is not valid base64")
+            return false
+        }
+
+        let jwtVerifier: JWTVerifier
+        let expectedAlg: String
+        if (try? P256.Signing.PublicKey(derRepresentation: keyDER)) != nil {
+            jwtVerifier = JWTVerifier.es256(publicKey: keyPEMData)
+            expectedAlg = "ES256"
+        } else if (try? P384.Signing.PublicKey(derRepresentation: keyDER)) != nil {
+            jwtVerifier = JWTVerifier.es384(publicKey: keyPEMData)
+            expectedAlg = "ES384"
+        } else {
+            GekidouLogger.shared.log(.info, "Gekidou PushNotification: Signature verification: Unsupported signing key curve")
+            return false
+        }
+
+        guard let newJWT = try? JWT<NotificationClaims>(jwtString: signature, verifier: jwtVerifier)
+        else {
+            GekidouLogger.shared.log(.info, "Gekidou PushNotification: Signature verification: Cannot verify the signature")
+            return false
+        }
+
+        // SwiftJWT never compares the alg header with the key curve
+        if (newJWT.header.alg != expectedAlg) {
+            GekidouLogger.shared.log(.info, "Gekidou PushNotification: Signature verification: Token alg does not match the signing key")
+            return false
+        }
+
+        if (ackId != newJWT.claims.ack_id) {
+            GekidouLogger.shared.log(.info, "Gekidou PushNotification: Signature verification: ackId is different")
             return false
         }
 

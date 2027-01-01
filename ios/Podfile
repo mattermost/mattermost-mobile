@@ -84,7 +84,7 @@ target 'Mattermost' do
   )
 
   pod 'simdjson', path: '../node_modules/@nozbe/simdjson', :modular_headers => true
-  pod 'Gekidou', :path => './Gekidou'
+  pod 'Gekidou', :path => './Gekidou', :testspecs => ['Tests']
   pod 'CocoaLumberjack', :modular_headers => true
   pod 'TurboLogIOSNative', :git => 'https://github.com/larkox/react-native-turbo-log-ios-native.git', :modular_headers => true
 
