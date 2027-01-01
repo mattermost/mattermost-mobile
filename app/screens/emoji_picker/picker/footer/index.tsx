@@ -2,10 +2,9 @@
 // See LICENSE.txt for license information.
 
 import {BottomSheetFooter, type BottomSheetFooterProps, SHEET_STATE, useBottomSheet, useBottomSheetInternal} from '@gorhom/bottom-sheet';
-import React, {useCallback} from 'react';
-import {Platform} from 'react-native';
-import {useAnimatedKeyboard} from 'react-native-keyboard-controller';
-import Animated, {KeyboardState, useAnimatedReaction, useAnimatedStyle, useSharedValue, type SharedValue} from 'react-native-reanimated';
+import React, {useCallback, useMemo} from 'react';
+import {Platform, View, type ViewStyle} from 'react-native';
+import {type SharedValue} from 'react-native-reanimated';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import EmojiCategoryBar from '@components/emoji_category_bar';
@@ -25,7 +24,6 @@ const PickerFooter = (props: BottomSheetFooterProps) => {
     const theme = useTheme();
     const isTablet = useIsTablet();
     const keyboardHeight = useKeyboardHeight();
-    const animatedKeyboard = useAnimatedKeyboard();
     const insets = useSafeAreaInsets();
     const {animatedSheetState} = useBottomSheetInternal();
     const {expand} = useBottomSheet();
@@ -42,37 +40,18 @@ const PickerFooter = (props: BottomSheetFooterProps) => {
         });
     }, [animatedSheetState, expand]);
 
-    const invalidState = useSharedValue(false);
-
-    useAnimatedReaction(
-        () => animatedKeyboard.state.value,
-        (current, previous) => {
-            if (current !== previous) {
-                const isInvalidTransition = current === KeyboardState.OPEN && previous === KeyboardState.CLOSED;
-
-                if (isInvalidTransition) {
-                    invalidState.value = true;
-                } else if (invalidState.value && (current === KeyboardState.OPENING || current === KeyboardState.CLOSED || current === KeyboardState.UNKNOWN)) {
-                    // Reset invalid flag when we get a valid transition
-                    invalidState.value = false;
-                }
-            }
-        },
-    );
-
-    const animatedStyle = useAnimatedStyle(() => {
-        const width = isTablet ? '60%' : '100%';
-        const height = 55 + ((isTablet && Platform.OS === 'ios') || keyboardHeight > 0 ? 0 : insets.bottom);
-        return {height, width, alignSelf: 'center', backgroundColor: theme.centerChannelBg, transform: [{translateY: invalidState.value ? 0 : -animatedKeyboard.height.value}]};
-    }, [theme, insets.bottom, isTablet, keyboardHeight]);
+    const footerStyle = useMemo<ViewStyle>(() => ({
+        width: isTablet ? '60%' : '100%',
+        alignSelf: 'center',
+        backgroundColor: theme.centerChannelBg,
+        paddingBottom: keyboardHeight > 0 || (isTablet && Platform.OS === 'ios') ? 0 : insets.bottom,
+    }), [insets.bottom, isTablet, keyboardHeight, theme.centerChannelBg]);
 
     return (
-        <BottomSheetFooter
-            {...props}
-        >
-            <Animated.View style={animatedStyle}>
+        <BottomSheetFooter {...props}>
+            <View style={footerStyle}>
                 <EmojiCategoryBar onSelect={scrollToIndex}/>
-            </Animated.View>
+            </View>
         </BottomSheetFooter>
     );
 };

@@ -4,7 +4,7 @@
 /* eslint-disable react/prop-types */
 // We disable the prop types check here as forwardRef & typescript has a bug
 
-import {SearchBar} from '@rneui/base';
+import {type InputProps, SearchBar} from '@rneui/base';
 import React, {forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState} from 'react';
 import {useIntl} from 'react-intl';
 import {type ActivityIndicatorProps, Keyboard, type NativeSyntheticEvent, Platform, type StyleProp, TextInput, type TextInputFocusEventData, type TextInputProps, type TextStyle, type TouchableOpacityProps, type ViewStyle} from 'react-native';
@@ -15,7 +15,7 @@ import {useTheme} from '@context/theme';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 import {typography} from '@utils/typography';
 
-export type SearchProps = TextInputProps & {
+export type SearchProps = TextInputProps & Pick<InputProps, 'InputComponent'> & {
     cancelIcon?: React.ReactElement;
     cancelButtonProps?: Partial<TouchableOpacityProps> & {
         buttonStyle?: StyleProp<ViewStyle>;
