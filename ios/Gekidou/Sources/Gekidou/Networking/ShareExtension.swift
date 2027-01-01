@@ -137,7 +137,8 @@ public class ShareExtension: NSObject {
     func deleteUploadedFiles(files: [String]) {
         for file in files {
             do {
-                try fileMgr.removeItem(atPath: file)
+                guard let url = URL(string: file), url.isFileURL else { continue }
+                try ShareAttachmentCache.remove(url)
             } catch {
                 os_log(
                     OSLogType.default,
