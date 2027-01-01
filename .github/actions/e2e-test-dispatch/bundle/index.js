@@ -57,31 +57,27 @@ function firstBadLane(raw) {
   }
   return void 0;
 }
-var IPHONE = { platform: "ios", name: "iPhone 17 Pro", os: "iOS 26.5" };
-var PIXEL = { platform: "android", avd: "detox_pixel_8", apiLevel: "35" };
+var PIXEL = { avd: "detox_pixel_8", apiLevel: "35" };
 var LANE_DEVICE = {
-  "detox-ios": IPHONE,
-  "detox-ipad": { platform: "ios", name: "iPad Pro 13-inch (M5)", os: "iOS 26.5" },
   "detox-android": PIXEL,
-  "maestro-ios": IPHONE,
   "maestro-android": PIXEL
 };
 function deviceName(lane) {
   const device = LANE_DEVICE[lane];
-  if (device.platform === "ios") return device.name;
+  if (!device) return "";
   const model = device.avd.replace(/^detox_/, "").replace(/_/g, " ");
   return `${model.replace(/\b[a-z]/g, (letter) => letter.toUpperCase())} (API ${device.apiLevel})`;
 }
-function laneLabel(lane) {
-  return `${lane}, ${deviceName(lane)}`;
+function laneLabel(lane, ios = "") {
+  const device = deviceName(lane) || ios;
+  return device ? `${lane}, ${device}` : lane;
 }
 function laneContext(lane) {
   return `e2e-test/${lane}`;
 }
 function deviceInputs(lane) {
   const device = LANE_DEVICE[lane];
-  if (device.platform === "ios") return { ios_device_name: device.name, ios_device_os_name: device.os };
-  return { android_avd_name: device.avd, android_api_level: device.apiLevel };
+  return device ? { android_avd_name: device.avd, android_api_level: device.apiLevel } : {};
 }
 function repoPath(repo) {
   const [owner, name] = repo.split("/");

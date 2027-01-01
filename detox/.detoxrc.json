@@ -30,13 +30,15 @@
     "ios.simulator": {
       "type": "ios.simulator",
       "device": {
-        "type": "iPhone 17 Pro"
+        "type": "iPhone 18 Pro",
+        "os": "iOS 27.2"
       }
     },
     "ios.ipad": {
       "type": "ios.simulator",
       "device": {
-        "type": "iPad Pro 13-inch (M5)"
+        "type": "iPad Pro 13-inch (M5)",
+        "os": "iOS 27.2"
       }
     },
     "android.emulator": {
