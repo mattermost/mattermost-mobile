@@ -323,8 +323,12 @@ export function scheduledPostFromPost(post: Post, schedulingInfo: SchedulingInfo
 }
 
 export function getPostTranslation(post: Post | PostModel, locale: string): PostTranslation | undefined {
-    const normalizedLocale = locale.split('-')[0];
-    return post.metadata?.translations?.[normalizedLocale];
+    const translations = post.metadata?.translations;
+    if (!translations) {
+        return undefined;
+    }
+
+    return translations[locale] ?? translations[locale.split('-')[0]];
 }
 
 export function getPostTranslatedMessage(originalMessage: string, translation: PostTranslation): string {
