@@ -172,7 +172,13 @@ export async function selectAllMyChannelIds(serverUrl: string) {
     }
 }
 
-export async function markChannelAsViewed(serverUrl: string, channelId: string, onlyCounts = false, prepareRecordsOnly = false) {
+/**
+ * Marks a channel as read in the local database.
+ *
+ * @param viewedElsewhere - the channel was read on another device or client and isn't on screen here,
+ * so also clear the unread message count. Otherwise it's kept for the "new messages" banner.
+ */
+export async function markChannelAsViewed(serverUrl: string, channelId: string, onlyCounts = false, prepareRecordsOnly = false, viewedElsewhere = false) {
     try {
         const {database, operator} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
         const member = await getMyChannel(database, channelId);
@@ -185,6 +191,9 @@ export async function markChannelAsViewed(serverUrl: string, channelId: string, 
             m.mentionsCount = 0;
             m.urgentMentionCount = 0;
             m.manuallyUnread = false;
+            if (viewedElsewhere) {
+                m.messageCount = 0;
+            }
             if (!onlyCounts) {
                 m.viewedAt = member.lastViewedAt;
                 m.lastViewedAt = Date.now();

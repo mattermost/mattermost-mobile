@@ -2,6 +2,7 @@
 // See LICENSE.txt for license information.
 
 import {updateMyChannelLastFetchedAt} from '@actions/local/channel';
+import {MM_TABLES, SYSTEM_IDENTIFIERS} from '@constants/database';
 import DatabaseManager from '@database/manager';
 import {
     buildChannelMembershipKey,
@@ -16,6 +17,9 @@ import {
 } from '@database/operator/server_data_operator/transformers/channel';
 
 import type ServerDataOperator from '..';
+import type MyChannelModel from '@typings/database/models/servers/my_channel';
+
+const {MY_CHANNEL} = MM_TABLES.SERVER;
 
 describe('*** Operator: Channel Handlers tests ***', () => {
     let operator: ServerDataOperator;
@@ -298,6 +302,126 @@ describe('*** Operator: Channel Handlers tests ***', () => {
         });
 
         expect(updated[0]).toHaveProperty('lastFetchedAt', 123456789);
+    });
+
+    describe('=> HandleMyChannel: stale local unread counts', () => {
+        const channelId = 'stale-dm';
+        const channels: Channel[] = [{
+            id: channelId,
+            name: 'me__other',
+            display_name: '',
+            type: 'D',
+            create_at: 1,
+            update_at: 1,
+            delete_at: 0,
+            team_id: '',
+            header: '',
+            purpose: '',
+            last_post_at: 1000,
+            creator_id: 'other',
+            total_msg_count: 1,
+            total_msg_count_root: 1,
+            extra_update_at: 0,
+            shared: false,
+            scheme_id: null,
+            group_constrained: false,
+        }];
+
+        // The server says the channel is fully read: msg_count equals total_msg_count and there are no mentions.
+        const buildMyChannels = (): ChannelMembership[] => [{
+            id: channelId,
+            user_id: 'me',
+            channel_id: channelId,
+            last_post_at: 1000,
+            last_viewed_at: 2000,
+            last_update_at: 2000,
+            mention_count: 0,
+            mention_count_root: 0,
+            msg_count: 1,
+            msg_count_root: 1,
+            roles: 'channel_user',
+            autotranslation_disabled: false,
+            notify_props: {
+                desktop: 'default',
+                email: 'default',
+                mark_unread: 'all',
+                push: 'default',
+                ignore_channel_mentions: 'default',
+            },
+        }];
+
+        const setLocalRecord = async (changes: {messageCount?: number; mentionsCount?: number; lastPostAt?: number}) => {
+            const record = await operator.database.get<MyChannelModel>(MY_CHANNEL).find(channelId);
+            await operator.database.write(async () => {
+                await record.update((r) => {
+                    r.messageCount = changes.messageCount ?? r.messageCount;
+                    r.mentionsCount = changes.mentionsCount ?? r.mentionsCount;
+                    r.lastPostAt = changes.lastPostAt ?? r.lastPostAt;
+                });
+            });
+        };
+
+        beforeEach(async () => {
+            await operator.handleMyChannel({channels, myChannels: buildMyChannels(), isCRTEnabled: false, prepareRecordsOnly: false});
+
+            // The tests share one database, so start each one from the state the server reports.
+            await setLocalRecord({messageCount: 0, mentionsCount: 0, lastPostAt: 1000});
+        });
+
+        afterEach(async () => {
+            await operator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.CURRENT_CHANNEL_ID, value: ''}], prepareRecordsOnly: false});
+        });
+
+        it('should not rewrite a record that already matches the server', async () => {
+            const updated = await operator.handleMyChannel({channels, myChannels: buildMyChannels(), isCRTEnabled: false, prepareRecordsOnly: false});
+            expect(updated).toHaveLength(0);
+        });
+
+        it.each([
+            ['mentionsCount', {mentionsCount: 1}],
+            ['messageCount', {messageCount: 1}],
+        ])('should repair a stale %s when isUnread is already false', async (_, changes) => {
+            await setLocalRecord(changes);
+
+            const updated = await operator.handleMyChannel({channels, myChannels: buildMyChannels(), isCRTEnabled: false, prepareRecordsOnly: false});
+            expect(updated).toHaveLength(1);
+
+            const record = await operator.database.get<MyChannelModel>(MY_CHANNEL).find(channelId);
+            expect(record.isUnread).toBe(false);
+            expect(record.messageCount).toBe(0);
+            expect(record.mentionsCount).toBe(0);
+        });
+
+        it('should keep the message count of the channel on screen for the new messages banner', async () => {
+            await operator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.CURRENT_CHANNEL_ID, value: channelId}], prepareRecordsOnly: false});
+            await setLocalRecord({messageCount: 1});
+
+            const updated = await operator.handleMyChannel({channels, myChannels: buildMyChannels(), isCRTEnabled: false, prepareRecordsOnly: false});
+            expect(updated).toHaveLength(0);
+
+            const record = await operator.database.get<MyChannelModel>(MY_CHANNEL).find(channelId);
+            expect(record.messageCount).toBe(1);
+        });
+
+        it('should not let an older snapshot overwrite the counts of a newer record', async () => {
+            await setLocalRecord({messageCount: 2, lastPostAt: 3000});
+
+            const updated = await operator.handleMyChannel({channels, myChannels: buildMyChannels(), isCRTEnabled: false, prepareRecordsOnly: false});
+            expect(updated).toHaveLength(0);
+
+            const record = await operator.database.get<MyChannelModel>(MY_CHANNEL).find(channelId);
+            expect(record.messageCount).toBe(2);
+        });
+
+        it('should repair a stale mentionsCount with collapsed reply threads enabled', async () => {
+            await setLocalRecord({mentionsCount: 1});
+
+            const updated = await operator.handleMyChannel({channels, myChannels: buildMyChannels(), isCRTEnabled: true, prepareRecordsOnly: false});
+            expect(updated).toHaveLength(1);
+
+            const record = await operator.database.get<MyChannelModel>(MY_CHANNEL).find(channelId);
+            expect(record.mentionsCount).toBe(0);
+        });
     });
 
     it('=> HandleChannelMembership: should write to the CHANNEL_MEMBERSHIP table', async () => {

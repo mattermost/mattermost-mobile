@@ -151,7 +151,7 @@ export async function handleChannelViewedEvent(serverUrl: string, msg: any) {
         const currentChannelId = await getCurrentChannelId(database);
 
         if (activeServerUrl !== serverUrl || (currentChannelId !== channelId && !EphemeralStore.isSwitchingToChannel(channelId))) {
-            await markChannelAsViewed(serverUrl, channelId);
+            await markChannelAsViewed(serverUrl, channelId, false, false, true);
         }
     } catch {
         // do nothing
@@ -172,7 +172,7 @@ export async function handleMultipleChannelsViewedEvent(serverUrl: string, msg: 
             if (activeServerUrl === serverUrl && (currentChannelId === id || EphemeralStore.isSwitchingToChannel(id))) {
                 continue;
             }
-            promises.push(markChannelAsViewed(serverUrl, id, false, true));
+            promises.push(markChannelAsViewed(serverUrl, id, false, true, true));
         }
 
         const members = (await Promise.allSettled(promises)).reduce<MyChannelModel[]>((acum, v) => {
