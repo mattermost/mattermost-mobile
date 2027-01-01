@@ -120,9 +120,9 @@ const EditServer = ({server, theme}: ServerProps) => {
             const trimmedSecret = preauthSecret.trim();
             const secretForValidation = trimmedSecret || undefined;
 
-            // HTTPS first, then HTTP; the secret is only sent over HTTPS
+            // Only fall back to HTTP when the saved URL isn't explicitly HTTPS; the secret is only sent over HTTPS
             let headRequest = await getServerUrlAfterRedirect(server.url, false, secretForValidation);
-            if (!headRequest.url) {
+            if (!headRequest.url && !server.url.toLowerCase().startsWith('https:')) {
                 headRequest = await getServerUrlAfterRedirect(server.url.replace('https:', 'http:'), true, secretForValidation);
             }
             if (!headRequest.url) {
