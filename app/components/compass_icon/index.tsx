@@ -8,6 +8,10 @@ import {compassGlyphMap} from '@assets/compassGlyphMap';
 
 export type CompassIconName = keyof typeof compassGlyphMap;
 
+export function isCompassIconName(name: string | undefined): name is CompassIconName {
+    return Boolean(name) && Object.prototype.hasOwnProperty.call(compassGlyphMap, name as string);
+}
+
 function createCompassIcons(): IconComponent<Record<CompassIconName, number>> {
     const glyphMap: Record<string, number> = {};
     fontelloConfig.glyphs.forEach((glyph) => {

@@ -179,10 +179,10 @@ describe('Navigation utils', () => {
     });
 
     describe('openAppsForm', () => {
-        it('should call navigateToScreen with the right props', () => {
+        it('should pass the form title on for the screen header', () => {
             const navigateToScreenSpy = jest.spyOn(Navigation, 'navigateToScreen');
             openAppsForm({title: 'Form Title'}, {} as AppContext);
-            expect(navigateToScreenSpy).toHaveBeenCalledWith(Screens.APPS_FORM, {context: {}, form: {title: 'Form Title'}});
+            expect(navigateToScreenSpy).toHaveBeenCalledWith(Screens.APPS_FORM, {context: {}, form: {title: 'Form Title'}, title: 'Form Title'});
         });
     });
 });

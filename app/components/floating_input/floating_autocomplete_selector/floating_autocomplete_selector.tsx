@@ -1,23 +1,19 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import React, {useCallback, useMemo, useState} from 'react';
-import {type IntlShape, useIntl} from 'react-intl';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {useIntl} from 'react-intl';
 import {Text, View, type StyleProp, type TextStyle, type ViewStyle} from 'react-native';
 
+import {getItemName} from '@components/autocomplete_selector';
 import CompassIcon from '@components/compass_icon';
 import {Screens, View as ViewConstants} from '@constants';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
-import DatabaseManager from '@database/manager';
-import useDidMount from '@hooks/did_mount';
 import {usePreventDoubleTap} from '@hooks/utils';
-import {getChannelById} from '@queries/servers/channel';
-import {getUserById} from '@queries/servers/user';
 import {navigateToScreen} from '@screens/navigation';
 import SettingsStore from '@store/settings_store';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
-import {secureGetFromRecord} from '@utils/types';
 import {typography} from '@utils/typography';
 import {displayUsername} from '@utils/user';
 
@@ -64,36 +60,6 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => {
     };
 });
 
-async function getItemName(serverUrl: string, selected: string, teammateNameDisplay: string, intl: IntlShape, dataSource?: string, options?: DialogOption[]): Promise<string> {
-    if (!selected) {
-        return '';
-    }
-
-    const database = secureGetFromRecord(DatabaseManager.serverDatabases, serverUrl)?.database;
-
-    switch (dataSource) {
-        case ViewConstants.DATA_SOURCE_USERS: {
-            if (!database) {
-                return intl.formatMessage({id: 'channel_loader.someone', defaultMessage: 'Someone'});
-            }
-
-            const user = await getUserById(database, selected);
-            return displayUsername(user, intl.locale, teammateNameDisplay, true);
-        }
-        case ViewConstants.DATA_SOURCE_CHANNELS: {
-            if (!database) {
-                return intl.formatMessage({id: 'autocomplete_selector.unknown_channel', defaultMessage: 'Unknown channel'});
-            }
-
-            const channel = await getChannelById(database, selected);
-            return channel?.displayName || intl.formatMessage({id: 'autocomplete_selector.unknown_channel', defaultMessage: 'Unknown channel'});
-        }
-    }
-
-    const option = options?.find((opt) => opt.value === selected);
-    return option?.text || '';
-}
-
 function getTextAndValueFromSelectedItem(item: Selection, teammateNameDisplay: string, locale: string, dataSource?: string) {
     if (dataSource === ViewConstants.DATA_SOURCE_USERS) {
         const user = item as UserProfile;
@@ -129,6 +95,20 @@ function AutoCompleteSelector({
 
     const focusedLabel = Boolean(placeholder || hasSelected);
 
+    // Names of users and channels picked here. Looking one up again can fail
+    // (a channel outside the local database), and the pick already named it.
+    // Keyed by source as well, so a field that changes source on a refresh
+    // never shows another source's name.
+    const pickedNamesRef = useRef(new Map<string, string>());
+    const namesPicked = dataSource === ViewConstants.DATA_SOURCE_USERS || dataSource === ViewConstants.DATA_SOURCE_CHANNELS;
+    const rememberPicked = useCallback((picked: Array<{text: string; value: string}>) => {
+        if (namesPicked) {
+            for (const {text, value} of picked) {
+                pickedNamesRef.current.set(`${dataSource}:${value}`, text);
+            }
+        }
+    }, [dataSource, namesPicked]);
+
     const handleSelect = useCallback((newSelection?: Selection) => {
         if (!newSelection) {
             return;
@@ -136,6 +116,7 @@ function AutoCompleteSelector({
 
         if (!Array.isArray(newSelection)) {
             const selectedOption = getTextAndValueFromSelectedItem(newSelection, teammateNameDisplay, intl.locale, dataSource);
+            rememberPicked([selectedOption]);
             setItemText(selectedOption.text);
 
             if (onSelected) {
@@ -145,11 +126,12 @@ function AutoCompleteSelector({
         }
 
         const selectedOptions = newSelection.map((option) => getTextAndValueFromSelectedItem(option, teammateNameDisplay, intl.locale, dataSource));
+        rememberPicked(selectedOptions);
         setItemText(selectedOptions.map((option) => option.text).join(', '));
         if (onSelected) {
             onSelected(selectedOptions);
         }
-    }, [teammateNameDisplay, intl, dataSource, onSelected]);
+    }, [teammateNameDisplay, intl, dataSource, onSelected, rememberPicked]);
 
     const goToSelectorScreen = usePreventDoubleTap(useCallback((() => {
         SettingsStore.setIntegrationsDynamicOptionsCallback(getDynamicOptions);
@@ -158,27 +140,25 @@ function AutoCompleteSelector({
         navigateToScreen(Screens.INTEGRATION_SELECTOR, passProps);
     }), [title, dataSource, handleSelect, options, getDynamicOptions, selected, isMultiselect]));
 
-    // Handle the text for the default value.
-    // We want to run this only in the first render, since it is only for the default value.
-    // Future changes in the selected value will update the itemText accordingly.
-    useDidMount(() => {
-        if (!selected) {
-            return;
+    // Follows the controlled value, so a refreshed or cleared selection shows
+    // what the form will submit.
+    useEffect(() => {
+        if (!selected || (Array.isArray(selected) && !selected.length)) {
+            setItemText('');
+            return undefined;
         }
 
-        if (!Array.isArray(selected)) {
-            getItemName(serverUrl, selected, teammateNameDisplay, intl, dataSource, options).then((res) => setItemText(res));
-            return;
-        }
-
-        const namePromises = [];
-        for (const item of selected) {
-            namePromises.push(getItemName(serverUrl, item, teammateNameDisplay, intl, dataSource, options));
-        }
-        Promise.all(namePromises).then((names) => {
-            setItemText(names.join(', '));
+        let cancelled = false;
+        const items = Array.isArray(selected) ? selected : [selected];
+        Promise.all(items.map((item) => (namesPicked ? pickedNamesRef.current.get(`${dataSource}:${item}`) : undefined) ?? getItemName(serverUrl, item, teammateNameDisplay, intl, dataSource, options))).then((names) => {
+            if (!cancelled) {
+                setItemText(names.join(', '));
+            }
         });
-    });
+        return () => {
+            cancelled = true;
+        };
+    }, [dataSource, namesPicked, teammateNameDisplay, intl, options, selected, serverUrl]);
 
     const inputStyle = useMemo(() => {
         const res: StyleProp<ViewStyle> = [style.input];

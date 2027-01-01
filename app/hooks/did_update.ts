@@ -8,10 +8,10 @@ function useDidUpdate(callback: EffectCallback, deps?: DependencyList) {
 
     useEffect(() => {
         if (hasMount.current) {
-            callback();
-        } else {
-            hasMount.current = true;
+            return callback();
         }
+        hasMount.current = true;
+        return undefined;
 
     // The dependencies should be provided by the caller.
     // eslint-disable-next-line react-hooks/exhaustive-deps

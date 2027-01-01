@@ -196,3 +196,65 @@ describe('AppsFormField manual time entry', () => {
         expect(queryByTestId('AppFormElement.dt.manual_time.input')).toBeNull();
     });
 });
+
+describe('AppsFormField inset variant', () => {
+    let database: Database;
+
+    beforeEach(async () => {
+        await DatabaseManager.init([serverUrl]);
+        database = DatabaseManager.getServerDatabaseAndOperator(serverUrl).database;
+    });
+
+    afterEach(async () => {
+        await DatabaseManager.destroyServerDatabase(serverUrl);
+    });
+
+    const textField = {name: 'dt', type: AppFieldTypes.TEXT, subtype: 'password', label: 'Code', hint: 'Enter the code', description: 'From the label', is_required: true};
+
+    it('should render a text field as a floating input, keeping its label, hint, help, error and testIDs', () => {
+        const props = getProps(textField);
+        const {getByTestId, getByText} = renderWithEverything(
+            <AppsFormField
+                {...props}
+                errorText='Required'
+                variant='inset'
+            />,
+            {database, serverUrl},
+        );
+
+        const input = getByTestId('AppFormElement.dt.input');
+        expect(getByTestId('AppFormElement.dt')).toBeTruthy();
+        expect(getByText('Code *')).toBeTruthy();
+        expect(input.props.placeholder).toBe('Enter the code');
+        expect(input.props.secureTextEntry).toBe(true);
+        expect(input.props.textContentType).toBe('oneTimeCode');
+        expect(getByText('From the label')).toBeTruthy();
+        expect(getByTestId('AppFormElement.dt.input.error')).toHaveTextContent('Required');
+
+        fireEvent.changeText(input, '1234');
+        expect(props.onChange).toHaveBeenCalledWith('dt', '1234');
+    });
+
+    it('should render a text field as a settings row by default', () => {
+        const {getByTestId, queryByText} = renderWithEverything(
+            <AppsFormField {...getProps(textField)}/>,
+            {database, serverUrl},
+        );
+
+        expect(getByTestId('AppFormElement.dt.label')).toHaveTextContent('Code');
+        expect(queryByText('Code *')).toBeNull();
+    });
+
+    it('should render a select as a floating selector with its select button testID', () => {
+        const {getByTestId, getByText} = renderWithEverything(
+            <AppsFormField
+                {...getProps({type: AppFieldTypes.STATIC_SELECT, label: 'Status', options: [{label: 'Shipped', value: 'shipped'}]})}
+                variant='inset'
+            />,
+            {database, serverUrl},
+        );
+
+        expect(getByTestId('AppFormElement.dt.select.button')).toBeTruthy();
+        expect(getByText('Status')).toBeTruthy();
+    });
+});

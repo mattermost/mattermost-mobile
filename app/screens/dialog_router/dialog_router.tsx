@@ -110,6 +110,10 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
     // response that arrives after a newer form is ignored.
     const formSeqRef = useRef(0);
 
+    // Every conversion looks values up by name, so fields nested in sections
+    // (including every grid cell) have to be reachable from this list.
+    const currentElements = useMemo(() => flattenDialogElements(currentConfig?.dialog?.elements || []), [currentConfig]);
+
     // Follows each form returned by a submit or refresh, not just the opened dialog.
     const refreshOnReturn = Boolean(currentConfig?.dialog?.refresh_on_return && currentConfig.dialog.source_url);
 
@@ -170,15 +174,15 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
                 // instead of maintaining a second, divergent implementation.
                 const {submission: multiformSubmission, errors: conversionErrors} = convertAppFormValuesToDialogSubmission(
                     allValues,
-                    mergeElements(accumulatedElements, currentConfig.dialog.elements || []),
+                    mergeElements(accumulatedElements, currentElements),
                 );
 
                 if (conversionErrors.length > 0) {
                     logDebug('[DialogRouter.handleSubmit] multiform conversion errors', conversionErrors);
                 }
 
-                const {submission: stepSubmission} = convertAppFormValuesToDialogSubmission(values, currentConfig.dialog.elements || []);
-                const mergedFileFields = mergeFileFieldValues(accumulatedFileFields, stepSubmission as {[x: string]: string}, currentConfig.dialog.elements);
+                const {submission: stepSubmission} = convertAppFormValuesToDialogSubmission(values, currentElements);
+                const mergedFileFields = mergeFileFieldValues(accumulatedFileFields, stepSubmission as {[x: string]: string}, currentElements);
                 const fileIds = flattenFileFieldValues(mergedFileFields);
 
                 legacySubmission = {
@@ -212,10 +216,10 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
                 // these values must be converted at final submit.
                 const newAccumulatedValues = {...accumulatedValues, ...values};
                 setAccumulatedValues(newAccumulatedValues);
-                setAccumulatedElements(mergeElements(accumulatedElements, currentConfig.dialog.elements || []));
+                setAccumulatedElements(mergeElements(accumulatedElements, currentElements));
 
-                const {submission: stepSubmission} = convertAppFormValuesToDialogSubmission(values, currentConfig.dialog.elements || []);
-                setAccumulatedFileFields(mergeFileFieldValues(accumulatedFileFields, stepSubmission as {[x: string]: string}, currentConfig.dialog.elements));
+                const {submission: stepSubmission} = convertAppFormValuesToDialogSubmission(values, currentElements);
+                setAccumulatedFileFields(mergeFileFieldValues(accumulatedFileFields, stepSubmission as {[x: string]: string}, currentElements));
 
                 // Use the raw dialog data from server - it's already in the correct format!
                 const newDialogConfig: InteractiveDialogConfig = {
@@ -231,8 +235,10 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
                 formSeqRef.current++;
                 setPrefillValues({});
                 setCurrentConfig(newDialogConfig);
-            } else {
-            // Clear accumulated state since dialog is completing
+            } else if (!result.error) {
+                // Clear accumulated state since dialog is completing. A rejected
+                // submit keeps the dialog open, and a new prefill object would
+                // reset every field to the last server defaults.
                 setPrefillValues({});
                 setAccumulatedValues({});
                 setAccumulatedElements([]);
@@ -253,7 +259,7 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
                 },
             };
         }
-    }, [currentConfig, serverUrl, intl, accumulatedValues, accumulatedElements, mergeElements, accumulatedFileFields]);
+    }, [currentConfig, currentElements, serverUrl, intl, accumulatedValues, accumulatedElements, mergeElements, accumulatedFileFields]);
 
     // Memoize form conversion to avoid recalculation on every render
     const appForm = useMemo(() => {
@@ -384,11 +390,11 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
                 // Accumulate values from field refresh for preservation
                 const newAccumulatedValues = {...accumulatedValues, ...values};
                 setAccumulatedValues(newAccumulatedValues);
-                setAccumulatedElements(mergeElements(accumulatedElements, currentConfig.dialog.elements || []));
+                setAccumulatedElements(mergeElements(accumulatedElements, currentElements));
                 setPrefillValues(newAccumulatedValues);
 
-                const {submission: refreshedSubmission} = convertAppFormValuesToDialogSubmission(values, currentConfig.dialog.elements || []);
-                setAccumulatedFileFields(mergeFileFieldValues(accumulatedFileFields, refreshedSubmission as {[x: string]: string}, currentConfig.dialog.elements));
+                const {submission: refreshedSubmission} = convertAppFormValuesToDialogSubmission(values, currentElements);
+                setAccumulatedFileFields(mergeFileFieldValues(accumulatedFileFields, refreshedSubmission as {[x: string]: string}, currentElements));
 
                 // Update the dialog config state with new form data
                 const newConfig = {
@@ -423,7 +429,7 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
         } catch (error) {
             return makeRefreshError(error);
         }
-    }, [currentConfig, accumulatedValues, accumulatedElements, mergeElements, accumulatedFileFields, requestRefresh, makeRefreshError]);
+    }, [currentConfig, currentElements, accumulatedValues, accumulatedElements, mergeElements, accumulatedFileFields, requestRefresh, makeRefreshError]);
 
     // Re-fetches the whole form without a selected field when a dialog stacked on top
     // of this one closes (refresh_on_return).

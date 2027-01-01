@@ -71,6 +71,7 @@ type FloatingTextInputProps = /*TextInputProps &*/ {
     onSubmitEditing?: TextInputProps['onSubmitEditing'];
     returnKeyType?: TextInputProps['returnKeyType'];
     secureTextEntry?: TextInputProps['secureTextEntry'];
+    textContentType?: TextInputProps['textContentType'];
     blurOnSubmit?: TextInputProps['blurOnSubmit'];
     autoComplete?: TextInputProps['autoComplete'];
     disableFullscreenUI?: TextInputProps['disableFullscreenUI'];

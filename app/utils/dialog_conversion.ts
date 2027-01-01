@@ -156,6 +156,12 @@ export function convertDialogElementToAppField(element: DialogElement): AppField
                 fields: element.collapsible_config?.elements?.map((e) => convertDialogElementToAppField(e)) || [],
                 expanded: !element.collapsible_config?.collapsed,
                 bordered: !element.collapsible_config?.borderless,
+
+                // A grid container asks for its child sections to be laid out as
+                // rows. Derived from subtype to match the webapp's own
+                // conversion; see apps_form_cards.tsx.
+                layout: element.subtype === 'grid' ? 'grid' : 'stacked',
+                ...(element.collapsible_config?.actions_label ? {actions_label: element.collapsible_config.actions_label} : {}),
             },
         };
     }
@@ -184,6 +190,7 @@ export function convertDialogElementToAppField(element: DialogElement): AppField
         appField.options = element.options?.map((option) => ({
             label: option.text,
             value: option.value,
+            ...(option.style ? {style: option.style} : {}),
         }));
 
         // Add multiselect support for select fields
@@ -242,6 +249,12 @@ export function convertDialogElementToAppField(element: DialogElement): AppField
             appField.action_button_url = element.action_button.url;
             if (element.action_button.context) {
                 appField.action_button_context = element.action_button.context;
+            }
+            if (element.action_button.style) {
+                appField.action_button_style = element.action_button.style;
+            }
+            if (element.action_button.icon) {
+                appField.action_button_icon = element.action_button.icon;
             }
         }
     }
