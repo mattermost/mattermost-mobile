@@ -3,6 +3,12 @@
 
 export const ID_PATH_PATTERN = '[a-z0-9]{26}';
 
+const ID_REGEX = new RegExp(`^${ID_PATH_PATTERN}$`);
+
+export function isValidId(id: unknown): id is string {
+    return typeof id === 'string' && ID_REGEX.test(id);
+}
+
 export const TOKEN_PATH_PATTERN = '[a-z0-9]{64}';
 
 // This should cover:

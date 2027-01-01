@@ -13,6 +13,7 @@ import {useTheme} from '@context/theme';
 import {usePreventDoubleTap} from '@hooks/utils';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 import {typography} from '@utils/typography';
+import {isValidId} from '@utils/url/path';
 
 import type PostModel from '@typings/database/models/servers/post';
 
@@ -74,7 +75,8 @@ const AgentMentionReminderPost = ({post}: Props) => {
     const botUsername = (props?.bot_username as string) ?? '';
     const rawDisplayName = (props?.bot_display_name as string)?.trim();
     const botDisplayName = rawDisplayName || botUsername;
-    const targetPostId = (props?.target_post_id as string) ?? '';
+    const rawTargetPostId = props?.target_post_id;
+    const targetPostId = isValidId(rawTargetPostId) ? rawTargetPostId : '';
 
     // Seed from the session store so a recycled row (scrolled away and back)
     // keeps the looped-in confirmation instead of resetting to an actionable link.

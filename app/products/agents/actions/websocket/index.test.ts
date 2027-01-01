@@ -115,6 +115,7 @@ describe('handleAgentPostUpdate', () => {
 });
 
 describe('handleAgentPostUpdate stream-settle refetch', () => {
+    const CONV_ID = 'b1c2d3e4f5g6h7i8j9k0l1m2n3';
     const makeMsg = (control: string): WebSocketMessage<PostUpdateWebsocketMessage> => ({
         event: 'custom_mattermost-ai_postupdate',
         data: {post_id: 'post123', control},
@@ -130,10 +131,10 @@ describe('handleAgentPostUpdate stream-settle refetch', () => {
     beforeEach(() => {
         jest.clearAllMocks();
         jest.mocked(getPostById).mockResolvedValue({
-            props: {conversation_id: 'conv123'},
+            props: {conversation_id: CONV_ID},
         } as unknown as Awaited<ReturnType<typeof getPostById>>);
         jest.mocked(conversationStore.getState).mockReturnValue({
-            conversation: {id: 'conv123'} as never,
+            conversation: {id: CONV_ID} as never,
             loading: false,
         });
     });
@@ -143,7 +144,7 @@ describe('handleAgentPostUpdate stream-settle refetch', () => {
         await flushAsync();
 
         expect(refetchConversation).toHaveBeenCalledTimes(1);
-        expect(refetchConversation).toHaveBeenCalledWith(SERVER_URL, 'conv123', expect.any(Function));
+        expect(refetchConversation).toHaveBeenCalledWith(SERVER_URL, CONV_ID, expect.any(Function));
         expect(streamingStore.removePost).not.toHaveBeenCalled();
 
         const onSettled = jest.mocked(refetchConversation).mock.calls[0][2];
@@ -204,10 +205,47 @@ describe('handleAgentPostUpdate stream-settle refetch', () => {
         expect(streamingStore.removePost).toHaveBeenCalledWith(SERVER_URL, 'post123');
     });
 
+    it.each<unknown>([
+        '',
+        null,
+        undefined,
+        '../x',
+        '%2e%2e/x',
+        '%252e%252e%252fx',
+        'a?b',
+        'a#b',
+        'a/b',
+        'a\\b',
+        'conv-123',
+        'a'.repeat(25),
+        'a'.repeat(27),
+        'A'.repeat(26),
+        `${CONV_ID}/../x`,
+        `${CONV_ID}\n`,
+        `${'a'.repeat(25)}\u0430`,
+        123,
+        [CONV_ID],
+        {toString: () => CONV_ID},
+    ])('should treat an invalid conversation_id %p as absent when settling a stream', async (conversationId) => {
+        jest.mocked(getPostById).mockResolvedValue({
+            props: {conversation_id: conversationId},
+        } as unknown as Awaited<ReturnType<typeof getPostById>>);
+
+        await settleStreamedPost(SERVER_URL, 'post123', false);
+        expect(conversationStore.getState).not.toHaveBeenCalled();
+        expect(refetchConversation).not.toHaveBeenCalled();
+        expect(streamingStore.removePost).not.toHaveBeenCalled();
+
+        await settleStreamedPost(SERVER_URL, 'post123', true);
+        expect(conversationStore.getState).not.toHaveBeenCalled();
+        expect(refetchConversation).not.toHaveBeenCalled();
+        expect(streamingStore.removePost).toHaveBeenCalledWith(SERVER_URL, 'post123');
+    });
+
     describe('after a reconnect', () => {
         const anchorTurn = (sequence: number) => ({id: `t${sequence}`, post_id: 'post123', role: 'assistant', sequence, content: []});
         const withTurns = (turns: Array<ReturnType<typeof anchorTurn>>) => ({
-            conversation: {id: 'conv123', turns} as never,
+            conversation: {id: CONV_ID, turns} as never,
             loading: false,
         });
 

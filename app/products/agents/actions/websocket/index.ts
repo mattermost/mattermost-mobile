@@ -10,6 +10,7 @@ import DatabaseManager from '@database/manager';
 import {getPostById} from '@queries/servers/post';
 import {getFullErrorMessage} from '@utils/errors';
 import {logDebug} from '@utils/log';
+import {isValidId} from '@utils/url/path';
 
 import type {PostUpdateWebsocketMessage} from '@agents/types';
 
@@ -63,7 +64,7 @@ export async function settleStreamedPost(serverUrl: string, postId: string, afte
         const {database} = DatabaseManager.getServerDatabaseAndOperator(serverUrl);
         const post = await getPostById(database, postId);
         const conversationId = (post?.props as Record<string, unknown> | undefined)?.conversation_id;
-        if (typeof conversationId !== 'string' || conversationId === '') {
+        if (!isValidId(conversationId)) {
             logDebug('[settleStreamedPost] no conversation_id on post', {postId, afterReconnect});
             if (afterReconnect) {
                 dropStreamingState();

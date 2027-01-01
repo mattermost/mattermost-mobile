@@ -1,10 +1,22 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+import ClientError from '@client/rest/error';
+import {isValidId} from '@utils/url/path';
+
 import type {AIBotsResponse, ConversationResponse, RawAIThread, ToolAnswer, ToolCall} from '@agents/types';
 import type {Agent, AgentsResponse, AgentsStatusResponse, ChannelAnalysisOptions, ChannelAnalysisResponse, RewriteRequest, RewriteResponse} from '@agents/types/api';
 
 export type {Agent};
+
+function assertValidId(baseUrl: string, url: string, id: string, name: string) {
+    if (!isValidId(id)) {
+        throw new ClientError(baseUrl, {
+            message: `Invalid ${name}`,
+            url,
+        });
+    }
+}
 
 export interface ClientAgentsMix {
     getAgentsRoute: () => string;
@@ -70,6 +82,7 @@ const ClientAgents = (superclass: any) => class extends superclass {
     };
 
     stopGeneration = async (postId: string) => {
+        assertValidId(this.apiClient.baseUrl, this.getAgentsRoute(), postId, 'postId');
         return this.doFetch(
             `${this.getAgentsRoute()}/post/${postId}/stop`,
             {method: 'post'},
@@ -77,6 +90,7 @@ const ClientAgents = (superclass: any) => class extends superclass {
     };
 
     regenerateResponse = async (postId: string) => {
+        assertValidId(this.apiClient.baseUrl, this.getAgentsRoute(), postId, 'postId');
         return this.doFetch(
             `${this.getAgentsRoute()}/post/${postId}/regenerate`,
             {method: 'post'},
@@ -84,6 +98,7 @@ const ClientAgents = (superclass: any) => class extends superclass {
     };
 
     doLoopInAgent = async (postId: string, botUsername: string) => {
+        assertValidId(this.apiClient.baseUrl, this.getAgentsRoute(), postId, 'postId');
         return this.doFetch(
             `${this.getAgentsRoute()}/post/${postId}/loop_in_agent?botUsername=${encodeURIComponent(botUsername)}`,
             {method: 'post'},
@@ -96,6 +111,7 @@ const ClientAgents = (superclass: any) => class extends superclass {
         botUsername: string,
         options?: ChannelAnalysisOptions,
     ): Promise<ChannelAnalysisResponse> => {
+        assertValidId(this.apiClient.baseUrl, this.getAgentsRoute(), channelId, 'channelId');
         const {since, until, days, prompt, unreads_only} = options || {};
         return this.doFetch(
             `${this.getAgentsRoute()}/channel/${channelId}/analyze?botUsername=${encodeURIComponent(botUsername)}`,
@@ -114,6 +130,7 @@ const ClientAgents = (superclass: any) => class extends superclass {
     };
 
     submitToolApproval = async (postId: string, acceptedToolIds: string[], toolAnswers?: {[toolId: string]: ToolAnswer}) => {
+        assertValidId(this.apiClient.baseUrl, this.getAgentsRoute(), postId, 'postId');
         return this.doFetch(
             `${this.getAgentsRoute()}/post/${postId}/tool_call`,
             {
@@ -124,6 +141,7 @@ const ClientAgents = (superclass: any) => class extends superclass {
     };
 
     getToolCallPrivate = async (postId: string): Promise<ToolCall[]> => {
+        assertValidId(this.apiClient.baseUrl, this.getAgentsRoute(), postId, 'postId');
         return this.doFetch(
             `${this.getAgentsRoute()}/post/${postId}/tool_call_private`,
             {method: 'get'},
@@ -131,6 +149,7 @@ const ClientAgents = (superclass: any) => class extends superclass {
     };
 
     getToolResultPrivate = async (postId: string): Promise<ToolCall[]> => {
+        assertValidId(this.apiClient.baseUrl, this.getAgentsRoute(), postId, 'postId');
         return this.doFetch(
             `${this.getAgentsRoute()}/post/${postId}/tool_result_private`,
             {method: 'get'},
@@ -138,6 +157,7 @@ const ClientAgents = (superclass: any) => class extends superclass {
     };
 
     submitToolResult = async (postId: string, acceptedToolIds: string[]) => {
+        assertValidId(this.apiClient.baseUrl, this.getAgentsRoute(), postId, 'postId');
         return this.doFetch(
             `${this.getAgentsRoute()}/post/${postId}/tool_result`,
             {
@@ -148,6 +168,7 @@ const ClientAgents = (superclass: any) => class extends superclass {
     };
 
     getConversation = async (conversationId: string): Promise<ConversationResponse> => {
+        assertValidId(this.apiClient.baseUrl, this.getAgentsRoute(), conversationId, 'conversationId');
         return this.doFetch(
             `${this.getAgentsRoute()}/conversations/${conversationId}`,
             {method: 'get'},
