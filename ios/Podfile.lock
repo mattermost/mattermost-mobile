@@ -260,6 +260,34 @@ PODS:
     - ReactCommon/turbomodule/core
     - SocketRocket
     - Yoga
+  - mattermost-pdf-page-renderer (0.0.0):
+    - boost
+    - DoubleConversion
+    - fast_float
+    - fmt
+    - glog
+    - hermes-engine
+    - RCT-Folly
+    - RCT-Folly/Fabric
+    - RCTRequired
+    - RCTTypeSafety
+    - React-Core
+    - React-debug
+    - React-Fabric
+    - React-featureflags
+    - React-graphics
+    - React-ImageManager
+    - React-jsi
+    - React-NativeModulesApple
+    - React-RCTFabric
+    - React-renderercss
+    - React-rendererdebug
+    - React-utils
+    - ReactCodegen
+    - ReactCommon/turbomodule/bridging
+    - ReactCommon/turbomodule/core
+    - SocketRocket
+    - Yoga
   - mattermost-react-native-turbo-log (0.6.0):
     - boost
     - DoubleConversion
@@ -4036,6 +4064,7 @@ DEPENDENCIES:
   - "livekit-react-native-webrtc (from `../node_modules/@livekit/react-native-webrtc`)"
   - "mattermost-calls-native (from `../libraries/@mattermost/calls-native`)"
   - "mattermost-hardware-keyboard (from `../libraries/@mattermost/hardware-keyboard`)"
+  - "mattermost-pdf-page-renderer (from `../libraries/@mattermost/pdf-page-renderer`)"
   - "mattermost-react-native-turbo-log (from `../node_modules/@mattermost/react-native-turbo-log`)"
   - "mattermost-rnutils (from `../libraries/@mattermost/rnutils`)"
   - NitroBackgroundTimer (from `../node_modules/react-native-nitro-bg-timer-plus`)
@@ -4241,6 +4270,8 @@ EXTERNAL SOURCES:
     :path: "../libraries/@mattermost/calls-native"
   mattermost-hardware-keyboard:
     :path: "../libraries/@mattermost/hardware-keyboard"
+  mattermost-pdf-page-renderer:
+    :path: "../libraries/@mattermost/pdf-page-renderer"
   mattermost-react-native-turbo-log:
     :path: "../node_modules/@mattermost/react-native-turbo-log"
   mattermost-rnutils:
@@ -4505,6 +4536,7 @@ SPEC CHECKSUMS:
   Logging: beeb016c9c80cf77042d62e83495816847ef108b
   mattermost-calls-native: 358e198576d54f60b8a2b45bb41e1809fb2f09a9
   mattermost-hardware-keyboard: 95eb9c1e3d32b9e9921abcbb8765c516beaba9fd
+  mattermost-pdf-page-renderer: 6b9dc7d5679bd139f83b96f13ec287e597c6aa94
   mattermost-react-native-turbo-log: 4aa8e7add21cd5df616cdbcdd70dd24cc541deba
   mattermost-rnutils: f5818ce6823a1f469f118ff7a923096b36185da0
   NitroBackgroundTimer: ca9c6ce4aace694da8dc082dbe202e14ae8b311c

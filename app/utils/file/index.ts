@@ -191,9 +191,25 @@ export function deleteDownloadedFiles(serverUrl: string, files: RevokedFile[]) {
                 if (file.exists) {
                     file.delete();
                 }
+                deleteRenderedPages(path);
             } catch (error) {
                 logDebug('deleteDownloadedFiles: could not remove a cached file', getFullErrorMessage(error));
             }
+        }
+    }
+}
+
+// @mattermost/pdf-page-renderer saves each page it draws next to the PDF, as `<name>-page1-<width>.png`.
+function deleteRenderedPages(path: string) {
+    const slash = path.lastIndexOf('/');
+    const prefix = `${path.slice(slash + 1).replace(/\.[^.]*$/, '')}-page1-`;
+    const dir = new Directory(pathWithPrefix('file://', path.slice(0, slash + 1)));
+    if (!dir.exists) {
+        return;
+    }
+    for (const entry of dir.list()) {
+        if (entry.name.startsWith(prefix) && entry.name.endsWith('.png')) {
+            entry.delete();
         }
     }
 }

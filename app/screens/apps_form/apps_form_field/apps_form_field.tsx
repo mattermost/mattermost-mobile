@@ -30,6 +30,7 @@ import {typography} from '@utils/typography';
 import AppsFormFileField from '../apps_form_file_field';
 
 import AppsFormActionButton from './apps_form_action_button';
+import AppsFormPreview from './apps_form_preview';
 
 const TEXT_DEFAULT_MAX_LENGTH = 150;
 const TEXTAREA_DEFAULT_MAX_LENGTH = 3000;
@@ -376,6 +377,14 @@ const AppsFormFieldComponent = React.memo(({
         case AppFieldTypes.ACTION_BUTTON: {
             return (
                 <AppsFormActionButton
+                    field={field}
+                    testID={testID}
+                />
+            );
+        }
+        case AppFieldTypes.PREVIEW: {
+            return (
+                <AppsFormPreview
                     field={field}
                     testID={testID}
                 />

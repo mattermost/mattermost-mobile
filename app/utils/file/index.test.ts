@@ -144,6 +144,31 @@ describe('Image utils', () => {
                 expect(result.value.delete).toHaveBeenCalled();
             }
         });
+
+        it('should remove the pages drawn from a PDF, and nothing else in its folder', () => {
+            const entry = (name: string) => ({name, delete: jest.fn()});
+            const pages = [entry('my doc-page1-600.png'), entry('my doc-page1-900.png')];
+            const others = [entry('my doc.pdf'), entry('other-page1-600.png'), entry('my doc-page1-600.png.tmp')];
+            const dirs: string[] = [];
+            const defaultDirectory = jest.mocked(Directory).getMockImplementation();
+            jest.mocked(Directory).mockImplementation((uri) => {
+                dirs.push(String(uri));
+                const list = () => (uri === 'file:///data/' ? [...pages, ...others] : []);
+                return {uri, exists: true, list} as unknown as Directory;
+            });
+            const file: RevokedFile = {id: 'fileid', name: 'my doc.pdf', extension: 'pdf', mime_type: 'application/pdf', localPath: '/data/my%20doc.pdf'};
+
+            deleteDownloadedFiles('http://server.com', [file]);
+
+            expect(dirs).toContain('file:///data/');
+            for (const page of pages) {
+                expect(page.delete).toHaveBeenCalled();
+            }
+            for (const other of others) {
+                expect(other.delete).not.toHaveBeenCalled();
+            }
+            jest.mocked(Directory).mockImplementation(defaultDirectory);
+        });
     });
 
     describe('lookupMimeType', () => {

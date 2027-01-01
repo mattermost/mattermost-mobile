@@ -36,6 +36,7 @@ export const DialogElementTypes = {
     CHECKBOX_GROUP: 'checkbox_group' as const,
     CHECKBOX_MATRIX: 'checkbox_matrix' as const,
     ACTION_BUTTON: 'action_button' as const,
+    PREVIEW: 'preview' as const,
     COLLAPSIBLE: 'collapsible' as const,
 } as const;
 
@@ -86,6 +87,8 @@ export function mapDialogTypeToAppFieldType(dialogType: InteractiveDialogElement
             return 'checkbox_matrix';
         case DialogElementTypes.ACTION_BUTTON:
             return 'action_button';
+        case DialogElementTypes.PREVIEW:
+            return 'preview';
         default:
             return 'text';
     }
@@ -119,6 +122,8 @@ export function mapAppFieldTypeToDialogType(appFieldType: AppFieldType): Interac
             return DialogElementTypes.CHECKBOX_MATRIX;
         case 'action_button':
             return DialogElementTypes.ACTION_BUTTON;
+        case 'preview':
+            return DialogElementTypes.PREVIEW;
         default:
             return DialogElementTypes.TEXT;
     }
