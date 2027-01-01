@@ -12,7 +12,7 @@ env:
 
 jobs:
   test:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     if: ${{ github.event.pull_request.head.repo.full_name == github.repository && (github.event.label.name == 'Build Apps for PR' || github.event.label.name == 'Build App for iOS' || github.event.label.name == 'Build App for Android') }}
     steps:
       - name: ci/checkout-repo
@@ -79,7 +79,7 @@ jobs:
           path: "*.ipa"
 
   build-android-pr:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     if: ${{ github.event.pull_request.head.repo.full_name == github.repository && (github.event.label.name == 'Build Apps for PR' || github.event.label.name == 'Build App for Android') }}
     needs:
       - test

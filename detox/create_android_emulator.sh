@@ -7,7 +7,7 @@ set -o pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-SDK_VERSION=${1:-35}           # First argument is SDK version
+SDK_VERSION=${1:-36}           # First argument is SDK version
 AVD_BASE_NAME=${2:-"detox_pixel_8"}  # Second argument is AVD base name (no api suffix — added below)
 AVD_NAME="${AVD_BASE_NAME}_api_${SDK_VERSION}"
 TEST_FILES=("${@:3}")          # Capture all remaining arguments as Detox test files
@@ -187,7 +187,7 @@ wait_for_emulator() {
     done
     echo "Emulator is fully booted."
 
-    # API 35 emulators take longer to stabilize the instrumentation layer after
+    # newer API emulators take longer to stabilize the instrumentation layer after
     # sys.boot_completed — 15s was insufficient, causing the first Detox app
     # launch to fail with "No activities in stage RESUMED".
     sleep 30

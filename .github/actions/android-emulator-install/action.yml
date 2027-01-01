@@ -1,0 +1,45 @@
+---
+name: android-emulator-install
+description: >-
+  Installs the Android emulator and the system image of an API level, which the runner image does not ship (it ships
+  the SDK: platform-tools, the platforms and the command-line tools). They are installed with retries (no cache:
+  restoring the 2.1 GB took as long as downloading it); platform-tools and the platform are only installed if the image
+  lacks them. Accepts the SDK licenses and puts the SDK tools on PATH. Run it in a job with Java already set up.
+
+inputs:
+  api-level:
+    description: "Android API level of the system image to install, a whole number"
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: ci/android-env
+      shell: bash
+      run: |
+        set -euo pipefail
+        ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+        {
+          echo "ANDROID_HOME=${ANDROID_HOME}"
+          echo "${ANDROID_HOME}/cmdline-tools/latest/bin"
+          echo "${ANDROID_HOME}/emulator"
+          echo "${ANDROID_HOME}/platform-tools"
+        } > "${RUNNER_TEMP}/android-env"
+        grep '^ANDROID_HOME=' "${RUNNER_TEMP}/android-env" >> "${GITHUB_ENV}"
+        grep -v '^ANDROID_HOME=' "${RUNNER_TEMP}/android-env" >> "${GITHUB_PATH}"
+
+    - name: ci/android-licenses
+      shell: bash
+      run: |
+        set -euo pipefail
+        export PATH="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin:${PATH}"
+        "${GITHUB_ACTION_PATH}/install_emulator.sh" licenses
+
+    - name: ci/emulator-install
+      shell: bash
+      env:
+        API_LEVEL: ${{ inputs.api-level }}
+      run: |
+        set -euo pipefail
+        export PATH="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin:${PATH}"
+        "${GITHUB_ACTION_PATH}/install_emulator.sh" install

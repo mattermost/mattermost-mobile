@@ -37,7 +37,7 @@ export type Device =
     { platform: "ios"; name: string; os: string } | { platform: "android"; avd: string; apiLevel: string };
 
 const IPHONE: Device = { platform: "ios", name: "iPhone 17 Pro", os: "iOS 26.5" };
-const PIXEL: Device = { platform: "android", avd: "detox_pixel_8", apiLevel: "35" };
+const PIXEL: Device = { platform: "android", avd: "detox_pixel_8", apiLevel: "36" };
 
 /**
  * Each lane's simulator or emulator. E2E Tests passes it to the lane's template. The commit status keeps the
@@ -58,13 +58,13 @@ const slug = (text: string) =>
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-|-$/g, "");
 
-/** iphone-17-pro, ipad-pro-13-inch-m5, pixel-8-api-35. */
+/** iphone-17-pro, ipad-pro-13-inch-m5, pixel-8-api-36. */
 export function deviceSlug(device: Device): string {
     if (device.platform === "ios") return slug(device.name);
     return `${slug(device.avd.replace(/^detox_/, ""))}-api-${device.apiLevel}`;
 }
 
-/** The device a lane's status description names: "iPhone 17 Pro", "Pixel 8 (API 35)". */
+/** The device a lane's status description names: "iPhone 17 Pro", "Pixel 8 (API 36)". */
 export function deviceName(lane: Lane): string {
     const device = LANE_DEVICE[lane];
     if (device.platform === "ios") return device.name;

@@ -1,6 +1,6 @@
 buildscript {
     ext {
-        buildToolsVersion = "36.0.0"
+        buildToolsVersion = project.findProperty("buildToolsVersion") ?: "36.1.0"
         minSdkVersion = 30
         compileSdkVersion = 36
         targetSdkVersion = 36
@@ -8,7 +8,7 @@ buildscript {
         kotlinVersion = "2.2.21"
         kotlin_version = kotlinVersion
         firebaseVersion = "24.1.0"
-        ndkVersion = "27.1.12297006"
+        ndkVersion = project.findProperty("ndkVersion") ?: "27.3.13750724"
         // Intune MAM support (enabled via environment variable)
         intuneEnabled = System.getenv("INTUNE_ENABLED") == "1" || System.getenv("INTUNE_ENABLED") == "true"
     }
