@@ -325,7 +325,9 @@ tasks.register('copyDownloadableDepsToLibs', Copy) {
     into 'libs'
 }
 
-apply plugin: 'com.google.gms.google-services'
+if (file("google-services.json").exists() || !fileTree(dir: "src", include: "**/google-services.json").isEmpty()) {
+    apply plugin: 'com.google.gms.google-services'
+}
 
 // Intune MAM plugin - applied here AFTER dependencies are resolved
 // Uses helper function from setup-app.gradle
