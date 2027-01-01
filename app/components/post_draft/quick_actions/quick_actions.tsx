@@ -2,7 +2,7 @@
 // See LICENSE.txt for license information.
 
 import React from 'react';
-import {StyleSheet, View} from 'react-native';
+import {ScrollView, StyleSheet} from 'react-native';
 
 import AIRewriteAction from '@agents/components/ai_rewrite_action';
 import BoRQuickAction from '@components/post_draft/quick_actions/bor_quick_action';
@@ -44,9 +44,12 @@ export const QUICK_ACTIONS_HEIGHT = 44;
 
 const style = StyleSheet.create({
     quickActionsContainer: {
-        display: 'flex',
-        flexDirection: 'row',
+        flexShrink: 1,
+        flexGrow: 0,
         height: QUICK_ACTIONS_HEIGHT,
+
+        // Keep the full height if the parent lays out in a column (e.g. Edit Post), so flexShrink cannot collapse it
+        minHeight: QUICK_ACTIONS_HEIGHT,
         marginLeft: 8,
     },
 });
@@ -95,8 +98,12 @@ export default function QuickActions({
     };
 
     return (
-        <View
+        <ScrollView
             testID={testID}
+            horizontal={true}
+            showsHorizontalScrollIndicator={false}
+            removeClippedSubviews={false}
+            keyboardShouldPersistTaps='always'
             style={style.quickActionsContainer}
         >
             <AttachmentAction
@@ -145,6 +152,6 @@ export default function QuickActions({
                     updatePostBoRStatus={updatePostBoRStatus}
                 />
             }
-        </View>
+        </ScrollView>
     );
 }
