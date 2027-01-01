@@ -1,7 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {Alert, DeviceEventEmitter} from 'react-native';
+import {Alert, DeviceEventEmitter, NativeModules} from 'react-native';
 
 import {switchToChannelById} from '@actions/remote/channel';
 import {batchTeamThreadSync} from '@actions/remote/thread';
@@ -140,6 +140,45 @@ describe('GlobalEventHandler', () => {
             expect(switchToChannelById).not.toHaveBeenCalled();
 
             Device.IS_TABLET = false;
+        });
+
+        describe('orientation', () => {
+            const prevSplitViewModule = NativeModules.RNUtils.isRunningInSplitView;
+
+            afterEach(() => {
+                NativeModules.RNUtils.isRunningInSplitView = prevSplitViewModule;
+                Device.IS_TABLET = false;
+            });
+
+            it('should allow every orientation when the device unfolds into split screen', async () => {
+                Device.IS_TABLET = false;
+                (getCommonSystemValues as jest.Mock).mockResolvedValue({currentTeamId: teamId, currentChannelId: 'already-open'});
+                NativeModules.RNUtils.isRunningInSplitView = jest.fn().mockReturnValue({isSplit: true, isTablet: true});
+
+                await GlobalEventHandler.onSplitViewChanged({isSplit: true, isTablet: true});
+
+                expect(NativeModules.RNUtils.unlockOrientation).toHaveBeenCalledTimes(1);
+                expect(NativeModules.RNUtils.lockPortrait).not.toHaveBeenCalled();
+            });
+
+            it('should lock to portrait when the device folds to the phone screen', async () => {
+                Device.IS_TABLET = true;
+                NativeModules.RNUtils.isRunningInSplitView = jest.fn().mockReturnValue({isSplit: true, isTablet: false});
+
+                await GlobalEventHandler.onSplitViewChanged({isSplit: true, isTablet: false});
+
+                expect(NativeModules.RNUtils.lockPortrait).toHaveBeenCalledTimes(1);
+                expect(NativeModules.RNUtils.unlockOrientation).not.toHaveBeenCalled();
+            });
+
+            it('should leave the orientation alone when the display class has not changed', async () => {
+                Device.IS_TABLET = true;
+
+                await GlobalEventHandler.onSplitViewChanged({isSplit: true, isTablet: true});
+
+                expect(NativeModules.RNUtils.lockPortrait).not.toHaveBeenCalled();
+                expect(NativeModules.RNUtils.unlockOrientation).not.toHaveBeenCalled();
+            });
         });
     });
 });

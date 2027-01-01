@@ -192,6 +192,17 @@ export function isTablet() {
     return result.isTablet && !result.isSplit;
 }
 
+// Phones stay in portrait. A tablet-class display (including an unfolded foldable in
+// split screen) must not be locked, or Android letterboxes the app inside its window.
+export function applyDefaultOrientation() {
+    const result: SplitViewResult | null = RNUtils.isRunningInSplitView();
+    if (result?.isTablet) {
+        RNUtils.unlockOrientation();
+    } else {
+        RNUtils.lockPortrait();
+    }
+}
+
 export const pluckUnique = (key: string) => (array: Array<{[key: string]: unknown}>) => Array.from(new Set(array.map((obj) => obj[key])));
 
 export function bottomSheetSnapPoint(itemsCount: number, itemHeight: number) {

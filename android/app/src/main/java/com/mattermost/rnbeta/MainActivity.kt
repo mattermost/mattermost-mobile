@@ -18,7 +18,6 @@ import expo.modules.ReactActivityDelegateWrapper
 class MainActivity : IntuneReactActivity() {
     private var HWKeyboardConnected = false
     private lateinit var foldableObserver: FoldableObserver
-    private var lastOrientation: Int = Configuration.ORIENTATION_UNDEFINED
 
     /**
      * Returns the name of the main component registered from JavaScript. This is used to schedule
@@ -40,7 +39,6 @@ class MainActivity : IntuneReactActivity() {
         super.onCreate(savedInstanceState)
 
         setHWKeyboardConnected()
-        lastOrientation = this.resources.configuration.orientation
 
         // Initialize foldableObserver after super.onCreate() to ensure Activity is fully initialized
         // This is required when Intune MAM SDK transforms the Activity to extend MAMActivity
@@ -67,11 +65,8 @@ class MainActivity : IntuneReactActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        val newOrientation = newConfig.orientation
-        if (newOrientation != lastOrientation) {
-            lastOrientation = newOrientation
-            foldableObserver.handleWindowLayoutInfo()
-        }
+        // Split-screen resizes change the window size without changing orientation
+        foldableObserver.handleWindowLayoutInfo()
         if (newConfig.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO) {
             HWKeyboardConnected = true
         } else if (newConfig.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_YES) {
