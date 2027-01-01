@@ -147,6 +147,17 @@ describe('thread remote actions', () => {
             expect(result.threads?.[0].id).toBe(thread1.id);
         });
 
+        it('fetchThreads - should keep excludeDirect when requesting the next pages', async () => {
+            await operator.handleSystem({systems: [{id: SYSTEM_IDENTIFIERS.CURRENT_USER_ID, value: user1.id}], prepareRecordsOnly: false});
+            await operator.handleUsers({users: [user1], prepareRecordsOnly: false});
+            jest.mocked(mockClient.getThreads).mockClear();
+
+            await fetchThreads(serverUrl, team.id, {perPage: threads.length, excludeDirect: true}, undefined, 2);
+
+            const excludeDirectArgs = jest.mocked(mockClient.getThreads).mock.calls.map((call) => call[10]);
+            expect(excludeDirectArgs).toEqual([true, true]);
+        });
+
         it('syncTeamThreads - handle error', async () => {
             const result = await syncTeamThreads('foo', '');
             expect(result).toBeDefined();
