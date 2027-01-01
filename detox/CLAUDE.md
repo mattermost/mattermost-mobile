@@ -78,13 +78,25 @@ cd detox && npm run e2e:android-test
 # Run iOS tests (requires pre-built app in ../mobile-artifacts/Mattermost.app)
 cd detox && npm run e2e:ios-test
 
-# Run a single test file
-npx detox test -c ios.sim.debug e2e/test/products/channels/search/search_messages.e2e.ts
-npx detox test -c android.emu.debug e2e/test/products/channels/search/search_messages.e2e.ts
+# Run a single test file (keep `-- --runTestsByPath`, see "Running locally" below)
+IOS=true ./scripts/run_detox.sh test -c ios.sim.debug e2e/test/products/channels/search/search_messages.e2e.ts -- --runTestsByPath
+./scripts/run_detox.sh test -c android.emu.debug e2e/test/products/channels/search/search_messages.e2e.ts -- --runTestsByPath
 
 # Generate report (CI use)
 cd detox && npm run e2e:save-report
 ```
+
+### Running locally
+
+These local-only problems don't happen on CI:
+
+- **Spec paths need a Jest flag after them.** The Detox configs pass `--testPathIgnorePatterns`, which takes a list of values, so a spec path after it becomes one more ignore pattern: the run skips your spec and runs every other one. Put a Jest flag after the path, such as `-- --runTestsByPath`. CI avoids this because it passes `-- --json ...` after its paths.
+- **Don't use `localhost` as the server URL on iOS.** The network client checks websocket URLs with validator's `isURL`, which rejects a host without a top-level domain. With `http://localhost:8065` (the iOS default in `test_config.ts`), REST calls work but the websocket never connects, and the app logs `is not a valid WebSocket URL`. Set `SITE_1_URL=http://127.0.0.1:8065`, or use a hostname with a domain; IP addresses pass, including Android's default `10.0.2.2`. The server's `SiteURL` must be the same URL the app uses, or the websocket fails with "Could not connect to the server".
+- **Check the admin credentials in your environment.** `ADMIN_USERNAME` and `ADMIN_PASSWORD` override the `sysadmin` defaults, and a shell that exports them for another local setup makes `globalSetup` fail with a 401. Set them on the command line for the run.
+- **Turn off password autofill on a fresh simulator.** Otherwise iOS shows "Save Password?" after login and blocks the next tap. CI does this in `scripts/boot_ios_simulator_ci.sh`. That script looks up the simulator by name and OS version on one `simctl list` line, so for a simulator of your own run its steps by hand: shut the simulator down, run `node utils/disable_ios_autofill.js --simulator-id <UDID>`, boot it, then the `defaults write` commands from the script.
+- **Pick the simulator by UDID.** `--device-name` is matched as a device type, so it can't tell apart several "iPhone 17 Pro" simulators. To use a specific one, pass `-C` with a config that extends `.detoxrc.json` and sets `devices['ios.simulator'].device` to `{id: '<UDID>'}`. Keep that config outside the repo.
+- **`ios.sim.debug` needs Metro and an installed app.** It loads JavaScript from Metro, so run `npm start` from the repo root; JavaScript changes then need no native rebuild. `reinstallApp` is `false`, so install the app with `xcrun simctl install <UDID> mobile-artifacts/Mattermost.app` before the first run.
+- **Provisioning refuses private URLs.** `npm run provision` accepts only HTTPS URLs on the allowed domains. On a local server, create the admin user yourself (for example with `mmctl --local user create ... --system-admin`). Specs that need the provisioned settings or plugins may then fail locally.
 
 ---
 
