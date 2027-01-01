@@ -6,6 +6,7 @@ import React from 'react';
 import {ExpoImageAnimated} from '@components/expo_image';
 import {Preferences} from '@constants';
 import {CustomThemeProvider, getDefaultThemeByAppearance} from '@context/theme';
+import NetworkManager from '@managers/network_manager';
 import {renderWithIntlAndTheme} from '@test/intl-test-helper';
 import TestHelper from '@test/test_helper';
 import {blendColors, getComponents, getProfileImageBackground} from '@utils/theme';
@@ -15,7 +16,7 @@ import Image from './image';
 jest.mock('@components/expo_image', () => ({
     ExpoImageAnimated: jest.fn(),
 }));
-jest.mocked(ExpoImageAnimated).mockImplementation(({style}) => React.createElement('ExpoImageAnimated', {style, testID: 'profile_picture.image'}));
+jest.mocked(ExpoImageAnimated).mockImplementation(({id, source, style}) => React.createElement('ExpoImageAnimated', {id, source, style, testID: 'profile_picture.image'}));
 
 describe('ProfilePicture Image', () => {
     const theme = getDefaultThemeByAppearance();
@@ -75,5 +76,43 @@ describe('ProfilePicture Image', () => {
 
         const style = getByTestId('profile_picture.image').props.style;
         expect(style.backgroundColor).toBe('#ffffff');
+    });
+
+    describe('bot profile picture updates', () => {
+        const serverUrl = 'https://server.example.com';
+
+        beforeEach(async () => {
+            await NetworkManager.createClient(serverUrl);
+        });
+
+        afterEach(() => {
+            NetworkManager.invalidateClient(serverUrl);
+        });
+
+        it('should refresh the image URL and cache key when the same bot model receives a new picture', () => {
+            const bot = TestHelper.fakeUserModel({id: 'bot-id', isBot: true, lastPictureUpdate: 12345});
+            const {getByTestId, rerender} = renderWithIntlAndTheme(
+                <Image
+                    author={bot}
+                    size={32}
+                    url={serverUrl}
+                />,
+            );
+
+            expect(getByTestId('profile_picture.image')).toHaveProp('id', 'user-bot-id-12345');
+            expect(getByTestId('profile_picture.image')).toHaveProp('source', {uri: `${serverUrl}/api/v4/users/bot-id/image?_=12345`});
+
+            bot.lastPictureUpdate = 67890;
+            rerender(
+                <Image
+                    author={bot}
+                    size={32}
+                    url={serverUrl}
+                />,
+            );
+
+            expect(getByTestId('profile_picture.image')).toHaveProp('id', 'user-bot-id-67890');
+            expect(getByTestId('profile_picture.image')).toHaveProp('source', {uri: `${serverUrl}/api/v4/users/bot-id/image?_=67890`});
+        });
     });
 });
