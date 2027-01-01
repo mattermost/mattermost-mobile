@@ -38,8 +38,14 @@ export function mergeFileFieldValues(
 ): Record<string, string> {
     const merged = {...accumulated};
     elements.forEach((element) => {
-        if (element.type === 'file' && Object.prototype.hasOwnProperty.call(submission, element.name)) {
-            merged[element.name] = submission[element.name];
+        if (element.type === 'file') {
+            if (Object.prototype.hasOwnProperty.call(submission, element.name)) {
+                merged[element.name] = submission[element.name];
+            }
+        } else {
+            // A later step that redeclares this name as a non-file type drops the stale
+            // FILE entry, so its file_ids aren't submitted alongside the new value.
+            delete merged[element.name];
         }
     });
     return merged;

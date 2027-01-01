@@ -382,7 +382,19 @@ function AppsFormComponent({
 
         if (field.refresh) {
             cancelRefreshOnReturn();
-            refreshOnSelect(field, newValues, value).then((res) => {
+
+            // The reducer keeps values for fields a prior refresh dropped so they still submit,
+            // but echoing them into a refresh request would let the server/router restore a
+            // dropped field's stale value. Send only values for fields in the current form.
+            const currentNames = new Set(flattenAppFields(form.fields || []).map((f) => f.name));
+            const refreshValues: AppFormValues = {};
+            for (const key of Object.keys(newValues)) {
+                if (currentNames.has(key)) {
+                    refreshValues[key] = newValues[key];
+                }
+            }
+
+            refreshOnSelect(field, refreshValues, value).then((res) => {
                 // Check if component is still mounted before updating state
                 if (!isMountedRef.current) {
                     return;

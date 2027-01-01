@@ -8,12 +8,12 @@ import {DeviceEventEmitter} from 'react-native';
 
 import {submitInteractiveDialog, lookupInteractiveDialog} from '@actions/remote/integrations';
 import {Events} from '@constants';
-import {AppCallResponseTypes} from '@constants/apps';
+import {AppCallResponseTypes, AppFieldTypes} from '@constants/apps';
 import {useServerUrl} from '@context/server';
 import IntegrationsManager from '@managers/integrations_manager';
 import AppsFormComponent from '@screens/apps_form/apps_form_component';
 import {convertAppFormValuesToDialogSubmission, flattenFileFieldValues, mergeFileFieldValues} from '@utils/dialog_conversion';
-import {flattenDialogElements} from '@utils/dialog_utils';
+import {flattenAppFields, flattenDialogElements, keepUserValue} from '@utils/dialog_utils';
 import {getFullErrorMessage} from '@utils/errors';
 import {InteractiveDialogAdapter} from '@utils/interactive_dialog_adapter';
 import {logDebug} from '@utils/log';
@@ -25,6 +25,49 @@ export type DialogRouterProps = {
 
 function dialogOptionToLookupSelectOption(opt: DialogOption): AppSelectOption {
     return {label: opt.text || '', value: opt.value || ''};
+}
+
+// An empty array (e.g. a checkbox_group/checkbox_matrix whose refreshed default is
+// omitted) is truthy, so a plain `!value` check would treat it as a real value and
+// skip the prefill. Treat empty arrays as empty while keeping non-empty server defaults.
+function isEmptyFieldValue(value: AppFormValue | undefined): boolean {
+    return !value || (Array.isArray(value) && value.length === 0);
+}
+
+// Drop entries whose field name the current-step refresh removed.
+function dropNames<T extends Record<string, unknown>>(values: T, names: Set<string | undefined>): T {
+    return Object.fromEntries(Object.entries(values).filter(([name]) => !names.has(name))) as T;
+}
+
+// Names present in the form before a refresh but gone after it. Completed-step answers are
+// never in the current form, so they fall outside this set and are preserved.
+function computeRemovedNames(previous: AppForm | null | undefined, next: AppForm): Set<string | undefined> {
+    const nextNames = new Set(flattenAppFields(next.fields || []).map((f) => f.name));
+    return new Set(flattenAppFields(previous?.fields || []).map((f) => f.name).filter((name) => !nextNames.has(name)));
+}
+
+function applyPrefillValues(fields: AppField[], values: AppFormValues): AppField[] {
+    return fields.map((field) => {
+        if (field.type === AppFieldTypes.COLLAPSIBLE && field.collapsible_config?.fields) {
+            return {
+                ...field,
+                collapsible_config: {
+                    ...field.collapsible_config,
+                    fields: applyPrefillValues(field.collapsible_config.fields, values),
+                },
+            };
+        }
+        if (field.name && values[field.name] !== undefined && isEmptyFieldValue(field.value)) {
+            // Filter the saved value against the refreshed field so a selection whose option,
+            // row, or column the refresh removed is not restored as an invisible, unsubmittable
+            // entry. previousField is undefined here; the field-level option check is enough.
+            const kept = keepUserValue(field, undefined, values[field.name]);
+            if (kept !== undefined) {
+                return {...field, value: kept};
+            }
+        }
+        return field;
+    });
 }
 
 /**
@@ -99,6 +142,10 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
         return Array.from(byName.values());
     }, []);
 
+    // Values are keyed by field name, so fields inside collapsible sections must be
+    // reachable by name when values are converted back into a submission.
+    const currentElements = useMemo(() => flattenDialogElements(currentConfig?.dialog?.elements || []), [currentConfig?.dialog?.elements]);
+
     // Per-field FILE values from earlier multiform steps (field name → comma-joined IDs).
     const [accumulatedFileFields, setAccumulatedFileFields] = useState<Record<string, string>>({});
 
@@ -170,15 +217,15 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
                 // instead of maintaining a second, divergent implementation.
                 const {submission: multiformSubmission, errors: conversionErrors} = convertAppFormValuesToDialogSubmission(
                     allValues,
-                    mergeElements(accumulatedElements, currentConfig.dialog.elements || []),
+                    mergeElements(accumulatedElements, currentElements),
                 );
 
                 if (conversionErrors.length > 0) {
                     logDebug('[DialogRouter.handleSubmit] multiform conversion errors', conversionErrors);
                 }
 
-                const {submission: stepSubmission} = convertAppFormValuesToDialogSubmission(values, currentConfig.dialog.elements || []);
-                const mergedFileFields = mergeFileFieldValues(accumulatedFileFields, stepSubmission as {[x: string]: string}, currentConfig.dialog.elements);
+                const {submission: stepSubmission} = convertAppFormValuesToDialogSubmission(values, currentElements);
+                const mergedFileFields = mergeFileFieldValues(accumulatedFileFields, stepSubmission as {[x: string]: string}, currentElements);
                 const fileIds = flattenFileFieldValues(mergedFileFields);
 
                 legacySubmission = {
@@ -212,10 +259,10 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
                 // these values must be converted at final submit.
                 const newAccumulatedValues = {...accumulatedValues, ...values};
                 setAccumulatedValues(newAccumulatedValues);
-                setAccumulatedElements(mergeElements(accumulatedElements, currentConfig.dialog.elements || []));
+                setAccumulatedElements(mergeElements(accumulatedElements, currentElements));
 
-                const {submission: stepSubmission} = convertAppFormValuesToDialogSubmission(values, currentConfig.dialog.elements || []);
-                setAccumulatedFileFields(mergeFileFieldValues(accumulatedFileFields, stepSubmission as {[x: string]: string}, currentConfig.dialog.elements));
+                const {submission: stepSubmission} = convertAppFormValuesToDialogSubmission(values, currentElements);
+                setAccumulatedFileFields(mergeFileFieldValues(accumulatedFileFields, stepSubmission as {[x: string]: string}, currentElements));
 
                 // Use the raw dialog data from server - it's already in the correct format!
                 const newDialogConfig: InteractiveDialogConfig = {
@@ -253,7 +300,7 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
                 },
             };
         }
-    }, [currentConfig, serverUrl, intl, accumulatedValues, accumulatedElements, mergeElements, accumulatedFileFields]);
+    }, [currentConfig, currentElements, serverUrl, intl, accumulatedValues, accumulatedElements, mergeElements, accumulatedFileFields]);
 
     // Memoize form conversion to avoid recalculation on every render
     const appForm = useMemo(() => {
@@ -381,25 +428,29 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
 
             // Check if we got a new dialog configuration back
             if (form) {
-                // Accumulate values from field refresh for preservation
-                const newAccumulatedValues = {...accumulatedValues, ...values};
-                setAccumulatedValues(newAccumulatedValues);
-                setAccumulatedElements(mergeElements(accumulatedElements, currentConfig.dialog.elements || []));
-                setPrefillValues(newAccumulatedValues);
-
-                const {submission: refreshedSubmission} = convertAppFormValuesToDialogSubmission(values, currentConfig.dialog.elements || []);
-                setAccumulatedFileFields(mergeFileFieldValues(accumulatedFileFields, refreshedSubmission as {[x: string]: string}, currentConfig.dialog.elements));
-
-                // Update the dialog config state with new form data
                 const newConfig = {
                     ...currentConfig,
                     dialog: form,
                 };
 
-                setCurrentConfig(newConfig);
-
-                // Convert the new dialog to AppForm
+                // Convert the new dialog to AppForm so we can tell which current-step fields
+                // this refresh removed.
                 const newAppForm = InteractiveDialogAdapter.convertToAppForm(newConfig);
+                const removedNames = computeRemovedNames(appForm, newAppForm);
+
+                // Accumulate values from field refresh for preservation, but drop any the
+                // refresh removed so a later refresh that re-adds them can't resurrect their
+                // stale value. Completed-step answers are kept (not in removedNames).
+                const newAccumulatedValues = dropNames({...accumulatedValues, ...values}, removedNames);
+                setAccumulatedValues(newAccumulatedValues);
+                setAccumulatedElements(mergeElements(accumulatedElements, currentElements));
+                setPrefillValues(newAccumulatedValues);
+
+                const {submission: refreshedSubmission} = convertAppFormValuesToDialogSubmission(values, currentElements);
+                const mergedFileFields = mergeFileFieldValues(accumulatedFileFields, refreshedSubmission as {[x: string]: string}, currentElements);
+                setAccumulatedFileFields(dropNames(mergedFileFields, removedNames));
+
+                setCurrentConfig(newConfig);
 
                 return {
                     data: {
@@ -423,7 +474,7 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
         } catch (error) {
             return makeRefreshError(error);
         }
-    }, [currentConfig, accumulatedValues, accumulatedElements, mergeElements, accumulatedFileFields, requestRefresh, makeRefreshError]);
+    }, [appForm, currentConfig, currentElements, accumulatedValues, accumulatedElements, mergeElements, accumulatedFileFields, requestRefresh, makeRefreshError]);
 
     // Re-fetches the whole form without a selected field when a dialog stacked on top
     // of this one closes (refresh_on_return).
@@ -444,10 +495,22 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
                 };
                 setCurrentConfig(newConfig);
 
+                const newAppForm = InteractiveDialogAdapter.convertToAppForm(newConfig);
+
+                // Invalidate only the fields this refresh removed from the current step, in
+                // every store that feeds a later prefill: the next value, submission history,
+                // and accumulated file IDs. Otherwise a removed field that returns later would
+                // restore its stale value (or file_ids) instead of starting empty. Completed-step
+                // answers were never in this form, so they are preserved.
+                const removedNames = computeRemovedNames(appForm, newAppForm);
+                setPrefillValues((previous) => dropNames(previous, removedNames));
+                setAccumulatedValues((previous) => dropNames(previous, removedNames));
+                setAccumulatedFileFields((previous) => dropNames(previous, removedNames));
+
                 return {
                     data: {
                         type: 'form' as AppCallResponseType,
-                        form: InteractiveDialogAdapter.convertToAppForm(newConfig),
+                        form: newAppForm,
                     },
                 };
             }
@@ -469,7 +532,7 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
         } catch (error) {
             return makeRefreshError(error);
         }
-    }, [currentConfig, requestRefresh, makeRefreshError, intl]);
+    }, [appForm, currentConfig, requestRefresh, makeRefreshError, intl]);
 
     // Pre-populate form fields with the values kept across a field refresh.
     // Memoized because AppsFormComponent resets its values whenever the form changes.
@@ -480,15 +543,7 @@ export const DialogRouter = React.memo<DialogRouterProps>(({
 
         return {
             ...appForm,
-            fields: appForm.fields.map((field) => {
-                if (field.name && prefillValues[field.name] !== undefined && !field.value) {
-                    return {
-                        ...field,
-                        value: prefillValues[field.name],
-                    };
-                }
-                return field;
-            }),
+            fields: applyPrefillValues(appForm.fields, prefillValues),
         };
     }, [appForm, prefillValues]);
 
