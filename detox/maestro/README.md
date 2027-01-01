@@ -62,7 +62,7 @@ Maestro uses the **same simulators and emulators as Detox**. Targets are defined
 
 ### 1. Install Maestro CLI
 
-Version is pinned in [`maestro-version.json`](./maestro-version.json) (currently `2.11.0` at commit `c8c361be1cc89b2e742f185466a302a22778be6b`).
+Version is pinned in [`maestro-version.json`](./maestro-version.json) (currently `2.13.0` at commit `81492bbb1f57d4aa4745d4b985a422f2c738e211`).
 
 ```bash
 export MAESTRO_VERSION=$(jq -r .version detox/maestro/maestro-version.json)
