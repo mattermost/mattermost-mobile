@@ -48,6 +48,7 @@ export const KeyboardAwarePostDraftContainer = ({
         showInputAccessoryView,
         closeInputAccessoryView,
         listRef,
+        resizeList,
     } = useKeyboardState();
 
     const inputContainerAnimatedStyle = useAnimatedStyle(
@@ -140,7 +141,7 @@ export const KeyboardAwarePostDraftContainer = ({
     // On iOS, contentInset changes cause the list to shift, so we need to scroll to compensate
     // On Android, marginBottom is used instead and doesn't require scroll adjustment
     useEffect(() => {
-        if (showInputAccessoryView) {
+        if (showInputAccessoryView && !resizeList) {
 
             // Wait one frame to ensure emoji picker has rendered
             requestAnimationFrame(() => {
@@ -160,7 +161,7 @@ export const KeyboardAwarePostDraftContainer = ({
 
         // Only depend on showInputAccessoryView - the effect should only run when emoji picker visibility changes
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [showInputAccessoryView]);
+    }, [showInputAccessoryView, resizeList]);
 
     return (
         <KeyboardGestureArea

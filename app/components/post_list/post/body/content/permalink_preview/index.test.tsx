@@ -6,7 +6,7 @@ import React from 'react';
 import {invalidateChannelRedaction, RedactionInvalidationReason} from '@actions/local/redaction';
 import {Screens} from '@constants';
 import DatabaseManager from '@database/manager';
-import {renderWithEverything, waitFor} from '@test/intl-test-helper';
+import {act, renderWithEverything, waitFor} from '@test/intl-test-helper';
 import TestHelper from '@test/test_helper';
 
 import PermalinkPreview from './permalink_preview';
@@ -496,7 +496,7 @@ describe('PermalinkPreview Enhanced Component', () => {
             expect(getByTestId('permalink-preview').props.isEmbedRedactionVerified).toBe(true);
         });
 
-        const required = await invalidateChannelRedaction(serverUrl, 'linked-channel', RedactionInvalidationReason.ChannelPolicy);
+        const required = await act(() => invalidateChannelRedaction(serverUrl, 'linked-channel', RedactionInvalidationReason.ChannelPolicy));
 
         await waitFor(() => {
             expect(getByTestId('permalink-preview').props.isEmbedRedactionVerified).toBe(false);

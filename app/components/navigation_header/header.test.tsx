@@ -20,6 +20,31 @@ describe('Header', () => {
         theme: Preferences.THEMES.denim,
     });
 
+    it('should keep a neighboring action independent of the back button', () => {
+        const onBackPress = jest.fn();
+        const onToggle = jest.fn();
+        const besideBack = (
+            <Pressable
+                onPress={onToggle}
+                style={({pressed}) => ({opacity: pressed ? 0.72 : 1})}
+                testID='toggle'
+            />
+        );
+        const {getByTestId} = render(
+            <Header
+                {...getBaseProps()}
+                besideBack={besideBack}
+                onBackPress={onBackPress}
+            />,
+        );
+
+        fireEvent.press(getByTestId('toggle'));
+        expect(onToggle).toHaveBeenCalledTimes(1);
+        expect(onBackPress).not.toHaveBeenCalled();
+        fireEvent.press(getByTestId('navigation.header.back'));
+        expect(onBackPress).toHaveBeenCalledTimes(1);
+    });
+
     it('should render subtitleComponent when provided', () => {
         const props = getBaseProps();
         const subtitleText = 'Custom Subtitle';

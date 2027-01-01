@@ -1,7 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import React, {useCallback, useEffect, useMemo} from 'react';
+import React, {useCallback, useContext, useEffect, useMemo} from 'react';
 import {useIntl} from 'react-intl';
 import {DeviceEventEmitter, Platform, Text, View} from 'react-native';
 
@@ -34,6 +34,7 @@ import {typography} from '@utils/typography';
 
 import ChannelHeaderBookmarks from './bookmarks';
 import QuickActions, {MARGIN, SEPARATOR_HEIGHT} from './quick_actions';
+import {ChannelSidebarButton, ChannelSidebarContext} from './sidebar';
 
 import type {DialablePhone} from '@calls/types/calls';
 import type {NavigationButtonProps} from '@components/navigation_button';
@@ -132,6 +133,7 @@ const ChannelHeader = ({
 }: ChannelProps) => {
     const intl = useIntl();
     const isTablet = useIsTablet();
+    const sidebar = useContext(ChannelSidebarContext);
     const theme = useTheme();
     const styles = getStyleSheet(theme);
     const defaultHeight = useDefaultHeaderHeight();
@@ -379,6 +381,7 @@ const ChannelHeader = ({
             <NavigationHeader
                 isLargeTitle={false}
                 leftComponent={leftComponent}
+                besideBack={sidebar && <ChannelSidebarButton/>}
                 onBackPress={onBackPress}
                 onTitlePress={onTitlePress}
                 rightButtons={rightButtons}

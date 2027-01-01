@@ -8,6 +8,8 @@ import type {Double, Int32, UnsafeObject} from 'react-native/Libraries/Types/Cod
 export type SplitView = Readonly<{
   isSplit: boolean;
   isTablet: boolean;
+  regularWindow?: boolean;
+  verticalBar?: boolean;
 }>
 
 type DatabaseOperationResult = Readonly<{

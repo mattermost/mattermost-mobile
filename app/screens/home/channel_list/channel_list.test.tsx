@@ -4,7 +4,7 @@
 import React, {act, type ComponentProps} from 'react';
 
 import PerformanceMetricsManager from '@managers/performance_metrics_manager';
-import {renderWithEverything, waitFor} from '@test/intl-test-helper';
+import {cleanup, renderWithEverything, waitFor} from '@test/intl-test-helper';
 import TestHelper from '@test/test_helper';
 
 import ChannelListScreen from './channel_list';
@@ -12,6 +12,7 @@ import ChannelListScreen from './channel_list';
 import type {Database} from '@nozbe/watermelondb';
 
 jest.mock('@managers/performance_metrics_manager');
+jest.mock('@react-native-community/netinfo', () => jest.requireActual('@react-native-community/netinfo/jest/netinfo-mock'));
 jest.mock('@react-navigation/native', () => ({
     useIsFocused: () => true,
     useNavigation: () => ({isFocused: () => true}),
@@ -48,6 +49,8 @@ describe('performance metrics', () => {
         database = server.database;
     });
 
+    afterEach(cleanup);
+
     afterAll(async () => {
         await TestHelper.tearDown(serverUrl);
     });
@@ -72,6 +75,12 @@ describe('team sidebar visibility', () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+    });
+
+    afterEach(cleanup);
+
+    afterAll(async () => {
+        await TestHelper.tearDown(serverUrl);
     });
 
     it('should render when canJoinOtherTeams is true and user has only one team', async () => {

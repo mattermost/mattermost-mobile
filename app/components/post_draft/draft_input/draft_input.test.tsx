@@ -3,10 +3,12 @@
 
 import {act, fireEvent} from '@testing-library/react-native';
 import React from 'react';
+import {SafeAreaInsetsContext} from 'react-native-safe-area-context';
 
 import {License, Screens} from '@constants';
 import {SYSTEM_IDENTIFIERS} from '@constants/database';
 import {PostPriorityType} from '@constants/post';
+import {DeviceContext} from '@context/device';
 import NetworkManager from '@managers/network_manager';
 import {navigateToScreen} from '@screens/navigation';
 import CallbackStore from '@store/callback_store';
@@ -20,17 +22,6 @@ import type ServerDataOperator from '@database/operator/server_data_operator';
 import type {Database} from '@nozbe/watermelondb';
 
 const SERVER_URL = 'https://appv1.mattermost.com';
-
-// this is needed to when using the useServerUrl hook
-jest.mock('@context/server', () => ({
-    useServerUrl: jest.fn(() => SERVER_URL),
-    withServerUrl: (Component: React.ComponentType<any>) => (props: any) => (
-        <Component
-            {...props}
-            serverUrl={SERVER_URL}
-        />
-    ),
-}));
 
 jest.mock('@screens/navigation');
 
@@ -52,6 +43,7 @@ describe('DraftInput', () => {
         updateCursorPosition: jest.fn(),
         cursorPosition: 0,
         sendMessage: jest.fn(),
+        isFocused: true,
         canSend: true,
         maxMessageLength: 4000,
         files: [],
@@ -76,7 +68,7 @@ describe('DraftInput', () => {
     // preventing withObservables from emitting state updates outside act().
     let latestUnmount: (() => void) | undefined;
     const render = (ui: React.ReactElement, opts?: {database: Database}) => {
-        const result = renderWithEverything(ui, opts);
+        const result = renderWithEverything(ui, {...opts, serverUrl: SERVER_URL});
         latestUnmount = result.unmount;
         return result;
     };
@@ -118,6 +110,89 @@ describe('DraftInput', () => {
             // Should not show disabled send button
             const disabledSend = queryByTestId('draft_input.send_action.send.button.disabled');
             expect(disabledSend).toBeNull();
+        });
+
+        it.each([Screens.CHANNEL, Screens.THREAD])('expands the same input on focus and keeps attachments available on %s', (location) => {
+            const composer = (isFocused: boolean, verticalBar: boolean, isTablet = false) => (
+                <DeviceContext.Provider value={{isTablet, isSplit: false, verticalBar, regularWindow: isTablet}}>
+                    <SafeAreaInsetsContext.Provider value={{top: 0, bottom: 0, left: 0, right: verticalBar ? 84 : 0}}>
+                        <DraftInput
+                            {...baseProps}
+                            location={location}
+                            isFocused={isFocused}
+                            value='Test draft'
+                        />
+                    </SafeAreaInsetsContext.Provider>
+                </DeviceContext.Provider>
+            );
+            const {getByTestId, getByLabelText, queryByTestId, rerender} = render(composer(false, true), {database});
+            const input = getByTestId('draft_input.post.input');
+            const field = getByTestId('draft_input.composer');
+            expect(field).toContainElement(input);
+            const send = getByTestId('draft_input.send_action.send.button');
+            const attachment = getByLabelText('Files and media');
+            expect(field).toContainElement(send);
+            expect(getByTestId('draft_input')).not.toHaveStyle({marginRight: -84});
+            expect(getByLabelText('Files and media')).toBeVisible();
+            expect(queryByTestId('draft_input.quick_actions')).toBeNull();
+
+            fireEvent(input, 'focus');
+            expect(baseProps.setIsFocused).toHaveBeenCalledWith(true);
+            rerender(composer(true, true));
+            expect(getByLabelText('Files and media')).toBe(attachment);
+            expect(getByTestId('draft_input.send_action.send.button')).toBe(send);
+            expect(field).toContainElement(getByTestId('draft_input.quick_actions'));
+            expect(getByLabelText('Files and media')).toBeVisible();
+            rerender(composer(true, false));
+            expect(getByTestId('draft_input.quick_actions')).toBeVisible();
+            rerender(composer(true, false, true));
+            expect(getByTestId('draft_input.quick_actions')).toBeVisible();
+            expect(getByTestId('draft_input.post.input')).toBe(input);
+
+            fireEvent(input, 'blur');
+            expect(baseProps.setIsFocused).toHaveBeenCalledWith(false);
+            rerender(composer(false, false, true));
+            expect(queryByTestId('draft_input.quick_actions')).toBeNull();
+            expect(getByTestId('draft_input.post.input')).toBe(input);
+            fireEvent.press(getByTestId('draft_input.send_action.send.button'));
+            expect(baseProps.sendMessage).toHaveBeenCalledTimes(1);
+        });
+
+        it.each([Screens.CHANNEL, Screens.THREAD])('keeps attachments and actions visible after blur on %s', (location) => {
+            const {getByTestId} = render(
+                <DraftInput
+                    {...baseProps}
+                    isFocused={false}
+                    location={location}
+                    files={[TestHelper.fakeFileInfo({id: 'file1'})]}
+                />,
+                {database},
+            );
+
+            const composer = getByTestId('draft_input.composer');
+            expect(composer).toContainElement(getByTestId('uploads'));
+            expect(composer).toContainElement(getByTestId('draft_input.quick_actions'));
+        });
+
+        it('preserves the agent chat border when the safe area shifts', () => {
+            const location = Screens.AGENT_CHAT;
+            const composer = (left: number, right: number) => (
+                <SafeAreaInsetsContext.Provider value={{top: 0, bottom: 0, left, right}}>
+                    <DraftInput
+                        {...baseProps}
+                        location={location}
+                    />
+                </SafeAreaInsetsContext.Provider>
+            );
+
+            const {getByTestId, rerender} = render(composer(0, 84), {database});
+            const input = getByTestId('draft_input.post.input');
+            expect(getByTestId('draft_input')).toHaveStyle({marginRight: -84, paddingRight: 84, paddingLeft: 0});
+
+            rerender(composer(35, 0));
+            expect(getByTestId('draft_input')).toHaveStyle({marginLeft: -35, paddingLeft: 35, paddingRight: 0});
+            expect(getByTestId('draft_input.post.input')).toBe(input);
+            expect(getByTestId('draft_input.send_action.send.button')).toBeEnabled();
         });
 
         it('shows upload error with correct message', () => {

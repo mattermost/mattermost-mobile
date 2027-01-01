@@ -21,6 +21,7 @@ type Props = {
     channelName?: string;
     rootId: string;
     canShowPostPriority?: boolean;
+    isFocused?: boolean;
     setIsFocused: (isFocused: boolean) => void;
 
     // From database
@@ -86,6 +87,7 @@ export default function SendHandler({
     uploadFileError,
     updateCursorPosition,
     updatePostInputTop,
+    isFocused,
     setIsFocused,
     persistentNotificationInterval,
     persistentNotificationMaxRecipients,
@@ -180,6 +182,7 @@ export default function SendHandler({
             updatePostBoRStatus={handlePostBoRStatus}
             persistentNotificationInterval={persistentNotificationInterval}
             persistentNotificationMaxRecipients={persistentNotificationMaxRecipients}
+            isFocused={isFocused}
             setIsFocused={setIsFocused}
             location={location}
         />

@@ -23,7 +23,7 @@ jest.mock('react-native-reanimated', () => {
     };
 });
 
-type KeyboardEvent = {height: number; progress: number; target?: number | null};
+type KeyboardEvent = {height: number; progress: number; duration?: number; target?: number | null};
 
 /**
  * Renders the hook and returns the handlers captured from useKeyboardHandler.
@@ -76,6 +76,9 @@ function makeContext(overrides: Partial<{
         isReconcilerPaused: {value: overrides.isReconcilerPaused ?? false},
         currentState: {value: overrides.currentStateValue ?? InputContainerStateType.IDLE},
         isEnabled: {value: true},
+        keyboardEventHeight: {value: 280},
+        postInputTranslateY: {value: 0},
+        scrollOffset: {value: 0},
     };
     return context;
 }
@@ -86,6 +89,44 @@ describe('useKeyboardEvents', () => {
     });
 
     describe('onStart', () => {
+        it('starts moving the composer and list together before the first ios move event', () => {
+            const ctx = makeContext({currentStateValue: InputContainerStateType.KEYBOARD_OPENING});
+            const handlers = renderAndCapture(ctx);
+
+            handlers.onStart({height: 300, duration: 250, progress: 1, target: 1});
+
+            expect(ctx.postInputTranslateY.value).toMatchObject({type: 'timing', toValue: 280});
+            expect(ctx.scrollOffset.value).toMatchObject({type: 'timing', toValue: 280});
+        });
+
+        it('starts on ios even if the input tag has not been measured yet', () => {
+            const ctx = makeContext();
+            const handlers = renderAndCapture(ctx, null);
+
+            handlers.onStart({height: 300, duration: 250, progress: 1, target: 1});
+
+            expect(ctx.postInputTranslateY.value).toMatchObject({type: 'timing', toValue: 280});
+        });
+
+        it('does not start a timed lift for a different field', () => {
+            const ctx = makeContext();
+            const handlers = renderAndCapture(ctx);
+
+            handlers.onStart({height: 300, duration: 250, progress: 1, target: 99});
+
+            expect(ctx.postInputTranslateY.value).toBe(0);
+        });
+
+        it('leaves the composer in place for a hardware keyboard', () => {
+            const ctx = makeContext({currentStateValue: InputContainerStateType.KEYBOARD_OPENING});
+            const handlers = renderAndCapture(ctx);
+
+            handlers.onStart({height: 0, duration: 250, progress: 0, target: 1});
+
+            expect(ctx.postInputTranslateY.value).toBe(0);
+            expect(ctx.scrollOffset.value).toBe(0);
+        });
+
         it('should reset isDraggingKeyboard and isReconcilerPaused to false', () => {
             const ctx = makeContext({isDraggingKeyboard: true, isReconcilerPaused: true});
             const handlers = renderAndCapture(ctx);

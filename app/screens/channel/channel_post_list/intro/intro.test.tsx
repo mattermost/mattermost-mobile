@@ -7,7 +7,7 @@ import {ActivityIndicator} from 'react-native';
 import {General} from '@constants';
 import {useServerUrl} from '@context/server';
 import EphemeralStore from '@store/ephemeral_store';
-import {act, renderWithIntlAndTheme} from '@test/intl-test-helper';
+import {act, cleanup, renderWithIntlAndTheme} from '@test/intl-test-helper';
 
 import Intro from './intro';
 
@@ -39,6 +39,7 @@ describe('Intro', () => {
     });
 
     afterEach(() => {
+        cleanup();
         EphemeralStore.stopLoadingMessagesForChannel(serverUrl, channel.id);
         jest.useRealTimers();
     });

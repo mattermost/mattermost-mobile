@@ -124,6 +124,7 @@ function PostDraft({
             updatePostInputTop={setPostInputTop}
             updateValue={setValue}
             value={value}
+            isFocused={isFocused}
             setIsFocused={setIsFocused}
             onPostCreated={onPostCreated}
             location={location}

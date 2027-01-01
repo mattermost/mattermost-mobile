@@ -4,8 +4,8 @@
 import React, {useCallback, useMemo} from 'react';
 import {useIntl} from 'react-intl';
 import {type LayoutChangeEvent, Platform, ScrollView, View} from 'react-native';
-import {useAnimatedReaction} from 'react-native-reanimated';
-import {type Edge, SafeAreaView, useSafeAreaInsets} from 'react-native-safe-area-context';
+import Animated, {Easing, useAnimatedReaction, useAnimatedStyle, useDerivedValue, withTiming} from 'react-native-reanimated';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {scheduleOnRN} from 'react-native-worklets';
 
 import RewritingIndicator from '@agents/components/rewriting_indicator';
@@ -13,16 +13,16 @@ import {Screens} from '@constants';
 import {useKeyboardState} from '@context/keyboard_state';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
-import {useIsTablet} from '@hooks/device';
 import {usePersistentNotificationProps} from '@hooks/persistent_notification_props';
+import {InputContainerStateType} from '@keyboard';
 import {navigateToScreen} from '@screens/navigation';
 import CallbackStore from '@store/callback_store';
-import {useCurrentScreen} from '@store/navigation_store';
 import {persistentNotificationsConfirmation} from '@utils/post';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
 
 import PostInput from '../post_input';
 import QuickActions from '../quick_actions';
+import {QUICK_ACTIONS_HEIGHT} from '../quick_actions/quick_actions';
 import SendAction from '../send_button';
 import Typing from '../typing';
 import Uploads from '../uploads';
@@ -65,11 +65,10 @@ export type Props = {
     updateValue: React.Dispatch<React.SetStateAction<string>>;
     addFiles: (files: FileInfo[]) => void;
     updatePostInputTop: (top: number) => void;
+    isFocused?: boolean;
     setIsFocused: (isFocused: boolean) => void;
     scheduledPostsEnabled: boolean;
 }
-
-const SAFE_AREA_VIEW_EDGES: Edge[] = ['left', 'right'];
 
 const getStyleSheet = makeStyleSheetFromTheme((theme) => {
     return {
@@ -106,6 +105,34 @@ const getStyleSheet = makeStyleSheetFromTheme((theme) => {
             borderTopLeftRadius: 12,
             borderTopRightRadius: 12,
         },
+        compactWrapper: {
+            backgroundColor: theme.centerChannelBg,
+            paddingHorizontal: 10,
+            paddingVertical: 6,
+            flexDirection: 'row',
+        },
+        compactField: {
+            borderRadius: 23,
+            borderWidth: 1,
+            borderColor: changeOpacity(theme.centerChannelColor, 0.18),
+            backgroundColor: changeOpacity(theme.centerChannelColor, 0.04),
+        },
+        compactActions: {
+            position: 'absolute',
+            bottom: 0,
+            left: 0,
+            right: 0,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+        },
+        attachmentOnly: {
+            flexGrow: 0,
+            width: QUICK_ACTIONS_HEIGHT,
+        },
+        tools: {
+            flex: 1,
+        },
         postPriorityLabel: {
             marginLeft: 12,
             marginTop: Platform.select({
@@ -140,6 +167,7 @@ function DraftInput({
     updatePostBoRStatus,
     persistentNotificationInterval,
     persistentNotificationMaxRecipients,
+    isFocused = false,
     setIsFocused,
     scheduledPostsEnabled,
     postBoRConfig,
@@ -148,11 +176,36 @@ function DraftInput({
     const intl = useIntl();
     const serverUrl = useServerUrl();
     const theme = useTheme();
-    const isTablet = useIsTablet();
-    const currentScreen = useCurrentScreen();
     const [layoutHeight, setLayoutHeight] = React.useState(0);
-    const {bottom} = useSafeAreaInsets();
-    const {inputRef, stateContext, blurAndDismissKeyboard} = useKeyboardState();
+    const {bottom, left, right} = useSafeAreaInsets();
+    const {inputRef, stateContext, blurAndDismissKeyboard, showInputAccessoryView} = useKeyboardState();
+
+    const compact = Platform.OS === 'ios' && (location === Screens.CHANNEL || location === Screens.THREAD);
+    const collapsed = compact && !isFocused && !showInputAccessoryView && !files.length && !uploadFileError;
+
+    // keep the corners anchored while making room below the text for the toolbar.
+    const {currentState} = stateContext;
+    const expansion = useDerivedValue(() => {
+        const opening = compact && currentState.value === InputContainerStateType.KEYBOARD_OPENING;
+        return withTiming(collapsed && !opening ? 0 : 1, {
+            duration: 260,
+            easing: Easing.bezier(0.2, 0, 0.2, 1),
+        });
+    });
+    const inputStyle = useAnimatedStyle(() => {
+        const progress = expansion.value;
+
+        // clear the attachment button before sliding the text toward the edge.
+        return {
+            marginHorizontal: 2 + (38 * Math.min(1, (1 - progress) * 1.6)),
+            minHeight: QUICK_ACTIONS_HEIGHT - (9 * progress),
+            paddingTop: 6 - progress,
+            paddingBottom: 6 * (1 - progress),
+        };
+    });
+    const toolbarSpace = useAnimatedStyle(() => ({
+        height: QUICK_ACTIONS_HEIGHT * expansion.value,
+    }));
 
     const focus = useCallback(() => {
         inputRef.current?.focus();
@@ -160,21 +213,22 @@ function DraftInput({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    const edges = useMemo<Edge[]>(() => {
-        if (isTablet && currentScreen === Screens.CHANNEL_LIST) {
-            return ['left', 'right'];
-        }
-
-        return SAFE_AREA_VIEW_EDGES;
-    }, [isTablet, currentScreen]);
+    // the screen already insets the controls. extend only the composer surface to the edges.
+    const surfaceInsets = useMemo(() => ({
+        marginLeft: -left,
+        marginRight: -right,
+        paddingLeft: left,
+        paddingRight: right,
+    }), [left, right]);
 
     const handleLayout = useCallback((e: LayoutChangeEvent) => {
         const {height} = e.nativeEvent.layout;
-        setLayoutHeight(height);
 
         // Android tracks the input top from the keyboard animation instead, see below.
         if (Platform.OS === 'ios') {
             updatePostInputTop(height + bottom);
+        } else {
+            setLayoutHeight(height);
         }
     }, [bottom, updatePostInputTop]);
 
@@ -222,6 +276,38 @@ function DraftInput({
         [layoutHeight, updatePostInputTop, bottom, stateContext.postInputTranslateY],
     );
 
+    const sendButton = (
+        <SendAction
+            compact={compact}
+            testID={sendActionTestID}
+            disabled={sendActionDisabled}
+            sendMessage={handleSendMessage}
+            showScheduledPostOptions={handleShowScheduledPostOptions}
+            scheduledPostEnabled={scheduledPostsEnabled}
+        />
+    );
+
+    const quickActions = (
+        <QuickActions
+            compact={compact}
+            attachmentOnly={collapsed}
+            expansion={compact ? expansion : undefined}
+            testID={quickActionsTestID}
+            channelId={channelId}
+            fileCount={files.length}
+            addFiles={addFiles}
+            updateValue={updateValue}
+            value={value}
+            postPriority={postPriority}
+            updatePostPriority={updatePostPriority}
+            canShowPostPriority={canShowPostPriority}
+            postBoRConfig={postBoRConfig}
+            updatePostBoRStatus={updatePostBoRStatus}
+            focus={focus}
+            location={location}
+        />
+    );
+
     return (
         <>
             <RewritingIndicator/>
@@ -229,15 +315,14 @@ function DraftInput({
                 channelId={channelId}
                 rootId={rootId}
             />
-            <SafeAreaView
-                edges={edges}
+            <View
                 onLayout={handleLayout}
-                style={style.inputWrapper}
+                style={compact ? style.compactWrapper : [style.inputWrapper, surfaceInsets]}
                 testID={testID}
             >
                 <ScrollView
                     style={style.inputContainer}
-                    contentContainerStyle={style.inputContentContainer}
+                    contentContainerStyle={compact ? undefined : style.inputContentContainer}
                     keyboardShouldPersistTaps={'always'}
                     scrollEnabled={false}
                     showsVerticalScrollIndicator={false}
@@ -251,52 +336,53 @@ function DraftInput({
                         postPriority={postPriority}
                         postBoRConfig={postBoRConfig}
                     />
-                    <PostInput
-                        testID={postInputTestID}
-                        channelId={channelId}
-                        maxMessageLength={maxMessageLength}
-                        rootId={rootId}
-                        cursorPosition={cursorPosition}
-                        updateCursorPosition={updateCursorPosition}
-                        updateValue={updateValue}
-                        value={value}
-                        addFiles={addFiles}
-                        sendMessage={handleSendMessage}
-                        setIsFocused={setIsFocused}
-                    />
-                    <Uploads
-                        currentUserId={currentUserId}
-                        files={files}
-                        uploadFileError={uploadFileError}
-                        channelId={channelId}
-                        rootId={rootId}
-                    />
-                    <View style={style.actionsContainer}>
-                        <QuickActions
-                            testID={quickActionsTestID}
+                    <View
+                        style={compact ? style.compactField : undefined}
+                        testID={compact ? `${testID}.composer` : undefined}
+                    >
+                        <Animated.View style={compact && inputStyle}>
+                            <PostInput
+                                testID={postInputTestID}
+                                channelId={channelId}
+                                maxMessageLength={maxMessageLength}
+                                rootId={rootId}
+                                cursorPosition={cursorPosition}
+                                updateCursorPosition={updateCursorPosition}
+                                updateValue={updateValue}
+                                value={value}
+                                addFiles={addFiles}
+                                sendMessage={handleSendMessage}
+                                setIsFocused={setIsFocused}
+                            />
+                        </Animated.View>
+                        <Uploads
+                            currentUserId={currentUserId}
+                            files={files}
+                            uploadFileError={uploadFileError}
                             channelId={channelId}
-                            fileCount={files.length}
-                            addFiles={addFiles}
-                            updateValue={updateValue}
-                            value={value}
-                            postPriority={postPriority}
-                            updatePostPriority={updatePostPriority}
-                            canShowPostPriority={canShowPostPriority}
-                            postBoRConfig={postBoRConfig}
-                            updatePostBoRStatus={updatePostBoRStatus}
-                            focus={focus}
-                            location={location}
+                            rootId={rootId}
                         />
-                        <SendAction
-                            testID={sendActionTestID}
-                            disabled={sendActionDisabled}
-                            sendMessage={handleSendMessage}
-                            showScheduledPostOptions={handleShowScheduledPostOptions}
-                            scheduledPostEnabled={scheduledPostsEnabled}
-                        />
+                        {compact && <Animated.View style={toolbarSpace}/>}
+                        <View
+                            pointerEvents='box-none'
+                            style={compact ? style.compactActions : style.actionsContainer}
+                        >
+                            {compact ? (
+                                <ScrollView
+                                    horizontal={true}
+                                    keyboardShouldPersistTaps='always'
+                                    scrollEnabled={!collapsed}
+                                    style={collapsed ? style.attachmentOnly : style.tools}
+                                    showsHorizontalScrollIndicator={false}
+                                >
+                                    {quickActions}
+                                </ScrollView>
+                            ) : quickActions}
+                            {sendButton}
+                        </View>
                     </View>
                 </ScrollView>
-            </SafeAreaView>
+            </View>
         </>
     );
 }

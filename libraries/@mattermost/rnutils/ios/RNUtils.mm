@@ -36,6 +36,15 @@ using namespace JS::NativeRNUtils;
     [self sendEventWithName:name body:result];
 }
 
+- (BOOL)prefersVerticalBar:(UITraitCollection *)traits {
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270100
+    if (@available(iOS 27.1, *)) {
+        return traits.verticalBarEdge != UIVerticalBarEdgeUnspecified;
+    }
+#endif
+    return NO;
+}
+
 - (NSArray<NSString *> *)supportedEvents {
   return [RNUtilsWrapper supportedEvents];
 }

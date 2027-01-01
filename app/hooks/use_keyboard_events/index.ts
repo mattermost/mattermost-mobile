@@ -3,7 +3,7 @@
 
 import {Platform} from 'react-native';
 import {useKeyboardHandler, useReanimatedFocusedInput} from 'react-native-keyboard-controller';
-import {useSharedValue} from 'react-native-reanimated';
+import {Easing, useSharedValue, withTiming} from 'react-native-reanimated';
 
 import {StateMachineEventType, InputContainerStateType} from '@keyboard';
 
@@ -16,7 +16,7 @@ export function useKeyboardEvents(context: KeyboardStateContextReturn, inputTag:
     const wasRotating = useSharedValue(false);
 
     // Destructure to avoid passing context object into worklets
-    const {processEvent, isDraggingKeyboard, isReconcilerPaused, currentState, isEnabled} = context;
+    const {processEvent, isDraggingKeyboard, isReconcilerPaused, currentState, isEnabled, keyboardEventHeight, postInputTranslateY, scrollOffset} = context;
     const {input} = useReanimatedFocusedInput();
 
     // Handle keyboard events from react-native-keyboard-controller
@@ -57,6 +57,16 @@ export function useKeyboardEvents(context: KeyboardStateContextReturn, inputTag:
                 rawHeight: e.height,
                 progress: e.progress,
             });
+
+            // ios can deliver only the start and end frames. the first real move
+            // replaces these timings with the exact keyboard position.
+            const opening = currentState.value === InputContainerStateType.KEYBOARD_OPENING;
+            const awaitingFocus = currentState.value === InputContainerStateType.IDLE && (inputTag == null || inputTag === focusedInputTag);
+            if (!isAndroid && e.duration > 0 && e.height > 75 && (opening || awaitingFocus)) {
+                const config = {duration: e.duration, easing: Easing.bezier(0.23, 0.72, 0.32, 1)};
+                postInputTranslateY.value = withTiming(keyboardEventHeight.value, config);
+                scrollOffset.value = withTiming(keyboardEventHeight.value, config);
+            }
         },
         onInteractive: (e) => {
             'worklet';

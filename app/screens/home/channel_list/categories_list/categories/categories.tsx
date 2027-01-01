@@ -35,6 +35,7 @@ type Props = {
     onlyUnreads: boolean;
     isTablet: boolean;
     listHeader?: React.ReactElement | null;
+    isSidebar?: boolean;
 };
 
 const ESTIMATED_ITEM_SIZE = 42;
@@ -62,7 +63,7 @@ const getStyleSheet = makeStyleSheetFromTheme((theme: Theme) => ({
     },
 }));
 
-const Categories = ({flattenedItems, unreadChannelIds, onlyUnreads, isTablet, listHeader}: Props) => {
+const Categories = ({flattenedItems, unreadChannelIds, onlyUnreads, isTablet, listHeader, isSidebar = false}: Props) => {
     const theme = useTheme();
     const styles = getStyleSheet(theme);
     const insets = useSafeAreaInsets();
@@ -144,12 +145,13 @@ const Categories = ({flattenedItems, unreadChannelIds, onlyUnreads, isTablet, li
                 channel={item.channel}
                 onPress={onChannelSwitch}
                 testID={`channel_list.category.${testIdSuffix}.channel_item`}
-                shouldHighlightActive={isChannelScreenActive}
+                shouldHighlightActive={isSidebar || isChannelScreenActive}
+                isSidebar={isSidebar}
                 shouldHighlightState={true}
                 isOnHome={true}
             />
         );
-    }, [styles, onChannelSwitch, isChannelScreenActive]);
+    }, [styles, onChannelSwitch, isChannelScreenActive, isSidebar]);
 
     const onViewableItemsChanged = useCallback(({viewableItems}: {viewableItems: Array<ViewToken<FlattenedItem>>}) => {
         if (!viewableItems.length || !unreadChannelIds.size) {

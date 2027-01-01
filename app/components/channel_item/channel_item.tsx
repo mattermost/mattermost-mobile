@@ -37,6 +37,7 @@ type Props = {
     isOnCenterBg?: boolean;
     showChannelName?: boolean;
     isOnHome?: boolean;
+    isSidebar?: boolean;
     urgentMentionCount?: number;
 }
 
@@ -125,6 +126,7 @@ const ChannelItem = ({
     isOnCenterBg = false,
     showChannelName = false,
     isOnHome = false,
+    isSidebar = false,
     urgentMentionCount = 0,
 }: Props) => {
     const {formatMessage} = useIntl();
@@ -136,7 +138,7 @@ const ChannelItem = ({
 
     // Make it bolded if it has unreads or mentions
     const isBolded = isUnread || mentionsCount > 0;
-    const showActive = isActive && isTablet;
+    const showActive = isActive && (isTablet || isSidebar);
 
     const teammateId = (channel.type === General.DM_CHANNEL) ? getUserIdFromChannelName(currentUserId, channel.name) : undefined;
     const isOwnDirectMessage = (channel.type === General.DM_CHANNEL) && currentUserId === teammateId;
@@ -185,7 +187,7 @@ const ChannelItem = ({
             >
                 <ChannelIcon
                     hasDraft={hasDraft}
-                    isActive={isTablet && isActive}
+                    isActive={showActive}
                     isOnCenterBg={isOnCenterBg}
                     isUnread={isBolded}
                     isArchived={deleteAt > 0}

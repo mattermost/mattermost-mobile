@@ -1,7 +1,7 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {screen, waitFor} from '@testing-library/react-native';
+import {cleanup, screen, waitFor} from '@testing-library/react-native';
 
 import {ActionType, License, Screens} from '@constants';
 import {RenderPermissionAction} from '@constants/access_control';
@@ -61,6 +61,11 @@ describe('PostOptions', () => {
                 process.stdout.write(`${msg}\n`);
             }
         });
+    });
+
+    afterEach(() => {
+        cleanup();
+        RenderPermissionsStore.removeServer(serverUrl);
     });
 
     afterAll(() => {
@@ -343,7 +348,5 @@ describe('PostOptions', () => {
             expect(screen.queryByText('Copy Link')).toBeVisible();
             expect(screen.queryByText('Pin to Channel')).not.toBeVisible();
         });
-
-        RenderPermissionsStore.removeServer(serverUrl);
     });
 });

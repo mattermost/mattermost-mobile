@@ -5,15 +5,18 @@ import React
     @objc public weak var delegate: RNUtilsDelegate? = nil
     @objc private var hasRegisteredLoad = false
     private var debounceWorkItem: DispatchWorkItem?
-    
+    private weak var observedWindow: UIWindow?
+    private var frameObservation: NSKeyValueObservation?
+    private var unregisterTraits: (() -> Void)?
+
     deinit {
-        DispatchQueue.main.sync {
-            guard let w = UIApplication.shared.delegate?.window, let window = w else { return }
-            window.removeObserver(self, forKeyPath: "frame")
-            NotificationCenter.default.removeObserver(self, name: UIDevice.orientationDidChangeNotification, object: nil)
+        debounceWorkItem?.cancel()
+        NotificationCenter.default.removeObserver(self)
+        if let unregisterTraits {
+            DispatchQueue.main.async(execute: unregisterTraits)
         }
     }
-    
+
     func getSharedDirectory() -> URL? {
         let fileManager = FileManager.default
         return fileManager.containerURL(forSecurityApplicationGroupIdentifier: getAppGroupId())
@@ -29,19 +32,6 @@ import React
     func getWindowSize() -> (CGSize?, CGSize?) {
         guard let w = UIApplication.shared.delegate?.window, let window = w else { return (nil, nil) }
         return (window.screen.bounds.size, window.bounds.size)
-    }
-    
-    func isRunningInFullScreen() -> Bool {
-        guard let w = UIApplication.shared.delegate?.window, let window = w else { return false }
-        let screenWidth = window.screen.bounds.size.width
-        let windowWidth = window.bounds.size.width
-        return windowWidth >= screenWidth * (2.0 / 3.0)
-    }
-    
-    func isRunningInFullScreen(screen: CGSize?, bounds: CGSize?) -> Bool {
-        guard let screenWidth = screen?.width,
-              let windowWidth = bounds?.width else {return false}
-        return windowWidth >= screenWidth * (2.0 / 3.0)
     }
     
     private func sendDimensionsChangedDebounced() {
@@ -65,7 +55,7 @@ import React
                 height = screen.height
             }
 
-            isSplitView(screen: screen, bounds: bounds)
+            delegate?.sendEvent(name: "SplitViewChanged", result: windowLayout())
             
             if width == 0 || height == 0 {
                 return
@@ -80,30 +70,56 @@ import React
     }
     
     @objc public func captureEvents() {
-        DispatchQueue.main.async {
-            guard let w = UIApplication.shared.delegate?.window, let window = w else { return }
-            window.addObserver(self, forKeyPath: "frame", options: .new, context: nil)
-            NotificationCenter.default.addObserver(self, selector: #selector(self.orientationChanged), name: UIDevice.orientationDidChangeNotification, object: nil)
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let center = NotificationCenter.default
+            center.addObserver(self, selector: #selector(self.windowBecameKey), name: UIWindow.didBecomeKeyNotification, object: nil)
+            center.addObserver(self, selector: #selector(self.orientationChanged), name: UIDevice.orientationDidChangeNotification, object: nil)
+            self.observeAppWindow()
         }
     }
-    
+
+    @objc private func windowBecameKey() {
+        // the app delegate assigns its window just after makeKeyAndVisible returns.
+        DispatchQueue.main.async { [weak self] in
+            self?.observeAppWindow()
+        }
+    }
+
+    @MainActor private func observeAppWindow() {
+        guard let w = UIApplication.shared.delegate?.window, let window = w, window !== observedWindow else { return }
+        observedWindow = window
+        let update: @MainActor @Sendable () -> Void = { [weak self] in
+            self?.sendDimensionsChangedDebounced()
+        }
+        frameObservation = window.observe(\.frame, options: .new) { _, _ in
+            DispatchQueue.main.async(execute: update)
+        }
+        if #available(iOS 17.0, *) {
+            unregisterTraits?()
+            let registration = window.registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]) { (_: UIWindow, _: UITraitCollection) in
+                update()
+            }
+            unregisterTraits = { [weak window] in
+                window?.unregisterForTraitChanges(registration)
+            }
+        }
+        update()
+    }
+
     @objc private func orientationChanged() {
         sendDimensionsChangedDebounced()
     }
-    
-    override public func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey : Any]?, context: UnsafeMutableRawPointer?) {
-        if keyPath == "frame" {
-            sendDimensionsChangedDebounced()
-        }
-    }
-    
-    @objc func isSplitView(screen: CGSize, bounds: CGSize) {
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            delegate?.sendEvent(name: "SplitViewChanged", result: [
-                "isSplit": !isRunningInFullScreen(screen: screen, bounds: bounds),
-                "isTablet": UIDevice.current.userInterfaceIdiom == .pad,
-            ])
-        }
+
+    private func windowLayout() -> [String: Any] {
+        let window = UIApplication.shared.delegate?.window ?? nil
+        let traits = window?.traitCollection
+        return [
+            "isTablet": UIDevice.current.userInterfaceIdiom == .pad,
+            "isSplit": window.map { $0.bounds.width < $0.screen.bounds.width * (2.0 / 3.0) } ?? false,
+            "regularWindow": traits?.horizontalSizeClass == .regular && traits?.verticalSizeClass == .regular,
+            "verticalBar": traits.map { delegate?.prefersVerticalBar($0) ?? false } ?? false,
+        ]
     }
     
     @objc public func getAppGroupId() -> String {
@@ -249,19 +265,10 @@ import React
     }
     
     @objc public func isRunningInSplitView() -> Dictionary<String, Any> {
-        let queue = DispatchQueue.main
-            let group = DispatchGroup()
-            var shouldBeConsideredFullScreen = true
-            group.enter()
-            queue.async(group: group) { [weak self] in
-              shouldBeConsideredFullScreen = self?.isRunningInFullScreen() ?? true
-              group.leave()
-            }
-            group.wait()
-            return [
-              "isSplit": !shouldBeConsideredFullScreen,
-              "isTablet": UIDevice.current.userInterfaceIdiom == .pad,
-            ]
+        if Thread.isMainThread {
+            return windowLayout()
+        }
+        return DispatchQueue.main.sync { windowLayout() }
     }
     
     @objc public func getWindowDimensions() -> Dictionary<String, Any> {

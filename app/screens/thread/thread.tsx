@@ -3,7 +3,7 @@
 
 import {useIsFocused} from '@react-navigation/native';
 import {useNavigation} from 'expo-router';
-import React, {useCallback, useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useState} from 'react';
 import {type LayoutChangeEvent, StyleSheet} from 'react-native';
 import {type Edge, SafeAreaView} from 'react-native-safe-area-context';
 
@@ -12,6 +12,7 @@ import FloatingCallContainer from '@calls/components/floating_call_container';
 import RoundedHeaderContext from '@components/rounded_header_context';
 import {Screens} from '@constants';
 import useAndroidHardwareBackHandler from '@hooks/android_back_handler';
+import {useVerticalBar} from '@hooks/device';
 import useDidUpdate from '@hooks/did_update';
 import EphemeralStore from '@store/ephemeral_store';
 import {NavigationStore} from '@store/navigation_store';
@@ -19,6 +20,7 @@ import {NavigationStore} from '@store/navigation_store';
 import ThreadContent from './thread_content';
 import ThreadFollowButton from './thread_follow_button';
 
+import type {NativeStackHeaderItem} from '@react-navigation/native-stack';
 import type PostModel from '@typings/database/models/servers/post';
 
 type ThreadProps = {
@@ -51,22 +53,25 @@ const Thread = ({
     const [containerHeight, setContainerHeight] = useState(0);
     const navigation = useNavigation();
     const isVisible = useIsFocused();
+    const verticalBar = useVerticalBar();
 
     useAndroidHardwareBackHandler(Screens.THREAD, navigation.goBack);
 
-    useEffect(() => {
-        if (isCRTEnabled && rootId) {
-            navigation.setOptions({
-                headerRight: () => (
-                    <ThreadFollowButton threadId={rootId}/>
-                ),
-            });
-        } else {
+    useLayoutEffect(() => {
+        const follow = isCRTEnabled && rootId ? <ThreadFollowButton threadId={rootId}/> : undefined;
+        navigation.setOptions({
+            headerRight: !verticalBar && follow ? () => follow : undefined,
+            unstable_headerRightItems: verticalBar && follow ? (): NativeStackHeaderItem[] => [
+                {type: 'custom', element: follow, hidesSharedBackground: true},
+            ] : undefined,
+        });
+        return () => {
             navigation.setOptions({
                 headerRight: undefined,
+                unstable_headerRightItems: undefined,
             });
-        }
-    }, [rootId, isCRTEnabled, navigation]);
+        };
+    }, [rootId, isCRTEnabled, navigation, verticalBar]);
 
     useEffect(() => {
         // when opened from notification, first screen in stack is HOME
@@ -83,11 +88,8 @@ const Thread = ({
             if (rootId === EphemeralStore.getCurrentThreadId()) {
                 EphemeralStore.setCurrentThreadId('');
             }
-            navigation.setOptions({
-                headerRight: undefined,
-            });
         };
-    }, [isCRTEnabled, navigation, rootId]);
+    }, [isCRTEnabled, rootId]);
 
     useDidUpdate(() => {
         if (!rootPost) {
@@ -108,7 +110,7 @@ const Thread = ({
             testID='thread.screen'
             onLayout={onLayout}
         >
-            <RoundedHeaderContext/>
+            {!verticalBar && <RoundedHeaderContext/>}
             {Boolean(rootPost) && (
                 <ThreadContent
                     rootId={rootId}

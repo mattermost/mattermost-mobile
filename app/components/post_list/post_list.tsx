@@ -2,7 +2,7 @@
 // See LICENSE.txt for license information.
 
 import React, {type ReactElement, useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {DeviceEventEmitter, type ListRenderItemInfo, Platform, type StyleProp, StyleSheet, type ViewStyle, type NativeSyntheticEvent, type NativeScrollEvent, type ViewToken} from 'react-native';
+import {DeviceEventEmitter, type ListRenderItemInfo, Platform, type StyleProp, StyleSheet, type ViewStyle, type NativeSyntheticEvent, type NativeScrollEvent, type ViewToken, useWindowDimensions} from 'react-native';
 import {Gesture, GestureDetector} from 'react-native-gesture-handler';
 import {KeyboardState, useAnimatedKeyboard} from 'react-native-keyboard-controller';
 import Animated, {scrollTo, useAnimatedProps, useAnimatedReaction, useAnimatedStyle, type AnimatedStyle} from 'react-native-reanimated';
@@ -127,6 +127,7 @@ const PostList = ({
     const {panGesture: emojiPickerGesture} = useInputAccessoryViewGesture();
     const insets = useSafeAreaInsets();
     const defaultHeaderHeight = useDefaultHeaderHeight();
+    const {fontScale} = useWindowDimensions();
 
     // Derive values from currentUser
     const currentUserId = currentUser.id;
@@ -134,7 +135,7 @@ const PostList = ({
     const currentTimezone = useMemo(() => getTimezone(currentUser.timezone), [currentUser.timezone]);
 
     // CRITICAL: Destructure to avoid passing entire context (which contains refs) to worklets
-    const {stateContext, onScroll: onScrollProp, postInputContainerHeight, listRef, isEmojiSearchFocused} = useKeyboardState();
+    const {stateContext, onScroll: onScrollProp, postInputContainerHeight, listRef, isEmojiSearchFocused, resizeList} = useKeyboardState();
     const {
         scrollOffset: scrollOffsetShared,
         scrollPosition: scrollPositionShared,
@@ -153,7 +154,7 @@ const PostList = ({
 
             // Skip scroll compensation if reconciler is paused
             // This allows exit actions to manually adjust scrollPosition without interference
-            if (current.isReconcilerPaused || !listRef) {
+            if (resizeList || current.isReconcilerPaused || !listRef) {
                 return;
             }
 
@@ -169,7 +170,7 @@ const PostList = ({
             // the scroll compensation to land after the animation completes on New Architecture.
             scrollTo(listRef, 0, -current.scrollOffset + current.scrollPosition, false);
         },
-        [listRef],
+        [listRef, resizeList],
     );
 
     const onScrollEndIndexListener = useRef<onScrollEndIndexListenerEvent | undefined>(undefined);
@@ -202,7 +203,7 @@ const PostList = ({
             };
         },
         ({state: kbState}) => {
-            if (!isAndroid && (kbState === KeyboardState.CLOSED || kbState === KeyboardState.OPEN)) {
+            if (!resizeList && !isAndroid && (kbState === KeyboardState.CLOSED || kbState === KeyboardState.OPEN)) {
                 const translateY = postInputTranslateY.value;
                 const containerHeight = postInputContainerHeightShared.value;
                 const offset = containerHeight + translateY;
@@ -236,14 +237,12 @@ const PostList = ({
     const scrollToEnd = useCallback(() => {
         if (listRef) {
             scheduleOnUI(() => {
-                scrollTo(listRef, 0, -postInputTranslateY.value, true);
+                scrollTo(listRef, 0, resizeList ? 0 : -postInputTranslateY.value, true);
             });
         }
         setShowScrollToEndBtn(false);
 
-        // PasteInputTranslateY is a SharedValue
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [listRef]);
+    }, [listRef, postInputTranslateY, resizeList]);
 
     useEffect(() => {
         const scrollToBottom = (screen: string) => {
@@ -422,11 +421,13 @@ const PostList = ({
     }, []);
 
     const renderItem = useCallback(({item}: ListRenderItemInfo<PostListItem | PostListOtherItem>) => {
+        // refresh cached text measurements on a type size change while keeping the list and its cell anchors mounted.
+        const rowKey = `${keyExtractor(item)}:${fontScale}`;
         switch (item.type) {
             case 'start-of-new-messages':
                 return (
                     <NewMessagesLine
-                        key={item.value}
+                        key={rowKey}
                         theme={theme}
                         testID={`${testID}.new_messages_line`}
                     />
@@ -434,7 +435,7 @@ const PostList = ({
             case 'date':
                 return (
                     <DateSeparator
-                        key={item.value}
+                        key={rowKey}
                         date={getDateForDateLine(item.value)}
                         timezone={currentTimezone}
                     />
@@ -442,7 +443,7 @@ const PostList = ({
             case 'thread-overview':
                 return (
                     <ThreadOverview
-                        key={item.value}
+                        key={rowKey}
                         rootId={rootId!}
                         testID={`${testID}.thread_overview`}
                     />
@@ -461,7 +462,7 @@ const PostList = ({
                 return (
                     <CombinedUserActivity
                         {...postProps}
-                        key={item.value}
+                        key={rowKey}
                     />);
             }
             default: {
@@ -492,12 +493,12 @@ const PostList = ({
                 return (
                     <Post
                         {...postProps}
-                        key={post.id}
+                        key={rowKey}
                     />
                 );
             }
         }
-    }, [appsEnabled, mmBlocksEnabled, currentTimezone, currentUser, currentUsername, customEmojiNames, highlightPinnedOrSaved, highlightedId, isCRTEnabled, isChannelAutotranslated, isPostAcknowledgementEnabled, location, rootId, shouldRenderReplyButton, shouldShowJoinLeaveMessages, testID, theme]);
+    }, [appsEnabled, mmBlocksEnabled, currentTimezone, currentUser, currentUsername, customEmojiNames, fontScale, highlightPinnedOrSaved, highlightedId, isCRTEnabled, isChannelAutotranslated, isPostAcknowledgementEnabled, location, rootId, shouldRenderReplyButton, shouldShowJoinLeaveMessages, testID, theme]);
 
     useEffect(() => {
         const t = setTimeout(() => {
@@ -525,8 +526,8 @@ const PostList = ({
     }, [orderedPosts, highlightedId]);
 
     const contentContainerStyleWithMargin = useMemo(() => ({
-        marginTop: location === Screens.PERMALINK ? 0 : postInputContainerHeight,
-    }), [location, postInputContainerHeight]);
+        marginTop: resizeList || location === Screens.PERMALINK ? 0 : postInputContainerHeight,
+    }), [location, postInputContainerHeight, resizeList]);
 
     const animatedProps = useAnimatedProps(
         () => {
@@ -539,7 +540,13 @@ const PostList = ({
         [],
     );
 
-    const androidExtra = useAnimatedStyle(() => {
+    const listSpacing = useAnimatedStyle(() => {
+        // a resized inverted list keeps its native offset as the keyboard and composer
+        // grow. this keeps the latest reply visible without forcing readers to the end.
+        if (resizeList) {
+            return {marginBottom: Math.max(postInputTranslateY.value, 0) + postInputContainerHeightShared.value};
+        }
+
         if (isAndroid) {
             return {
                 marginBottom: Math.max(postInputTranslateY.value, 0),
@@ -554,10 +561,13 @@ const PostList = ({
     return (
         <>
             <PostConfigProvider>
-                <Animated.View style={[styles.flex, androidExtra]}>
+                <Animated.View
+                    style={[styles.flex, listSpacing]}
+                    testID={`${testID}.viewport`}
+                >
                     <GestureDetector gesture={composedGesture}>
                         <Animated.FlatList
-                            animatedProps={animatedProps}
+                            animatedProps={resizeList ? undefined : animatedProps}
                             automaticallyAdjustContentInsets={false}
                             contentInsetAdjustmentBehavior='never'
                             contentContainerStyle={contentContainerStyleWithMargin}
@@ -573,11 +583,11 @@ const PostList = ({
                             onEndReached={onEndReached}
                             onEndReachedThreshold={0.9}
                             onMomentumScrollEnd={internalOnScroll}
-                            onScroll={onScrollProp}
+                            onScroll={resizeList ? undefined : onScrollProp}
                             onScrollToIndexFailed={onScrollToIndexFailed}
                             onViewableItemsChanged={onViewableItemsChanged}
                             viewabilityConfig={VIEWABILITY_CONFIG}
-                            progressViewOffset={progressViewOffset}
+                            progressViewOffset={resizeList ? 0 : progressViewOffset}
                             ref={listRef}
                             renderItem={renderItem}
                             testID={`${testID}.flat_list`}

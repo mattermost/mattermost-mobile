@@ -2,16 +2,23 @@
 // See LICENSE.txt for license information.
 
 import React, {type ComponentProps} from 'react';
-import {DeviceEventEmitter, Platform} from 'react-native';
+import {DeviceEventEmitter, Dimensions, Platform} from 'react-native';
+import {scrollTo} from 'react-native-reanimated';
 
 import * as localPostFunctions from '@actions/local/post';
 import * as postFunctions from '@actions/remote/post';
 import {Events, Screens} from '@constants';
+import {KeyboardStateProvider, useKeyboardState} from '@context/keyboard_state';
 import {act, waitFor, renderWithEverything} from '@test/intl-test-helper';
 import TestHelper from '@test/test_helper';
 
 import PostList from './post_list';
 
+jest.mock('react-native-reanimated', () => ({
+    __esModule: true,
+    ...jest.requireActual('react-native-reanimated'),
+    scrollTo: jest.fn(),
+}));
 jest.mock('@components/post_list/post', () => 'Post');
 jest.mock('@components/post_list/thread_overview', () => 'ThreadOverview');
 jest.mock('@components/post_list/more_messages', () => 'MoreMessages');
@@ -93,6 +100,55 @@ describe('components/post_list/PostList', () => {
             {database, serverUrl},
         );
         expect(getByTestId('post_list.flat_list')).toBeTruthy();
+    });
+
+    it('should resize a thread for keyboard changes and growing replies without forcing a scroll', async () => {
+        let keyboard: ReturnType<typeof useKeyboardState>['stateContext'];
+        function ThreadList() {
+            keyboard = useKeyboardState().stateContext;
+            return (
+                <PostList
+                    {...baseProps}
+                    location={Screens.THREAD}
+                    rootId='root-post-id'
+                />
+            );
+        }
+
+        const {getByTestId} = renderWithEverything(
+            <KeyboardStateProvider
+                enabled={true}
+                resizeList={true}
+                tabBarHeight={0}
+            >
+                <ThreadList/>
+            </KeyboardStateProvider>,
+            {database, serverUrl},
+        );
+
+        const list = getByTestId('post_list.flat_list');
+        expect(list.props.inverted).toBe(true);
+        const resize = async (keyboardHeight: number, draftHeight: number, scrollPosition = 0) => {
+            await act(async () => {
+                keyboard.scrollPosition.value = scrollPosition;
+                keyboard.scrollOffset.value = keyboardHeight;
+                keyboard.postInputTranslateY.value = keyboardHeight;
+                keyboard.postInputContainerHeight.value = draftHeight;
+            });
+            await waitFor(() => {
+                expect(getByTestId('post_list.viewport')).toHaveAnimatedStyle({marginBottom: keyboardHeight + draftHeight});
+            });
+            expect(getByTestId('post_list.flat_list')).toBe(list);
+            expect(list.props.contentContainerStyle.marginTop).toBe(0);
+            expect(list.props.contentInset?.top ?? 0).toBe(0);
+            expect(scrollTo).not.toHaveBeenCalled();
+        };
+
+        await resize(0, 54);
+        await resize(310, 90);
+        await resize(310, 132);
+        await resize(0, 54, 400);
+        await resize(310, 90, 400);
     });
 
     it('renders posts correctly', () => {
@@ -212,6 +268,35 @@ describe('components/post_list/PostList', () => {
 
         const post = getByTestId('post_list.post');
         expect(post.props.highlight).toBe(true);
+    });
+
+    it('remeasures thread rows only when text size changes and keeps the list mounted', () => {
+        const window = Dimensions.get('window');
+        const screen = Dimensions.get('screen');
+        const {getByTestId} = renderWithEverything(
+            <PostList
+                {...baseProps}
+                location={Screens.THREAD}
+                rootId='root-post-id'
+            />,
+            {database, serverUrl},
+        );
+        const list = getByTestId('post_list.flat_list');
+        const post = getByTestId('post_list.post');
+        const overview = getByTestId('post_list.thread_overview');
+        const resized = {...window, width: window.width + 100};
+        try {
+            act(() => Dimensions.set({window: resized, screen}));
+            expect(getByTestId('post_list.post')).toBe(post);
+            expect(getByTestId('post_list.thread_overview')).toBe(overview);
+
+            act(() => Dimensions.set({window: {...resized, fontScale: window.fontScale + 1}, screen}));
+            expect(getByTestId('post_list.post')).not.toBe(post);
+            expect(getByTestId('post_list.thread_overview')).not.toBe(overview);
+            expect(getByTestId('post_list.flat_list')).toBe(list);
+        } finally {
+            act(() => Dimensions.set({window, screen}));
+        }
     });
 
     it('renders thread overview in thread screen', () => {

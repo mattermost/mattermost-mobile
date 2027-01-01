@@ -162,10 +162,8 @@ const Body = ({
     }, [highlightReplyBar, isCRTEnabled, isFirstReply, isLastReply, isReplyPost, location, style]);
 
     const onLayout = useCallback((e: LayoutChangeEvent) => {
-        if (location === Screens.SAVED_MESSAGES) {
-            setLayoutWidth(e.nativeEvent.layout.width);
-        }
-    }, [location]);
+        setLayoutWidth(e.nativeEvent.layout.width);
+    }, []);
 
     if (hasBeenDeleted) {
         body = (
@@ -231,9 +229,18 @@ const Body = ({
     const showFiles = Boolean(filesInfo.length) && redactedFileCount === 0 && !isUnverified;
     const showRedactedPlaceholder = redactedFileCount > 0 && !isUnverified;
 
+    // embeds and markdown images can appear without uploaded files.
+    const hasInlineMedia = Boolean(post.metadata?.embeds?.length || post.metadata?.images);
+
+    // keep the width current if files become hidden while the post is mounted.
+    const measureBody = showFiles || hasInlineMedia || location === Screens.SAVED_MESSAGES || layoutWidth > 0;
+
     if (!hasBeenDeleted) {
         body = (
-            <View style={style.messageBody}>
+            <View
+                style={style.messageBody}
+                onLayout={measureBody ? onLayout : undefined}
+            >
                 <PostAttributes
                     post={post}
                     location={location}
@@ -298,10 +305,7 @@ const Body = ({
             error={intl.formatMessage({id: 'post.error', defaultMessage: 'There has been an error rendering this post.'})}
             theme={theme}
         >
-            <View
-                style={style.messageContainerWithReplyBar}
-                onLayout={onLayout}
-            >
+            <View style={style.messageContainerWithReplyBar}>
                 <View style={replyBarStyle}/>
                 {body}
                 {isFailed &&

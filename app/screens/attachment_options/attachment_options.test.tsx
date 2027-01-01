@@ -5,7 +5,7 @@ import TurboLogger from '@mattermost/react-native-turbo-log';
 import RNUtils from '@mattermost/rnutils';
 import {fireEvent, waitFor} from '@testing-library/react-native';
 import {File} from 'expo-file-system';
-import {Alert} from 'react-native';
+import {Alert, StyleSheet} from 'react-native';
 
 import {dismissBottomSheet} from '@screens/navigation';
 import {renderWithIntlAndTheme} from '@test/intl-test-helper';
@@ -13,6 +13,10 @@ import PickerUtil from '@utils/file/file_picker';
 import {logError} from '@utils/log';
 
 import AttachmentOptions from './attachment_options';
+
+jest.mock('@gorhom/bottom-sheet', () => ({
+    BottomSheetScrollView: require('react-native').ScrollView,
+}));
 
 jest.mock('@screens/navigation', () => ({
     dismissBottomSheet: jest.fn(() => Promise.resolve()),
@@ -63,6 +67,21 @@ describe('AttachmentOptions', () => {
             attachFileFromCamera: mockAttachFileFromCamera,
             attachFileFromFiles: mockAttachFileFromFiles,
         }));
+    });
+
+    it('lets large attachment labels wrap without clipping the row', () => {
+        const {getByTestId, getByText} = renderWithIntlAndTheme(
+            <AttachmentOptions {...baseProps}/>,
+        );
+
+        const row = getByTestId('file_attachment.photo_library');
+        const label = getByText('Choose from photo library');
+        expect(row).toHaveStyle({minHeight: 48});
+        expect(label.props.numberOfLines).toBeUndefined();
+        for (let item = label; item !== row; item = item.parent!) {
+            expect(StyleSheet.flatten(item.props.style)?.height).toBeUndefined();
+        }
+        expect(StyleSheet.flatten(row.props.style).height).toBeUndefined();
     });
 
     describe('action handlers', () => {

@@ -30,6 +30,7 @@ type Props = {
     updatePostInputTop: (top: number) => void;
     updateValue: React.Dispatch<React.SetStateAction<string>>;
     value: string;
+    isFocused?: boolean;
     setIsFocused: (isFocused: boolean) => void;
     onPostCreated?: (postId: string) => void;
     location?: AvailableScreens;
@@ -53,6 +54,7 @@ export default function DraftHandler(props: Props) {
         updatePostInputTop,
         updateValue,
         value,
+        isFocused,
         setIsFocused,
         onPostCreated,
         location,
@@ -150,6 +152,7 @@ export default function DraftHandler(props: Props) {
             updateCursorPosition={updateCursorPosition}
             updatePostInputTop={updatePostInputTop}
             updateValue={updateValue}
+            isFocused={isFocused}
             setIsFocused={setIsFocused}
             onPostCreated={onPostCreated}
             location={location}

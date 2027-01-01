@@ -21,6 +21,7 @@ type Props = SearchProps & {
     hasSearch?: boolean;
     isLargeTitle?: boolean;
     leftComponent?: React.ReactElement;
+    besideBack?: React.ReactElement;
     onBackPress?: () => void;
     onTitlePress?: () => void;
     rightButtons?: NavigationButtonProps[];
@@ -54,6 +55,7 @@ const NavigationHeader = forwardRef<SearchRef, Props>(({
     hasSearch = false,
     isLargeTitle = false,
     leftComponent,
+    besideBack,
     onBackPress,
     onTitlePress,
     rightButtons,
@@ -103,6 +105,7 @@ const NavigationHeader = forwardRef<SearchRef, Props>(({
                 isLargeTitle={isLargeTitle}
                 heightOffset={lockValue || headerOffset}
                 leftComponent={leftComponent}
+                besideBack={besideBack}
                 onBackPress={onBackPress}
                 onTitlePress={onTitlePress}
                 rightButtons={rightButtons}
