@@ -234,14 +234,17 @@ class SecurityManagerSingleton {
 
         // Update server config
         const existingConfig = this.serverConfig[serverUrl] || {};
+        const wasBiometricsEnabled = Boolean(existingConfig.Biometrics);
+        const nextBiometricsEnabled = config.MobileEnableBiometrics === 'true';
         const intunePolicy = await IntuneManager.getPolicy(serverUrl);
 
         this.serverConfig[serverUrl] = {
             ...existingConfig,
             siteName: config.SiteName,
-            Biometrics: config.MobileEnableBiometrics === 'true',
+            Biometrics: nextBiometricsEnabled,
             JailbreakProtection: config.MobileJailbreakProtection === 'true',
             PreventScreenCapture: config.MobilePreventScreenCapture === 'true',
+            authenticated: nextBiometricsEnabled ? (existingConfig.authenticated ?? false) : false,
             intunePolicy,
         };
 
@@ -260,6 +263,14 @@ class SecurityManagerSingleton {
             if (enrollmentOk && !this.isEnrolling) {
                 await IntuneManager.setCurrentIdentity(serverUrl);
                 this.setScreenCapturePolicy(serverUrl);
+
+                if (!wasBiometricsEnabled && nextBiometricsEnabled && !this.isCheckingBiometrics && !this.showingAuthRequiredAlert) {
+                    const isJailbroken = await this.isDeviceJailbroken(serverUrl);
+                    if (isJailbroken) {
+                        return;
+                    }
+                    await this.authenticateWithBiometricsIfNeeded(serverUrl);
+                }
             }
         }
     };
