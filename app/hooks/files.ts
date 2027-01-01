@@ -14,7 +14,7 @@ import {useTheme} from '@context/theme';
 import EphemeralStore from '@store/ephemeral_store';
 import {alertDownloadFailed, alertFailedToOpenDocument, alertOnlyPDFSupported} from '@utils/document';
 import {getFullErrorMessage, isErrorWithMessage} from '@utils/errors';
-import {deleteFile, fileExists, getLocalFilePathFromFile, isAudio, isGif, isImage, isPdf, isVideo} from '@utils/file';
+import {deleteFile, fileExistsWithSize, getLocalFilePathFromFile, isAudio, isGif, isImage, isPdf, isVideo} from '@utils/file';
 import {getImageSize} from '@utils/gallery';
 import {logDebug} from '@utils/log';
 import {previewPdf} from '@utils/navigation';
@@ -142,7 +142,9 @@ export const useDownloadFileAndPreview = (enableSecureFilePreview: boolean) => {
             let path = decodeURIComponent(file.localPath || '');
             let exists = false;
             if (path) {
-                exists = fileExists(path);
+                // openDocument re-reads file.localPath, so the truncated path rejected
+                // in downloadAndPreviewFile must be rejected here too.
+                exists = fileExistsWithSize(path, file.size);
             }
 
             if (!exists) {
@@ -187,12 +189,12 @@ export const useDownloadFileAndPreview = (enableSecureFilePreview: boolean) => {
         try {
             path = decodeURIComponent(file.localPath || '');
             if (path) {
-                exists = fileExists(path);
+                exists = fileExistsWithSize(path, file.size);
             }
 
             if (!exists) {
                 path = getLocalFilePathFromFile(serverUrl, file);
-                exists = fileExists(path);
+                exists = fileExistsWithSize(path, file.size);
             }
 
             if (exists) {

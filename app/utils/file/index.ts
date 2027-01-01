@@ -551,9 +551,17 @@ export function getUploadErrorMessage(intl: IntlShape, errorMessage: string, err
     return errorMessage;
 }
 
-export const fileExists = (path: string) => {
+// An interrupted download leaves a shorter file behind, so an existence-only check makes
+// every later attempt reuse it. Only a file smaller than expected is treated as incomplete,
+// so a file that is complete or longer is still reused.
+export const fileExistsWithSize = (path: string, expectedSize?: number) => {
     try {
-        return new File(path).exists;
+        const {exists, size} = new File(path);
+        if (exists && expectedSize !== undefined && expectedSize > 0 && size < expectedSize) {
+            logDebug('fileExistsWithSize: cached file is incomplete', {size, expectedSize});
+            return false;
+        }
+        return exists;
     } catch {
         return false;
     }
@@ -657,7 +665,7 @@ export const filesLocalPathValidation = (files: FileModel[], authorId: string) =
     for (const f of files) {
         const info = f.toFileInfo(authorId);
         if (info.localPath) {
-            const exists = fileExists(info.localPath);
+            const exists = fileExistsWithSize(info.localPath, info.size);
             if (!exists) {
                 info.localPath = '';
             }

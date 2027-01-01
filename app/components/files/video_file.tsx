@@ -12,7 +12,7 @@ import ProgressiveImage from '@components/progressive_image';
 import {useServerUrl} from '@context/server';
 import {useTheme} from '@context/theme';
 import {getServerCredentials} from '@init/credentials';
-import {fileExists} from '@utils/file';
+import {fileExistsWithSize} from '@utils/file';
 import {calculateDimensions} from '@utils/images';
 import {urlSafeBase64Encode} from '@utils/security';
 import {changeOpacity, makeStyleSheetFromTheme} from '@utils/theme';
@@ -101,7 +101,9 @@ const VideoFile = ({
         const getThumbnail = async () => {
             const data = {...file};
             try {
-                const exists = data.mini_preview ? fileExists(data.mini_preview) : false;
+                // A mini preview is generated locally and has no server-reported size,
+                // so this stays an existence-only check.
+                const exists = data.mini_preview ? fileExistsWithSize(data.mini_preview) : false;
                 if (!data.mini_preview || !exists) {
                     const videoUrl = buildFileUrl(serverUrl, data.id!);
                     if (videoUrl) {

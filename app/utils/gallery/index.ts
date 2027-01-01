@@ -88,7 +88,7 @@ export const galleryItemToFileInfo = (item: GalleryItemType): FileInfo => ({
     mime_type: item.mime_type,
     has_preview_image: false,
     post_id: item.postId!,
-    size: 0,
+    size: item.size ?? 0,
     user_id: item.authorId!,
 });
 

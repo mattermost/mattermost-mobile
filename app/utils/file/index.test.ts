@@ -13,8 +13,9 @@ import {
     deleteFileCache,
     deleteFileCacheByDir,
     extractFileInfo,
-    fileExists,
+    fileExistsWithSize,
     fileMaxWarning,
+    filesLocalPathValidation,
     fileSizeWarning,
     filterFileExtensions,
     getAllFilesInCachesDirectory,
@@ -37,6 +38,7 @@ import {
 } from './index';
 
 import type {RevokedFile} from '@typings/database/database';
+import type FileModel from '@typings/database/models/servers/file';
 import type {Asset} from 'react-native-image-picker';
 
 jest.mock('react-native', () => {
@@ -319,10 +321,52 @@ describe('Image utils', () => {
         });
     });
 
-    describe('fileExists', () => {
-        it('should check if file exists', () => {
-            const exists = fileExists('somePath');
-            expect(exists).toBe(true);
+    describe('fileExistsWithSize', () => {
+        const mockFile = (exists: boolean, size: number) => {
+            jest.mocked(File).mockImplementationOnce(() => ({exists, size} as unknown as File));
+        };
+
+        it('should return true when the file exists and the size matches', () => {
+            mockFile(true, 1024);
+            expect(fileExistsWithSize('somePath', 1024)).toBe(true);
+        });
+
+        it('should return false when the file on disk is smaller than expected', () => {
+            mockFile(true, 55_900_000);
+            expect(fileExistsWithSize('somePath', 155_000_000)).toBe(false);
+        });
+
+        it('should return false when the file does not exist', () => {
+            mockFile(false, 0);
+            expect(fileExistsWithSize('somePath', 1024)).toBe(false);
+        });
+
+        it('should fall back to an existence check when the expected size is unknown', () => {
+            mockFile(true, 55_900_000);
+            expect(fileExistsWithSize('somePath', undefined)).toBe(true);
+        });
+
+        it('should reuse a file larger than expected so a size mismatch cannot thrash the cache', () => {
+            mockFile(true, 2048);
+            expect(fileExistsWithSize('somePath', 1024)).toBe(true);
+        });
+    });
+
+    describe('filesLocalPathValidation', () => {
+        const fileModel = (localPath: string, size: number) => ({
+            toFileInfo: () => ({id: 'f1', localPath, size} as FileInfo),
+        } as unknown as FileModel);
+
+        it('should clear the local path when the cached file is smaller than the file size', () => {
+            jest.mocked(File).mockImplementationOnce(() => ({exists: true, size: 500} as unknown as File));
+            const [info] = filesLocalPathValidation([fileModel('/some/path.pdf', 5000)], 'user1');
+            expect(info.localPath).toBe('');
+        });
+
+        it('should keep the local path when the cached file is complete', () => {
+            jest.mocked(File).mockImplementationOnce(() => ({exists: true, size: 5000} as unknown as File));
+            const [info] = filesLocalPathValidation([fileModel('/some/path.pdf', 5000)], 'user1');
+            expect(info.localPath).toBe('/some/path.pdf');
         });
     });
 
