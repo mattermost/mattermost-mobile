@@ -7,6 +7,7 @@ export type SyntaxHiglightProps = {
     code: string;
     language: string;
     textStyle: TextStyle;
+    fullScreen?: boolean;
     selectable?: boolean;
 };
 
