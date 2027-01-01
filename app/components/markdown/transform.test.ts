@@ -3680,6 +3680,38 @@ describe('Components.Markdown.transform', () => {
         const validPostId1 = 'hod5do9pc38q7e7ofcc7e3hzae';
         const validPostId2 = 'abc123def456ghi789jkl012mn';
 
+        const hasInlineEntity = (ast: ReturnType<typeof parser.parse>) => {
+            const walker = ast.walker();
+            let e;
+            while ((e = walker.next())) {
+                if ((e.node.type as string) === 'inline_entity_link') {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        it('should keep citation links with a disallowed scheme as plain links', () => {
+            const input = parser.parse('[channel](foo://localhost:8066/team/channels/town-square?view=citation)');
+            const result = processInlineEntities(input, 'http://localhost:8066');
+
+            expect(hasInlineEntity(result)).toBe(false);
+        });
+
+        it('should convert citation links with an allowed scheme', () => {
+            const input = parser.parse('[channel](https://localhost:8066/team/channels/town-square?view=citation)');
+            const result = processInlineEntities(input, 'https://localhost:8066');
+
+            expect(hasInlineEntity(result)).toBe(true);
+        });
+
+        it('should convert citation links with a configured custom scheme', () => {
+            const url = '[channel](foo://localhost:8066/team/channels/town-square?view=citation)';
+
+            expect(hasInlineEntity(processInlineEntities(parser.parse(url), 'http://localhost:8066', ['foo']))).toBe(true);
+            expect(hasInlineEntity(processInlineEntities(parser.parse(url), 'http://localhost:8066', ['bar']))).toBe(false);
+        });
+
         it('should not modify links without view=citation', () => {
             const input = parser.parse(`[link text](http://example.com/team/pl/${validPostId1})`);
             const result = processInlineEntities(input);
