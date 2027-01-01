@@ -45,7 +45,7 @@ runs:
     - name: ci/download-main-coverage
       if: env.HAS_MAIN_RUN_ID == 'true'
       continue-on-error: true
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: test-coverage-result-${{ env.LAST_RUN_ID }}
         path: main-coverage/
@@ -101,7 +101,7 @@ runs:
 
     - name: ci/post-coverage-report
       if: env.HAS_COVERAGE_FROM_MAIN == 'true' && env.IS_FORK == 'false'
-      uses: thollander/actions-comment-pull-request@v3
+      uses: thollander/actions-comment-pull-request@24bffb9b452ba05a4f3f77933840a6a841d1b32b # v3.0.1
       with:
         message: ${{ env.report }}
         comment-tag: coverage-report
@@ -118,7 +118,7 @@ runs:
     - name: ci/upload-coverage
       if: github.ref_name == 'main'
       id: upload-coverage
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: test-coverage-result-${{ inputs.run_id }}
         path: coverage/coverage-summary.json
